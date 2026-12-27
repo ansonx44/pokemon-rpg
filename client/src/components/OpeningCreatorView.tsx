@@ -13,6 +13,8 @@ import {
 } from 'lucide-react';
 import {
   ALL_REGIONS_CITIES,
+  AURA_HOOK_CATALOG,
+  AURA_RANK_SPECS,
   BAG_ITEM_CATALOG,
   BUILTIN_AURAS,
   CREATOR_IDENTITY_GROUPS,
@@ -24,6 +26,7 @@ import {
   getPartnerTierLabelCn,
   getStartingCommandLevelByIdentity,
   isAiProviderConfigured,
+  normalizeAuraSpec,
 } from '@shared/constants';
 import type {
   AuraHookType,
@@ -230,7 +233,7 @@ const PokemonDraftCard: React.FC<{
               style={{
                 width: 52,
                 height: 52,
-                borderRadius: isPixel ? 0 : 10,
+                borderRadius: 'var(--radius-sm)',
                 border: '1.5px dashed var(--border-strong)',
                 display: 'flex',
                 alignItems: 'center',
@@ -760,15 +763,11 @@ const PokemonDraftCard: React.FC<{
 };
 
 const CUSTOM_AURA_HOOKS: { value: '' | AuraHookType; label: string }[] = [
-  { value: '', label: '仅叙事/按气场描述演出（无强制额外战斗倍率）' },
-  { value: 'damage_multiplier_all', label: '全招式伤害轻微提升（×1.10）' },
-  { value: 'entry_speed_x2_first_turn', label: '宝可梦登场首回合速度 ×2' },
-  { value: 'contact_recoil_third', label: '受到接触招式攻击时反弹 1/3 伤害' },
-  { value: 'end_turn_team_heal_8_acc_drop', label: '每回合末回复 8% 最大 HP 并扰乱对手命中' },
-  { value: 'entry_stealth_rock', label: '开局自动在敌方场地铺设隐形岩' },
-  { value: 'entry_sticky_web', label: '开局自动在敌方场地铺设黏黏网' },
-  { value: 'entry_dragon_dance', label: '登场时自动获得一次龙之舞（攻/速 +1）' },
-  { value: 'faster_bonus_hit_30', label: '速度高于对手时额外追加 30% 追击伤害' },
+  { value: '', label: '按气场描述自动推断最匹配的战斗引擎挂钩（推荐）' },
+  ...AURA_HOOK_CATALOG.slice(0, 14).map(item => ({
+    value: item.type,
+    label: `${item.label}（${item.trigger} → ${item.effectText}）`,
+  })),
 ];
 
 const STARTER_AURA_IDS = new Set(['aura_rookie', 'aura_swift_wind', 'aura_iron_heart', 'aura_steady_healer']);
@@ -785,7 +784,7 @@ export const OpeningCreatorView: React.FC = () => {
     setTab,
     showToast,
   } = useAppStore();
-  const isPixel = config.theme === 'pixel';
+  const isPixel = config.spriteStyle === 'pixel';
 
   const activePersonaObj = personas.find(p => p.id === activePersonaId) || personas[0] || null;
 
@@ -871,17 +870,17 @@ export const OpeningCreatorView: React.FC = () => {
 
   const builtCustomAura: AuraSpec | null = useMemo(() => {
     if (auraMode !== 'custom' || !customAuraTitle.trim()) return null;
-    return {
+    return normalizeAuraSpec({
       id: `aura_custom_${Date.now()}`,
       ownerName: playerName.trim() || '主角',
       rank: customAuraRank,
       title: customAuraTitle.trim(),
-      description: customAuraDesc.trim() || '玩家自定义专属气场',
+      description: customAuraDesc.trim() || `① ${AURA_HOOK_CATALOG.find(h => h.type === customAuraHook)?.effectText || '全招式伤害 ×1.15'}`,
       statMultipliers: {},
       hooks: customAuraHook
-        ? [{ type: customAuraHook, label: customAuraTitle.trim(), value: customAuraHook === 'damage_multiplier_all' ? 1.1 : undefined }]
+        ? [{ type: customAuraHook, label: AURA_HOOK_CATALOG.find(h => h.type === customAuraHook)?.label || customAuraTitle.trim() }]
         : [],
-    };
+    });
   }, [auraMode, customAuraTitle, customAuraRank, customAuraDesc, customAuraHook, playerName]);
 
   const startCmdLv = getStartingCommandLevelByIdentity(useCustomIdentity ? '自定义' : identityKey, useCustomIdentity ? customIdentity : finalIdentity);
@@ -1519,13 +1518,18 @@ export const OpeningCreatorView: React.FC = () => {
                     </select>
                   </div>
                   <div style={{ gridColumn: '1 / -1' }}>
-                    <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 3 }}>气场效果描述（注入剧情与战斗显示）</label>
+                    <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 3 }}>
+                      气场效果描述（按原卡 14.5 规范填写「① 触发时机 + 精确量化效果」，全队生效）
+                    </label>
                     <input
                       className="input"
                       value={customAuraDesc}
                       onChange={e => setCustomAuraDesc(e.target.value)}
-                      placeholder="例如：越处于劣势越冷静，能敏锐察觉对手招式间隙……"
+                      placeholder="例如：① 使用接触/近身攻击招式时，威力 ×1.2（全队生效）"
                     />
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 3 }}>
+                      当前 {customAuraRank} 级规范：{AURA_RANK_SPECS[customAuraRank].effect1Rule} ｜ {AURA_RANK_SPECS[customAuraRank].effect2Rule}
+                    </div>
                   </div>
                   <div style={{ gridColumn: '1 / -1' }}>
                     <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 3 }}>附加实战引擎数值挂钩（可选）</label>

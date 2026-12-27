@@ -29,6 +29,7 @@ import {
   TYPE_CN,
   getStartingCommandLevelByIdentity,
   getTypeEffectiveness,
+  normalizeAuraSpec,
   resolveBattleAiDifficulty,
   resolveTrainerAuras,
 } from '../shared/constants';
@@ -65,7 +66,7 @@ import {
   generateEnemyBattleTacticsWithAi,
   type PhysicsJudgeContext,
 } from './battle/physics-judge';
-import { canSpeciesLearnMove, ensureLearnedMoves, getSpeciesEggMoves, getSpeciesFullLearnset, normalizeMoveId, parseTmBagKey, rollInnateEggMoves, sanitizeActiveMoves } from './battle/move-pool';
+import { canSpeciesLearnMove, canSpeciesLearnMoveByMethod, ensureLearnedMoves, getSpeciesEggMoves, getSpeciesFullLearnset, getSpeciesMoveMethods, normalizeMoveId, parseTmBagKey, rollInnateEggMoves, sanitizeActiveMoves } from './battle/move-pool';
 import { evaluateD100Check, generateTurnDiceSequence, rollDice, rollPokemonPotentialIvs, rollRandomNature } from './dice';
 import { getPokeballNameCn, normalizePokeballId } from './battle/pokeball-rules';
 import { checkGithubUpdate, getUpdateProgress, startInPlaceUpdate } from './update-checker';
@@ -76,12 +77,14 @@ import {
   listLocalBgmTracks,
   resolveBgmForPlay,
   searchBgmTracks,
+  type BgmResolveRequest,
   type BgmTrack,
 } from './bgm/bgm-service';
 import { fetchProviderModels, generateWithAi } from './ai/providers';
 import {
   applyStatePatch,
   buildStoryPromptMessages,
+  inspectWorldbookEntries,
   parseAiStoryOutput,
   previewSystemPrompt,
   repairSaveMessagesIfNeeded,
@@ -1038,6 +1041,138 @@ app.delete('/api/saves/:id/aura/:auraId', (req, res) => {
   res.json({ save: store.writeSave(save) });
 });
 
+// Edit & normalize a specific unlocked aura strictly to Card 14.5 spec
+app.put('/api/saves/:id/aura/:auraId', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  if (isSaveInActiveBattle(save.id)) {
+    return res.status(400).json({ error: '对战进行中无法编辑气场，请战后再调整！' });
+  }
+  const { list } = resolveTrainerAuras(save.state.trainer);
+  const idx = list.findIndex(a => a.id === req.params.auraId);
+  if (idx < 0) return res.status(404).json({ error: '未在已获得气场记录中找到该气场' });
+
+  const body = req.body || {};
+  const existing = list[idx];
+  const updated = normalizeAuraSpec({
+    ...existing,
+    rank: body.rank ?? existing.rank,
+    title: typeof body.title === 'string' ? body.title : existing.title,
+    description: typeof body.description === 'string' ? body.description : existing.description,
+    statMultipliers: body.statMultipliers !== undefined ? body.statMultipliers : existing.statMultipliers,
+    hooks: Array.isArray(body.hooks) ? body.hooks : existing.hooks,
+  });
+
+  const nextList = list.map((a, i) => (i === idx ? updated : a));
+  save.state.trainer.auras = nextList;
+  if (save.state.trainer.activeAuraId === updated.id) {
+    save.state.trainer.customAura = updated;
+    save.state.trainer.auraMode = 'custom';
+    save.state.trainer.auraId = '';
+  }
+  res.json({ save: store.writeSave(save), aura: updated });
+});
+
+// ---------- Standalone Worldbook Inspector & Override API ----------
+app.get('/api/worldbook', (req, res) => {
+  const saveId = String(req.query.saveId || '').trim();
+  const probe = String(req.query.probe || '').trim();
+  const save = saveId ? store.getSave(saveId) : null;
+  const activePack = getPresetPack(store.getConfig().activePresetId);
+  const stripLegacy = activePack.features.stripLegacyBattleRules !== false;
+  res.json(inspectWorldbookEntries(save, probe, stripLegacy));
+});
+
+app.put('/api/worldbook/:entryId', (req, res) => {
+  const entryId = String(req.params.entryId || '').trim();
+  if (!entryId) return res.status(400).json({ error: '缺少世界书条目 ID' });
+  const body = req.body || {};
+  const state = store.getWorldbookOverrides();
+
+  const customIdx = state.customEntries.findIndex(e => String(e.id) === entryId);
+  if (customIdx >= 0) {
+    const cur = state.customEntries[customIdx];
+    state.customEntries[customIdx] = {
+      ...cur,
+      comment: typeof body.comment === 'string' ? body.comment.trim() || cur.comment : cur.comment,
+      keys: Array.isArray(body.keys) ? body.keys.map((k: any) => String(k).trim()).filter(Boolean) : cur.keys,
+      content: typeof body.content === 'string' ? body.content : cur.content,
+      enabled: typeof body.enabled === 'boolean' ? body.enabled : cur.enabled,
+      constant: typeof body.constant === 'boolean' ? body.constant : cur.constant,
+    };
+  } else {
+    const curOv = state.overrides[entryId] || {};
+    state.overrides[entryId] = {
+      ...curOv,
+      ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
+      ...(typeof body.constant === 'boolean' ? { constant: body.constant } : {}),
+      ...(typeof body.comment === 'string' ? { comment: body.comment.trim() } : {}),
+      ...(Array.isArray(body.keys) ? { keys: body.keys.map((k: any) => String(k).trim()).filter(Boolean) } : {}),
+      ...(typeof body.content === 'string' ? { content: body.content } : {}),
+    };
+  }
+  store.saveWorldbookOverrides(state);
+  const saveId = String(body.saveId || '').trim();
+  const probe = String(body.probe || '').trim();
+  const save = saveId ? store.getSave(saveId) : null;
+  const activePack = getPresetPack(store.getConfig().activePresetId);
+  res.json(inspectWorldbookEntries(save, probe, activePack.features.stripLegacyBattleRules !== false));
+});
+
+app.post('/api/worldbook', (req, res) => {
+  const body = req.body || {};
+  const comment = String(body.comment || '').trim();
+  const content = String(body.content || '').trim();
+  if (!comment || !content) {
+    return res.status(400).json({ error: '请填写世界书条目标题与正文内容' });
+  }
+  const keys = Array.isArray(body.keys)
+    ? body.keys.map((k: any) => String(k).trim()).filter(Boolean)
+    : String(body.keys || '')
+        .split(/[,，、\n]/)
+        .map(s => s.trim())
+        .filter(Boolean);
+
+  const state = store.getWorldbookOverrides();
+  const newId = `custom_${Date.now()}`;
+  state.customEntries.unshift({
+    id: newId,
+    comment,
+    keys,
+    enabled: body.enabled !== false,
+    constant: Boolean(body.constant),
+    order: Number(body.order) || 50,
+    hasEjs: false,
+    content,
+  });
+  store.saveWorldbookOverrides(state);
+  const save = body.saveId ? store.getSave(String(body.saveId)) : null;
+  const activePack = getPresetPack(store.getConfig().activePresetId);
+  res.json(inspectWorldbookEntries(save, String(body.probe || ''), activePack.features.stripLegacyBattleRules !== false));
+});
+
+app.delete('/api/worldbook/:entryId', (req, res) => {
+  const entryId = String(req.params.entryId || '').trim();
+  const state = store.getWorldbookOverrides();
+  const beforeLen = state.customEntries.length;
+  state.customEntries = state.customEntries.filter(e => String(e.id) !== entryId);
+  if (state.customEntries.length === beforeLen && state.overrides[entryId]) {
+    delete state.overrides[entryId];
+  }
+  store.saveWorldbookOverrides(state);
+  const saveId = String(req.query.saveId || '').trim();
+  const save = saveId ? store.getSave(saveId) : null;
+  const activePack = getPresetPack(store.getConfig().activePresetId);
+  res.json(inspectWorldbookEntries(save, '', activePack.features.stripLegacyBattleRules !== false));
+});
+
+app.post('/api/worldbook/reset', (req, res) => {
+  store.resetWorldbookOverrides();
+  const save = req.body?.saveId ? store.getSave(String(req.body.saveId)) : null;
+  const activePack = getPresetPack(store.getConfig().activePresetId);
+  res.json(inspectWorldbookEntries(save, String(req.body?.probe || ''), activePack.features.stripLegacyBattleRules !== false));
+});
+
 app.post('/api/saves/:id/add-pokemon', (req, res) => {
   if (!store.getConfig().cheatMode) {
     return res.status(403).json({ error: '请先在【存档与档案】底部开启作弊模式后再从图鉴直接加入队伍！' });
@@ -1118,7 +1253,7 @@ app.get('/api/saves/:id/pokemon/:uid/moves', (req, res) => {
     };
   };
 
-  // Detect TM items in bag (e.g. "技能机·铁尾" / "TM·Earthquake")
+  // Detect TM items in bag (e.g. "技能机·铁尾" / "TM·Earthquake") — used via LLM story + <state_patch>, never mutated directly
   const tmsInBag = Object.entries(save.state.bag || {})
     .filter(([, count]) => count > 0)
     .map(([bagKey, count]) => {
@@ -1127,7 +1262,8 @@ app.get('/api/saves/:id/pokemon/:uid/moves', (req, res) => {
       const moveId = parsed.moveId;
       const moveDetail = moveId ? detailOf(moveId) : null;
       const alreadyLearned = Boolean(moveId && poolIds.includes(moveId));
-      const compatible = Boolean(moveId && canSpeciesLearnMove(mon.speciesId, moveId));
+      const compatible = Boolean(moveId && canSpeciesLearnMoveByMethod(mon.speciesId, moveId, 'tm'));
+      const origMethodLabelsCn = moveId && !compatible ? getSpeciesMoveMethods(mon.speciesId, moveId).methodLabelsCn : [];
       return {
         bagKey,
         count,
@@ -1135,6 +1271,7 @@ app.get('/api/saves/:id/pokemon/:uid/moves', (req, res) => {
         moveDetail,
         alreadyLearned,
         compatible,
+        origMethodLabelsCn,
       };
     })
     .filter(Boolean);
@@ -1405,53 +1542,8 @@ app.put('/api/saves/:id/pokemon/:uid/moves', (req, res) => {
   res.json({ save: updated, activeMoves: mon.moves, learnedMoves: mon.learnedMoves });
 });
 
-app.post('/api/saves/:id/pokemon/:uid/use-tm', (req, res) => {
-  const save = store.getSave(req.params.id);
-  if (!save) return res.status(404).json({ error: '存档不存在' });
-  if (isSaveInActiveBattle(save.id)) {
-    return res.status(400).json({ error: '对战进行中无法使用技能机，请在非战斗状态下学习！' });
-  }
-  const mon = [...save.state.party, ...save.state.box].find(p => p.uid === req.params.uid);
-  if (!mon) return res.status(404).json({ error: '未找到该宝可梦' });
-
-  const bagKey = String(req.body?.bagKey || '').trim();
-  const curCount = save.state.bag[bagKey] || 0;
-  if (!bagKey || curCount <= 0) {
-    return res.status(400).json({ error: `背包中没有技能机「${bagKey}」` });
-  }
-  const parsed = parseTmBagKey(bagKey);
-  if (!parsed.isTm || !parsed.moveId) {
-    return res.status(400).json({ error: `无法识别该技能机对应的招式：${bagKey}` });
-  }
-  const moveId = parsed.moveId;
-  const pool = ensureLearnedMoves(mon);
-  if (pool.includes(moveId)) {
-    return res.status(400).json({ error: `${mon.nameCn} 已经掌握【${store.getMoveCn(moveId)}】了，无需重复消耗技能机！` });
-  }
-  if (!canSpeciesLearnMove(mon.speciesId, moveId)) {
-    return res.status(400).json({ error: `${mon.nameCn} 无法学习技能机【${store.getMoveCn(moveId)}】！` });
-  }
-
-  // Consume 1 TM and permanently add move to learnedMoves (auto-equip if active loadout < 4)
-  if (curCount <= 1) delete save.state.bag[bagKey];
-  else save.state.bag[bagKey] = curCount - 1;
-
-  pool.push(moveId);
-  mon.learnedMoves = pool;
-  let autoEquipped = false;
-  if (mon.moves.length < 4 && !mon.moves.includes(moveId)) {
-    mon.moves.push(moveId);
-    autoEquipped = true;
-  }
-
-  const updated = store.writeSave(save);
-  res.json({
-    save: updated,
-    learnedMoveId: moveId,
-    learnedMoveCn: store.getMoveCn(moveId),
-    autoEquipped,
-  });
-});
+// Note: Bag TM usage is intentionally handled via Story LLM narration + <state_patch>
+// (itemsDelta -1 & learnMoves) rather than direct local mutation.
 
 // ---------- Story Generation (SSE Streaming with Active StoryPresetPack) ----------
 app.post('/api/story/turn', async (req, res) => {
@@ -2449,7 +2541,8 @@ app.get('/api/bgm/presets', (_req, res) => {
 app.get('/api/bgm/search', async (req, res) => {
   try {
     const q = String(req.query.q || '').trim();
-    const result = await searchBgmTracks(q);
+    const pokemonOnly = String(req.query.pokemonOnly ?? '1') !== '0';
+    const result = await searchBgmTracks(q, { pokemonOnly });
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err?.message || String(err) });
@@ -2458,8 +2551,16 @@ app.get('/api/bgm/search', async (req, res) => {
 
 app.post('/api/bgm/resolve', async (req, res) => {
   try {
-    const { query, track } = (req.body || {}) as { query?: string; track?: BgmTrack };
-    const result = await resolveBgmForPlay({ query, track });
+    const payload = (req.body || {}) as BgmResolveRequest;
+    const result = await resolveBgmForPlay({
+      query: payload.query,
+      track: payload.track,
+      region: payload.region,
+      location: payload.location,
+      time: payload.time,
+      battleKind: payload.battleKind,
+      pokemonOnly: payload.pokemonOnly,
+    });
     res.json(result);
   } catch (err: any) {
     res.status(500).json({ error: err?.message || String(err) });

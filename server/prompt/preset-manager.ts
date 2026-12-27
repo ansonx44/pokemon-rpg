@@ -57,6 +57,18 @@ function classifyBlockCategory(name: string, placement: 'before_history' | 'afte
   return placement === 'after_history' ? 'output' : 'custom';
 }
 
+/**
+ * Card 14.5 faithful Pokémon-only BGM rule replacing Utaha's generic pop/anime BGM block.
+ * Ensures the AI NEVER recommends non-Pokémon pop songs (e.g. Lin Junjie / Naruto) and always matches the current floor's location/atmosphere.
+ */
+export const POKEMON_BGM_RULE_CONTENT = `{{setvar::bgm_rule::
+[宝可梦剧情BGM自动切歌（严格遵循原卡14.5 <Pokemon_BGM> 规范）]:
+- 每一楼剧情结尾（所有状态栏与面板之后、\`<tl_patch>\` 之前）必须根据本楼当前**所在地点 / 地区 / 建筑设施 / 氛围转折**输出一行 \`<bgm>日文官方曲名 | 作曲家或歌手</bgm>\`（不加书名号、引号或说明，思考区禁写该标签）。
+- 【选曲铁律·仅限宝可梦】：**只允许选用宝可梦官方游戏原声 OST 或宝可梦动画官方主题曲/插曲**！严禁选用任何非宝可梦华语流行歌、欧美日韩流行歌、其他番剧音乐或泛用轻音乐/助眠钢琴曲。
+- 【地点优先原则】：日常探索、城镇漫步、道路前行、宝可梦中心、研究所、森林洞窟、反派基地等场景，**优先匹配对应地点或对应地区的宝可梦游戏官方纯音乐 OST**（如 \`<bgm>マサラタウンのテーマ | 増田順一</bgm>\`、\`<bgm>ニビシティのテーマ | 増田順一</bgm>\`、\`<bgm>ハクタイシティ(昼) | 一之瀬剛</bgm>\`、\`<bgm>フタバタウン(夜) | 佐藤仁美</bgm>\`、\`<bgm>マサゴタウン(昼) | 宮崎慎二</bgm>\`、\`<bgm>コトブキシティ (夜) | 佐藤仁美</bgm>\`、\`<bgm>ワカバタウン | 景山将太</bgm>\`、\`<bgm>ミシロタウン | 一之瀬剛</bgm>\`、\`<bgm>カノコタウン | 景山将太</bgm>\`、\`<bgm>アサメタウン | 景山将太</bgm>\`、\`<bgm>リリィタウン(夜) | 足立美奈子</bgm>\`、\`<bgm>ハロンタウン | 一之瀬剛</bgm>\`、\`<bgm>テーブルシティ | Toby Fox</bgm>\`、\`<bgm>ポケモンセンター | 増田順一</bgm>\`、\`<bgm>オーキド研究所 | 一之瀬剛</bgm>\`、\`<bgm>トキワのもり | 橘田拓人</bgm>\`、\`<bgm>1ばんどうろ | 橘田拓人</bgm>\`、\`<bgm>101番道路 | 青木森一</bgm>\`）。
+- 【高潮人声规则】：仅在热血决战收官、联盟晋级、情感爆发高潮时，才切换宝可梦动画官方经典人声主题曲（如 \`<bgm>XY&Z | 松本梨香</bgm>\`、\`<bgm>めざせポケモンマスター | 松本梨香</bgm>\`、\`<bgm>Together | あきよしふみえ</bgm>\`、\`<bgm>タイプ:ワイルド | 松本梨香</bgm>\`、\`<bgm>1・2・3 | After the Rain</bgm>\`）。
+- 【格式禁令】：禁止使用中文自造译名，禁止特殊符号（# ! ? 等）与几秒钟过场短音效；同一地点情绪延续时保持同曲，地点或氛围明显变化时及时切歌（不连续多楼死磕一首无关歌）。}}`;
+
 export function buildEngineDivisionBlock(): PresetPromptBlock {
   return {
     id: 'engine_core_division',
@@ -73,7 +85,7 @@ export function buildEngineDivisionBlock(): PresetPromptBlock {
       '2. 当剧情自然进入宝可梦对战（野外遭遇、训练家/馆主/天王/冠军/反派/神兽挑战）时，精彩写出战前对峙、放话与双方派出宝可梦的紧张瞬间，停在开战那一拍，并在回复末尾附加 `<battle_trigger>{JSON}</battle_trigger>` 交由回合制引擎接管！',
       '3. 收到 `<recent_battle_report>` 真实引擎战报后，严格顺着战报中的胜负、残血/倒下、收服、升级领悟招式、进化与高光节点续写战后演出与在场角色反应，严禁篡改战果。',
       '4. 【内置真随机骰子铁律】：本回合所有非战斗检定、随机遭遇、特训、宝芬料理、赛事/演出、招式学习与先天遗传招式检定，必须严格按序取用程序注入的 `<builtin_dice_sequence>`（①~㉔）或玩家手掷的内置骰子出目，注明序号并铁面遵循成败（1~5大成功、96~100大失败、>阈值即失败不得硬拗），严禁 AI 自行编造随机数！',
-      '5. 【双层招式 & 遗传招式分工】：宝可梦永久记住所有已掌握招式（永不遗忘），正式战斗最多装备 4 招且仅非战斗可换装。升级新招由战斗引擎自动入库；其余【技能机 / 招式教学狂 / 导师特训 / 遗传招式（先天由内置 1d100 检定，后天可通过前辈切磋·模仿香草特训·培育屋指导领悟）】均由你在剧情中自然演绎过程与消耗，学会后通过 `<state_patch>` 的 `learnMoves` 写回永久招式库。',
+      '5. 【全世代双层招式 · 技能机剧情结算 · 无秘传技能机铁律】：采用全国图鉴全 1~9 世代完整招式池（含历代经典招式，绝无断代禁招）。宝可梦永久记住所有已掌握招式（永不遗忘），正式战斗最多装备 4 招且仅非战斗可换装。升级招式由战斗引擎按全世代等级自动解锁入库；其余【背包技能机使用 / 招式教学狂 / 导师特训 / 遗传招式（先天由内置 1d100 检定，后天可通过前辈切磋·模仿香草特训·培育屋指导领悟）/ 特别专属传承】均严格遵循该招式原本的获得途径，完全由你在剧情中自然演绎过程与消耗（前端不会擅自本地直接扣除技能机或直接学招）！当玩家使用背包里的技能机且成功学会时，必须在 `<state_patch>` 中【同时】通过 `itemsDelta` 扣除消耗的技能机（如 `{"技能机·十万伏特":-1}`）并通过 `learnMoves` 写入永久招式库（如 `[{"target":"皮卡丘","moves":["十万伏特"]}]`）。此外，因为本作支持永久记招与自由配招，**不存在也不需要「秘传技能机 / 秘传学习器 / HM」道具**——冲浪、飞翔、居合斩、怪力、碎岩、攀瀑、攀岩、清除浓雾、闪光等招式一律作为普通技能机（统一命名为 `技能机·招式名`）、升级或教学招式处理，严禁在剧情或 `itemsDelta` 中生成秘传技能机/HM！',
       '6. 【四大机制道具解锁铁律（原卡14.5）】：玩家开局默认不持有 Mega手镯/钥石、Z强力手环、极巨腕带、太晶珠。若战报中对手使用了玩家尚未持有的机制，无论胜负请在战后剧情中自然给出本城周边获取对应机制道具的具体指引委托；当玩家完成任务或击败野外异变 Mega/超极巨宝可梦获得机制道具时，通过 `<state_patch>` 的 `itemsDelta` 写入（如 `{"Mega手镯":1}`、`{"太晶珠":1}`、`{"极巨腕带":1}`、`{"Z强力手环":1}`），回合制战斗引擎将自动解锁对应机制！',
       '7. 当剧情带来地点移动、时间推进、金钱/道具/技能机增减、徽章/认可成长、好感度变化、任务推进、世界事件更新、初始气场/初始宝可梦生成或学会新招式时，在回复最末尾附加轻量的 `<state_patch>{JSON}</state_patch>`。',
       '',
@@ -83,7 +95,12 @@ export function buildEngineDivisionBlock(): PresetPromptBlock {
       '- 状态同步（有变化时输出，只填变更项）：',
       '<state_patch>{"region":"关都地区","location":"华蓝市","time":"15:20","moneyDelta":300,"vitalityDelta":0,"badgesAdd":[],"approvalsAdd":0,"itemsDelta":{"技能机·铁尾":1},"relationships":{"小霞":{"affinityDelta":5,"note":"并肩击退了捣乱者"}},"questMain":"","questSideAdd":"","worldNearby":""}</state_patch>',
       '- 可命令等级由程序严格按原卡14.5公式自动结算（每得1枚认可：<30+10｜30~49+7｜50~69+4｜≥70+2；大会 leagueRank:"top8|top4|champion"；事迹 deedUpgrade:"A|S|AS_swap"）。',
-      '- 留空开局生成气场/初始宝可梦或剧情学招：`customAura:{"rank":"C","title":"气场名","description":"①单效果描述"}`（⚠️普通新手开局由 AI 生成的初始气场必须为 **C级** 且仅限①单一效果，严禁开局给 B/A/S 级；后续随道馆/大会/地区事迹再逐步获得新气场并存入气场槽）、`partyAdd:[{"speciesId":"eevee","level":5,"isPartner":false}]`（⚠️初始宝可梦与普通新收服宝可梦默认**不是搭档** `isPartner:false`，个体值潜力与性格由程序内置真随机骰自动 Roll；后续亲密度≥200 且经历关键羁绊事件后，可通过 `partnerAwaken:["伊布"]` 正式觉醒为搭档）、`learnMoves:[{"target":"皮卡丘","moves":["铁尾"]}]`。',
+      '- 留空开局生成气场/初始宝可梦或剧情学招：`customAura:{"rank":"C","title":"气场名","description":"①触发时机：精确量化效果（全队生效）","hookType":"contact_power_boost","hookValue":1.2}`、`partyAdd:[{"speciesId":"eevee","level":5,"isPartner":false}]`（⚠️初始宝可梦与普通新收服宝可梦默认**不是搭档** `isPartner:false`，个体值潜力与性格由程序内置真随机骰自动 Roll；后续亲密度≥200 且经历关键羁绊事件后，可通过 `partnerAwaken:["伊布"]` 正式觉醒为搭档）、`learnMoves:[{"target":"皮卡丘","moves":["铁尾"]}]`。',
+      '  【原卡14.5 气场生成铁律（严格执行，禁止纯文艺空话）】：',
+      '  • `description` 必须写清「① 触发时机 × 精确量化机制/倍率（全队生效）」，严禁只写“提升威慑力/突破力/气势更盛”等无数值叙述！',
+      '  • 评级封顶：普通新手初始气场必须为 **C级**，严格仅含 ① 单一效果（强度对标 ≈×1.2 或单项触发机制，禁复合、禁给先制度、**严禁附带 ② 能力倍率**）；B级为 ①单效果(≈×1.4)+②单项×1.2；A级为 ①双效果复合+②单项/两项×1.2；S级为 ①三效果复合+②全能力×1.2。',
+      '  • 务必同步填写 `hookType`（及可选 `hookValue` / B级以上 `statBoost`）让本地战斗引擎真实结算，可选 `hookType`：`contact_power_boost`(近身/接触招式威力×1.2)、`stab_power_boost`(本系招式威力×1.2)、`low_hp_power_boost`(HP≤50%威力×1.25)、`damage_multiplier_all`(全招式伤害×1.15)、`damage_reduction_flat`(常驻减伤15%)、`entry_atk_or_spa_up`(登场较高攻+1阶)、`entry_speed_x2_first_turn`(登场首回合速度×2)、`first_hit_auto_dodge`(首次受击必闪)、`contact_recoil_third`(受接触反伤1/3)、`end_turn_heal_8`(回合末回血8%)、`entry_sticky_web`(登场铺黏黏网)、`entry_stealth_rock`(登场布隐形岩)。',
+      '8. 【纯正宝可梦 BGM 铁律（原卡14.5）】：每楼结尾输出的 `<bgm>官方曲名 | 作曲家或歌手</bgm>` **必须严格限定为宝可梦官方游戏 OST 或宝可梦动画主题曲**，优先按本楼所在地点/设施/地区切换对应的官方日文原名 OST，严禁出现任何非宝可梦流行歌或其他作品音乐。',
     ].join('\n'),
   };
 }
@@ -132,7 +149,7 @@ function convertStPresetToPack(
     const name = String(p.name || pid);
     if (stripBattle && isStMetaOrLegacyMvuBlock(name, rawContent)) continue;
 
-    const cleaned = stripBattle ? sanitizePromptForStandalone(rawContent) : rawContent;
+    let cleaned = stripBattle ? sanitizePromptForStandalone(rawContent) : rawContent;
     if (!cleaned) continue;
 
     let enabled = Boolean(item.enabled);
@@ -140,6 +157,10 @@ function convertStPresetToPack(
     if (opts.autoEnablePokemonAddons) {
       if (name.includes('宝可梦跑团核心规则') || name.includes('宝可梦同人增强-动画优先')) {
         enabled = true;
+      }
+      // Override Utaha's generic pop/anime BGM block with Card 14.5's strict Pokémon-only location BGM rule
+      if (name.includes('剧情BGM自动点歌') || pid === 'a1b2c3d4-8888-4e5f-9a0b-202612040002') {
+        cleaned = POKEMON_BGM_RULE_CONTENT;
       }
     }
 
@@ -262,6 +283,33 @@ export function ensureDefaultPresetPacks() {
       if (isLegacySimplified) {
         const fresh = buildBuiltinUtahaStandalonePack();
         fs.writeFileSync(builtinPath, JSON.stringify(fresh, null, 2), 'utf-8');
+      } else if (existing.isBuiltin && Array.isArray(existing.blocks)) {
+        // Surgical in-place migration: upgrade generic non-Pokémon BGM block & engine division block
+        // without touching any of the user's custom toggles or preset parameters!
+        let changed = false;
+        const freshEngine = buildEngineDivisionBlock();
+        for (const blk of existing.blocks) {
+          if (
+            blk.id === 'engine_core_division' &&
+            (!blk.content.includes('纯正宝可梦 BGM 铁律') ||
+              !blk.content.includes('全世代双层招式') ||
+              !blk.content.includes('不存在也不需要「秘传技能机'))
+          ) {
+            blk.content = freshEngine.content;
+            changed = true;
+          }
+          if (
+            (blk.id === 'st_a1b2c3d4-8888-4e5f-9a0b-202612040002' || blk.name.includes('剧情BGM自动点歌')) &&
+            /林俊杰|増田俊郎|ブルーバード/.test(blk.content)
+          ) {
+            blk.content = POKEMON_BGM_RULE_CONTENT;
+            changed = true;
+          }
+        }
+        if (changed) {
+          existing.updatedAt = new Date().toISOString();
+          fs.writeFileSync(builtinPath, JSON.stringify(existing, null, 2), 'utf-8');
+        }
       }
     } catch {
       // ignore parse failure on customized pack

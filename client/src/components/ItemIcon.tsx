@@ -175,7 +175,7 @@ export function ensureItemMeta(): Promise<ItemMetaData> {
 
 export function getItemCategoryCn(nameCn: string, itemId?: string): string {
   const n = (nameCn || '').trim();
-  if (/技能机|招式学习器|招式记录|秘传学习器|^TM|^TR|^HM/i.test(n)) return '招式学习器';
+  if (/技能机|招式学习器|招式记录|^TM|^TR/i.test(n)) return '招式学习器';
   if (SPECIAL_ITEM_UI_PATH[n]) return '重要物品';
   if (cachedMeta?.categories?.[n]) return cachedMeta.categories[n];
   if (itemId) {
@@ -218,8 +218,8 @@ function buildItemCandidateUrls(itemId?: string, nameCn?: string, meta?: ItemMet
     return urls;
   }
 
-  // 2. TM / TR / HM Discs colored by Move Type (e.g. 技能机·铁尾 -> tm-steel.png)
-  const tmMatch = n.match(/(?:技能机|招式学习器|招式记录|秘传学习器|TM|TR|HM)\s*[·・:：\-_\s]+(.+)$/i);
+  // 2. TM / TR Discs colored by Move Type (e.g. 技能机·铁尾 -> tm-steel.png; no HM items)
+  const tmMatch = n.match(/(?:技能机|招式学习器|招式记录|TM|TR)\s*[·・:：\-_\s]+(.+)$/i);
   if (tmMatch || /^tm\d+/i.test(itemId || '')) {
     const moveName = tmMatch ? tmMatch[1].trim() : '';
     const moveType = (moveName && meta?.moveTypeByCn?.[moveName]) || 'normal';

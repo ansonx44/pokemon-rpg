@@ -1,4 +1,112 @@
-export type UiTheme = 'modern' | 'pixel';
+export type UiThemeMode = 'day' | 'night';
+
+export type PokemonSpriteStyle = 'pixel' | '3d';
+
+export type UiThemeEra = 'gb' | 'gbc' | 'gba' | 'nds' | '3ds' | 'switch';
+
+export type UiFontPreset = 'auto' | 'pixel' | 'sans' | 'serif';
+
+export type UiStyleFamily =
+  | 'gb_rby'
+  | 'gbc_gsc'
+  | 'gba_rse'
+  | 'gba_frlg'
+  | 'nds_dp'
+  | 'nds_pt'
+  | 'nds_hgss'
+  | 'nds_bw'
+  | 'nds_bw2'
+  | '3ds_xy'
+  | '3ds_oras'
+  | '3ds_sm'
+  | '3ds_usum'
+  | 'switch_lgpe'
+  | 'switch_swsh'
+  | 'switch_bdsp'
+  | 'switch_pla'
+  | 'switch_sv';
+
+export interface CustomUiColors {
+  accent?: string;
+  secondary?: string;
+  topbarBg?: string;
+  topbarInset?: string;
+  bgApp?: string;
+  bgPanel?: string;
+  bgCard?: string;
+  borderStrong?: string;
+  frameInner?: string;
+  textPrimary?: string;
+}
+
+export interface CustomUiConfig {
+  enabled: boolean;
+  baseTheme: UiTheme;
+  topbarFamily: UiStyleFamily;
+  cardFamily: UiStyleFamily;
+  hudFamily: UiStyleFamily;
+  hpBarFamily: UiStyleFamily;
+  buttonFamily: UiStyleFamily;
+  pattern: string;
+  fontPreset: UiFontPreset;
+  colors: CustomUiColors;
+}
+
+export interface CustomUiSavedSlot {
+  id: string;
+  name: string;
+  config: CustomUiConfig;
+  updatedAt: string;
+}
+
+export type UiTheme =
+  // Gen 1 (Game Boy / Super Game Boy)
+  | 'g1_red'
+  | 'g1_green'
+  | 'g1_blue'
+  | 'g1_yellow'
+  // Gen 2 (Game Boy Color)
+  | 'g2_gold'
+  | 'g2_silver'
+  | 'g2_crystal'
+  // Gen 3 (Game Boy Advance)
+  | 'g3_ruby'
+  | 'g3_sapphire'
+  | 'g3_emerald'
+  | 'g3_firered'
+  | 'g3_leafgreen'
+  // Gen 4 (Nintendo DS)
+  | 'g4_diamond'
+  | 'g4_pearl'
+  | 'g4_platinum'
+  | 'g4_heartgold'
+  | 'g4_soulsilver'
+  // Gen 5 (Nintendo DS - Unova)
+  | 'g5_black'
+  | 'g5_white'
+  | 'g5_black2'
+  | 'g5_white2'
+  // Gen 6 (Nintendo 3DS)
+  | 'g6_x'
+  | 'g6_y'
+  | 'g6_omegaruby'
+  | 'g6_alphasapphire'
+  // Gen 7 (Nintendo 3DS + Switch LGPE)
+  | 'g7_sun'
+  | 'g7_moon'
+  | 'g7_ultrasun'
+  | 'g7_ultramoon'
+  | 'g7_lgp'
+  | 'g7_lge'
+  // Gen 8 (Nintendo Switch)
+  | 'g8_sword'
+  | 'g8_shield'
+  | 'g8_bd'
+  | 'g8_sp'
+  | 'g8_pla'
+  // Gen 9 (Nintendo Switch)
+  | 'g9_scarlet'
+  | 'g9_violet';
 
 export type StatKey = 'hp' | 'atk' | 'def' | 'spa' | 'spd' | 'spe';
 export type BattleStatKey = 'atk' | 'def' | 'spa' | 'spd' | 'spe';
@@ -315,7 +423,13 @@ export type AuraHookType =
   | 'first_hit_auto_dodge'
   | 'odd_turn_priority_even_stun'
   | 'end_turn_metronome_40'
-  | 'damage_multiplier_all';
+  | 'damage_multiplier_all'
+  | 'contact_power_boost'
+  | 'low_hp_power_boost'
+  | 'stab_power_boost'
+  | 'entry_atk_or_spa_up'
+  | 'damage_reduction_flat'
+  | 'end_turn_heal_8';
 
 export interface AuraHook {
   type: AuraHookType;
@@ -1051,4 +1165,43 @@ export interface PokedexItem {
   isPokeball: boolean;
   shortDesc: string;
   descCn: string;
+}
+
+export type WorldbookTriggerMode = 'constant' | 'keyword' | 'stripped_legacy';
+
+export interface WorldbookInspectEntry {
+  id: string;
+  comment: string;
+  category: string;
+  keys: string[];
+  order: number;
+  hasEjs: boolean;
+  isCustom: boolean;
+  defaultEnabled: boolean;
+  effectiveEnabled: boolean;
+  hasOverride: boolean;
+  triggerMode: WorldbookTriggerMode;
+  strippedReason?: string;
+  matchedInCurrentSave: boolean;
+  matchedKeys: string[];
+  rawContent: string;
+  cleanedContent: string;
+  rawChars: number;
+  cleanedChars: number;
+  estimatedTokens: number;
+}
+
+export interface WorldbookInspectResponse {
+  total: number;
+  enabledCount: number;
+  constantCount: number;
+  keywordCount: number;
+  strippedCount: number;
+  customCount: number;
+  injectedCount: number;
+  injectedChars: number;
+  injectedTokens: number;
+  saveLabel: string;
+  probeText: string;
+  entries: WorldbookInspectEntry[];
 }

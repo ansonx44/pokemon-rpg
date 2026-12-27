@@ -1,10 +1,14 @@
 import type {
   AiProfilesMap,
   AiProviderConfig,
+  AuraHook,
+  AuraHookType,
+  AuraRank,
   AuraSpec,
   BattleAiDifficulty,
   BattleAiMode,
   BattleKind,
+  BattleStatKey,
   DynamicFieldId,
   DynamicFieldSpec,
   JudgeAiConfig,
@@ -370,25 +374,25 @@ export const BUILTIN_AURAS: AuraSpec[] = [
     ownerName: '默认旅人',
     rank: 'C',
     title: '新芽斗志',
-    description: '初踏旅途的不屈斗志：全招式伤害轻微提升（×1.1）。',
+    description: '① 常驻：全队招式最终伤害 ×1.15（初踏旅途的不屈斗志，无 ② 能力加成）。',
     statMultipliers: {},
-    hooks: [{ type: 'damage_multiplier_all', label: '新芽斗志·全招式伤害×1.1', value: 1.1 }],
+    hooks: [{ type: 'damage_multiplier_all', label: '全招式伤害 ×1.15', value: 1.15 }],
   },
   {
     id: 'aura_swift_wind',
     ownerName: '默认旅人',
     rank: 'C',
     title: '疾风先驱',
-    description: '偏好灵动抢攻的旅人风格：宝可梦登场首回合速度×2。',
+    description: '① 登场首回合：我方宝可梦速度 ×2（抢攻先发制人，无 ② 能力加成）。',
     statMultipliers: {},
-    hooks: [{ type: 'entry_speed_x2_first_turn', label: '登场首回合速度×2' }],
+    hooks: [{ type: 'entry_speed_x2_first_turn', label: '登场首回合速度 ×2' }],
   },
   {
     id: 'aura_iron_heart',
     ownerName: '默认旅人',
     rank: 'C',
     title: '磐石守心',
-    description: '沉稳防守反击风格：受到接触招式攻击时反弹 1/3 伤害。',
+    description: '① 受接触类招式攻击时：反弹所受伤害的 1/3 给攻击方（无 ② 能力加成）。',
     statMultipliers: {},
     hooks: [{ type: 'contact_recoil_third', label: '受接触招式反伤 1/3' }],
   },
@@ -397,9 +401,9 @@ export const BUILTIN_AURAS: AuraSpec[] = [
     ownerName: '默认旅人',
     rank: 'C',
     title: '羁绊鼓舞',
-    description: '细心照料伙伴的旅途节拍：每回合末回复 8% 最大 HP 并扰乱对手命中。',
+    description: '① 回合末：我方在场宝可梦回复 8% 最大 HP（稳步续航节拍，无 ② 能力加成）。',
     statMultipliers: {},
-    hooks: [{ type: 'end_turn_team_heal_8_acc_drop', label: '回合末鼓舞回血 8%' }],
+    hooks: [{ type: 'end_turn_heal_8', label: '回合末回复 8% 最大HP', value: 0.08 }],
   },
   {
     id: 'aura_brock',
@@ -806,7 +810,261 @@ export function getDefaultAiAuraRankByIdentity(identityKey: string, customIdenti
   return 'C';
 }
 
-/** Resolve unlocked aura list & currently active aura for a trainer (backwards-compatible with older saves) */
+export interface AuraRankRuleSpec {
+  rank: AuraRank;
+  titleCn: string;
+  maxHooks: number;
+  maxStatCount: number;
+  maxStatMult: number;
+  defaultPowerMult: number;
+  maxPowerMult: number;
+  effect1Rule: string;
+  effect2Rule: string;
+  deedScope: string;
+}
+
+/** Card 14.5 Official <Pokemon_Aura> Tier Specification */
+export const AURA_RANK_SPECS: Record<AuraRank, AuraRankRuleSpec> = {
+  C: {
+    rank: 'C',
+    titleCn: 'C级 · 新星/委托',
+    maxHooks: 1,
+    maxStatCount: 0,
+    maxStatMult: 1.0,
+    defaultPowerMult: 1.2,
+    maxPowerMult: 1.25,
+    effect1Rule: '仅限 ① 单效果（禁止复合），强度对标 ≈ ×1.2 或单项特色触发机制',
+    effect2Rule: '无 ② 能力加成（严格禁止附带常驻能力倍率）',
+    deedScope: '影响少数人（Lv<35 路人/新手初始/小委托）',
+  },
+  B: {
+    rank: 'B',
+    titleCn: 'B级 · 精英/区域',
+    maxHooks: 1,
+    maxStatCount: 1,
+    maxStatMult: 1.2,
+    defaultPowerMult: 1.35,
+    maxPowerMult: 1.4,
+    effect1Rule: '① 单效果（禁止复合），强度对标 ≈ ×1.4',
+    effect2Rule: '② 单项能力 ×1.2（或同等削弱敌方）',
+    deedScope: '影响城市或区域（击败道馆、地方赛事优胜、Lv≥35 精英）',
+  },
+  A: {
+    rank: 'A',
+    titleCn: 'A级 · 馆主/天王/地区',
+    maxHooks: 2,
+    maxStatCount: 2,
+    maxStatMult: 1.2,
+    defaultPowerMult: 1.4,
+    maxPowerMult: 1.45,
+    effect1Rule: '① 双效果复合，强度对标 ≈ ×1.4',
+    effect2Rule: '② 馆主/玩家A事迹单项 ×1.2；天王/干部两项各 ×1.2',
+    deedScope: '影响整个地区（击败天王、联盟大会夺冠、粉碎反派核心）',
+  },
+  S: {
+    rank: 'S',
+    titleCn: 'S级 · 冠军/神兽/世界',
+    maxHooks: 3,
+    maxStatCount: 5,
+    maxStatMult: 1.5,
+    defaultPowerMult: 1.5,
+    maxPowerMult: 1.5,
+    effect1Rule: '① 三效果复合，强度对标 ≈ ×1.5',
+    effect2Rule: '② 冠军/玩家S事迹全能力 ×1.2；传说神兽全能力 ×1.5',
+    deedScope: '跨区域改变世界格局（击败冠军、平息神兽灾变）',
+  },
+};
+
+export interface AuraHookCatalogItem {
+  type: AuraHookType;
+  label: string;
+  trigger: string;
+  effectText: string;
+  defaultValue?: number;
+  minRank?: AuraRank;
+}
+
+export const AURA_HOOK_CATALOG: AuraHookCatalogItem[] = [
+  { type: 'contact_power_boost', label: '近身强攻增幅', trigger: '使用接触/近身攻击招式时', effectText: '威力 ×1.2（B级起可至 ×1.35）', defaultValue: 1.2 },
+  { type: 'stab_power_boost', label: '本系共鸣增幅', trigger: '使用本系一致招式时', effectText: '威力 ×1.2（B级起可至 ×1.3）', defaultValue: 1.2 },
+  { type: 'low_hp_power_boost', label: '逆境背水爆发', trigger: '自身 HP ≤ 50% 时', effectText: '全攻击招式威力 ×1.25（B级起可至 ×1.4）', defaultValue: 1.25 },
+  { type: 'damage_multiplier_all', label: '常驻全招式增伤', trigger: '常驻全队生效', effectText: '全攻击招式伤害 ×1.15~1.2', defaultValue: 1.15 },
+  { type: 'damage_reduction_flat', label: '坚韧减伤壁垒', trigger: '常驻受击时', effectText: '所受直接伤害减免 15%（×0.85）', defaultValue: 0.15 },
+  { type: 'entry_atk_or_spa_up', label: '登场战意鼓舞', trigger: '宝可梦登场时', effectText: '依据较高输出项自动令物攻或特攻 +1 阶' },
+  { type: 'entry_speed_x2_first_turn', label: '登场首回合极速', trigger: '宝可梦登场首回合', effectText: '该回合速度 ×2' },
+  { type: 'first_hit_auto_dodge', label: '首次受击必闪', trigger: '每只宝可梦首次受攻击时', effectText: '必定落空闪避（限 1 次/只）' },
+  { type: 'contact_recoil_third', label: '受接触反伤 1/3', trigger: '受到接触类招式攻击时', effectText: '反弹所受伤害的 1/3 给攻击方' },
+  { type: 'end_turn_heal_8', label: '回合末续航回血', trigger: '每回合结束时', effectText: '回复 8% 最大 HP', defaultValue: 0.08 },
+  { type: 'entry_sticky_web', label: '登场铺设黏黏网', trigger: '首只宝可梦登场时', effectText: '在对手场地铺设黏黏网（降换入速度）' },
+  { type: 'entry_stealth_rock', label: '登场布下隐形岩', trigger: '首只宝可梦登场时', effectText: '在对手场地布下隐形岩' },
+  { type: 'entry_toxic_random', label: '登场剧毒侵蚀', trigger: '宝可梦登场时', effectText: '令敌方在场宝可梦陷入剧毒', minRank: 'B' },
+  { type: 'faster_bonus_hit_30', label: '高速追击 +30%', trigger: '我方速度高于对手且攻击命中时', effectText: '追加该招最终伤害 30% 的追击', defaultValue: 0.3, minRank: 'B' },
+  { type: 'end_turn_team_heal_8_acc_drop', label: '族群援护回血降命中', trigger: '每回合结束时', effectText: '回复 8% HP 并令对手命中 -1 阶', minRank: 'A' },
+  { type: 'entry_dragon_dance', label: '登场自动龙之舞', trigger: '宝可梦登场时', effectText: '自动提升物攻 +1 阶、速度 +1 阶', minRank: 'A' },
+  { type: 'poison_toxic_and_trap', label: '毒锁封换人', trigger: '毒系攻击 / 对手剧毒时', effectText: '70% 追加剧毒，且对手剧毒时禁止换人', minRank: 'A' },
+  { type: 'double_strike_60_ignore_def', label: '刚猛连击破防', trigger: '攻击命中时', effectText: '追加二连击并无视防御强化', defaultValue: 0.6, minRank: 'A' },
+  { type: 'switch_freeze_30_and_ice_boost', label: '霜冻换人压制', trigger: '对手换人 / 冰系进攻时', effectText: '换入 30% 冰冻，对冰冻或低速目标冰系 ×1.4', defaultValue: 1.4, minRank: 'A' },
+  { type: 'end_turn_dragon_breath_eighth', label: '回合末龙息 1/8 HP', trigger: '每回合结束时', effectText: '对敌方造成最大 HP 1/8 的压迫伤害', minRank: 'A' },
+  { type: 'copy_foe_boosts_and_se_reduce_30', label: '同步强化 + 绝佳减伤', trigger: '对手强化 / 受绝佳攻击时', effectText: '复制对手能力提升，受绝佳伤害 ×0.7', minRank: 'S' },
+  { type: 'damage_cap_30_percent_shield', label: '精神护盾 30% 锁伤', trigger: '单次受击时', effectText: '单次受伤不超过最大 HP 30%', defaultValue: 0.3, minRank: 'S' },
+  { type: 'revive_once_50_percent', label: '时光倒流复苏', trigger: 'HP 首次归零时', effectText: '回复 50% HP 并解除异常（限 1 次）', minRank: 'S' },
+  { type: 'odd_turn_priority_even_stun', label: '时空掌控奇偶律', trigger: '奇数/偶数回合', effectText: '奇数回合极速先手，偶数回合压制敌方行动', minRank: 'S' },
+];
+
+const STAT_CN_MAP: Record<BattleStatKey, string> = {
+  atk: '物攻',
+  def: '物防',
+  spa: '特攻',
+  spd: '特防',
+  spe: '速度',
+};
+
+/** Infer a concrete, battle-engine-executable hook when an AI-generated aura lacks explicit hooks */
+export function inferAuraHookFromText(title: string, description: string, rank: AuraRank): AuraHook {
+  const txt = `${title || ''} ${description || ''}`;
+  const spec = AURA_RANK_SPECS[rank] || AURA_RANK_SPECS.C;
+
+  if (/隐形岩|撒菱|岩钉/.test(txt)) {
+    return { type: 'entry_stealth_rock', label: '登场在敌场布下隐形岩' };
+  }
+  if (/黏黏网|粘粘网|蛛网|捕虫/.test(txt)) {
+    return { type: 'entry_sticky_web', label: '登场在敌场铺下黏黏网' };
+  }
+  if (/闪避|落空|虚影|幽灵|幻影|鬼斯|首次被攻/.test(txt)) {
+    return { type: 'first_hit_auto_dodge', label: '首次受击必定落空闪避' };
+  }
+  if (/反伤|反弹|荆棘|磐石|坚硬|反震/.test(txt)) {
+    return { type: 'contact_recoil_third', label: '受接触招式攻击反弹 1/3 伤害' };
+  }
+  if (/首回合.*速|先发|疾风|迅捷|快攻|高速|极速/.test(txt)) {
+    return { type: 'entry_speed_x2_first_turn', label: '登场首回合速度 ×2' };
+  }
+  if (/残血|逆境|绝境|背水|不屈|濒死|低血|跌破/.test(txt)) {
+    const v = rank === 'C' ? 1.25 : Math.min(spec.maxPowerMult, 1.35);
+    return { type: 'low_hp_power_boost', label: `HP ≤ 50% 时招式威力 ×${v}`, value: v };
+  }
+  if (/回复|治疗|续航|治愈|生机|鼓舞|恢复.*HP/.test(txt)) {
+    return { type: 'end_turn_heal_8', label: '回合末回复 8% 最大HP', value: 0.08 };
+  }
+  if (/减伤|减半|护盾|壁垒|铁壁|守护|防御|耐打|韧性/.test(txt)) {
+    const pct = rank === 'C' ? 0.15 : 0.2;
+    return { type: 'damage_reduction_flat', label: `常驻所受直接伤害 -${Math.round(pct * 100)}%`, value: pct };
+  }
+  if (/直接攻击|接触|近身|强攻|冲劲|冲锋|莽撞|拳|踢|撞|突进|破阵|突破/.test(txt)) {
+    const v = rank === 'C' ? 1.2 : Math.min(spec.maxPowerMult, 1.35);
+    return { type: 'contact_power_boost', label: `直接/接触攻击招式威力 ×${v}`, value: v };
+  }
+  if (/本系|属性一致|属性共鸣|专精/.test(txt)) {
+    const v = rank === 'C' ? 1.2 : Math.min(spec.maxPowerMult, 1.3);
+    return { type: 'stab_power_boost', label: `本系招式威力 ×${v}`, value: v };
+  }
+  if (/登场.*(?:攻|特攻|斗志|气势|咆哮|威慑)|物攻\+1|特攻\+1/.test(txt)) {
+    return { type: 'entry_atk_or_spa_up', label: '登场物攻/特攻（取较高项）+1阶' };
+  }
+  if (/剧毒|中毒|毒雾/.test(txt) && rank !== 'C') {
+    return { type: 'entry_toxic_random', label: '登场令敌方陷入剧毒' };
+  }
+  const mult = rank === 'C' ? 1.15 : Math.min(spec.maxPowerMult, spec.defaultPowerMult);
+  return { type: 'damage_multiplier_all', label: `全招式伤害 ×${mult}`, value: mult };
+}
+
+/**
+ * Normalize any AuraSpec strictly to Card 14.5 <Pokemon_Aura> rules:
+ * - C-rank: strictly 1 hook, NO ② statMultipliers, multiplier clamped <= 1.25
+ * - B-rank: 1 hook, at most 1 stat x1.2
+ * - A-rank: up to 2 hooks, up to 2 stats x1.2
+ * - S-rank: up to 3 hooks, up to 5 stats (1.2 or 1.5 for legendaries)
+ * - Auto-infers a concrete battle hook if AI omitted structured hooks so no aura is an empty flavor text!
+ */
+export function normalizeAuraSpec(aura: AuraSpec): AuraSpec {
+  const rank: AuraRank = aura.rank === 'C' || aura.rank === 'B' || aura.rank === 'A' || aura.rank === 'S' ? aura.rank : 'C';
+  const spec = AURA_RANK_SPECS[rank];
+
+  const cleanStats: Partial<Record<BattleStatKey, number>> = {};
+  if (spec.maxStatCount > 0 && aura.statMultipliers) {
+    const entries = Object.entries(aura.statMultipliers)
+      .filter(([k, v]) => (['atk', 'def', 'spa', 'spd', 'spe'] as string[]).includes(k) && typeof v === 'number' && v > 1.0)
+      .slice(0, spec.maxStatCount);
+    for (const [k, v] of entries) {
+      cleanStats[k as BattleStatKey] = Math.min(spec.maxStatMult, Math.max(1.05, Number((v as number).toFixed(2))));
+    }
+  }
+
+  let hooks: AuraHook[] = Array.isArray(aura.hooks) && aura.hooks.length > 0 ? aura.hooks.map(h => ({ ...h })) : [];
+  if (hooks.length === 0) {
+    hooks = [inferAuraHookFromText(aura.title, aura.description, rank)];
+  }
+  hooks = hooks.slice(0, spec.maxHooks).map(h => {
+    const cat = AURA_HOOK_CATALOG.find(c => c.type === h.type);
+    const out: AuraHook = {
+      type: h.type,
+      label: (h.label || '').trim() || cat?.label || h.type,
+      value: h.value,
+    };
+    if (
+      h.type === 'damage_multiplier_all' ||
+      h.type === 'contact_power_boost' ||
+      h.type === 'low_hp_power_boost' ||
+      h.type === 'stab_power_boost'
+    ) {
+      const rawV = typeof h.value === 'number' && h.value > 1 ? h.value : cat?.defaultValue || spec.defaultPowerMult;
+      out.value = Number(Math.min(spec.maxPowerMult, Math.max(1.05, rawV)).toFixed(2));
+      if (!/[×x\d]/.test(out.label)) {
+        out.label = `${out.label} ×${out.value}`;
+      }
+    } else if (h.type === 'damage_reduction_flat') {
+      const rawV = typeof h.value === 'number' && h.value > 0 && h.value < 0.5 ? h.value : rank === 'C' ? 0.15 : 0.2;
+      out.value = Number(Math.min(rank === 'C' ? 0.18 : 0.3, Math.max(0.05, rawV)).toFixed(2));
+    }
+    return out;
+  });
+
+  return {
+    ...aura,
+    rank,
+    title: (aura.title || '未命名气场').trim(),
+    description: (aura.description || '').trim() || `① ${hooks.map(h => h.label).join('；')}`,
+    statMultipliers: cleanStats,
+    hooks,
+  };
+}
+
+export function formatAuraBreakdown(rawAura: AuraSpec): {
+  normalized: AuraSpec;
+  rankMeta: AuraRankRuleSpec;
+  effect1Tags: string[];
+  effect2Text: string;
+  hasExplicitNumbersInDesc: boolean;
+} {
+  const normalized = normalizeAuraSpec(rawAura);
+  const rankMeta = AURA_RANK_SPECS[normalized.rank];
+  const effect1Tags = normalized.hooks.map(h => {
+    const cat = AURA_HOOK_CATALOG.find(c => c.type === h.type);
+    if (h.type === 'contact_power_boost') return `接触/直攻招式威力 ×${h.value || 1.2}`;
+    if (h.type === 'stab_power_boost') return `本系招式威力 ×${h.value || 1.2}`;
+    if (h.type === 'low_hp_power_boost') return `HP≤50% 招式威力 ×${h.value || 1.25}`;
+    if (h.type === 'damage_multiplier_all') return `全招式伤害 ×${h.value || 1.15}`;
+    if (h.type === 'damage_reduction_flat') return `常驻减伤 ${Math.round((h.value || 0.15) * 100)}%`;
+    return h.label || cat?.label || h.type;
+  });
+
+  const statEntries = Object.entries(normalized.statMultipliers || {}).filter(([, v]) => typeof v === 'number' && v > 1);
+  let effect2Text = '无（C 级严格仅含 ① 单项效果）';
+  if (statEntries.length === 5 && statEntries.every(([, v]) => v === statEntries[0][1])) {
+    effect2Text = `全能力 ×${statEntries[0][1]}`;
+  } else if (statEntries.length > 0) {
+    effect2Text = statEntries.map(([k, v]) => `${STAT_CN_MAP[k as BattleStatKey] || k} ×${v}`).join('、');
+  } else if (normalized.rank !== 'C') {
+    effect2Text = '未配置 ② 能力加成（可编辑补充）';
+  }
+
+  const hasExplicitNumbersInDesc = /[×xX*]\s*\d|\d+\s*%|[+-]\s*\d|1\/\d|必定|免疫|封锁|铺下|布下|黏黏网|隐形岩/.test(
+    normalized.description || '',
+  );
+  return { normalized, rankMeta, effect1Tags, effect2Text, hasExplicitNumbersInDesc };
+}
+
+/** Resolve unlocked aura list & currently active aura for a trainer (backwards-compatible + auto-normalized to 14.5 spec) */
 export function resolveTrainerAuras(trainer: {
   auraId?: string;
   customAura?: AuraSpec | null;
@@ -819,7 +1077,7 @@ export function resolveTrainerAuras(trainer: {
     if (!a || !a.id) return;
     if (seen.has(a.id)) return;
     seen.add(a.id);
-    list.push(a);
+    list.push(normalizeAuraSpec(a));
   };
   if (Array.isArray(trainer.auras)) {
     for (const a of trainer.auras) pushUnique(a);

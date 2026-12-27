@@ -302,6 +302,8 @@ export class ModdedPokemonBattle {
   private turnTempFlags: {
     p1Z: boolean;
     p2Z: boolean;
+    p1MoveId?: string;
+    p2MoveId?: string;
     p1Physics: PhysicsVerdict | null;
     p2Physics: { label: string; dmgMult: number; desc: string } | null;
   } = { p1Z: false, p2Z: false, p1Physics: null, p2Physics: null };
@@ -531,6 +533,10 @@ export class ModdedPokemonBattle {
           }
         } else if (hook.type === 'entry_speed_x2_first_turn') {
           this.pushLog('aura', `气场「${aura.title}」发动！${this.displayName(mon)} 登场首回合势如破竹，速度翻倍！`);
+        } else if (hook.type === 'entry_atk_or_spa_up') {
+          const boostStat = mon.storedStats.atk >= mon.storedStats.spa ? 'atk' : 'spa';
+          this.battle.boost({ [boostStat]: 1 }, mon, mon);
+          this.pushLog('aura', `气场「${aura.title}」发动！${this.displayName(mon)} 登场战意高涨，${boostStat === 'atk' ? '物攻' : '特攻'}提升 1 阶！`);
         }
       }
     }
@@ -1216,7 +1222,21 @@ export class ModdedPokemonBattle {
       }
     }
 
-    this.turnTempFlags = { p1Z: playerZBoost, p2Z: oppZBoost, p1Physics: activePhysics, p2Physics: oppPhysics };
+    const extractMoveId = (choice: string, mon?: SimPokemon): string | undefined => {
+      if (!mon) return undefined;
+      const m = choice.match(/^move\s+(\d+)/i);
+      if (!m) return undefined;
+      const slot = mon.moveSlots[Number(m[1]) - 1];
+      return slot?.id;
+    };
+    this.turnTempFlags = {
+      p1Z: playerZBoost,
+      p2Z: oppZBoost,
+      p1MoveId: extractMoveId(playerChoice, p1Act),
+      p2MoveId: extractMoveId(oppChoice, p2Act),
+      p1Physics: activePhysics,
+      p2Physics: oppPhysics,
+    };
     const p1PreBoosts = p1Act ? { ...p1Act.boosts } : null;
     const p2PreBoosts = p2Act ? { ...p2Act.boosts } : null;
 
@@ -1346,6 +1366,18 @@ export class ModdedPokemonBattle {
             boostTemp(act, 1, 3.0);
           } else if (h.type === 'damage_multiplier_all' && h.value) {
             boostTemp(act, h.value, 1);
+          } else if (h.type === 'low_hp_power_boost' && act.hp <= act.maxhp * 0.5) {
+            boostTemp(act, h.value || 1.25, 1);
+          } else if (h.type === 'contact_power_boost' || h.type === 'stab_power_boost') {
+            const chosenMoveId = side.id === 'p1' ? this.turnTempFlags.p1MoveId : this.turnTempFlags.p2MoveId;
+            const mv = chosenMoveId ? Dex.moves.get(chosenMoveId) : null;
+            if (mv && mv.category !== 'Status') {
+              if (h.type === 'contact_power_boost' && (mv.flags?.contact || mv.category === 'Physical')) {
+                boostTemp(act, h.value || 1.2, 1);
+              } else if (h.type === 'stab_power_boost' && act.hasType(mv.type)) {
+                boostTemp(act, h.value || 1.2, 1);
+              }
+            }
           }
         }
       }
@@ -1676,6 +1708,26 @@ export class ModdedPokemonBattle {
               this.pushStep({ kind: 'aura', actorSide: ownSide.id === 'p1' ? 'player' : 'opponent', bannerText: `气场「${aura.title}」绝佳减伤！`, subText: `减轻了 ${refund} 点绝佳伤害` });
             }
           }
+        } else if (hook.type === 'end_turn_heal_8' && !own.fainted && own.hp < own.maxhp) {
+          const heal = Math.max(1, Math.round(own.maxhp * (hook.value || 0.08)));
+          own.hp = Math.min(own.maxhp, own.hp + heal);
+          this.pushLog('aura', `气场「${aura.title}」续航生效！${this.displayName(own)} 回复了 ${heal} 点 HP！`);
+        } else if (hook.type === 'damage_reduction_flat' && ownDamaged > 0) {
+          const pct = Math.min(0.35, Math.max(0.05, hook.value || 0.15));
+          const refund = Math.max(1, Math.round(ownDamaged * pct));
+          const targetHp = Math.min(own.maxhp, own.hp + refund);
+          if (targetHp > 0 && own.hp <= 0) {
+            this.restoreUndeadMon(own, ownSide, targetHp);
+          } else if (!own.fainted) {
+            own.hp = targetHp;
+          }
+          const attackerSide = ownSide.id === 'p1' ? 'opponent' : 'player';
+          this.patchLatestReportForSide(attackerSide, rep => {
+            rep.multipliers.push({ label: `气场·${aura.title}`, factor: `×${(1 - pct).toFixed(2)}`, detail: `常驻减伤 ${Math.round(pct * 100)}% (-${refund} HP)` });
+            rep.finalDamage = Math.max(0, rep.finalDamage - refund);
+            rep.hpAfter = own.hp;
+          });
+          this.pushLog('aura', `气场「${aura.title}」坚韧减伤！减轻了 ${refund} 点伤害！`);
         } else if (hook.type === 'end_turn_team_heal_8_acc_drop' && !own.fainted) {
           const heal = Math.max(1, Math.round(own.maxhp * 0.08));
           own.hp = Math.min(own.maxhp, own.hp + heal);
@@ -2501,6 +2553,15 @@ export class ModdedPokemonBattle {
             for (const h of aura.hooks) {
               if (h.type === 'damage_multiplier_all' && h.value) {
                 mults.push({ label: `气场·${aura.title}`, factor: `×${h.value}` });
+              } else if (h.type === 'low_hp_power_boost' && atkMon && atkMon.hp <= atkMon.maxhp * 0.5) {
+                mults.push({ label: `气场·${aura.title}`, factor: `×${h.value || 1.25}`, detail: 'HP≤50% 逆境爆发' });
+              } else if (h.type === 'contact_power_boost') {
+                const mvData = Dex.moves.get(activeMove.moveId || '');
+                if (mvData && mvData.category !== 'Status' && (mvData.flags?.contact || mvData.category === 'Physical')) {
+                  mults.push({ label: `气场·${aura.title}`, factor: `×${h.value || 1.2}`, detail: '接触/近身招式增幅' });
+                }
+              } else if (h.type === 'stab_power_boost' && atkMon && atkMon.hasType(activeMove.moveType)) {
+                mults.push({ label: `气场·${aura.title}`, factor: `×${h.value || 1.2}`, detail: '本系招式共鸣' });
               }
             }
           }

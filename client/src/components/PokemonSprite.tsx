@@ -61,7 +61,7 @@ export const PokemonSprite: React.FC<Props> = ({
             objectFit: 'contain',
             transform: `scale(${zoom})`,
             transformOrigin: 'center center',
-            imageRendering: pixel ? 'pixelated' : undefined,
+            imageRendering: pixel ? 'pixelated' : 'auto',
           }}
           onError={() => {
             setStage(s => (s + 1 < candidates.length ? s + 1 : s));
@@ -82,9 +82,9 @@ export const PokemonSprite: React.FC<Props> = ({
               width: size,
               height: size,
               objectFit: 'contain',
-              imageRendering: pixel ? 'pixelated' : undefined,
+              imageRendering: pixel ? 'pixelated' : 'auto',
             }
-          : undefined
+          : { imageRendering: pixel ? 'pixelated' : 'auto' }
       }
       onError={() => {
         setStage(s => (s + 1 < candidates.length ? s + 1 : s));

@@ -1,12 +1,28 @@
-import React, { useEffect, useState } from 'react';
-import { BookOpen, Swords, Database, Globe, Settings, Monitor, Gamepad2, Sparkles, AlertTriangle } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  BookOpen,
+  BookMarked,
+  Swords,
+  Database,
+  Settings,
+  Gamepad2,
+  Sparkles,
+  AlertTriangle,
+  Palette,
+  Sun,
+  Moon,
+  Box,
+} from 'lucide-react';
 import { isAiProviderConfigured } from '@shared/constants';
+import { resolveActiveUiAppearance } from '@shared/ui-themes';
 import { useAppStore, type ActiveTab } from './store';
 import { OpeningCreatorView } from './components/OpeningCreatorView';
 import { StoryView } from './components/StoryView';
 import { BattleView } from './components/BattleView';
 import { PokedexView } from './components/PokedexView';
 import { WorldView } from './components/WorldView';
+import { WorldbookView } from './components/WorldbookView';
+import { UiSettingsView } from './components/UiSettingsView';
 import { SettingsView } from './components/SettingsView';
 import { UpdateCheckButton } from './components/UpdateCheckButton';
 import { BgmPlayerWidget } from './components/BgmPlayerWidget';
@@ -16,28 +32,57 @@ const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
   { id: 'story', label: 'AI 冒险剧情', icon: <BookOpen size={15} /> },
   { id: 'battle', label: '回合制战斗', icon: <Swords size={15} /> },
   { id: 'pokedex', label: '全宝可梦图鉴', icon: <Database size={15} /> },
-  { id: 'world', label: '全地区与人物', icon: <Globe size={15} /> },
+  { id: 'worldbook', label: '世界书', icon: <BookMarked size={15} /> },
+  { id: 'ui', label: 'UI外观', icon: <Palette size={15} /> },
   { id: 'settings', label: 'AI与预设', icon: <Settings size={15} /> },
 ];
 
 export const App: React.FC = () => {
-  const { tab, setTab, config, setTheme, init, loading, battle, toast } = useAppStore();
+  const { tab, setTab, config, setThemeMode, setSpriteStyle, init, loading, battle, toast } = useAppStore();
   const [aiPromptDismissed, setAiPromptDismissed] = useState(false);
 
   useEffect(() => {
     init();
   }, [init]);
 
-  const isPixel = config.theme === 'pixel';
+  const ui = useMemo(
+    () =>
+      resolveActiveUiAppearance({
+        theme: config.theme,
+        themeMode: config.themeMode,
+        customUi: config.customUi,
+      }),
+    [config.theme, config.themeMode, config.customUi],
+  );
+  const themeDef = ui.themeDef;
+  const isRetro = ui.isRetro;
+  const isNight = config.themeMode === 'night';
+  const usePixelSprite = config.spriteStyle === 'pixel';
+  const themeVars = ui.cssVars as React.CSSProperties;
+
   const mainAiReady = isAiProviderConfigured(config.ai);
-  const showStartupAiModal = !loading && !mainAiReady && !aiPromptDismissed && tab !== 'settings';
+  const showStartupAiModal = !loading && !mainAiReady && !aiPromptDismissed && tab !== 'settings' && tab !== 'ui';
 
   return (
-    <div className="app-shell" data-theme={config.theme}>
+    <div
+      className="app-shell"
+      data-theme={themeDef.id}
+      data-era={ui.era}
+      data-topbar-family={ui.topbarFamily}
+      data-card-family={ui.cardFamily}
+      data-hud-family={ui.hudFamily}
+      data-hp-family={ui.hpBarFamily}
+      data-btn-family={ui.buttonFamily}
+      data-retro={isRetro ? '1' : '0'}
+      data-mode={config.themeMode}
+      data-pattern={ui.pattern}
+      data-sprite={config.spriteStyle}
+      style={themeVars}
+    >
       <header className="topbar">
         <div className="brand">
           <span className="pokeball-dot" />
-          <span>{isPixel ? 'POKEMON RPG' : '宝可梦RPG'}</span>
+          <span>{isRetro ? 'POKEMON RPG' : '宝可梦RPG'}</span>
         </div>
 
         <nav className="nav-tabs">
@@ -64,15 +109,38 @@ export const App: React.FC = () => {
           ))}
         </nav>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="topbar-quick-actions">
           <UpdateCheckButton apiBase="/api/update" showToast={useAppStore.getState().showToast} />
           <button
+            type="button"
             className="theme-toggle"
-            title="一键切换【现代洛托姆终端】与【怀旧像素掌机】双套 UI"
-            onClick={() => setTheme(isPixel ? 'modern' : 'pixel')}
+            title={`当前：${isNight ? '夜间风格' : '日间风格'}（点击一键切换昼夜风格）`}
+            onClick={() => setThemeMode(isNight ? 'day' : 'night')}
           >
-            {isPixel ? <Monitor size={14} /> : <Gamepad2 size={14} />}
-            <span>{isPixel ? '像素掌机 UI → 切现代' : '现代终端 UI → 切像素'}</span>
+            {isNight ? <Moon size={13} /> : <Sun size={13} />}
+            <span>{isNight ? '夜间' : '日间'}</span>
+          </button>
+          <button
+            type="button"
+            className="theme-toggle"
+            title={`宝可梦图标当前为【${usePixelSprite ? '像素点阵' : '3D动图'}】，与 UI 主题完全脱钩，点击随时切换`}
+            onClick={() => setSpriteStyle(usePixelSprite ? '3d' : 'pixel')}
+          >
+            {usePixelSprite ? <Gamepad2 size={13} /> : <Box size={13} />}
+            <span>{usePixelSprite ? '像素图标' : '3D图标'}</span>
+          </button>
+          <button
+            type="button"
+            className="theme-toggle theme-version-chip"
+            title={
+              ui.isCustom
+                ? `当前使用【自定义混搭 UI】（基底：${themeDef.nameCn}），点击进入自定义工坊`
+                : `当前界面：Gen ${themeDef.gen} ${themeDef.nameCn}（点击进入 UI 外观与自定义工坊）`
+            }
+            onClick={() => setTab('ui')}
+          >
+            <Palette size={13} />
+            <span>{ui.isCustom ? '自定义UI' : `G${themeDef.gen}·${themeDef.shortCn}`}</span>
           </button>
         </div>
       </header>
@@ -87,6 +155,8 @@ export const App: React.FC = () => {
             {tab === 'battle' && <BattleView />}
             {tab === 'pokedex' && <PokedexView />}
             {tab === 'world' && <WorldView />}
+            {tab === 'worldbook' && <WorldbookView />}
+            {tab === 'ui' && <UiSettingsView />}
             {tab === 'settings' && <SettingsView />}
           </>
         )}

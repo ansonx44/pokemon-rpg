@@ -1,13 +1,19 @@
 import { create } from 'zustand';
-import type { BattleSnapshot, GameSave, StoryPresetPack, UiTheme, UserPersonaProfile } from '@shared/types';
+import type { BattleSnapshot, CustomUiConfig, CustomUiSavedSlot, GameSave, PokemonSpriteStyle, StoryPresetPack, UiTheme, UiThemeMode, UserPersonaProfile } from '@shared/types';
 import { DEFAULT_AI_CONFIG, DEFAULT_AI_PROFILES, DEFAULT_JUDGE_AI_CONFIG, DEFAULT_UTAHA_PRESET } from '@shared/constants';
+import { DEFAULT_SPRITE_STYLE, DEFAULT_UI_THEME, DEFAULT_UI_THEME_MODE } from '@shared/ui-themes';
 import { api, type AppConfig, type BgmTrack, type SaveSummary } from './api';
 
-export type ActiveTab = 'opening' | 'story' | 'battle' | 'pokedex' | 'world' | 'settings';
+export type ActiveTab = 'opening' | 'story' | 'battle' | 'pokedex' | 'world' | 'worldbook' | 'ui' | 'settings';
 
 export interface BgmPlayRequest {
   query?: string;
   track?: BgmTrack;
+  region?: string;
+  location?: string;
+  time?: string;
+  battleKind?: string;
+  pokemonOnly?: boolean;
   auto?: boolean;
   seq: number;
 }
@@ -30,11 +36,18 @@ interface AppStore {
 
   setTab: (tab: ActiveTab) => void;
   showToast: (msg: string) => void;
-  requestBgm: (query: string, opts?: { auto?: boolean }) => void;
+  requestBgm: (
+    query: string,
+    opts?: { auto?: boolean; region?: string; location?: string; time?: string; battleKind?: string; pokemonOnly?: boolean },
+  ) => void;
   requestBgmTrack: (track: BgmTrack) => void;
   clearBgmRequest: () => void;
   init: () => Promise<void>;
   setTheme: (theme: UiTheme) => Promise<void>;
+  setThemeMode: (themeMode: UiThemeMode) => Promise<void>;
+  setSpriteStyle: (spriteStyle: PokemonSpriteStyle) => Promise<void>;
+  setCustomUi: (customUi: CustomUiConfig) => Promise<void>;
+  saveCustomUiSlots: (slots: CustomUiSavedSlot[]) => Promise<void>;
   updateConfig: (patch: Partial<AppConfig>) => Promise<AppConfig>;
   refreshPresets: () => Promise<void>;
   refreshPersonas: () => Promise<void>;
@@ -50,7 +63,9 @@ interface AppStore {
 export const useAppStore = create<AppStore>((set, get) => ({
   tab: 'opening',
   config: {
-    theme: 'modern',
+    theme: DEFAULT_UI_THEME,
+    themeMode: DEFAULT_UI_THEME_MODE,
+    spriteStyle: DEFAULT_SPRITE_STYLE,
     cheatMode: false,
     battleAiMode: 'auto',
     battleAiEngineId: 'builtin_tactical_v2',
@@ -77,7 +92,18 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   setTab: tab => set({ tab }),
   requestBgm: (query, opts) =>
-    set({ bgmRequest: { query, auto: opts?.auto, seq: Date.now() + Math.random() } }),
+    set({
+      bgmRequest: {
+        query: query || undefined,
+        region: opts?.region,
+        location: opts?.location,
+        time: opts?.time,
+        battleKind: opts?.battleKind,
+        pokemonOnly: opts?.pokemonOnly,
+        auto: opts?.auto,
+        seq: Date.now() + Math.random(),
+      },
+    }),
   requestBgmTrack: track =>
     set({ bgmRequest: { track, seq: Date.now() + Math.random() } }),
   clearBgmRequest: () => set({ bgmRequest: null }),
@@ -122,7 +148,29 @@ export const useAppStore = create<AppStore>((set, get) => ({
   },
 
   setTheme: async theme => {
-    const next = await api.saveConfig({ theme });
+    const curCustom = get().config.customUi;
+    const nextCustom = curCustom ? { ...curCustom, enabled: false } : undefined;
+    const next = await api.saveConfig({ theme, ...(nextCustom ? { customUi: nextCustom } : {}) });
+    set({ config: next });
+  },
+
+  setThemeMode: async themeMode => {
+    const next = await api.saveConfig({ themeMode });
+    set({ config: next });
+  },
+
+  setSpriteStyle: async spriteStyle => {
+    const next = await api.saveConfig({ spriteStyle });
+    set({ config: next });
+  },
+
+  setCustomUi: async customUi => {
+    const next = await api.saveConfig({ customUi });
+    set({ config: next });
+  },
+
+  saveCustomUiSlots: async customUiSlots => {
+    const next = await api.saveConfig({ customUiSlots });
     set({ config: next });
   },
 

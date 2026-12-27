@@ -1,0 +1,910 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Check,
+  Dices,
+  Gamepad2,
+  Moon,
+  Palette,
+  Sparkles,
+  Sun,
+  Box,
+  RotateCw,
+  Swords,
+  Layers,
+  Sliders,
+  Save,
+  Trash2,
+  RotateCcw,
+} from 'lucide-react';
+import type {
+  CustomUiColors,
+  CustomUiConfig,
+  CustomUiSavedSlot,
+  UiFontPreset,
+  UiStyleFamily,
+  UiTheme,
+} from '@shared/types';
+import {
+  GENERATION_META,
+  POKEMON_UI_THEMES,
+  UI_PATTERN_OPTIONS,
+  UI_STYLE_FAMILY_OPTIONS,
+  createDefaultCustomUi,
+  getUiThemeDef,
+  resolveActiveUiAppearance,
+  type PokemonUiThemeDef,
+} from '@shared/ui-themes';
+import { useAppStore } from '../store';
+import { PokemonSprite } from './PokemonSprite';
+
+const PREVIEW_MONS = [
+  { speciesId: 'pikachu', num: 25, label: '皮卡丘' },
+  { speciesId: 'charizard', num: 6, label: '喷火龙' },
+  { speciesId: 'gardevoir', num: 282, label: '沙奈朵' },
+  { speciesId: 'miraidon', num: 1008, label: '密勒顿' },
+];
+
+const QUICK_ARCH_PRESETS: { id: UiTheme; label: string }[] = [
+  { id: 'g1_green', label: 'G1 绿·L框' },
+  { id: 'g3_ruby', label: 'G3 红宝石' },
+  { id: 'g3_firered', label: 'G3 火红' },
+  { id: 'g3_leafgreen', label: 'G3 叶绿' },
+  { id: 'g4_diamond', label: 'G4 钻石' },
+  { id: 'g4_platinum', label: 'G4 白金(实机)' },
+  { id: 'g5_black', label: 'G5 黑' },
+  { id: 'g5_black2', label: 'G5 黑2' },
+  { id: 'g6_x', label: 'G6 X·椭圆' },
+  { id: 'g6_omegaruby', label: 'G6 Ω红·粗框' },
+  { id: 'g7_sun', label: 'G7 太阳' },
+  { id: 'g7_ultramoon', label: 'G7 究极月·多边形' },
+  { id: 'g8_sword', label: 'G8 剑·斜广播' },
+  { id: 'g8_pla', label: 'G8 阿尔宙斯' },
+  { id: 'g9_violet', label: 'G9 紫·浮空' },
+];
+
+const COLOR_FIELDS: { key: keyof CustomUiColors; label: string; varName: string }[] = [
+  { key: 'accent', label: '主强调色', varName: '--accent' },
+  { key: 'secondary', label: '辅助点缀色', varName: '--secondary' },
+  { key: 'topbarBg', label: '顶栏底色', varName: '--topbar-bg' },
+  { key: 'topbarInset', label: '顶栏下饰条', varName: '--topbar-inset' },
+  { key: 'bgApp', label: '页面大背景', varName: '--bg-app' },
+  { key: 'bgPanel', label: '面板/侧栏底色', varName: '--bg-panel-solid' },
+  { key: 'bgCard', label: '卡片/气泡底色', varName: '--bg-card' },
+  { key: 'borderStrong', label: '主边框色', varName: '--border-strong' },
+  { key: 'frameInner', label: '内嵌细框色', varName: '--frame-inner' },
+  { key: 'textPrimary', label: '正文文字色', varName: '--text-primary' },
+];
+
+function toPickerHex(raw: string | undefined, fallback = '#38bdf8'): string {
+  if (!raw) return fallback;
+  const m = raw.trim().match(/^#([0-9a-fA-F]{6})$/);
+  if (m) return raw.trim();
+  const m3 = raw.trim().match(/^#([0-9a-fA-F])([0-9a-fA-F])([0-9a-fA-F])$/);
+  if (m3) return `#${m3[1]}${m3[1]}${m3[2]}${m3[2]}${m3[3]}${m3[3]}`;
+  return fallback;
+}
+
+/** Authentic miniature preview grounded in real hardware screenshots */
+const MiniThemeCardPreview: React.FC<{ def: PokemonUiThemeDef; isNight: boolean }> = ({ def, isNight }) => {
+  const pal = isNight ? def.night : def.day;
+  const fam = def.styleFamily;
+
+  const isGb = fam === 'gb_rby';
+  const isGbc = fam === 'gbc_gsc';
+  const isRse = fam === 'gba_rse';
+  const isFrlg = fam === 'gba_frlg';
+  const isDp = fam === 'nds_dp';
+  const isPt = fam === 'nds_pt';
+  const isBw2 = fam === 'nds_bw2';
+  const isXy = fam === '3ds_xy';
+  const isOras = fam === '3ds_oras';
+  const isSm = fam === '3ds_sm';
+  const isUsum = fam === '3ds_usum';
+  const isLgpe = fam === 'switch_lgpe';
+  const isSwsh = fam === 'switch_swsh';
+  const isPla = fam === 'switch_pla';
+  const isSv = fam === 'switch_sv';
+
+  const hudStyle: React.CSSProperties = {
+    width: '100%',
+    padding: '5px 7px',
+    background: isSv ? pal.bgPanel : pal.bgCard,
+    color: pal.textPrimary,
+    position: 'relative',
+  };
+
+  if (isGb || isGbc) {
+    hudStyle.background = pal.bgPanel;
+    hudStyle.borderLeft = `4px solid ${pal.borderStrong}`;
+    hudStyle.borderBottom = `4px solid ${pal.borderStrong}`;
+    if (isGbc) hudStyle.boxShadow = '0 3px 0 #2563eb';
+  } else if (isPt) {
+    // 1:1 Platinum screenshot: dark olive-charcoal box + crisp inner silver line + brown angled base!
+    hudStyle.background = '#3d423e';
+    hudStyle.color = '#ffffff';
+    hudStyle.border = '2px solid #181a18';
+    hudStyle.borderBottom = '5px solid #6b523e';
+    hudStyle.boxShadow = 'inset 0 0 0 1px #a8aba2';
+    hudStyle.borderRadius = 2;
+  } else if (isDp) {
+    hudStyle.border = `2px solid ${pal.borderStrong}`;
+    hudStyle.borderBottom = '5px solid #4b5563';
+    hudStyle.borderRadius = '3px 9px 2px 2px';
+  } else if (isFrlg) {
+    hudStyle.borderTop = `3px solid ${pal.topbarInset}`;
+    hudStyle.borderBottom = `3px solid ${pal.accent}`;
+    hudStyle.borderLeft = `6px solid ${pal.accent}`;
+    hudStyle.borderRight = `6px solid ${pal.topbarInset}`;
+    hudStyle.borderRadius = 3;
+  } else if (isRse) {
+    hudStyle.border = `3px solid ${pal.accent}`;
+    hudStyle.boxShadow = `inset 0 0 0 1.5px ${pal.borderStrong}`;
+    hudStyle.borderRadius = '10px 3px 10px 2px';
+  } else if (isBw2) {
+    hudStyle.border = `2px solid ${pal.borderStrong}`;
+    hudStyle.borderTop = `4px solid ${pal.accent}`;
+    hudStyle.clipPath = 'polygon(9px 0, 100% 0, calc(100% - 9px) 100%, 0 100%)';
+    hudStyle.padding = '5px 12px';
+  } else if (isXy) {
+    hudStyle.border = '2px solid #cbd5e1';
+    hudStyle.borderRadius = 999;
+    hudStyle.padding = '5px 10px';
+    hudStyle.backgroundImage = 'linear-gradient(180deg, rgba(255,255,255,0.35) 0%, transparent 50%)';
+  } else if (isOras) {
+    hudStyle.border = '2.5px solid #14181f';
+    hudStyle.boxShadow = 'inset 0 0 0 1.5px rgba(255,255,255,0.7)';
+    hudStyle.borderRadius = 10;
+  } else if (isSm) {
+    hudStyle.border = `2.5px solid ${pal.borderStrong}`;
+    hudStyle.borderRadius = '12px 3px 12px 3px';
+    hudStyle.boxShadow = `3px 3px 0 ${pal.borderStrong}`;
+  } else if (isUsum) {
+    hudStyle.border = `2px solid ${pal.borderStrong}`;
+    hudStyle.clipPath = 'polygon(8px 0, calc(100% - 8px) 0, 100% 50%, calc(100% - 8px) 100%, 8px 100%, 0 50%)';
+    hudStyle.padding = '5px 12px';
+  } else if (isLgpe) {
+    hudStyle.border = `1.5px solid ${isNight ? 'rgba(255,255,255,0.2)' : '#ffffff'}`;
+    hudStyle.backgroundImage = `linear-gradient(90deg, transparent 52%, ${pal.tagBg} 100%)`;
+    hudStyle.borderRadius = 14;
+  } else if (isSwsh) {
+    hudStyle.clipPath = 'polygon(12px 0, 100% 0, 100% 100%, 0 100%)';
+    hudStyle.borderRight = `3px solid ${pal.accent}`;
+    hudStyle.padding = '5px 8px 5px 16px';
+  } else if (isPla) {
+    hudStyle.background = 'rgba(18, 28, 38, 0.86)';
+    hudStyle.color = '#f6f1e4';
+    hudStyle.border = `1.5px solid ${pal.gold}`;
+    hudStyle.borderRadius = '16px 16px 4px 4px';
+  } else if (isSv) {
+    hudStyle.border = 'none';
+    hudStyle.borderBottom = `2px solid ${pal.accent}`;
+    hudStyle.borderRadius = 6;
+  } else {
+    hudStyle.border = `2px solid ${pal.borderStrong}`;
+    hudStyle.boxShadow = `inset 0 0 0 1px ${pal.frameInner}`;
+    hudStyle.borderRadius = 8;
+  }
+
+  return (
+    <div
+      className="ui-mini-preview"
+      style={{
+        background: pal.bgApp,
+        borderColor: pal.borderStrong,
+        borderRadius: isGb || isGbc || isBw2 || isUsum ? 0 : isLgpe ? 14 : 9,
+      }}
+    >
+      <div
+        className="ui-mini-bar"
+        style={{
+          background: pal.topbarBg,
+          color: pal.topbarText,
+          borderBottom: `3px solid ${pal.topbarInset}`,
+        }}
+      >
+        <span
+          className="ui-mini-ball"
+          style={{
+            background: `linear-gradient(180deg, ${pal.pokeballTop} 0%, ${pal.pokeballTop} 46%, #111 46%, #111 54%, #fff 54%, #fff 100%)`,
+            borderRadius: isGb || isGbc || isFrlg ? 0 : '50%',
+          }}
+        />
+        <span style={{ fontSize: 10, fontWeight: 900, fontFamily: isPla ? 'serif' : undefined }}>
+          {def.shortCn} · {isNight ? '夜' : '昼'}
+        </span>
+        <span
+          style={{
+            marginLeft: 'auto',
+            fontSize: 8.5,
+            padding: '1px 5px',
+            background: pal.navActiveBg,
+            color: pal.navActiveText,
+            borderRadius: isXy || isLgpe ? 999 : isGb || isGbc ? 0 : 3,
+            fontWeight: 800,
+          }}
+        >
+          {def.era.toUpperCase()}
+        </span>
+      </div>
+
+      <div className="ui-mini-body">
+        <div style={hudStyle}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
+            <span
+              style={{
+                fontSize: 9.5,
+                fontWeight: 800,
+                color: isPt || isPla ? '#ffffff' : pal.textPrimary,
+                fontFamily: isPla ? 'serif' : undefined,
+              }}
+            >
+              {isGb || isFrlg ? '▶ ' : isSv ? '◆ ' : ''}
+              {def.styleFamilyLabel}
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: 4, marginTop: 5 }}>
+            <span
+              style={{
+                flex: 1,
+                height: isSv || isXy || isPla ? 4 : isSm ? 7 : 5,
+                borderRadius: isGb || isGbc || isPt || isBw2 || isUsum ? 0 : 99,
+                background: isGb
+                  ? `repeating-linear-gradient(90deg, ${pal.textPrimary} 0 4px, transparent 4px 6px)`
+                  : isPt
+                    ? '#4ade80'
+                    : pal.accent,
+              }}
+            />
+            <span
+              style={{
+                width: 20,
+                height: isSv || isXy || isPla ? 4 : isSm ? 7 : 5,
+                borderRadius: isGb || isGbc || isPt || isBw2 || isUsum ? 0 : 99,
+                background: pal.secondary,
+              }}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const UiSettingsView: React.FC = () => {
+  const {
+    config,
+    setTheme,
+    setThemeMode,
+    setSpriteStyle,
+    setCustomUi,
+    saveCustomUiSlots,
+    showToast,
+  } = useAppStore();
+
+  const [subTab, setSubTab] = useState<'presets' | 'custom'>(() =>
+    config.customUi?.enabled ? 'custom' : 'presets',
+  );
+  const [selectedGen, setSelectedGen] = useState<number>(0);
+  const [previewShiny, setPreviewShiny] = useState(false);
+  const [previewBack, setPreviewBack] = useState(false);
+  const [slotNameInput, setSlotNameInput] = useState('');
+
+  const ui = useMemo(
+    () =>
+      resolveActiveUiAppearance({
+        theme: config.theme,
+        themeMode: config.themeMode,
+        customUi: config.customUi,
+      }),
+    [config.theme, config.themeMode, config.customUi],
+  );
+  const activeDef = ui.themeDef;
+  const isNight = config.themeMode === 'night';
+  const usePixelSprite = config.spriteStyle === 'pixel';
+
+  const currentCustom: CustomUiConfig = useMemo(
+    () => config.customUi || createDefaultCustomUi(config.theme),
+    [config.customUi, config.theme],
+  );
+
+  const savedSlots: CustomUiSavedSlot[] = config.customUiSlots || [];
+
+  const visibleGens = useMemo(() => {
+    return selectedGen === 0
+      ? GENERATION_META
+      : GENERATION_META.filter(g => g.gen === selectedGen);
+  }, [selectedGen]);
+
+  const handleSelectTheme = async (def: PokemonUiThemeDef) => {
+    await setTheme(def.id);
+    showToast(`🎨 已切换【${def.nameCn} · ${def.styleFamilyLabel}（${isNight ? '夜间' : '日间'}）】`);
+  };
+
+  const handleRandomTheme = async () => {
+    const others = POKEMON_UI_THEMES.filter(t => t.id !== config.theme);
+    const pick = others[Math.floor(Math.random() * others.length)] || POKEMON_UI_THEMES[0];
+    await handleSelectTheme(pick);
+  };
+
+  const patchCustom = async (patch: Partial<CustomUiConfig>) => {
+    const next: CustomUiConfig = {
+      ...currentCustom,
+      ...patch,
+      enabled: true,
+      colors: { ...(currentCustom.colors || {}), ...(patch.colors || {}) },
+    };
+    await setCustomUi(next);
+  };
+
+  const handleLoadBaseIntoCustom = async (baseId: UiTheme) => {
+    const fresh = createDefaultCustomUi(baseId);
+    await setCustomUi({ ...fresh, enabled: true });
+    const d = getUiThemeDef(baseId);
+    showToast(`🛠️ 已载入【${d.nameCn}】为自定义 UI 初始配方，现在可逐部件自由替换与调色！`);
+  };
+
+  const handleUpdateCustomColor = async (key: keyof CustomUiColors, value: string | undefined) => {
+    const nextColors: CustomUiColors = { ...(currentCustom.colors || {}) };
+    if (!value) delete nextColors[key];
+    else nextColors[key] = value;
+    await setCustomUi({
+      ...currentCustom,
+      enabled: true,
+      colors: nextColors,
+    });
+  };
+
+  const handleClearAllCustomColors = async () => {
+    await setCustomUi({
+      ...currentCustom,
+      enabled: true,
+      colors: {},
+    });
+    showToast('已清除全部自定义颜色，恢复基底版本的日/夜原色');
+  };
+
+  const handleSaveSlot = async () => {
+    const name = slotNameInput.trim() || `我的混搭方案 #${savedSlots.length + 1}`;
+    const slot: CustomUiSavedSlot = {
+      id: `ui_slot_${Date.now()}`,
+      name,
+      config: { ...currentCustom, enabled: true },
+      updatedAt: new Date().toISOString(),
+    };
+    await saveCustomUiSlots([slot, ...savedSlots]);
+    setSlotNameInput('');
+    showToast(`💾 已保存自定义 UI 方案「${name}」`);
+  };
+
+  const handleLoadSlot = async (slot: CustomUiSavedSlot) => {
+    await setCustomUi({ ...slot.config, enabled: true });
+    showToast(`✨ 已应用方案「${slot.name}」`);
+  };
+
+  const handleDeleteSlot = async (id: string) => {
+    await saveCustomUiSlots(savedSlots.filter(s => s.id !== id));
+    showToast('已删除该自定义方案');
+  };
+
+  return (
+    <div className="ui-settings-page">
+      {/* Top Control & Real-Time Architecture Sandbox */}
+      <div className="ui-hero-grid">
+        {/* Left: Active Theme + Day/Night + Independent Sprite Switch */}
+        <div className="card ui-control-card">
+          <div className="ui-control-head">
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                <Palette size={17} color="var(--accent)" />
+                <strong style={{ fontSize: 16 }}>UI 外观中心（实机考据 × 模块化自定义）</strong>
+                <span className="tag-badge">
+                  {ui.isCustom ? '🛠️ 自定义混搭模式' : `Gen ${activeDef.gen} · ${activeDef.styleFamilyLabel}`}
+                </span>
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 4 }}>
+                当前基底：<strong style={{ color: 'var(--text-primary)' }}>{activeDef.nameCn}</strong> · {isNight ? '🌙 夜间风格' : '☀️ 日间风格'} · 图标：{usePixelSprite ? '👾 复古像素' : '🧊 3D 动图'}
+              </div>
+            </div>
+            <button type="button" className="btn" style={{ padding: '5px 10px', fontSize: 12 }} onClick={handleRandomTheme}>
+              <Dices size={14} /> 随机版本
+            </button>
+          </div>
+
+          <div className="ui-signature-banner">
+            <Layers size={15} color="var(--gold)" style={{ flexShrink: 0, marginTop: 2 }} />
+            <div>
+              {ui.isCustom ? (
+                <>
+                  <strong>当前自定义混搭组合：</strong>
+                  顶栏 <code>{ui.topbarFamily}</code> · 对话窗 <code>{ui.cardFamily}</code> · 战斗HUD <code>{ui.hudFamily}</code> · 血条 <code>{ui.hpBarFamily}</code> · 按键 <code>{ui.buttonFamily}</code>
+                </>
+              ) : (
+                <>
+                  <strong>实机截图架构特征（{activeDef.styleFamilyLabel}）：</strong>
+                  {activeDef.architectureNote}
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Two decoupled control rows: Day/Night + Sprite Style */}
+          <div className="ui-toggle-grid">
+            <div className="ui-toggle-group">
+              <div className="ui-toggle-label">昼夜风格（38 款全版本 & 自定义方案均适配）</div>
+              <div className="ui-seg-row">
+                <button
+                  type="button"
+                  className={`btn ${!isNight ? 'btn-primary' : ''}`}
+                  style={{ flex: 1, padding: '7px 10px', fontSize: 12.5 }}
+                  onClick={() => setThemeMode('day')}
+                >
+                  <Sun size={15} /> 日间明亮
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${isNight ? 'btn-primary' : ''}`}
+                  style={{ flex: 1, padding: '7px 10px', fontSize: 12.5 }}
+                  onClick={() => setThemeMode('night')}
+                >
+                  <Moon size={15} /> 夜间护眼
+                </button>
+              </div>
+            </div>
+
+            <div className="ui-toggle-group">
+              <div className="ui-toggle-label">宝可梦图标风格（与 UI 主题完全脱钩）</div>
+              <div className="ui-seg-row">
+                <button
+                  type="button"
+                  className={`btn ${usePixelSprite ? 'btn-primary' : ''}`}
+                  style={{ flex: 1, padding: '7px 10px', fontSize: 12.5 }}
+                  onClick={() => setSpriteStyle('pixel')}
+                >
+                  <Gamepad2 size={15} /> 像素点阵
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${!usePixelSprite ? 'btn-primary' : ''}`}
+                  style={{ flex: 1, padding: '7px 10px', fontSize: 12.5 }}
+                  onClick={() => setSpriteStyle('3d')}
+                >
+                  <Box size={15} /> 3D 动图
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Live Sprite Style Preview Strip */}
+          <div className="ui-sprite-preview-box">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 11.5, fontWeight: 800, color: 'var(--text-secondary)' }}>
+                实时宝可梦图标预览（{usePixelSprite ? '👾 复古像素点阵' : '🧊 3D 模型动图'}）
+              </span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className={`btn ${previewShiny ? 'btn-gold' : ''}`}
+                  style={{ padding: '2px 8px', fontSize: 11 }}
+                  onClick={() => setPreviewShiny(v => !v)}
+                >
+                  ✦ 闪光
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${previewBack ? 'btn-primary' : ''}`}
+                  style={{ padding: '2px 8px', fontSize: 11 }}
+                  onClick={() => setPreviewBack(v => !v)}
+                >
+                  <RotateCw size={11} /> {previewBack ? '背面' : '正面'}
+                </button>
+              </div>
+            </div>
+            <div className="ui-sprite-row">
+              {PREVIEW_MONS.map(m => (
+                <div key={m.speciesId} className="ui-sprite-chip">
+                  <PokemonSprite
+                    speciesId={m.speciesId}
+                    num={m.num}
+                    pixel={usePixelSprite}
+                    shiny={previewShiny}
+                    back={previewBack}
+                    size={46}
+                    zoom={usePixelSprite ? 1.38 : 1.05}
+                  />
+                  <span>{m.label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Live Screenshot-Accurate Component Sandbox */}
+        <div className="card ui-sandbox-card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: 13.5 }}>⚡ 实时界面沙盒（修改部件/颜色即时生效）</strong>
+            <span className="ui-family-tag">HUD: {ui.hudFamily}</span>
+          </div>
+
+          <div className="ui-compare-strip">
+            {QUICK_ARCH_PRESETS.map(p => (
+              <button
+                key={p.id}
+                type="button"
+                className={`btn ${!ui.isCustom && config.theme === p.id ? 'btn-primary' : ''}`}
+                style={{ padding: '2.5px 6.5px', fontSize: 10.5 }}
+                onClick={() => handleSelectTheme(getUiThemeDef(p.id))}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="ui-sandbox-stage">
+            <div className="mon-hud-box" style={{ width: '100%', maxWidth: '100%' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+                <strong style={{ fontSize: 12.5 }}>
+                  {ui.hudFamily === 'gb_rby' ? 'GROTLE :L25' : '树林龟 Lv.25 ♂'}
+                </strong>
+                <span className="tag-badge">草</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontSize: 10, fontWeight: 900, letterSpacing: '0.04em', opacity: 0.9 }}>HP</span>
+                <div className="hp-track" style={{ flex: 1 }}>
+                  <div className="hp-fill hp-high" style={{ width: '76%' }} />
+                </div>
+              </div>
+            </div>
+
+            <div className="ui-sandbox-moves">
+              <button type="button" className="move-btn btn-primary" style={{ padding: '7px 11px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', fontSize: 12 }}>
+                  <strong>飞叶快刀</strong>
+                  <span>55</span>
+                </div>
+              </button>
+              <button type="button" className="move-btn" style={{ padding: '7px 11px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', fontSize: 12 }}>
+                  <strong>咬住</strong>
+                  <span style={{ color: 'var(--text-secondary)' }}>60</span>
+                </div>
+              </button>
+            </div>
+
+            <div className="msg-bubble assistant" style={{ padding: '9px 13px', fontSize: 12, lineHeight: 1.5 }}>
+              <span style={{ color: 'var(--accent)', fontWeight: 800 }}>
+                <Swords size={12} style={{ verticalAlign: '-2px', marginRight: 4 }} />
+                树林龟 要做什么？
+              </span>
+              上方直接复用真实战斗 HUD、HP 槽、指令键与对话窗样式，切白金/XY/ORAS/究极日月/剑盾/阿尔宙斯或在下方「自定义工坊」混搭部件都能秒看效果！
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Mode Switch: 9-Gen Gallery vs Modular Custom UI Workbench */}
+      <div className="ui-mode-tabs">
+        <button
+          type="button"
+          className={`btn ${subTab === 'presets' ? 'btn-primary' : ''}`}
+          style={{ padding: '6px 14px', fontSize: 12.5 }}
+          onClick={() => setSubTab('presets')}
+        >
+          <Sparkles size={14} /> 九世代全版本（38 款 · 18 套实拍架构）
+        </button>
+        <button
+          type="button"
+          className={`btn ${subTab === 'custom' ? 'btn-primary' : ''}`}
+          style={{ padding: '6px 14px', fontSize: 12.5 }}
+          onClick={() => setSubTab('custom')}
+        >
+          <Sliders size={14} /> 自定义 UI 拼装工坊（逐部件选版本 + 自定义颜色）
+          {ui.isCustom && <span className="ui-active-pill" style={{ marginLeft: 4 }}>生效中</span>}
+        </button>
+        {ui.isCustom && (
+          <button
+            type="button"
+            className="btn"
+            style={{ padding: '6px 11px', fontSize: 12 }}
+            onClick={() => setTheme(config.theme)}
+            title="退出自定义混搭，恢复使用纯正统版本预设"
+          >
+            <RotateCcw size={13} /> 切回纯正统版本
+          </button>
+        )}
+      </div>
+
+      {/* ==================== TAB 1: NINE GENERATIONS GALLERY ==================== */}
+      {subTab === 'presets' && (
+        <>
+          <div className="ui-gen-filter-bar">
+            <button
+              type="button"
+              className={`btn ${selectedGen === 0 ? 'btn-primary' : ''}`}
+              style={{ padding: '4px 10px', fontSize: 11.5 }}
+              onClick={() => setSelectedGen(0)}
+            >
+              全部 9 世代 ({POKEMON_UI_THEMES.length})
+            </button>
+            {GENERATION_META.map(g => {
+              const count = POKEMON_UI_THEMES.filter(t => t.gen === g.gen).length;
+              return (
+                <button
+                  key={g.gen}
+                  type="button"
+                  className={`btn ${selectedGen === g.gen ? 'btn-primary' : ''}`}
+                  style={{ padding: '4px 9px', fontSize: 11.5 }}
+                  onClick={() => setSelectedGen(g.gen)}
+                >
+                  Gen {g.gen} · {g.title.split('·')[1]?.trim()} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="ui-gallery-scroll">
+            {visibleGens.map(genMeta => {
+              const themesInGen = POKEMON_UI_THEMES.filter(t => t.gen === genMeta.gen);
+              return (
+                <section key={genMeta.gen} className="ui-gen-section">
+                  <div className="ui-gen-section-head">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span className="ui-gen-pill">GEN {genMeta.gen}</span>
+                      <strong style={{ fontSize: 14.5 }}>{genMeta.title}</strong>
+                      <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{genMeta.subtitle}</span>
+                      {genMeta.gen === 1 && (
+                        <span className="tag-badge">实机说明：初代 4 版结构一致，仅区别 DMG 绿屏 / SGB 染色</span>
+                      )}
+                    </div>
+                    <span className="tag-badge">{genMeta.hardware}</span>
+                  </div>
+
+                  <div className="ui-theme-grid">
+                    {themesInGen.map(def => {
+                      const selected = !ui.isCustom && config.theme === def.id;
+                      return (
+                        <button
+                          key={def.id}
+                          type="button"
+                          className={`ui-theme-card ${selected ? 'is-selected' : ''}`}
+                          onClick={() => handleSelectTheme(def)}
+                        >
+                          <MiniThemeCardPreview def={def} isNight={isNight} />
+                          <div className="ui-theme-card-meta">
+                            <div className="ui-theme-card-top">
+                              <div style={{ minWidth: 0 }}>
+                                <div className="ui-theme-card-name">
+                                  {def.nameCn}
+                                  {selected && (
+                                    <span className="ui-active-pill">
+                                      <Check size={10} /> 使用中
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="ui-theme-card-en">
+                                  {def.styleFamilyLabel} · {def.nameEn}
+                                </div>
+                              </div>
+                              <div className="ui-swatch-dots">
+                                {def.swatches.map((hex, i) => (
+                                  <span key={i} className="ui-swatch-dot" style={{ background: hex }} />
+                                ))}
+                              </div>
+                            </div>
+                            <div className="ui-theme-card-desc">{def.architectureNote}</div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        </>
+      )}
+
+      {/* ==================== TAB 2: MODULAR CUSTOM UI WORKBENCH ==================== */}
+      {subTab === 'custom' && (
+        <div className="ui-gallery-scroll">
+          <div className="ui-custom-grid">
+            {/* Column 1: Modular Per-Part Version Picker */}
+            <div className="card ui-custom-section">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 14 }}>🧩 1. 各部件独立混搭（全 18 套实机版本架构任选）</strong>
+                <button
+                  type="button"
+                  className={`btn ${ui.isCustom ? 'btn-gold' : 'btn-primary'}`}
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  onClick={() => patchCustom({ enabled: true })}
+                >
+                  {ui.isCustom ? '✓ 自定义模式已启用' : '启用当前自定义配置'}
+                </button>
+              </div>
+
+              <div className="ui-part-row">
+                <span className="ui-part-label">快速载入基底版本</span>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <select
+                    className="select"
+                    style={{ fontSize: 12, padding: '6px 8px' }}
+                    value={currentCustom.baseTheme}
+                    onChange={e => handleLoadBaseIntoCustom(e.target.value as UiTheme)}
+                  >
+                    {POKEMON_UI_THEMES.map(t => (
+                      <option key={t.id} value={t.id}>
+                        Gen {t.gen} · {t.nameCn}（{t.styleFamilyLabel}）
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {(
+                [
+                  ['topbarFamily', '顶栏与导航样式'],
+                  ['cardFamily', '对话窗与卡片边框'],
+                  ['hudFamily', '战斗状态栏 HUD'],
+                  ['hpBarFamily', 'HP 血条造型'],
+                  ['buttonFamily', '按钮与指令按键'],
+                ] as const
+              ).map(([field, label]) => (
+                <div key={field} className="ui-part-row">
+                  <span className="ui-part-label">{label}</span>
+                  <select
+                    className="select"
+                    style={{ fontSize: 12, padding: '6px 8px' }}
+                    value={currentCustom[field]}
+                    onChange={e => patchCustom({ [field]: e.target.value as UiStyleFamily })}
+                  >
+                    {UI_STYLE_FAMILY_OPTIONS.map(opt => (
+                      <option key={opt.family} value={opt.family}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+
+              <div className="ui-part-row">
+                <span className="ui-part-label">背景底纹材质</span>
+                <select
+                  className="select"
+                  style={{ fontSize: 12, padding: '6px 8px' }}
+                  value={currentCustom.pattern}
+                  onChange={e => patchCustom({ pattern: e.target.value })}
+                >
+                  {UI_PATTERN_OPTIONS.map(opt => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="ui-part-row">
+                <span className="ui-part-label">全局字体风格</span>
+                <select
+                  className="select"
+                  style={{ fontSize: 12, padding: '6px 8px' }}
+                  value={currentCustom.fontPreset || 'auto'}
+                  onChange={e => patchCustom({ fontPreset: e.target.value as UiFontPreset })}
+                >
+                  <option value="auto">跟随基底版本默认字体</option>
+                  <option value="pixel">复古掌机像素点阵（DotGothic16）</option>
+                  <option value="sans">现代清爽无衬线（Noto Sans）</option>
+                  <option value="serif">洗翠古卷轴衬线宋体（Noto Serif）</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Column 2: Free Color Overrides + Personal Saved Slots */}
+            <div className="card ui-custom-section">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 14 }}>🎨 2. 自定义自由调色盘（留空自动继承基底日/夜色）</strong>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '4px 9px', fontSize: 11.5 }}
+                  onClick={handleClearAllCustomColors}
+                >
+                  <RotateCcw size={12} /> 恢复全部默认色
+                </button>
+              </div>
+
+              <div className="ui-color-grid">
+                {COLOR_FIELDS.map(cf => {
+                  const customVal = currentCustom.colors?.[cf.key];
+                  const effectiveHex = toPickerHex(customVal || ui.cssVars[cf.varName], '#38bdf8');
+                  return (
+                    <div key={cf.key} className="ui-color-cell">
+                      <input
+                        type="color"
+                        value={effectiveHex}
+                        onChange={e => handleUpdateCustomColor(cf.key, e.target.value)}
+                        title={`自定义${cf.label}`}
+                      />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 11.5, fontWeight: 800 }}>{cf.label}</div>
+                        <div style={{ fontSize: 10.5, color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                          {customVal ? customVal.toUpperCase() : '跟随基底'}
+                        </div>
+                      </div>
+                      {customVal && (
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ padding: '2px 5px', fontSize: 10 }}
+                          title="还原为基底版本默认色"
+                          onClick={() => handleUpdateCustomColor(cf.key, undefined)}
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Save / Load Personal Custom UI Presets */}
+              <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <strong style={{ fontSize: 13 }}>💾 3. 保存与切换个人自定义方案</strong>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    className="input"
+                    style={{ fontSize: 12, padding: '6px 9px' }}
+                    placeholder="输入方案名称（如：白金HUD + 洗翠和纸 + 樱花粉）..."
+                    value={slotNameInput}
+                    onChange={e => setSlotNameInput(e.target.value)}
+                  />
+                  <button type="button" className="btn btn-primary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={handleSaveSlot}>
+                    <Save size={13} /> 保存方案
+                  </button>
+                </div>
+
+                {savedSlots.length === 0 ? (
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    暂未保存个人方案。调好你喜欢的各部件与配色后，点右侧「保存方案」即可永久存档一键切换！
+                  </div>
+                ) : (
+                  <div className="ui-saved-slots">
+                    {savedSlots.map(slot => (
+                      <div
+                        key={slot.id}
+                        className="card"
+                        style={{
+                          padding: '6px 9px',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          fontSize: 12,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ padding: '3px 8px', fontSize: 11.5 }}
+                          onClick={() => handleLoadSlot(slot)}
+                        >
+                          {slot.name}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ padding: '3px 6px', fontSize: 11 }}
+                          title="删除此方案"
+                          onClick={() => handleDeleteSlot(slot.id)}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

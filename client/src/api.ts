@@ -7,6 +7,8 @@ import type {
   BattleAiMode,
   BattlePlayerAction,
   BattleSnapshot,
+  CustomUiConfig,
+  CustomUiSavedSlot,
   DiyRegistryData,
   GameSave,
   HomeStoredPokemon,
@@ -20,15 +22,22 @@ import type {
   PokedexItem,
   PokedexMove,
   PokedexSpecies,
+  PokemonSpriteStyle,
   SavePhoneData,
   StoryPresetPack,
   UiTheme,
+  UiThemeMode,
+  WorldbookInspectResponse,
   UserPersonaProfile,
   UtahaPresetConfig,
 } from '@shared/types';
 
 export interface AppConfig {
   theme: UiTheme;
+  themeMode: UiThemeMode;
+  spriteStyle: PokemonSpriteStyle;
+  customUi?: CustomUiConfig;
+  customUiSlots?: CustomUiSavedSlot[];
   cheatMode: boolean;
   battleAiMode: BattleAiMode;
   battleAiEngineId: string;
@@ -51,19 +60,35 @@ export interface BgmTrack {
   durationText?: string;
   directUrl?: string;
   score?: number;
+  category?: 'town' | 'field' | 'battle' | 'anime' | 'local';
+  sceneTag?: string;
+  verifiedOfficial?: boolean;
 }
 
 export interface BgmSearchResponse {
   query: string;
   parsedTitle: string;
   parsedArtist: string;
+  pokemonOnly: boolean;
   tracks: BgmTrack[];
 }
 
 export interface BgmResolveResponse extends BgmSearchResponse {
   selected: BgmTrack | null;
   streamUrl: string | null;
+  matchedBy: 'manual' | 'battle' | 'bgm_tag' | 'location';
+  sceneLabel?: string;
   note?: string;
+}
+
+export interface BgmResolvePayload {
+  query?: string;
+  track?: BgmTrack;
+  region?: string;
+  location?: string;
+  time?: string;
+  battleKind?: string;
+  pokemonOnly?: boolean;
 }
 
 export interface SaveSummary {
@@ -194,6 +219,65 @@ export const api = {
     req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/aura/${encodeURIComponent(auraId)}`, {
       method: 'DELETE',
     }),
+  updateUnlockedAura: (
+    saveId: string,
+    auraId: string,
+    payload: Partial<Pick<import('@shared/types').AuraSpec, 'title' | 'rank' | 'description' | 'hooks' | 'statMultipliers'>>,
+  ) =>
+    req<{ save: GameSave; aura: import('@shared/types').AuraSpec }>(
+      `/api/saves/${encodeURIComponent(saveId)}/aura/${encodeURIComponent(auraId)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  // Standalone Worldbook Inspector & Overrides API
+  getWorldbook: (saveId?: string, probe?: string) => {
+    const qs = new URLSearchParams();
+    if (saveId) qs.set('saveId', saveId);
+    if (probe) qs.set('probe', probe);
+    return req<WorldbookInspectResponse>(`/api/worldbook${qs.toString() ? `?${qs}` : ''}`);
+  },
+  updateWorldbookEntry: (
+    entryId: string,
+    payload: {
+      enabled?: boolean;
+      constant?: boolean;
+      comment?: string;
+      keys?: string[];
+      content?: string;
+      saveId?: string;
+      probe?: string;
+    },
+  ) =>
+    req<WorldbookInspectResponse>(`/api/worldbook/${encodeURIComponent(entryId)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  createWorldbookEntry: (payload: {
+    comment: string;
+    keys: string[];
+    content: string;
+    constant?: boolean;
+    enabled?: boolean;
+    saveId?: string;
+    probe?: string;
+  }) =>
+    req<WorldbookInspectResponse>('/api/worldbook', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteOrRevertWorldbookEntry: (entryId: string, saveId?: string) =>
+    req<WorldbookInspectResponse>(
+      `/api/worldbook/${encodeURIComponent(entryId)}${saveId ? `?saveId=${encodeURIComponent(saveId)}` : ''}`,
+      { method: 'DELETE' },
+    ),
+  resetWorldbookOverrides: (saveId?: string, probe?: string) =>
+    req<WorldbookInspectResponse>('/api/worldbook/reset', {
+      method: 'POST',
+      body: JSON.stringify({ saveId, probe }),
+    }),
   addPokemonToSave: (
     saveId: string,
     payload: { speciesId: string; level?: number; isPartner?: boolean; shiny?: boolean; abilityId?: string },
@@ -265,6 +349,7 @@ export const api = {
         moveDetail: PokedexMove | null;
         alreadyLearned: boolean;
         compatible: boolean;
+        origMethodLabelsCn?: string[];
       }[];
     }>(`/api/saves/${encodeURIComponent(saveId)}/pokemon/${encodeURIComponent(uid)}/moves`),
   setPartyLead: (saveId: string, uid: string) =>
@@ -309,11 +394,6 @@ export const api = {
     req<{ save: GameSave; activeMoves: string[]; learnedMoves: string[] }>(
       `/api/saves/${encodeURIComponent(saveId)}/pokemon/${encodeURIComponent(uid)}/moves`,
       { method: 'PUT', body: JSON.stringify({ moves }) },
-    ),
-  useTmOnPokemon: (saveId: string, uid: string, bagKey: string) =>
-    req<{ save: GameSave; learnedMoveId: string; learnedMoveCn: string; autoEquipped: boolean }>(
-      `/api/saves/${encodeURIComponent(saveId)}/pokemon/${encodeURIComponent(uid)}/use-tm`,
-      { method: 'POST', body: JSON.stringify({ bagKey }) },
     ),
 
   // Pokedex Search & Encyclopedia APIs
@@ -653,7 +733,8 @@ export const api = {
 
   // Rotom BGM Player API
   getBgmPresets: () => req<{ curated: BgmTrack[]; local: BgmTrack[]; localDir: string }>('/api/bgm/presets'),
-  searchBgm: (q: string) => req<BgmSearchResponse>(`/api/bgm/search?q=${encodeURIComponent(q)}`),
-  resolveBgm: (payload: { query?: string; track?: BgmTrack }) =>
+  searchBgm: (q: string, pokemonOnly = true) =>
+    req<BgmSearchResponse>(`/api/bgm/search?q=${encodeURIComponent(q)}&pokemonOnly=${pokemonOnly ? '1' : '0'}`),
+  resolveBgm: (payload: BgmResolvePayload) =>
     req<BgmResolveResponse>('/api/bgm/resolve', { method: 'POST', body: JSON.stringify(payload) }),
 };

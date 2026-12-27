@@ -32,6 +32,13 @@ export function normalizeMoveId(raw: string): string | null {
     return null;
   };
 
+  // 0. Strip accidental TM/HM item prefixes like "技能机·十万伏特" or "招式学习器·地震"
+  const strippedItemPrefix = trimmed.replace(/^(?:技能机|招式学习器|招式记录|秘传技能机|秘传学习器|秘传机|TM\d*|TR\d*|HM\d*)\s*[·・:：\-_\s]+/i, '').trim();
+  if (strippedItemPrefix && strippedItemPrefix !== trimmed) {
+    const hitPrefix = tryLookup(strippedItemPrefix);
+    if (hitPrefix) return hitPrefix;
+  }
+
   // 1. Direct lookup
   const direct = tryLookup(trimmed);
   if (direct) return direct;
@@ -129,101 +136,113 @@ export function getNewlyUnlockedLevelUpMoves(speciesId: string, oldLevel: number
   return unlocked;
 }
 
+const NATIONAL_DEX = Dex.forFormat('gen9nationaldex');
+
+function getNationalLearnsets(): Record<string, { learnset?: Record<string, string[]> }> {
+  return ((NATIONAL_DEX.data as any).Learnsets || (Dex.data as any).Learnsets || {}) as Record<
+    string,
+    { learnset?: Record<string, string[]> }
+  >;
+}
+
 /**
- * Check if a species (or any of its pre-evolutions / base forme) can legitimately learn moveId
- * via Level-Up, TM/TR, Move Tutor, or Egg in the full National Dex learnsets.
+ * Walk a species and its legitimate pre-evolution / forme chain in full Gen 1~9 National Dex.
+ * Regional formes (Alola/Galar/Hisui/Paldea) stay on their own regional prevo chain and do NOT leak Kantonian/base learnsets.
+ */
+function collectSpeciesLearnsetChain(speciesId: string): string[] {
+  store.load();
+  const learnsets = getNationalLearnsets();
+  const visited = new Set<string>();
+  const queue: string[] = [];
+
+  const sp = store.findSpecies(speciesId);
+  const rootId = sp ? sp.id : speciesId.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const rootDex = NATIONAL_DEX.species.get(rootId);
+  const isRegionalForme = /(Alola|Galar|Hisui|Paldea)/i.test(sp?.forme || rootDex?.forme || '');
+
+  if (rootId) queue.push(rootId);
+
+  const ordered: string[] = [];
+  while (queue.length > 0) {
+    const curId = queue.shift()!;
+    if (!curId || visited.has(curId)) continue;
+    visited.add(curId);
+    ordered.push(curId);
+
+    const hasOwnLearnset = Boolean(learnsets[curId]?.learnset);
+    const dexSp = NATIONAL_DEX.species.get(curId);
+    if (dexSp?.prevo) {
+      const preId = dexSp.prevo.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (preId && !visited.has(preId)) queue.push(preId);
+    }
+    if (dexSp?.changesFrom) {
+      const cfId = dexSp.changesFrom.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (cfId && !visited.has(cfId)) queue.push(cfId);
+    }
+    // Only fall back to baseSpecies when this forme lacks its own learnset (e.g. Mega / Gmax / Primal / Battle forme)
+    if (!isRegionalForme && !hasOwnLearnset && dexSp?.baseSpecies) {
+      const baseId = dexSp.baseSpecies.toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (baseId && !visited.has(baseId)) queue.push(baseId);
+    }
+  }
+  return ordered;
+}
+
+export type MoveLearnMethod = 'levelup' | 'tm' | 'tutor' | 'egg' | 'event';
+
+/**
+ * Check if a species (or any of its legitimate pre-evolutions / base forme) can learn moveId
+ * via Level-Up, TM/TR (former HM moves are unified into normal TMs), Move Tutor, Egg, or Event/Special across Gen 1~9 National Dex.
  */
 export function canSpeciesLearnMove(speciesId: string, moveId: string): boolean {
   store.load();
   const cleanMove = normalizeMoveId(moveId) || moveId.toLowerCase().replace(/[^a-z0-9]/g, '');
   if (!cleanMove) return false;
-
-  const learnsets = (Dex.data as any).Learnsets || {};
-  const visited = new Set<string>();
-  const queue: string[] = [];
-
-  const sp = store.findSpecies(speciesId);
-  if (sp) {
-    queue.push(sp.id);
-    if (sp.baseSpecies) {
-      const baseSp = store.findSpecies(sp.baseSpecies);
-      if (baseSp) queue.push(baseSp.id);
-    }
-  } else {
-    queue.push(speciesId.toLowerCase().replace(/[^a-z0-9]/g, ''));
-  }
-
-  while (queue.length > 0) {
-    const curId = queue.shift()!;
-    if (!curId || visited.has(curId)) continue;
-    visited.add(curId);
-
+  const learnsets = getNationalLearnsets();
+  for (const curId of collectSpeciesLearnsetChain(speciesId)) {
     const entry = learnsets[curId]?.learnset;
     if (entry && cleanMove in entry) return true;
-
-    // Also check Dex species chain (prevo & baseSpecies)
-    const dexSp = Dex.species.get(curId);
-    if (dexSp?.prevo) {
-      const preId = dexSp.prevo.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (!visited.has(preId)) queue.push(preId);
-    }
-    if (dexSp?.baseSpecies) {
-      const baseId = dexSp.baseSpecies.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (!visited.has(baseId)) queue.push(baseId);
-    }
-    if (dexSp?.changesFrom) {
-      const cfId = dexSp.changesFrom.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (!visited.has(cfId)) queue.push(cfId);
-    }
   }
-
   return false;
+}
+
+/** Return the exact Gen 1~9 acquisition methods & Chinese labels for (speciesId, moveId) */
+export function getSpeciesMoveMethods(
+  speciesId: string,
+  moveId: string,
+): { methods: MoveLearnMethod[]; level?: number; methodLabelsCn: string[] } {
+  const cleanMove = normalizeMoveId(moveId) || moveId.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!cleanMove) return { methods: [], methodLabelsCn: [] };
+  const full = getSpeciesFullLearnset(speciesId);
+  const hit = full.allMoves.find(m => m.id === cleanMove);
+  if (!hit) return { methods: [], methodLabelsCn: [] };
+  return { methods: hit.methods, level: hit.level, methodLabelsCn: hit.methodLabelsCn };
+}
+
+/** Strictly verify whether a species can learn moveId via a SPECIFIC original acquisition method (e.g. 'tm') across Gen 1~9 */
+export function canSpeciesLearnMoveByMethod(
+  speciesId: string,
+  moveId: string,
+  method: MoveLearnMethod,
+): boolean {
+  const info = getSpeciesMoveMethods(speciesId, moveId);
+  return info.methods.includes(method);
 }
 
 /** Extract all legitimate Egg Moves (sources containing 'E') for a species & its pre-evolution chain */
 export function getSpeciesEggMoves(speciesId: string): string[] {
   store.load();
-  const learnsets = (Dex.data as any).Learnsets || {};
-  const visited = new Set<string>();
-  const queue: string[] = [];
+  const learnsets = getNationalLearnsets();
   const eggSet = new Set<string>();
-
-  const sp = store.findSpecies(speciesId);
-  if (sp) {
-    queue.push(sp.id);
-    if (sp.baseSpecies) {
-      const baseSp = store.findSpecies(sp.baseSpecies);
-      if (baseSp) queue.push(baseSp.id);
-    }
-  } else {
-    queue.push(speciesId.toLowerCase().replace(/[^a-z0-9]/g, ''));
-  }
-
-  while (queue.length > 0) {
-    const curId = queue.shift()!;
-    if (!curId || visited.has(curId)) continue;
-    visited.add(curId);
-
+  for (const curId of collectSpeciesLearnsetChain(speciesId)) {
     const entry = learnsets[curId]?.learnset as Record<string, string[]> | undefined;
-    if (entry) {
-      for (const [mvId, sources] of Object.entries(entry)) {
-        if (Array.isArray(sources) && sources.some(s => /^\d+E$/i.test(s) || s.includes('E'))) {
-          eggSet.add(mvId);
-        }
+    if (!entry) continue;
+    for (const [mvId, sources] of Object.entries(entry)) {
+      if (Array.isArray(sources) && sources.some(s => /^\d+E/i.test(s))) {
+        eggSet.add(mvId);
       }
     }
-
-    const dexSp = Dex.species.get(curId);
-    if (dexSp?.prevo) {
-      const preId = dexSp.prevo.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (!visited.has(preId)) queue.push(preId);
-    }
-    if (dexSp?.baseSpecies) {
-      const baseId = dexSp.baseSpecies.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (!visited.has(baseId)) queue.push(baseId);
-    }
   }
-
   return Array.from(eggSet);
 }
 
@@ -296,115 +315,143 @@ export interface SpeciesMoveLearnEntry {
   categoryCn: string;
   basePower: number;
   accuracy: number | true;
+  pp: number;
+  priority: number;
   descCn: string;
-  methods: ('levelup' | 'tm' | 'tutor' | 'egg' | 'event')[];
+  methods: MoveLearnMethod[];
   level?: number;
+  gens: number[];
+  gensLabel: string;
   methodLabelsCn: string[];
+}
+
+function formatGensLabel(gens: number[]): string {
+  if (gens.length === 0) return '';
+  const sorted = [...gens].sort((a, b) => a - b);
+  if (sorted.length === 1) return `G${sorted[0]}`;
+  const minG = sorted[0];
+  const maxG = sorted[sorted.length - 1];
+  const contiguous = maxG - minG + 1 === sorted.length;
+  return contiguous ? `G${minG}-G${maxG}` : sorted.map(g => `G${g}`).join('/');
 }
 
 export function getSpeciesFullLearnset(speciesId: string): {
   allMoves: SpeciesMoveLearnEntry[];
-  counts: { all: number; levelup: number; tm: number; tutor: number; egg: number };
+  counts: { all: number; levelup: number; tm: number; tutor: number; egg: number; event: number };
 } {
   store.load();
-  const learnsets = (Dex.data as any).Learnsets || {};
-  const visited = new Set<string>();
-  const queue: string[] = [];
+  const learnsets = getNationalLearnsets();
   const sp = store.findSpecies(speciesId);
-
-  if (sp) {
-    queue.push(sp.id);
-    if (sp.baseSpecies) {
-      const baseSp = store.findSpecies(sp.baseSpecies);
-      if (baseSp) queue.push(baseSp.id);
-    }
-  } else {
-    queue.push(speciesId.toLowerCase().replace(/[^a-z0-9]/g, ''));
-  }
+  const chain = collectSpeciesLearnsetChain(speciesId);
 
   const acc = new Map<
     string,
-    { level?: number; methods: Set<'levelup' | 'tm' | 'tutor' | 'egg' | 'event'> }
+    {
+      level?: number;
+      methods: Set<MoveLearnMethod>;
+      gens: Set<number>;
+      specialTags: Set<string>;
+    }
   >();
 
   // Seed exact level-up moves from our species data first
   if (sp && Array.isArray(sp.levelUpMoves)) {
     for (const [lv, mvId] of sp.levelUpMoves) {
       if (!mvId) continue;
-      const cur = acc.get(mvId) || { methods: new Set() };
+      const cur = acc.get(mvId) || { methods: new Set(), gens: new Set(), specialTags: new Set() };
       cur.methods.add('levelup');
       cur.level = cur.level === undefined ? lv : Math.min(cur.level, lv);
       acc.set(mvId, cur);
     }
   }
 
-  while (queue.length > 0) {
-    const curId = queue.shift()!;
-    if (!curId || visited.has(curId)) continue;
-    visited.add(curId);
-
+  for (const curId of chain) {
     const entry = learnsets[curId]?.learnset as Record<string, string[]> | undefined;
-    if (entry) {
-      for (const [mvId, sources] of Object.entries(entry)) {
-        if (!Array.isArray(sources)) continue;
-        const cur = acc.get(mvId) || { methods: new Set() };
-        for (const s of sources) {
-          const lvMatch = s.match(/^\d+L(\d+)$/i);
-          if (lvMatch) {
-            const lv = Number(lvMatch[1]);
-            cur.methods.add('levelup');
-            cur.level = cur.level === undefined ? lv : Math.min(cur.level, lv);
-          } else if (/^\d+M/i.test(s)) {
-            cur.methods.add('tm');
-          } else if (/^\d+T/i.test(s)) {
-            cur.methods.add('tutor');
-          } else if (/^\d+E/i.test(s)) {
-            cur.methods.add('egg');
-          } else if (/^\d+[SV]/i.test(s)) {
-            cur.methods.add('event');
-          }
-        }
-        if (cur.methods.size > 0) acc.set(mvId, cur);
-      }
-    }
+    if (!entry) continue;
+    for (const [mvId, sources] of Object.entries(entry)) {
+      if (!Array.isArray(sources)) continue;
+      const cur = acc.get(mvId) || { methods: new Set(), gens: new Set(), specialTags: new Set() };
+      for (const s of sources) {
+        const genMatch = s.match(/^(\d+)/);
+        if (genMatch) cur.gens.add(Number(genMatch[1]));
 
-    const dexSp = Dex.species.get(curId);
-    if (dexSp?.prevo) {
-      const preId = dexSp.prevo.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (!visited.has(preId)) queue.push(preId);
-    }
-    if (dexSp?.baseSpecies) {
-      const baseId = dexSp.baseSpecies.toLowerCase().replace(/[^a-z0-9]/g, '');
-      if (!visited.has(baseId)) queue.push(baseId);
+        const lvMatch = s.match(/^\d+L(\d+)$/i);
+        if (lvMatch) {
+          const lv = Number(lvMatch[1]);
+          cur.methods.add('levelup');
+          cur.level = cur.level === undefined ? lv : Math.min(cur.level, lv);
+        } else if (/^\d+M/i.test(s)) {
+          cur.methods.add('tm');
+        } else if (/^\d+T/i.test(s)) {
+          cur.methods.add('tutor');
+        } else if (/^\d+E/i.test(s)) {
+          cur.methods.add('egg');
+        } else if (/^\d+R/i.test(s)) {
+          cur.methods.add('event');
+          cur.specialTags.add('专属/特殊传承');
+        } else if (/^\d+D/i.test(s)) {
+          cur.methods.add('event');
+          cur.specialTags.add('梦境/秘境');
+        } else if (/^\d+V/i.test(s)) {
+          cur.methods.add('event');
+          cur.specialTags.add('怀旧传输');
+        } else if (/^\d+S/i.test(s)) {
+          cur.methods.add('event');
+          cur.specialTags.add('特别配信');
+        }
+      }
+      if (cur.methods.size > 0) acc.set(mvId, cur);
     }
   }
 
   const allMoves: SpeciesMoveLearnEntry[] = [];
   for (const [mvId, info] of acc.entries()) {
     const mv = store.movesById[mvId];
+    const dexMv = NATIONAL_DEX.moves.get(mvId);
+    const hasRegularMethod =
+      info.methods.has('levelup') ||
+      info.methods.has('tm') ||
+      info.methods.has('tutor') ||
+      info.methods.has('egg');
+    // Keep 'event' only for genuinely event-exclusive / signature-R moves (not regular levelup/TM moves that also appeared in distributions)
+    if (info.methods.has('event') && hasRegularMethod && !info.specialTags.has('专属/特殊传承')) {
+      info.methods.delete('event');
+    }
     const methods = Array.from(info.methods);
+    const gens = Array.from(info.gens).sort((a, b) => a - b);
+    const gensLabel = formatGensLabel(gens);
     const methodLabelsCn: string[] = [];
+
     if (info.methods.has('levelup')) {
-      methodLabelsCn.push(info.level ? `Lv.${info.level} 升级` : '升级');
+      if (info.level === 0) methodLabelsCn.push('进化领悟');
+      else if (info.level === 1) methodLabelsCn.push('Lv.1 初始/回忆');
+      else methodLabelsCn.push(info.level ? `Lv.${info.level} 升级` : '升级');
     }
     if (info.methods.has('tm')) methodLabelsCn.push('技能机');
     if (info.methods.has('tutor')) methodLabelsCn.push('招式教学');
     if (info.methods.has('egg')) methodLabelsCn.push('遗传招式');
-    if (info.methods.has('event') && methodLabelsCn.length === 0) methodLabelsCn.push('特殊获得');
+    if (info.methods.has('event')) {
+      const spLabel = info.specialTags.size > 0 ? Array.from(info.specialTags)[0] : '特别获得';
+      methodLabelsCn.push(spLabel);
+    }
 
     allMoves.push({
       id: mvId,
-      name: mv?.name || mvId,
+      name: mv?.name || dexMv?.name || mvId,
       nameCn: mv?.nameCn || store.getMoveCn(mvId),
-      type: mv?.type || 'Normal',
+      type: mv?.type || dexMv?.type || 'Normal',
       typeCn: mv?.typeCn || '一般',
-      category: mv?.category || 'Physical',
+      category: mv?.category || (dexMv?.category as 'Physical' | 'Special' | 'Status') || 'Physical',
       categoryCn: mv?.categoryCn || '物理',
-      basePower: mv?.basePower || 0,
-      accuracy: mv?.accuracy ?? 100,
-      descCn: mv?.descCn || mv?.shortDesc || '',
+      basePower: mv?.basePower ?? dexMv?.basePower ?? 0,
+      accuracy: mv?.accuracy ?? dexMv?.accuracy ?? 100,
+      pp: mv?.pp ?? dexMv?.pp ?? 0,
+      priority: mv?.priority ?? dexMv?.priority ?? 0,
+      descCn: mv?.descCn || mv?.shortDesc || dexMv?.shortDesc || '',
       methods,
       level: info.level,
+      gens,
+      gensLabel,
       methodLabelsCn,
     });
   }
@@ -432,23 +479,63 @@ export function getSpeciesFullLearnset(speciesId: string): {
       tm: allMoves.filter(m => m.methods.includes('tm')).length,
       tutor: allMoves.filter(m => m.methods.includes('tutor')).length,
       egg: allMoves.filter(m => m.methods.includes('egg')).length,
+      event: allMoves.filter(m => m.methods.includes('event')).length,
     },
   };
 }
 
 /**
- * Parse Card 14.5 TM bag item key such as "技能机·铁尾", "技能机：十万伏特", "TM·Earthquake", "招式学习器·龙爪"
+ * Check if an item key refers to a legacy HM ("秘传技能机 / 秘传学习器 / 秘传机 / HM") that is retired in this RPG
+ * (because Pokémon permanently remember learned moves and freely swap active 4-move loadouts outside battle).
  */
-export function parseTmBagKey(bagKey: string): { isTm: boolean; moveId?: string; moveNameCn?: string } {
+export function isLegacyHmBagKey(bagKey: string): boolean {
   const key = (bagKey || '').trim();
-  const m = key.match(/^(?:技能机|招式学习器|TM\d*|TR\d*)\s*[·・:：\-_\s]\s*(.+)$/i);
-  if (!m) return { isTm: false };
+  return /^(?:秘传技能机|秘传学习器|秘传机|HM\d*)(?:\s*[·・:：\-_\s]|$)/i.test(key);
+}
+
+/**
+ * Parse Card 14.5 TM bag item key such as "技能机·铁尾", "技能机：十万伏特", "TM·Earthquake", "招式学习器·龙爪"
+ * (Also recognizes retired HM prefixes so callers can normalize them into regular TMs or strip empty HM shells.)
+ */
+export function parseTmBagKey(bagKey: string): { isTm: boolean; isLegacyHm?: boolean; moveId?: string; moveNameCn?: string } {
+  const key = (bagKey || '').trim();
+  const isLegacyHm = isLegacyHmBagKey(key);
+  const m = key.match(/^(?:技能机|招式学习器|招式记录|秘传技能机|秘传学习器|秘传机|TM\d*|TR\d*|HM\d*)\s*[·・:：\-_\s]\s*(.+)$/i);
+  if (!m) {
+    // Also tolerate suffix form like "十万伏特技能机"
+    const suffixMatch = key.match(/^(.+?)(?:技能机|招式学习器|招式记录)$/);
+    if (!suffixMatch) return { isTm: false, isLegacyHm };
+    const moveId = normalizeMoveId(suffixMatch[1].trim());
+    if (!moveId) return { isTm: false, isLegacyHm };
+    return {
+      isTm: true,
+      isLegacyHm,
+      moveId,
+      moveNameCn: store.getMoveCn(moveId),
+    };
+  }
   const rawMove = m[1].trim();
   const moveId = normalizeMoveId(rawMove);
-  if (!moveId) return { isTm: true };
+  if (!moveId) return { isTm: true, isLegacyHm };
   return {
     isTm: true,
+    isLegacyHm,
     moveId,
     moveNameCn: store.getMoveCn(moveId),
   };
+}
+
+/**
+ * Normalize any TM (or accidental legacy HM) bag key into canonical "技能机·<中文招式名>".
+ * Returns null if it is an unresolvable retired HM shell (so it won't enter the bag).
+ */
+export function normalizeTmBagKey(bagKey: string): string | null {
+  const parsed = parseTmBagKey(bagKey);
+  if (parsed.isTm && parsed.moveNameCn) {
+    return `技能机·${parsed.moveNameCn}`;
+  }
+  if (parsed.isLegacyHm) {
+    return null;
+  }
+  return bagKey.trim();
 }

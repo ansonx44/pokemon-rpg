@@ -82,7 +82,7 @@ export const PokedexView: React.FC = () => {
   const [detailShiny, setDetailShiny] = useState(false);
   const [previewLevel, setPreviewLevel] = useState(50);
   const [playingCry, setPlayingCry] = useState(false);
-  const [moveFilterTab, setMoveFilterTab] = useState<'all' | 'levelup' | 'tm' | 'tutor' | 'egg'>('all');
+  const [moveFilterTab, setMoveFilterTab] = useState<'all' | 'levelup' | 'tm' | 'tutor' | 'egg' | 'event'>('all');
   const [moveSearch, setMoveSearch] = useState('');
   const [inspectedMove, setInspectedMove] = useState<any | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -93,7 +93,7 @@ export const PokedexView: React.FC = () => {
   const [addShiny, setAddShiny] = useState(false);
   const [addIllegalAb, setAddIllegalAb] = useState('');
 
-  const isPixel = config.theme === 'pixel';
+  const isPixel = config.spriteStyle === 'pixel';
   const PAGE_SIZE = listOnly ? 96 : 48;
 
   useEffect(() => {
@@ -891,7 +891,7 @@ export const PokedexView: React.FC = () => {
 
             {/* Full Learnset & Acquisition Methods + Clickable Move Inspector */}
             {selected.allMovesDetailed?.length > 0 && (() => {
-              const counts = selected.moveMethodCounts || { all: selected.allMovesDetailed.length, levelup: 0, tm: 0, tutor: 0, egg: 0 };
+              const counts = selected.moveMethodCounts || { all: selected.allMovesDetailed.length, levelup: 0, tm: 0, tutor: 0, egg: 0, event: 0 };
               const kw = moveSearch.trim().toLowerCase();
               const filteredMoves = (selected.allMovesDetailed as any[]).filter(mv => {
                 if (moveFilterTab !== 'all' && !(mv.methods || []).includes(moveFilterTab)) return false;
@@ -904,22 +904,49 @@ export const PokedexView: React.FC = () => {
 
               const sendLearnIntentToStory = (mv: any) => {
                 const monName = ownedMon?.nickname || ownedMon?.nameCn || selected.nameCn;
-                const how = (mv.methods || []).includes('egg')
-                  ? '通过前辈切磋、模仿香草特训或培育屋指导学习遗传招式'
-                  : (mv.methods || []).includes('tm')
-                    ? '通过寻找或使用技能机学习招式'
-                    : '通过拜访城镇招式教学狂或导师特训学习招式';
-                setPendingStoryDraft(`我想安排${monName}${how}【${mv.nameCn}】。`);
+                const methods: string[] = mv.methods || [];
+                const labels: string[] = mv.methodLabelsCn || [];
+                // If player already owns a matching TM in bag and this move is TM-learnable, route directly to bag TM story action
+                const bagEntries = Object.entries(currentSave?.state.bag || {}).filter(([, c]) => c > 0);
+                const ownedTmKey = methods.includes('tm')
+                  ? bagEntries.find(([k]) => {
+                      const trimmed = k.trim();
+                      const m = trimmed.match(/^(?:技能机|招式学习器|招式记录|TM\d*|TR\d*)\s*[·・:：\-_\s]+(.+)$/i);
+                      if (!m) return false;
+                      const movePart = m[1].trim().toLowerCase();
+                      return movePart === String(mv.nameCn || '').toLowerCase() || movePart === String(mv.name || '').toLowerCase();
+                    })?.[0]
+                  : undefined;
+
+                if (ownedTmKey) {
+                  setPendingStoryDraft(
+                    `我从背包里取出【${ownedTmKey}】，准备让【${monName}】学习招式【${mv.nameCn}】，请演绎学习过程并结算变量。`,
+                  );
+                  setSelected(null);
+                  setTab('story');
+                  showToast(`检测到背包已有「${ownedTmKey}」，已填入剧情使用行动！`);
+                  return;
+                }
+
+                const howParts: string[] = [];
+                if (methods.includes('tm')) howParts.push('寻找/购买对应技能机学习');
+                if (methods.includes('tutor')) howParts.push('拜访城镇招式教学狂或导师传授');
+                if (methods.includes('egg')) howParts.push('通过前辈切磋、模仿香草特训或培育屋指导领悟遗传招式');
+                if (methods.includes('event')) howParts.push('通过特别秘境传承或专属特训领悟特别招式');
+                const how = howParts.length > 0 ? howParts.join('，或') : '按原本途径学习';
+                setPendingStoryDraft(
+                  `我想安排${monName}按原版途径（${labels.join(' / ') || '全世代可学'}）${how}【${mv.nameCn}】。`,
+                );
                 setSelected(null);
                 setTab('story');
-                showToast(`已填入剧情学招行动：「${mv.nameCn}」，发送后将由 AI 演绎并通过内置骰子判定！`);
+                showToast(`已按原获得方式填入剧情学招行动：「${mv.nameCn}」`);
               };
 
               return (
                 <div className="card" style={{ padding: 12 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 8 }}>
                     <div style={{ fontWeight: 800, fontSize: 13 }}>
-                      📖 可学招式与获得途径（共 {counts.all} 招 · 点击招式查看详细效果）
+                      📖 全世代（G1-G9）可学招式与原本获得方式（共 {counts.all} 招 · 点击招式查看详情）
                     </div>
                     <input
                       className="input"
@@ -938,6 +965,7 @@ export const PokedexView: React.FC = () => {
                         ['tm', `💿 技能机 (${counts.tm})`],
                         ['tutor', `🎓 招式教学 (${counts.tutor})`],
                         ['egg', `🥚 遗传招式 (${counts.egg})`],
+                        ...(counts.event > 0 ? ([['event', `✨ 特别/专属 (${counts.event})`]] as const) : []),
                       ] as const
                     ).map(([tk, label]) => (
                       <button
@@ -960,7 +988,7 @@ export const PokedexView: React.FC = () => {
                         padding: 10,
                         marginBottom: 8,
                         borderColor: 'var(--accent)',
-                        background: 'rgba(56, 189, 248, 0.08)',
+                        background: 'var(--bg-subtle)',
                         fontSize: 12,
                       }}
                     >
@@ -972,6 +1000,9 @@ export const PokedexView: React.FC = () => {
                             {inspectedMove.typeCn}
                           </span>
                           <span className="tag-badge" style={{ fontSize: 10.5 }}>{inspectedMove.categoryCn}</span>
+                          {inspectedMove.gensLabel && (
+                            <span className="tag-badge" style={{ fontSize: 10.5 }}>{inspectedMove.gensLabel}</span>
+                          )}
                         </div>
                         <button type="button" className="btn" style={{ padding: '1px 6px', fontSize: 11 }} onClick={() => setInspectedMove(null)}>
                           ✕
@@ -985,17 +1016,25 @@ export const PokedexView: React.FC = () => {
                           <span>优先度：<strong>{inspectedMove.priority > 0 ? `+${inspectedMove.priority}` : inspectedMove.priority}</strong></span>
                         )}
                       </div>
+                      {(inspectedMove.methodLabelsCn || []).length > 0 && (
+                        <div style={{ marginTop: 5, display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>获得方式：</span>
+                          {(inspectedMove.methodLabelsCn as string[]).map(lb => (
+                            <span key={lb} className="tag-badge" style={{ fontSize: 10.5 }}>{lb}</span>
+                          ))}
+                        </div>
+                      )}
                       {inspectedMove.descCn && (
-                        <div style={{ marginTop: 4, color: 'var(--text-primary)', lineHeight: 1.5 }}>{inspectedMove.descCn}</div>
+                        <div style={{ marginTop: 5, color: 'var(--text-primary)', lineHeight: 1.55 }}>{inspectedMove.descCn}</div>
                       )}
                     </div>
                   )}
 
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(238px, 1fr))', gap: 6, maxHeight: 300, overflowY: 'auto' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(244px, 1fr))', gap: 6, maxHeight: 300, overflowY: 'auto' }}>
                     {filteredMoves.map((mv: any) => {
                       const canStoryLearn = Boolean(
                         currentSave &&
-                          (mv.methods || []).some((mt: string) => mt === 'tm' || mt === 'tutor' || mt === 'egg'),
+                          (mv.methods || []).some((mt: string) => mt === 'tm' || mt === 'tutor' || mt === 'egg' || mt === 'event'),
                       );
                       const isInspected = inspectedMove?.id === mv.id;
                       return (
@@ -1005,7 +1044,7 @@ export const PokedexView: React.FC = () => {
                             padding: '6px 9px',
                             borderRadius: 'var(--radius-sm)',
                             border: `1px solid ${isInspected ? 'var(--accent)' : 'var(--border-color)'}`,
-                            background: isInspected ? 'rgba(56, 189, 248, 0.08)' : undefined,
+                            background: isInspected ? 'var(--bg-subtle)' : undefined,
                             display: 'flex',
                             flexDirection: 'column',
                             gap: 4,
@@ -1016,16 +1055,21 @@ export const PokedexView: React.FC = () => {
                         >
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                             <strong style={{ fontSize: 12.5 }}>{mv.nameCn}</strong>
-                            <span className="type-pill" style={{ background: TYPE_COLORS[mv.type] || '#64748b', fontSize: 10 }}>
-                              {mv.typeCn}
-                            </span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+                              {mv.gensLabel && (
+                                <span style={{ fontSize: 10, color: 'var(--text-muted)' }}>{mv.gensLabel}</span>
+                              )}
+                              <span className="type-pill" style={{ background: TYPE_COLORS[mv.type] || '#64748b', fontSize: 10 }}>
+                                {mv.typeCn}
+                              </span>
+                            </div>
                           </div>
                           <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                            {mv.categoryCn} · 威力 {mv.basePower || '—'} · 命中 {mv.accuracy === true ? '必中' : `${mv.accuracy}%`}
+                            {mv.categoryCn} · 威力 {mv.basePower || '—'} · 命中 {mv.accuracy === true ? '必中' : `${mv.accuracy}%`} · PP {mv.pp || '—'}
                           </div>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                             <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
-                              {(mv.methodLabels || []).map((lb: string) => (
+                              {(mv.methodLabelsCn || []).map((lb: string) => (
                                 <span key={lb} className="tag-badge" style={{ fontSize: 10, padding: '1px 5px' }}>
                                   {lb}
                                 </span>
@@ -1036,7 +1080,7 @@ export const PokedexView: React.FC = () => {
                                 type="button"
                                 className="btn"
                                 style={{ padding: '1px 6px', fontSize: 10 }}
-                                title="将该招式学习意向填入剧情行动框，由剧情 LLM 演绎与内置骰子检定"
+                                title="按该招式原本获得方式填入剧情行动框，由剧情 LLM 演绎与内置骰子检定"
                                 onClick={e => {
                                   e.stopPropagation();
                                   sendLearnIntentToStory(mv);

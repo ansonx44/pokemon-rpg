@@ -192,7 +192,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
           style={{
             padding: '10px 14px',
             borderBottom: '1px solid var(--border-color)',
-            background: isPixel ? 'var(--bg-card)' : 'rgba(15, 23, 42, 0.92)',
+            background: 'var(--bg-panel-solid)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',

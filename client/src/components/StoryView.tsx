@@ -23,20 +23,26 @@ import {
   HardDrive,
   Map as MapIcon,
   Smartphone,
+  BookMarked,
+  Edit3,
+  Save,
   X,
 } from 'lucide-react';
 import {
+  AURA_HOOK_CATALOG,
+  AURA_RANK_SPECS,
   BAG_ITEM_CATALOG,
   MOVE_TARGET_CN,
   NATURES_CN,
   TYPE_CN,
   TYPE_COLORS,
   evaluateIvPotential,
+  formatAuraBreakdown,
   getPartnerTierByCommandLevel,
   getPartnerTierLabelCn,
   resolveTrainerAuras,
 } from '@shared/constants';
-import type { ParsedStoryMessage, PokedexMove, PokemonInstance, StatKey } from '@shared/types';
+import type { AuraHookType, AuraRank, BattleStatKey, ParsedStoryMessage, PokedexMove, PokemonInstance, StatKey } from '@shared/types';
 import { api } from '../api';
 import { useAppStore } from '../store';
 import { PokemonSprite } from './PokemonSprite';
@@ -105,10 +111,18 @@ export const StoryView: React.FC = () => {
   const [personaEditId, setPersonaEditId] = useState('');
   const [personaDraft, setPersonaDraft] = useState('');
   const [auraModalOpen, setAuraModalOpen] = useState(false);
+  const [editingAuraId, setEditingAuraId] = useState<string | null>(null);
+  const [auraEditTitle, setAuraEditTitle] = useState('');
+  const [auraEditRank, setAuraEditRank] = useState<AuraRank>('C');
+  const [auraEditDesc, setAuraEditDesc] = useState('');
+  const [auraEditHookType, setAuraEditHookType] = useState<AuraHookType>('contact_power_boost');
+  const [auraEditHookValue, setAuraEditHookValue] = useState<number>(1.2);
+  const [auraEditStats, setAuraEditStats] = useState<BattleStatKey[]>([]);
   const [boxModalOpen, setBoxModalOpen] = useState(false);
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [bagCategoryFilter, setBagCategoryFilter] = useState('全部');
+  const [activeBagTmKey, setActiveBagTmKey] = useState<string | null>(null);
   const [itemMetaReady, setItemMetaReady] = useState(false);
   const [detailModalMon, setDetailModalMon] = useState<PokemonInstance | null>(null);
   const [detailModalTab, setDetailModalTab] = useState<'stats' | 'moves'>('stats');
@@ -116,9 +130,40 @@ export const StoryView: React.FC = () => {
   const [detailModalBusy, setDetailModalBusy] = useState(false);
   const [hoveredMove, setHoveredMove] = useState<{ move: PokedexMove; x: number; y: number } | null>(null);
   const feedRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
   const confirmTimerRef = useRef<number | null>(null);
 
   const isInActiveBattle = Boolean(battle && !battle.ended);
+
+  const extractTmMoveLabel = (bagKey: string): string => {
+    const m = bagKey.trim().match(/^(?:技能机|招式学习器|招式记录|TM\d*|TR\d*)\s*[·・:：\-_\s]+(.+)$/i);
+    if (m) return m[1].trim();
+    return bagKey.replace(/(?:技能机|招式学习器|招式记录)$/, '').trim() || bagKey;
+  };
+
+  const queueTmUseInStory = (
+    bagKey: string,
+    moveNameCn?: string,
+    targetMon?: { nameCn: string; nickname?: string } | null,
+  ) => {
+    if (isInActiveBattle) {
+      showToast('对战进行中无法使用技能机，请战后再交由剧情学习！');
+      return;
+    }
+    const moveLabel = (moveNameCn || extractTmMoveLabel(bagKey)).trim();
+    const monLabel = targetMon ? targetMon.nickname || targetMon.nameCn : '';
+    const promptLine = monLabel
+      ? `我从背包里取出【${bagKey}】，准备让【${monLabel}】学习招式【${moveLabel}】，请演绎学习过程并结算变量。`
+      : `我从背包里取出【${bagKey}】，打算让合适的宝可梦学习招式【${moveLabel}】，请演绎学习过程并结算变量。`;
+    setInput(prev => (prev.trim() ? `${prev.trim()}\n${promptLine}` : promptLine));
+    setActiveBagTmKey(null);
+    setDetailModalMon(null);
+    setHoveredMove(null);
+    showToast(`已填入剧情行动，发送后由剧情 AI 演绎消耗与学招变量结算！`);
+    window.setTimeout(() => {
+      composerRef.current?.focus();
+    }, 30);
+  };
 
   const armConfirm = (key: string) => {
     setConfirmKey(key);
@@ -255,7 +300,7 @@ export const StoryView: React.FC = () => {
     }
   };
 
-  const isPixel = config.theme === 'pixel';
+  const isPixel = config.spriteStyle === 'pixel';
 
   useEffect(() => {
     if (feedRef.current) {
@@ -306,7 +351,9 @@ export const StoryView: React.FC = () => {
   const effectivePersonaDesc = (activeUserPersona?.description || state.trainer.persona || '').trim();
   const cmdLv = state.trainer.commandLevel ?? 15;
   const partnerTierLabel = getPartnerTierLabelCn(getPartnerTierByCommandLevel(cmdLv));
-  const latestBgm = [...currentSave.messages].reverse().find(m => m.bgm)?.bgm;
+  const latestAssistantMsg = [...currentSave.messages].reverse().find(m => m.role === 'assistant');
+  const latestBgm = latestAssistantMsg?.bgm?.trim() || '';
+  const latestFloorEnv = latestAssistantMsg?.stateSnapshot?.environment || state.environment;
 
   const toggleBlock = (key: string) =>
     setExpandedBlocks(prev => ({ ...prev, [key]: !prev[key] }));
@@ -439,16 +486,37 @@ export const StoryView: React.FC = () => {
       <div key={m.id} className="msg-bubble assistant">
         {/* Top meta chips: BGM / Drafting + Floor Actions (Regenerate / Delete) */}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10, alignItems: 'center' }}>
-          {m.bgm && (
+          {m.bgm ? (
             <button
               type="button"
               className="tag-badge bgm-chip-btn"
-              title="点击立即使用洛托姆音乐盒点播此曲"
-              onClick={() => useAppStore.getState().requestBgm(m.bgm!)}
+              title="点击立即使用洛托姆音乐盒点播本楼宝可梦 BGM"
+              onClick={() =>
+                useAppStore.getState().requestBgm(m.bgm!, {
+                  region: m.stateSnapshot?.environment?.region || state.environment.region,
+                  location: m.stateSnapshot?.environment?.location || state.environment.location,
+                  time: m.stateSnapshot?.environment?.time || state.environment.time,
+                })
+              }
             >
               <Music size={12} /> BGM: {m.bgm} ▶
             </button>
-          )}
+          ) : m.stateSnapshot?.environment?.location ? (
+            <button
+              type="button"
+              className="tag-badge bgm-chip-btn"
+              title="点击点播本楼所在地点对应的宝可梦官方 OST"
+              onClick={() =>
+                useAppStore.getState().requestBgm('', {
+                  region: m.stateSnapshot?.environment?.region,
+                  location: m.stateSnapshot?.environment?.location,
+                  time: m.stateSnapshot?.environment?.time,
+                })
+              }
+            >
+              <Music size={12} /> 地点配乐: {m.stateSnapshot.environment.location} ▶
+            </button>
+          ) : null}
           {m.drafting && (
             <button className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => toggleBlock(draftKey)}>
               思考推演 {expandedBlocks[draftKey] ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
@@ -600,20 +668,33 @@ export const StoryView: React.FC = () => {
               <MapPin size={12} color="var(--accent)" /> {state.environment.region} · {state.environment.location}
               <span style={{ opacity: 0.72, fontSize: 11, marginLeft: 3 }}>🗺️ 地图</span>
             </button>
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: '4px 9px', fontSize: 12 }}
+              title="查看原卡 14.5 全部世界书条目及当前存档本回合实际触发的设定"
+              onClick={() => setTab('worldbook')}
+            >
+              <BookMarked size={12} color="var(--gold)" /> 世界书
+            </button>
             <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               {state.environment.date} {state.environment.time} · {state.environment.weather}
             </span>
-            {latestBgm && (
-              <button
-                type="button"
-                className="btn bgm-toolbar-btn"
-                style={{ padding: '3px 9px', fontSize: 12, color: 'var(--accent)' }}
-                title="点击立即在洛托姆音乐盒中播放当前剧情 BGM"
-                onClick={() => useAppStore.getState().requestBgm(latestBgm)}
-              >
-                <Music size={12} /> {latestBgm} ▶
-              </button>
-            )}
+            <button
+              type="button"
+              className="btn bgm-toolbar-btn"
+              style={{ padding: '3px 9px', fontSize: 12, color: 'var(--accent)' }}
+              title={latestBgm ? '点击播放当前楼层宝可梦 BGM' : `点击播放「${latestFloorEnv.location}」对应的宝可梦官方 OST`}
+              onClick={() =>
+                useAppStore.getState().requestBgm(latestBgm, {
+                  region: latestFloorEnv.region,
+                  location: latestFloorEnv.location,
+                  time: latestFloorEnv.time,
+                })
+              }
+            >
+              <Music size={12} /> {latestBgm || `${latestFloorEnv.location} OST`} ▶
+            </button>
           </div>
 
           {config.cheatMode && (
@@ -716,6 +797,7 @@ export const StoryView: React.FC = () => {
 
         <div className="story-composer">
           <textarea
+            ref={composerRef}
             className="textarea"
             rows={2}
             value={input}
@@ -1001,35 +1083,102 @@ export const StoryView: React.FC = () => {
                   该分类暂无道具
                 </div>
               ) : (
-                filteredBag.map(it => (
-                  <div
-                    key={it.id}
-                    title={it.desc || it.nameCn}
-                    style={{
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: 8,
-                      borderBottom: '1px dashed var(--border-color)',
-                      paddingBottom: 5,
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                      <ItemIcon itemId={it.id} nameCn={it.nameCn} size={22} />
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                          {it.nameCn}
-                        </div>
-                        {it.desc && (
-                          <div style={{ fontSize: 10.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                            {it.desc}
+                filteredBag.map(it => {
+                  const isTmItem = it.cat === '招式学习器';
+                  const isPickingTarget = isTmItem && activeBagTmKey === it.id;
+                  return (
+                    <div
+                      key={it.id}
+                      title={it.desc || it.nameCn}
+                      style={{
+                        borderBottom: '1px dashed var(--border-color)',
+                        paddingBottom: 6,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 8,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                          <ItemIcon itemId={it.id} nameCn={it.nameCn} size={22} />
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {it.nameCn}
+                            </div>
+                            {it.desc && (
+                              <div style={{ fontSize: 10.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {it.desc}
+                              </div>
+                            )}
                           </div>
-                        )}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                          {isTmItem && (
+                            <button
+                              type="button"
+                              className={`btn ${isPickingTarget ? 'btn-primary' : ''}`}
+                              style={{ padding: '2px 7px', fontSize: 10.5 }}
+                              disabled={isInActiveBattle || streaming}
+                              title="交给剧情 AI 演绎技能机教学过程并通过变量结算消耗与学招"
+                              onClick={() => setActiveBagTmKey(prev => (prev === it.id ? null : it.id))}
+                            >
+                              {isPickingTarget ? '收起' : '📖 剧情使用'}
+                            </button>
+                          )}
+                          <strong>× {it.count}</strong>
+                        </div>
                       </div>
+
+                      {isPickingTarget && (
+                        <div
+                          style={{
+                            background: 'var(--bg-subtle)',
+                            border: '1px solid var(--border-color)',
+                            borderRadius: 'var(--radius-sm)',
+                            padding: 7,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 5,
+                          }}
+                        >
+                          <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', fontWeight: 700 }}>
+                            选择让哪只宝可梦在剧情中学习（发送后由 LLM 结算消耗与招式变量）：
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                            {state.party.map(mon => (
+                              <button
+                                key={mon.uid}
+                                type="button"
+                                className="btn"
+                                style={{ padding: '3px 7px', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                                onClick={() => queueTmUseInStory(it.id, extractTmMoveLabel(it.nameCn), mon)}
+                              >
+                                <PokemonSprite speciesId={mon.speciesId} num={mon.speciesNum} shiny={mon.shiny} pixel={isPixel} size={22} />
+                                <span>{mon.nickname || mon.nameCn}</span>
+                                <span style={{ fontSize: 10, opacity: 0.7 }}>Lv.{mon.level}</span>
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '3px 7px', fontSize: 11 }}
+                              onClick={() => queueTmUseInStory(it.id, extractTmMoveLabel(it.nameCn), null)}
+                            >
+                              剧情中决定给谁
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
-                    <strong style={{ flexShrink: 0 }}>× {it.count}</strong>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           );
@@ -1679,6 +1828,90 @@ export const StoryView: React.FC = () => {
                   </div>
                 </div>
 
+                {/* Bag TMs — routed to Story LLM + <state_patch> instead of direct local consumption */}
+                {detailModalData.tmsInBag.length > 0 && (
+                  <div className="card" style={{ padding: 12 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 8 }}>
+                      <div style={{ fontWeight: 800, fontSize: 13 }}>
+                        💿 背包里的技能机（交由剧情 AI 演绎与变量结算 · 共 {detailModalData.tmsInBag.length} 种）
+                      </div>
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                        不会直接扣除，填入剧情行动由 LLM 跑变量
+                      </span>
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 6, maxHeight: 170, overflowY: 'auto' }}>
+                      {detailModalData.tmsInBag.map(tm => {
+                        const mv = tm.moveDetail;
+                        const moveLabel = mv?.nameCn || extractTmMoveLabel(tm.bagKey);
+                        const locked = detailModalData.inBattle || isInActiveBattle || streaming;
+                        const canUse = !tm.alreadyLearned && tm.compatible;
+                        return (
+                          <div
+                            key={tm.bagKey}
+                            onMouseEnter={e => mv && showMoveHover(mv, e)}
+                            onMouseMove={moveHoverTrack}
+                            onMouseLeave={clearMoveHover}
+                            style={{
+                              padding: '7px 9px',
+                              borderRadius: 'var(--radius-sm)',
+                              border: '1px solid var(--border-color)',
+                              background: canUse ? 'var(--bg-subtle)' : undefined,
+                              opacity: tm.alreadyLearned || !tm.compatible ? 0.72 : 1,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 5,
+                              fontSize: 12,
+                            }}
+                          >
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                                <ItemIcon itemId={tm.bagKey} nameCn={tm.bagKey} size={20} />
+                                <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  {tm.bagKey}
+                                </strong>
+                              </div>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                                {mv && (
+                                  <span className="type-pill" style={{ background: TYPE_COLORS[mv.type] || '#64748b', fontSize: 10 }}>
+                                    {mv.typeCn}
+                                  </span>
+                                )}
+                                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>×{tm.count}</span>
+                              </div>
+                            </div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                              {tm.alreadyLearned ? (
+                                <span style={{ fontSize: 11, color: 'var(--green)', fontWeight: 700 }}>✓ 已掌握</span>
+                              ) : tm.compatible ? (
+                                <>
+                                  <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                                    {mv ? `${mv.categoryCn} · 威 ${mv.basePower || '—'}` : '可学习'}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="btn btn-primary"
+                                    style={{ padding: '2px 8px', fontSize: 11 }}
+                                    disabled={locked}
+                                    onClick={() => queueTmUseInStory(tm.bagKey, moveLabel, detailModalMon)}
+                                  >
+                                    📖 剧情使用
+                                  </button>
+                                </>
+                              ) : (
+                                <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                                  {tm.origMethodLabelsCn && tm.origMethodLabelsCn.length > 0
+                                    ? `不可用技能机 · 原途径：${tm.origMethodLabelsCn.join(' / ')}`
+                                    : '该物种全世代无法用技能机学习'}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                   <button
                     type="button"
@@ -1826,61 +2059,115 @@ export const StoryView: React.FC = () => {
         );
       })()}
 
-      {/* Card 14.5 Unlocked Auras Roster & Switch Modal (Only Unlocked Auras!) */}
+      {/* Card 14.5 Standardized Unlocked Auras Roster, Spec Guide & Editor Modal */}
       {auraModalOpen && (
-        <div className="modal-backdrop" style={{ zIndex: 1040 }} onClick={() => setAuraModalOpen(false)}>
+        <div
+          className="modal-backdrop"
+          style={{ zIndex: 1040 }}
+          onClick={() => {
+            setAuraModalOpen(false);
+            setEditingAuraId(null);
+          }}
+        >
           <div
             className="modal-panel"
-            style={{ width: 'min(640px, 93vw)', maxHeight: '86vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}
+            style={{ width: 'min(700px, 94vw)', maxHeight: '88vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}
             onClick={e => e.stopPropagation()}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <strong style={{ fontSize: 15 }}>🛡️ 已获得气场库 & 启用切换（共 {unlockedAuras.length} 个）</strong>
+                <strong style={{ fontSize: 15 }}>🛡️ 已获得气场库 &amp; 原卡 14.5 规范面板（共 {unlockedAuras.length} 个）</strong>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                  仅记录本存档旅途中实际觉醒/获得的气场；非战斗状态可自由切换当前战斗生效的气场。
+                  每条气场均按原卡 14.5 规则区分 ① 招牌机制（引擎实装结算）与 ② 能力加成；非战斗状态可自由切换或规范编辑。
                 </div>
               </div>
-              <button type="button" className="btn" style={{ padding: '4px 9px', fontSize: 12 }} onClick={() => setAuraModalOpen(false)}>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '4px 9px', fontSize: 12 }}
+                onClick={() => {
+                  setAuraModalOpen(false);
+                  setEditingAuraId(null);
+                }}
+              >
                 关闭
               </button>
             </div>
 
+            <details className="aura-spec-guide">
+              <summary>📖 原卡 14.5 气场分级规范速查（C / B / A / S · 禁止无量化空话）</summary>
+              <div className="aura-spec-grid">
+                {(['C', 'B', 'A', 'S'] as AuraRank[]).map(rk => {
+                  const sp = AURA_RANK_SPECS[rk];
+                  return (
+                    <div key={rk} className="aura-spec-tier">
+                      <div style={{ fontWeight: 900, fontSize: 12, color: 'var(--purple)' }}>{sp.titleCn}</div>
+                      <div style={{ fontSize: 11.5, marginTop: 3 }}>• <strong>① 招牌</strong>：{sp.effect1Rule}</div>
+                      <div style={{ fontSize: 11.5 }}>• <strong>② 能力</strong>：{sp.effect2Rule}</div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>{sp.deedScope}</div>
+                    </div>
+                  );
+                })}
+              </div>
+            </details>
+
             {isInActiveBattle && (
               <div className="card" style={{ padding: '8px 10px', borderColor: 'var(--danger)', color: 'var(--danger)', fontSize: 12, fontWeight: 700 }}>
-                ⚔️ 战斗进行中无法切换启用气场，请战斗结束后再调整！
+                ⚔️ 战斗进行中无法切换或编辑气场，请战斗结束后再调整！
               </div>
             )}
 
             {unlockedAuras.length === 0 ? (
               <div className="card" style={{ padding: 20, textAlign: 'center', fontSize: 12.5, color: 'var(--text-muted)' }}>
-                当前尚未觉醒任何气场。继续冒险、完成委托或触发关键契机后，AI 将按原卡 14.5 规则为你觉醒初始 C 级气场及后续 B / A / S 级专属气场并自动收录于此。
+                当前尚未觉醒任何气场。继续冒险、完成委托或触发关键契机后，AI 将按原卡 14.5 规范为你觉醒量化 C 级气场及后续 B / A / S 级专属气场并自动收录于此。
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {unlockedAuras.map((a, idx) => {
                   const isActive = trainerAura?.id === a.id;
                   const delAuraKey = `del_aura_${a.id}`;
                   const confirmingDel = confirmKey === delAuraKey;
+                  const bd = formatAuraBreakdown(a);
+                  const isEditingThis = editingAuraId === a.id;
+
+                  const openEditor = () => {
+                    const primaryHook = bd.normalized.hooks[0];
+                    setEditingAuraId(a.id);
+                    setAuraEditTitle(bd.normalized.title);
+                    setAuraEditRank(bd.normalized.rank);
+                    setAuraEditDesc(bd.normalized.description);
+                    setAuraEditHookType(primaryHook?.type || 'contact_power_boost');
+                    setAuraEditHookValue(
+                      typeof primaryHook?.value === 'number'
+                        ? primaryHook.value
+                        : AURA_HOOK_CATALOG.find(h => h.type === (primaryHook?.type || 'contact_power_boost'))?.defaultValue || 1.2,
+                    );
+                    setAuraEditStats(
+                      Object.entries(bd.normalized.statMultipliers || {})
+                        .filter(([, v]) => typeof v === 'number' && v > 1)
+                        .map(([k]) => k as BattleStatKey),
+                    );
+                  };
+
                   return (
                     <div
                       key={a.id}
                       className="card"
                       style={{
-                        padding: 12,
+                        padding: 13,
                         borderColor: isActive ? 'var(--purple)' : undefined,
-                        background: isActive ? 'rgba(167, 139, 250, 0.12)' : undefined,
+                        background: isActive ? 'rgba(167, 139, 250, 0.1)' : undefined,
                         display: 'flex',
                         flexDirection: 'column',
-                        gap: 6,
+                        gap: 8,
                       }}
                     >
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                           <span className="tag-badge" style={{ fontSize: 11, color: 'var(--purple)', fontWeight: 800 }}>
-                            槽位 {idx + 1} · {a.rank}级
+                            槽位 {idx + 1} · {bd.rankMeta.titleCn}
                           </span>
-                          <strong style={{ fontSize: 14 }}>{a.title}</strong>
+                          <strong style={{ fontSize: 14.5 }}>{bd.normalized.title}</strong>
                           {isActive && (
                             <span className="tag-badge" style={{ fontSize: 10.5, color: 'var(--success)', borderColor: 'var(--success)' }}>
                               ● 当前生效中
@@ -1888,7 +2175,7 @@ export const StoryView: React.FC = () => {
                           )}
                         </div>
                         <div style={{ display: 'flex', gap: 6 }}>
-                          {!isActive && (
+                          {!isActive && !isEditingThis && (
                             <button
                               type="button"
                               className="btn btn-primary"
@@ -1909,6 +2196,15 @@ export const StoryView: React.FC = () => {
                           )}
                           <button
                             type="button"
+                            className={`btn ${isEditingThis ? 'btn-gold' : ''}`}
+                            style={{ padding: '3px 9px', fontSize: 11.5 }}
+                            disabled={isInActiveBattle}
+                            onClick={() => (isEditingThis ? setEditingAuraId(null) : openEditor())}
+                          >
+                            <Edit3 size={11} /> {isEditingThis ? '取消编辑' : '规范编辑'}
+                          </button>
+                          <button
+                            type="button"
                             className={`btn ${confirmingDel ? 'btn-danger' : ''}`}
                             style={{ padding: '3px 8px', fontSize: 11 }}
                             disabled={isInActiveBattle}
@@ -1921,6 +2217,7 @@ export const StoryView: React.FC = () => {
                               try {
                                 const res = await api.removeUnlockedAura(currentSave.id, a.id);
                                 setCurrentSave(res.save);
+                                setEditingAuraId(null);
                                 showToast(`已移出气场「${a.title}」`);
                               } catch (err: any) {
                                 showToast(`移出失败：${err?.message || err}`);
@@ -1931,9 +2228,209 @@ export const StoryView: React.FC = () => {
                           </button>
                         </div>
                       </div>
-                      <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-                        {a.description}
-                      </div>
+
+                      {!isEditingThis ? (
+                        <>
+                          {/* Structured ① Effect & ② Stat Multiplier Rows */}
+                          <div className="aura-effect-rows">
+                            <div className="aura-effect-row">
+                              <span className="aura-effect-key">① 招牌机制（实战生效）</span>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                                {bd.effect1Tags.map((tag, ti) => (
+                                  <span key={ti} className="aura-engine-pill">
+                                    ⚡ {tag}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                            <div className="aura-effect-row">
+                              <span className="aura-effect-key">② 能力倍率</span>
+                              <span style={{ fontSize: 12, fontWeight: 700, color: bd.normalized.rank === 'C' ? 'var(--text-muted)' : 'var(--accent)' }}>
+                                {bd.effect2Text}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div style={{ fontSize: 12.2, color: 'var(--text-secondary)', lineHeight: 1.58 }}>
+                            {bd.normalized.description}
+                          </div>
+                          {!bd.hasExplicitNumbersInDesc && (
+                            <div style={{ fontSize: 11, color: 'var(--gold)' }}>
+                              💡 提示：该描述未包含精确数值，系统已按原卡规则自动推演并挂载上方「⚡ 实战生效」机制，点击「规范编辑」可一键改写为标准量化描述。
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="aura-edit-box">
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 145px', gap: 8 }}>
+                            <div>
+                              <label style={{ fontSize: 11, fontWeight: 700, display: 'block', marginBottom: 2 }}>气场名称</label>
+                              <input className="input" value={auraEditTitle} onChange={e => setAuraEditTitle(e.target.value)} />
+                            </div>
+                            <div>
+                              <label style={{ fontSize: 11, fontWeight: 700, display: 'block', marginBottom: 2 }}>评级（按原卡护栏）</label>
+                              <select
+                                className="select"
+                                value={auraEditRank}
+                                onChange={e => {
+                                  const nr = e.target.value as AuraRank;
+                                  setAuraEditRank(nr);
+                                  const maxS = AURA_RANK_SPECS[nr].maxStatCount;
+                                  setAuraEditStats(prev => prev.slice(0, maxS));
+                                }}
+                              >
+                                <option value="C">C 级（单① / 无②）</option>
+                                <option value="B">B 级（单① + 单②）</option>
+                                <option value="A">A 级（双① + ≤2②）</option>
+                                <option value="S">S 级（三① + 全②）</option>
+                              </select>
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 8 }}>
+                            <div>
+                              <label style={{ fontSize: 11, fontWeight: 700, display: 'block', marginBottom: 2 }}>① 核心战斗引擎挂钩</label>
+                              <select
+                                className="select"
+                                value={auraEditHookType}
+                                onChange={e => {
+                                  const ht = e.target.value as AuraHookType;
+                                  setAuraEditHookType(ht);
+                                  const cat = AURA_HOOK_CATALOG.find(c => c.type === ht);
+                                  if (cat?.defaultValue) setAuraEditHookValue(cat.defaultValue);
+                                }}
+                              >
+                                {AURA_HOOK_CATALOG.map(h => (
+                                  <option key={h.type} value={h.type}>
+                                    {h.label}（{h.trigger} → {h.effectText}）
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <div>
+                              <label style={{ fontSize: 11, fontWeight: 700, display: 'block', marginBottom: 2 }}>倍率/比例值</label>
+                              <input
+                                className="input"
+                                type="number"
+                                step={0.05}
+                                min={0.05}
+                                max={1.5}
+                                value={auraEditHookValue}
+                                onChange={e => setAuraEditHookValue(Number(e.target.value) || 1.2)}
+                              />
+                            </div>
+                          </div>
+
+                          {AURA_RANK_SPECS[auraEditRank].maxStatCount > 0 && (
+                            <div>
+                              <label style={{ fontSize: 11, fontWeight: 700, display: 'block', marginBottom: 3 }}>
+                                ② 能力倍率 ×1.2（当前 {auraEditRank} 级最多选 {AURA_RANK_SPECS[auraEditRank].maxStatCount} 项）
+                              </label>
+                              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                                {(
+                                  [
+                                    ['atk', '物攻 ×1.2'],
+                                    ['def', '物防 ×1.2'],
+                                    ['spa', '特攻 ×1.2'],
+                                    ['spd', '特防 ×1.2'],
+                                    ['spe', '速度 ×1.2'],
+                                  ] as [BattleStatKey, string][]
+                                ).map(([sk, sl]) => {
+                                  const checked = auraEditStats.includes(sk);
+                                  return (
+                                    <button
+                                      key={sk}
+                                      type="button"
+                                      className={`btn ${checked ? 'btn-primary' : ''}`}
+                                      style={{ padding: '2px 8px', fontSize: 11 }}
+                                      onClick={() => {
+                                        setAuraEditStats(prev => {
+                                          if (prev.includes(sk)) return prev.filter(x => x !== sk);
+                                          const maxS = AURA_RANK_SPECS[auraEditRank].maxStatCount;
+                                          return [...prev, sk].slice(-maxS);
+                                        });
+                                      }}
+                                    >
+                                      {sl}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+
+                          <div>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3 }}>
+                              <label style={{ fontSize: 11, fontWeight: 700 }}>规范气场描述（建议包含精确数值）</label>
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ padding: '1px 7px', fontSize: 10.5 }}
+                                onClick={() => {
+                                  const cat = AURA_HOOK_CATALOG.find(c => c.type === auraEditHookType);
+                                  const e1 = cat ? `① ${cat.trigger}，${cat.effectText}（全队生效）` : `① 触发量化效果（全队生效）`;
+                                  const statMap: Record<BattleStatKey, string> = { atk: '物攻', def: '物防', spa: '特攻', spd: '特防', spe: '速度' };
+                                  const e2 =
+                                    auraEditRank === 'C' || auraEditStats.length === 0
+                                      ? ''
+                                      : auraEditStats.length === 5
+                                        ? ' ② 全能力×1.2'
+                                        : ` ② ${auraEditStats.map(s => `${statMap[s]}×1.2`).join('、')}`;
+                                  setAuraEditDesc(`${e1}${e2}`);
+                                }}
+                              >
+                                ✨ 套用标准量化描述
+                              </button>
+                            </div>
+                            <textarea
+                              className="textarea"
+                              rows={2}
+                              value={auraEditDesc}
+                              onChange={e => setAuraEditDesc(e.target.value)}
+                            />
+                          </div>
+
+                          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                            <button type="button" className="btn" style={{ padding: '4px 10px', fontSize: 12 }} onClick={() => setEditingAuraId(null)}>
+                              取消
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              style={{ padding: '4px 12px', fontSize: 12 }}
+                              onClick={async () => {
+                                try {
+                                  const cat = AURA_HOOK_CATALOG.find(c => c.type === auraEditHookType);
+                                  const statMultipliers: Partial<Record<BattleStatKey, number>> = {};
+                                  if (AURA_RANK_SPECS[auraEditRank].maxStatCount > 0) {
+                                    for (const sk of auraEditStats) statMultipliers[sk] = 1.2;
+                                  }
+                                  const res = await api.updateUnlockedAura(currentSave.id, a.id, {
+                                    title: auraEditTitle.trim() || a.title,
+                                    rank: auraEditRank,
+                                    description: auraEditDesc.trim(),
+                                    statMultipliers,
+                                    hooks: [
+                                      {
+                                        type: auraEditHookType,
+                                        label: cat?.label || auraEditTitle.trim(),
+                                        value: auraEditHookValue,
+                                      },
+                                    ],
+                                  });
+                                  setCurrentSave(res.save);
+                                  setEditingAuraId(null);
+                                  showToast(`已按原卡 14.5 规范保存气场「${res.aura.title}」！`);
+                                } catch (err: any) {
+                                  showToast(`保存气场失败：${err?.message || err}`);
+                                }
+                              }}
+                            >
+                              <Save size={12} /> 保存规范配置
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}

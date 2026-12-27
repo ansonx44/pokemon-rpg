@@ -1,14 +1,38 @@
-import React, { useEffect, useState } from 'react';
-import { Swords, Users, Monitor, Gamepad2, ShieldCheck } from 'lucide-react';
-import type { PokemonInstance, UiTheme } from '@shared/types';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Swords, Users, Gamepad2, ShieldCheck, Sun, Moon, Box } from 'lucide-react';
+import type { PokemonInstance, PokemonSpriteStyle, UiTheme, UiThemeMode } from '@shared/types';
+import {
+  POKEMON_UI_THEMES,
+  normalizeUiAppearance,
+  resolveActiveUiAppearance,
+} from '@shared/ui-themes';
 import { arenaApi, type ArenaMetaResponse, type ArenaSavedTeam } from './arena-api';
 import { TeamBuilder } from './TeamBuilder';
 import { ArenaBattleStage } from './ArenaBattleStage';
 import { UpdateCheckButton } from '../components/UpdateCheckButton';
 
+const LS_ARENA_THEME = 'pokemon_arena_ui_theme';
+const LS_ARENA_MODE = 'pokemon_arena_ui_mode';
+const LS_ARENA_SPRITE = 'pokemon_arena_sprite_style';
+
 export const ArenaApp: React.FC = () => {
   const [tab, setTab] = useState<'builder' | 'battle'>('builder');
-  const [theme, setTheme] = useState<UiTheme>('modern');
+  const initialUi = useMemo(() => {
+    try {
+      return normalizeUiAppearance({
+        theme: localStorage.getItem(LS_ARENA_THEME),
+        themeMode: localStorage.getItem(LS_ARENA_MODE),
+        spriteStyle: localStorage.getItem(LS_ARENA_SPRITE),
+      });
+    } catch {
+      return normalizeUiAppearance({});
+    }
+  }, []);
+
+  const [theme, setTheme] = useState<UiTheme>(initialUi.theme);
+  const [themeMode, setThemeMode] = useState<UiThemeMode>(initialUi.themeMode);
+  const [spriteStyle, setSpriteStyle] = useState<PokemonSpriteStyle>(initialUi.spriteStyle);
+
   const [meta, setMeta] = useState<ArenaMetaResponse | null>(null);
   const [savedTeams, setSavedTeams] = useState<ArenaSavedTeam[]>([]);
   const [playerTeam, setPlayerTeam] = useState<PokemonInstance[]>([]);
@@ -17,7 +41,24 @@ export const ArenaApp: React.FC = () => {
   const [toast, setToast] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  const isPixel = theme === 'pixel';
+  const ui = useMemo(
+    () => resolveActiveUiAppearance({ theme, themeMode }),
+    [theme, themeMode],
+  );
+  const themeDef = ui.themeDef;
+  const isRetro = ui.isRetro;
+  const usePixelSprite = spriteStyle === 'pixel';
+  const themeVars = ui.cssVars as React.CSSProperties;
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LS_ARENA_THEME, theme);
+      localStorage.setItem(LS_ARENA_MODE, themeMode);
+      localStorage.setItem(LS_ARENA_SPRITE, spriteStyle);
+    } catch {
+      // ignore
+    }
+  }, [theme, themeMode, spriteStyle]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -39,9 +80,25 @@ export const ArenaApp: React.FC = () => {
       .catch(err => setLoadError(err?.message || String(err)));
   }, []);
 
+  const shellProps = {
+    className: 'app-shell',
+    'data-theme': themeDef.id,
+    'data-era': ui.era,
+    'data-topbar-family': ui.topbarFamily,
+    'data-card-family': ui.cardFamily,
+    'data-hud-family': ui.hudFamily,
+    'data-hp-family': ui.hpBarFamily,
+    'data-btn-family': ui.buttonFamily,
+    'data-retro': isRetro ? '1' : '0',
+    'data-mode': themeMode,
+    'data-pattern': ui.pattern,
+    'data-sprite': spriteStyle,
+    style: themeVars,
+  };
+
   if (loadError) {
     return (
-      <div className="app-shell" data-theme={theme}>
+      <div {...shellProps}>
         <div style={{ margin: 'auto', padding: 40, textAlign: 'center', color: 'var(--danger)' }}>
           <h2>对战核心初始化失败</h2>
           <p>{loadError}</p>
@@ -51,11 +108,11 @@ export const ArenaApp: React.FC = () => {
   }
 
   return (
-    <div className="app-shell" data-theme={theme}>
+    <div {...shellProps}>
       <header className="topbar">
         <div className="brand">
           <span className="pokeball-dot" />
-          <span>{isPixel ? 'POKEMON ARENA TEST' : '宝可梦全图鉴对战测试版'}</span>
+          <span>{isRetro ? 'POKEMON ARENA TEST' : '宝可梦全图鉴对战测试版'}</span>
           <span className="tag-badge" style={{ fontSize: 10.5, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
             <ShieldCheck size={11} /> 6档公平暗牌AI
           </span>
@@ -80,16 +137,36 @@ export const ArenaApp: React.FC = () => {
           </button>
         </nav>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div className="topbar-quick-actions">
           <UpdateCheckButton apiBase="/api/arena/update" showToast={showToast} />
+          <select
+            className="theme-toggle"
+            style={{ padding: '5px 8px' }}
+            value={theme}
+            onChange={e => setTheme(e.target.value as UiTheme)}
+            title="选择九世代宝可梦版本界面主题"
+          >
+            {POKEMON_UI_THEMES.map(t => (
+              <option key={t.id} value={t.id} style={{ color: '#111', background: '#fff' }}>
+                G{t.gen} · {t.nameCn}
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             className="theme-toggle"
-            title="一键切换【现代洛托姆终端】与【怀旧像素掌机】双套 UI"
-            onClick={() => setTheme(isPixel ? 'modern' : 'pixel')}
+            onClick={() => setThemeMode(m => (m === 'night' ? 'day' : 'night'))}
           >
-            {isPixel ? <Monitor size={14} /> : <Gamepad2 size={14} />}
-            <span>{isPixel ? '像素掌机 → 切现代' : '现代终端 → 切像素'}</span>
+            {themeMode === 'night' ? <Moon size={13} /> : <Sun size={13} />}
+            <span>{themeMode === 'night' ? '夜间' : '日间'}</span>
+          </button>
+          <button
+            type="button"
+            className="theme-toggle"
+            onClick={() => setSpriteStyle(s => (s === 'pixel' ? '3d' : 'pixel'))}
+          >
+            {usePixelSprite ? <Gamepad2 size={13} /> : <Box size={13} />}
+            <span>{usePixelSprite ? '像素图标' : '3D图标'}</span>
           </button>
         </div>
       </header>
@@ -102,7 +179,7 @@ export const ArenaApp: React.FC = () => {
         ) : tab === 'builder' ? (
           <TeamBuilder
             meta={meta}
-            isPixel={isPixel}
+            isPixel={usePixelSprite}
             playerTeam={playerTeam}
             enemyTeam={enemyTeam}
             savedTeams={savedTeams}
@@ -118,7 +195,7 @@ export const ArenaApp: React.FC = () => {
         ) : (
           <ArenaBattleStage
             meta={meta}
-            isPixel={isPixel}
+            isPixel={usePixelSprite}
             playerTeam={playerTeam}
             enemyTeam={enemyTeam}
             defaultCustomEnemy={preferCustomEnemy}

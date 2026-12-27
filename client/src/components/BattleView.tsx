@@ -88,7 +88,7 @@ export const BattleView: React.FC = () => {
   const timerRef = useRef<number | null>(null);
   const logListRef = useRef<HTMLDivElement>(null);
 
-  const isPixel = config.theme === 'pixel';
+  const isPixel = config.spriteStyle === 'pixel';
   const isPlaying = playbackIdx >= 0 && playbackIdx < playbackQueue.length;
   const activeStep: BattleTurnStep | null = isPlaying ? playbackQueue[playbackIdx] : null;
 

@@ -10,6 +10,8 @@ import type {
   PokemonInstance,
   StoryPresetPack,
   TrainerStateSnapshot,
+  WorldbookInspectEntry,
+  WorldbookInspectResponse,
 } from '../../shared/types';
 import crypto from 'node:crypto';
 import {
@@ -23,6 +25,7 @@ import {
   getPartnerTierByCommandLevel,
   getPartnerTierLabelCn,
   getRainbowRocketPhaseByCmd,
+  normalizeAuraSpec,
   resolveTrainerAuras,
 } from '../../shared/constants';
 import { store } from '../data/store';
@@ -30,7 +33,7 @@ import type { ChatMessage } from '../ai/providers';
 import { sanitizePromptForStandalone } from './preset-manager';
 import { StMacroContext } from './macro-eval';
 import { buildPhoneStoryContextBlock } from '../phone/phone-service';
-import { ensureLearnedMoves, normalizeMoveId, rollInnateEggMoves, sanitizeActiveMoves } from '../battle/move-pool';
+import { ensureLearnedMoves, normalizeMoveId, normalizeTmBagKey, parseTmBagKey, rollInnateEggMoves, sanitizeActiveMoves } from '../battle/move-pool';
 import { formatDiceSequenceForPrompt, generateTurnDiceSequence, rollPokemonPotentialIvs, rollRandomNature } from '../dice';
 
 function applyUserMacros(text: string, userName: string): string {
@@ -69,7 +72,7 @@ function cleanWorldbookBody(comment: string, content: string, stripLegacyBattle:
   return applyUserMacros(body, userName);
 }
 
-const LEGACY_BATTLE_WORLDBOOK_BLACKLIST = new Set([
+export const LEGACY_BATTLE_WORLDBOOK_BLACKLIST = new Set([
   '[mvu_update]变量规则',
   '[mvu_plot] [核心] 战斗引擎',
   '[核心] COT思维链',
@@ -89,8 +92,32 @@ const LEGACY_BATTLE_WORLDBOOK_BLACKLIST = new Set([
   '文风（二改预设已经缝了，别的预设最好也弄进预设）',
 ]);
 
-function selectDynamicWorldbook(save: GameSave, userInput: string, stripLegacyBattle: boolean): string[] {
-  const corpus = [
+export const ALWAYS_INCLUDE_WORLDBOOK_COMMENTS = new Set([
+  '[核心] 世界规则（通用）',
+  '[核心] {{user}}失败协议',
+  '[核心] 世界局势（彩虹火箭队）',
+  '[核心] 个人系统',
+  '[mvu_plot] [核心]非战斗判定',
+  '[核心] 地区交通',
+  '[mvu_plot] [随机] 随机城市/npc事件遭遇',
+  '[mvu_plot] [随机] 随机野外/宝可梦遭遇',
+]);
+
+function classifyWorldbookCategory(comment: string): string {
+  const c = (comment || '').trim();
+  if (/\[核心\]/.test(c)) return '核心规则';
+  if (/\[机制\]/.test(c)) return '战斗与机制';
+  if (/\[随机\]/.test(c)) return '随机遭遇';
+  if (/\[地区\]|地区|关都|城都|丰缘|神奥|合众|卡洛斯|阿罗拉|伽勒尔|帕底亚/.test(c)) return '地区与城镇';
+  if (/\[人物\]|馆主|天王|冠军|博士|火箭队|反派|劲敌/.test(c)) return '人物与组织';
+  if (/\[mvu|变量|InitVar/i.test(c)) return '旧酒馆MVU/变量';
+  if (/\[身份\]|主线|华丽大赛|竞速|培育|协调|搜查|观察/.test(c)) return '身份与玩法';
+  return '其他设定';
+}
+
+function buildWorldbookCorpus(save?: GameSave | null, userInput = ''): string {
+  if (!save) return userInput || '';
+  return [
     save.state.environment.region,
     save.state.environment.location,
     save.state.trainer.identity,
@@ -100,36 +127,133 @@ function selectDynamicWorldbook(save: GameSave, userInput: string, stripLegacyBa
     userInput,
     ...save.messages.slice(-3).map(m => m.prose),
   ].join('\n');
+}
 
-  const blocks: string[] = [];
-  const alwaysInclude = new Set([
-    '[核心] 世界规则（通用）',
-    '[核心] {{user}}失败协议',
-    '[核心] 世界局势（彩虹火箭队）',
-    '[核心] 个人系统',
-    '[mvu_plot] [核心]非战斗判定',
-    '[核心] 地区交通',
-    '[mvu_plot] [随机] 随机城市/npc事件遭遇',
-    '[mvu_plot] [随机] 随机野外/宝可梦遭遇',
-  ]);
+export function inspectWorldbookEntries(
+  save?: GameSave | null,
+  probeText = '',
+  stripLegacyBattle = true,
+): WorldbookInspectResponse {
+  store.load();
+  const userName = save?.state.trainer.name || '训练家';
+  const corpus = buildWorldbookCorpus(save, probeText);
+  const ovState = store.getWorldbookOverrides();
 
-  let dynamicCount = 0;
-  for (const entry of store.worldbookEntries) {
-    if (!entry.enabled) continue;
-    if (stripLegacyBattle && LEGACY_BATTLE_WORLDBOOK_BLACKLIST.has(entry.comment)) continue;
+  const allSource = [
+    ...store.worldbookEntries.map(e => ({ ...e, _id: String(e.id), _isCustom: false })),
+    ...ovState.customEntries.map(e => ({ ...e, _id: String(e.id), _isCustom: true })),
+  ];
 
-    const isCore = alwaysInclude.has(entry.comment);
-    const matched = !isCore && entry.keys.some(k => k.length >= 2 && corpus.includes(k));
-    if (!isCore && !matched) continue;
-    if (!isCore && dynamicCount >= 12) continue;
-    if (!isCore) dynamicCount++;
+  let enabledCount = 0;
+  let constantCount = 0;
+  let keywordCount = 0;
+  let strippedCount = 0;
+  let customCount = 0;
+  let dynamicSelected = 0;
+  let injectedCount = 0;
+  let injectedChars = 0;
 
-    const cleaned = cleanWorldbookBody(entry.comment, entry.content, stripLegacyBattle, save.state.trainer.name);
-    if (cleaned) {
-      blocks.push(`### ${entry.comment}\n${cleaned}`);
+  const entries: WorldbookInspectEntry[] = [];
+  for (const item of allSource) {
+    const id = item._id;
+    const isCustom = item._isCustom;
+    if (isCustom) customCount++;
+
+    const ov = !isCustom ? ovState.overrides[id] : undefined;
+    const hasOverride = Boolean(ov && Object.keys(ov).length > 0);
+    const comment = ov?.comment ?? item.comment;
+    const keys = ov?.keys ?? item.keys ?? [];
+    const rawContent = ov?.content ?? item.content ?? '';
+    const defaultEnabled = Boolean(item.enabled);
+    const effectiveEnabled = ov?.enabled !== undefined ? Boolean(ov.enabled) : defaultEnabled;
+    const isStrippedLegacy = !isCustom && stripLegacyBattle && LEGACY_BATTLE_WORLDBOOK_BLACKLIST.has(item.comment);
+    const isConstant =
+      !isStrippedLegacy &&
+      (ov?.constant !== undefined
+        ? Boolean(ov.constant)
+        : Boolean(item.constant) || ALWAYS_INCLUDE_WORLDBOOK_COMMENTS.has(item.comment));
+
+    let triggerMode: WorldbookInspectEntry['triggerMode'] = 'keyword';
+    let strippedReason: string | undefined;
+    if (isStrippedLegacy) {
+      triggerMode = 'stripped_legacy';
+      strippedReason = '已由独立版魔改 @pkmn/sim 回合制战斗引擎与内置真随机骰接管，自动剥离以避免 AI 重复手算或输出旧 MVU 补丁。';
+      strippedCount++;
+    } else if (isConstant) {
+      triggerMode = 'constant';
+      constantCount++;
+    } else {
+      keywordCount++;
     }
+
+    if (effectiveEnabled && !isStrippedLegacy) enabledCount++;
+
+    const matchedKeys =
+      effectiveEnabled && !isStrippedLegacy && !isConstant
+        ? keys.filter(k => k.length >= 2 && corpus.includes(k))
+        : [];
+
+    const cleanedContent = cleanWorldbookBody(comment, rawContent, stripLegacyBattle, userName);
+    let matchedInCurrentSave = false;
+    if (effectiveEnabled && !isStrippedLegacy && cleanedContent) {
+      if (isConstant) {
+        matchedInCurrentSave = true;
+      } else if (matchedKeys.length > 0 && dynamicSelected < 12) {
+        matchedInCurrentSave = true;
+        dynamicSelected++;
+      }
+    }
+
+    const cleanedChars = cleanedContent.length;
+    if (matchedInCurrentSave) {
+      injectedCount++;
+      injectedChars += cleanedChars;
+    }
+
+    entries.push({
+      id,
+      comment,
+      category: isCustom ? '自定义条目' : classifyWorldbookCategory(comment),
+      keys,
+      order: item.order ?? 100,
+      hasEjs: Boolean(item.hasEjs),
+      isCustom,
+      defaultEnabled,
+      effectiveEnabled,
+      hasOverride,
+      triggerMode,
+      strippedReason,
+      matchedInCurrentSave,
+      matchedKeys,
+      rawContent,
+      cleanedContent,
+      rawChars: rawContent.length,
+      cleanedChars,
+      estimatedTokens: Math.ceil(cleanedChars * 0.65),
+    });
   }
-  return blocks;
+
+  return {
+    total: entries.length,
+    enabledCount,
+    constantCount,
+    keywordCount,
+    strippedCount,
+    customCount,
+    injectedCount,
+    injectedChars,
+    injectedTokens: Math.ceil(injectedChars * 0.65),
+    saveLabel: save ? `${save.name}（${save.state.environment.region} · ${save.state.environment.location}）` : '未加载存档（仅按默认常驻与测试文本模拟）',
+    probeText,
+    entries,
+  };
+}
+
+function selectDynamicWorldbook(save: GameSave, userInput: string, stripLegacyBattle: boolean): string[] {
+  const inspected = inspectWorldbookEntries(save, userInput, stripLegacyBattle);
+  return inspected.entries
+    .filter(e => e.matchedInCurrentSave && e.cleanedContent)
+    .map(e => `### ${e.comment}\n${e.cleanedContent}`);
 }
 
 function formatTrainerStateForPrompt(save: GameSave, lastBattle?: BattleSummary | null): string {
@@ -474,6 +598,7 @@ export interface StatePatchPayload {
     description: string;
     statBoost?: Partial<Record<BattleStatKey, number>>;
     hookType?: AuraHookType;
+    hookValue?: number;
   };
   partyAdd?: {
     speciesId: string;
@@ -556,6 +681,15 @@ export function parseAiStoryOutput(
   working = summaryRes.rest;
   const bgmRes = extractTagTolerant(working, 'bgm');
   working = bgmRes.rest;
+  // Also tolerate Card 14.5 bare trailing `🎵 曲名 | 作曲家` line when no <bgm> tag was emitted
+  let extractedBgm = bgmRes.content;
+  if (!extractedBgm) {
+    const bareMusicLine = working.match(/(?:^|\n)[ \t]*🎵[ \t]*([^\n<]{2,80})[ \t]*(?=\n|$)/);
+    if (bareMusicLine) {
+      extractedBgm = bareMusicLine[1].trim();
+      working = working.replace(bareMusicLine[0], '\n');
+    }
+  }
   const tlPatchRes = extractTagTolerant(working, 'tl_patch');
   working = tlPatchRes.rest;
   const battleTrigRes = extractTagTolerant(working, 'battle_trigger');
@@ -652,7 +786,7 @@ export function parseAiStoryOutput(
       currentEvent: curEventRes.content,
       progressSummary: combinedSummary,
       proofreadReport,
-      bgm: bgmRes.content,
+      bgm: extractedBgm,
       appliedPatches: appliedPatches.length > 0 ? appliedPatches : undefined,
       battleTrigger,
     },
@@ -731,11 +865,37 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
     next.trainer.commandLevel = Math.max(0, Math.min(100, Math.round((next.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL) + patch.commandLevelDelta)));
   }
   if (patch.itemsDelta) {
-    for (const [k, delta] of Object.entries(patch.itemsDelta)) {
-      const cur = next.bag[k] || 0;
-      const updated = cur + Math.round(delta);
-      if (updated <= 0) delete next.bag[k];
-      else next.bag[k] = updated;
+    store.load();
+    for (const [rawKey, delta] of Object.entries(patch.itemsDelta)) {
+      const roundDelta = Math.round(delta);
+      if (!roundDelta) continue;
+      const parsedTm = parseTmBagKey(rawKey);
+      let targetKey = rawKey.trim();
+
+      if (parsedTm.isLegacyHm && !parsedTm.moveId) {
+        // Retire unresolvable HM shells completely (no HM items exist in this RPG)
+        continue;
+      }
+
+      if (parsedTm.isTm && parsedTm.moveId) {
+        // Match an existing bag key for the same TM move first (handles e.g. "招式学习器·十万伏特" vs "技能机·十万伏特")
+        const existingTmKey = Object.keys(next.bag).find(existingKey => {
+          const ep = parseTmBagKey(existingKey);
+          return ep.isTm && ep.moveId === parsedTm.moveId;
+        });
+        if (existingTmKey) {
+          targetKey = existingTmKey;
+        } else {
+          const canonical = normalizeTmBagKey(rawKey);
+          if (!canonical) continue;
+          targetKey = canonical;
+        }
+      }
+
+      const cur = next.bag[targetKey] || 0;
+      const updated = cur + roundDelta;
+      if (updated <= 0) delete next.bag[targetKey];
+      else next.bag[targetKey] = updated;
     }
   }
   if (patch.relationships) {
@@ -784,15 +944,17 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
       }
     }
 
-    const newAura: AuraSpec = {
+    const newAura: AuraSpec = normalizeAuraSpec({
       id: `aura_custom_${Date.now()}`,
       ownerName: next.trainer.name,
       rank,
       title: ca.title.trim(),
-      description: ca.description?.trim() || '由旅途与羁绊自然觉醒的专属气场',
-      statMultipliers: isStarterOpeningAura ? {} : ca.statBoost || {},
-      hooks: ca.hookType ? [{ type: ca.hookType, label: ca.title.trim(), value: ca.hookType === 'damage_multiplier_all' ? 1.1 : undefined }] : [],
-    };
+      description: ca.description?.trim() || '① 由旅途与羁绊自然觉醒的专属气场',
+      statMultipliers: isStarterOpeningAura || rank === 'C' ? {} : ca.statBoost || {},
+      hooks: ca.hookType
+        ? [{ type: ca.hookType, label: ca.title.trim(), value: typeof ca.hookValue === 'number' ? ca.hookValue : undefined }]
+        : [],
+    });
 
     const nextAuras = [...existingAuras];
     const dupIdx = nextAuras.findIndex(a => a.title.trim() === newAura.title);

@@ -5,16 +5,23 @@ import type {
   AiProviderConfig,
   AiProviderType,
   BattleAiMode,
+  CustomUiConfig,
+  CustomUiSavedSlot,
   GameSave,
   JudgeAiConfig,
   PokedexAbility,
   PokedexItem,
   PokedexMove,
   PokedexSpecies,
+  PokemonSpriteStyle,
   UiTheme,
+  UiThemeMode,
   UserPersonaProfile,
   UtahaPresetConfig,
 } from '../../shared/types';
+import {
+  normalizeUiAppearance,
+} from '../../shared/ui-themes';
 import { DEFAULT_AI_CONFIG, DEFAULT_AI_PROFILES, DEFAULT_JUDGE_AI_CONFIG, DEFAULT_UTAHA_PRESET, isAiProviderConfigured } from '../../shared/constants';
 
 export const ROOT_DIR = process.env.POKEMON_RPG_ROOT
@@ -26,6 +33,20 @@ export const DATA_DIR = process.env.POKEMON_RPG_DATA_DIR
 export const SAVES_DIR = path.join(DATA_DIR, 'saves');
 export const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 export const USER_PERSONAS_PATH = path.join(DATA_DIR, 'user_personas.json');
+export const WORLDBOOK_OVERRIDES_PATH = path.join(DATA_DIR, 'worldbook_overrides.json');
+
+export interface WorldbookUserOverride {
+  enabled?: boolean;
+  comment?: string;
+  keys?: string[];
+  content?: string;
+  constant?: boolean;
+}
+
+export interface WorldbookOverridesState {
+  overrides: Record<string, WorldbookUserOverride>;
+  customEntries: WorldbookEntry[];
+}
 
 fs.mkdirSync(SAVES_DIR, { recursive: true });
 
@@ -80,6 +101,10 @@ export interface WorldbookEntry {
 
 export interface AppConfig {
   theme: UiTheme;
+  themeMode: UiThemeMode;
+  spriteStyle: PokemonSpriteStyle;
+  customUi?: CustomUiConfig;
+  customUiSlots?: CustomUiSavedSlot[];
   cheatMode: boolean;
   battleAiMode: BattleAiMode;
   battleAiEngineId: string;
@@ -279,8 +304,17 @@ class DataStore {
         : rawJudge.useSeparateModel
           ? 'separate'
           : 'disabled';
+    const appearance = normalizeUiAppearance({
+      theme: raw.theme,
+      themeMode: raw.themeMode,
+      spriteStyle: raw.spriteStyle,
+    });
     return {
-      theme: raw.theme === 'pixel' ? 'pixel' : 'modern',
+      theme: appearance.theme,
+      themeMode: appearance.themeMode,
+      spriteStyle: appearance.spriteStyle,
+      customUi: raw.customUi || undefined,
+      customUiSlots: Array.isArray(raw.customUiSlots) ? raw.customUiSlots : [],
       cheatMode: Boolean(raw.cheatMode),
       battleAiMode: (raw.battleAiMode as BattleAiMode) || 'auto',
       battleAiEngineId: String(raw.battleAiEngineId || 'builtin_tactical_v2'),
@@ -324,8 +358,17 @@ class DataStore {
             ? 'separate'
             : 'disabled'
           : cur.judgeAi.mode || 'disabled';
-    const merged: AppConfig = {
+    const appearance = normalizeUiAppearance({
       theme: next.theme ?? cur.theme,
+      themeMode: next.themeMode ?? cur.themeMode,
+      spriteStyle: next.spriteStyle ?? cur.spriteStyle,
+    });
+    const merged: AppConfig = {
+      theme: appearance.theme,
+      themeMode: appearance.themeMode,
+      spriteStyle: appearance.spriteStyle,
+      customUi: next.customUi !== undefined ? next.customUi : cur.customUi,
+      customUiSlots: next.customUiSlots !== undefined ? next.customUiSlots : cur.customUiSlots || [],
       cheatMode: next.cheatMode ?? cur.cheatMode,
       battleAiMode: next.battleAiMode ?? cur.battleAiMode ?? 'auto',
       battleAiEngineId: next.battleAiEngineId || cur.battleAiEngineId || 'builtin_tactical_v2',
@@ -507,6 +550,28 @@ class DataStore {
       if (bound) return bound;
     }
     return personas.find(p => p.id === activePersonaId) || personas[0] || null;
+  }
+
+  getWorldbookOverrides(): WorldbookOverridesState {
+    const raw = readJson<Partial<WorldbookOverridesState>>(WORLDBOOK_OVERRIDES_PATH, {});
+    return {
+      overrides: raw.overrides && typeof raw.overrides === 'object' ? raw.overrides : {},
+      customEntries: Array.isArray(raw.customEntries) ? raw.customEntries : [],
+    };
+  }
+
+  saveWorldbookOverrides(next: WorldbookOverridesState): WorldbookOverridesState {
+    fs.mkdirSync(path.dirname(WORLDBOOK_OVERRIDES_PATH), { recursive: true });
+    fs.writeFileSync(WORLDBOOK_OVERRIDES_PATH, JSON.stringify(next, null, 2), 'utf-8');
+    return next;
+  }
+
+  resetWorldbookOverrides(): WorldbookOverridesState {
+    const empty: WorldbookOverridesState = { overrides: {}, customEntries: [] };
+    if (fs.existsSync(WORLDBOOK_OVERRIDES_PATH)) {
+      fs.unlinkSync(WORLDBOOK_OVERRIDES_PATH);
+    }
+    return empty;
   }
 }
 

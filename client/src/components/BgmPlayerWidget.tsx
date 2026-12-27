@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Disc3,
   Music,
@@ -16,8 +16,12 @@ import {
   Sparkles,
   Loader2,
   X,
+  ShieldCheck,
+  Unlock,
+  MapPin,
+  Swords,
 } from 'lucide-react';
-import { api, type BgmTrack } from '../api';
+import { api, type BgmResolvePayload, type BgmTrack } from '../api';
 import { useAppStore } from '../store';
 
 const LS_VOL = 'pokemon_rpg_bgm_vol';
@@ -25,6 +29,7 @@ const LS_MUTED = 'pokemon_rpg_bgm_muted';
 const LS_AUTO = 'pokemon_rpg_bgm_auto';
 const LS_LOOP = 'pokemon_rpg_bgm_loop';
 const LS_MIN = 'pokemon_rpg_bgm_minimized';
+const LS_PKM_ONLY = 'pokemon_rpg_bgm_pkm_only';
 
 function readBool(key: string, fallback: boolean): boolean {
   try {
@@ -61,28 +66,40 @@ const SOURCE_LABELS: Record<BgmTrack['source'], string> = {
   local: '本地曲库',
 };
 
+const CURATED_GROUPS: { key: NonNullable<BgmTrack['category']>; label: string }[] = [
+  { key: 'town', label: '🏘️ 九大地区城镇 OST' },
+  { key: 'field', label: '🌿 道路 · 森林 · 设施' },
+  { key: 'battle', label: '⚔️ 官方宝可梦战斗 OST' },
+  { key: 'anime', label: '🔥 动画经典高潮主题曲' },
+];
+
 export const BgmPlayerWidget: React.FC = () => {
-  const { currentSave, bgmRequest, clearBgmRequest, showToast } = useAppStore();
+  const { tab, battle, currentSave, bgmRequest, clearBgmRequest, showToast } = useAppStore();
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const fadeRafRef = useRef<number>(0);
   const lastAutoKeyRef = useRef<string>('');
   const errorHopCountRef = useRef<number>(0);
   const reqSeqRef = useRef<number>(0);
+  const currentTrackRef = useRef<BgmTrack | null>(null);
+  const playingRef = useRef<boolean>(false);
 
   const [expanded, setExpanded] = useState(false);
   const [minimized, setMinimized] = useState(() => readBool(LS_MIN, false));
-  const [panelTab, setPanelTab] = useState<'candidates' | 'curated' | 'local'>('candidates');
+  const [panelTab, setPanelTab] = useState<'candidates' | 'curated' | 'local'>('curated');
 
   const [volume, setVolume] = useState(() => readNum(LS_VOL, 0.35));
   const [muted, setMuted] = useState(() => readBool(LS_MUTED, false));
   const [autoFollow, setAutoFollow] = useState(() => readBool(LS_AUTO, true));
+  const [pokemonOnly, setPokemonOnly] = useState(() => readBool(LS_PKM_ONLY, true));
   const [loop, setLoop] = useState(() => readBool(LS_LOOP, true));
 
   const [loading, setLoading] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [statusNote, setStatusNote] = useState('');
+  const [sceneLabel, setSceneLabel] = useState('');
+  const [matchedBy, setMatchedBy] = useState<'manual' | 'battle' | 'bgm_tag' | 'location' | ''>('');
 
   const [currentTrack, setCurrentTrack] = useState<BgmTrack | null>(null);
   const [currentQuery, setCurrentQuery] = useState('');
@@ -95,18 +112,27 @@ export const BgmPlayerWidget: React.FC = () => {
   const [curTime, setCurTime] = useState(0);
   const [duration, setDuration] = useState(0);
 
+  useEffect(() => {
+    currentTrackRef.current = currentTrack;
+  }, [currentTrack]);
+
+  useEffect(() => {
+    playingRef.current = playing;
+  }, [playing]);
+
   // Persist user preferences
   useEffect(() => {
     try {
       localStorage.setItem(LS_VOL, String(volume));
       localStorage.setItem(LS_MUTED, muted ? '1' : '0');
       localStorage.setItem(LS_AUTO, autoFollow ? '1' : '0');
+      localStorage.setItem(LS_PKM_ONLY, pokemonOnly ? '1' : '0');
       localStorage.setItem(LS_LOOP, loop ? '1' : '0');
       localStorage.setItem(LS_MIN, minimized ? '1' : '0');
     } catch {
       // ignore
     }
-  }, [volume, muted, autoFollow, loop, minimized]);
+  }, [volume, muted, autoFollow, pokemonOnly, loop, minimized]);
 
   // Load curated & local tracks once
   const loadPresets = useCallback(async () => {
@@ -123,6 +149,13 @@ export const BgmPlayerWidget: React.FC = () => {
   useEffect(() => {
     loadPresets();
   }, [loadPresets]);
+
+  const groupedCurated = useMemo(() => {
+    return CURATED_GROUPS.map(g => ({
+      ...g,
+      tracks: curatedList.filter(t => (t.category || 'town') === g.key),
+    })).filter(g => g.tracks.length > 0);
+  }, [curatedList]);
 
   // Sync audio element volume/loop/mute
   useEffect(() => {
@@ -161,12 +194,13 @@ export const BgmPlayerWidget: React.FC = () => {
   );
 
   const playStream = useCallback(
-    async (track: BgmTrack, streamUrl: string, queryLabel?: string) => {
+    async (track: BgmTrack, streamUrl: string, queryLabel?: string, noteText?: string) => {
       const a = audioRef.current;
       if (!a) return;
       setCurrentTrack(track);
+      currentTrackRef.current = track;
       if (queryLabel !== undefined) setCurrentQuery(queryLabel);
-      setStatusNote('');
+      setStatusNote(noteText || '');
       setAutoplayBlocked(false);
       setCurTime(0);
       setDuration(0);
@@ -180,9 +214,11 @@ export const BgmPlayerWidget: React.FC = () => {
       try {
         await a.play();
         setPlaying(true);
+        playingRef.current = true;
         fadeInAudio(a, volume);
       } catch {
         setPlaying(false);
+        playingRef.current = false;
         setAutoplayBlocked(true);
         setStatusNote('浏览器拦截了自动播放，点一下播放按钮即可开播');
       }
@@ -190,28 +226,58 @@ export const BgmPlayerWidget: React.FC = () => {
     [fadeInAudio, loop, muted, volume],
   );
 
-  const playByQuery = useCallback(
-    async (query: string, opts?: { silentToast?: boolean }) => {
-      const q = (query || '').trim();
-      if (!q) return;
+  const resolveAndPlay = useCallback(
+    async (
+      payload: BgmResolvePayload,
+      opts?: { silentToast?: boolean; keepIfSameTrack?: boolean; openCandidatesTab?: boolean },
+    ) => {
       const seq = ++reqSeqRef.current;
       errorHopCountRef.current = 0;
+      const effectivePokemonOnly = payload.pokemonOnly ?? pokemonOnly;
+      const labelHint =
+        payload.query?.trim() ||
+        (payload.battleKind ? `战斗配乐` : payload.location || payload.region || '宝可梦原声');
+
       setLoading(true);
-      setStatusNote(`正在检索「${q}」…`);
-      setCurrentQuery(q);
+      setStatusNote(`正在匹配「${labelHint}」…`);
+      setCurrentQuery(labelHint);
+
       try {
-        const res = await api.resolveBgm({ query: q });
+        const res = await api.resolveBgm({
+          ...payload,
+          pokemonOnly: effectivePokemonOnly,
+        });
         if (seq !== reqSeqRef.current) return;
+
         setCandidates(res.tracks || []);
+        setSceneLabel(res.sceneLabel || '');
+        setMatchedBy(res.matchedBy || '');
+        if (opts?.openCandidatesTab) {
+          setPanelTab('candidates');
+        }
+
         if (res.selected && res.streamUrl) {
-          await playStream(res.selected, res.streamUrl, q);
+          const prev = currentTrackRef.current;
+          const isSameTrack =
+            Boolean(opts?.keepIfSameTrack) &&
+            playingRef.current &&
+            prev &&
+            prev.source === res.selected.source &&
+            prev.id === res.selected.id;
+
+          if (isSameTrack) {
+            setStatusNote(res.note || '');
+            return;
+          }
+
+          await playStream(res.selected, res.streamUrl, labelHint, res.note);
           if (!opts?.silentToast) {
-            showToast(`🎵 正在播放：${res.selected.title} - ${res.selected.artist}`);
+            showToast(`🎵 ${res.sceneLabel ? `[${res.sceneLabel}] ` : ''}${res.selected.title} - ${res.selected.artist}`);
           }
         } else {
-          setStatusNote(res.note || '未找到可播放直链，请换词搜索或选择其他版本');
+          setStatusNote(res.note || '未找到匹配的宝可梦官方曲目，请换词搜索或点选「宝可梦精选」');
           if (!opts?.silentToast) {
-            showToast(`🎵 暂未找到「${q}」的可播音源，可在播放器展开换词搜索`);
+            showToast(`🎵 暂未找到「${labelHint}」的可用音源`);
           }
         }
       } catch (err: any) {
@@ -221,7 +287,7 @@ export const BgmPlayerWidget: React.FC = () => {
         if (seq === reqSeqRef.current) setLoading(false);
       }
     },
-    [playStream, showToast],
+    [playStream, pokemonOnly, showToast],
   );
 
   const playSpecificTrack = useCallback(
@@ -230,10 +296,12 @@ export const BgmPlayerWidget: React.FC = () => {
       setLoading(true);
       setStatusNote(`正在加载「${track.title}」…`);
       try {
-        const res = await api.resolveBgm({ track });
+        const res = await api.resolveBgm({ track, pokemonOnly });
         if (seq !== reqSeqRef.current) return;
+        setSceneLabel(res.sceneLabel || track.sceneTag || '手动点播');
+        setMatchedBy('manual');
         if (res.selected && res.streamUrl) {
-          await playStream(res.selected, res.streamUrl);
+          await playStream(res.selected, res.streamUrl, track.title);
         } else {
           setStatusNote(res.note || '该版本暂无法播放，请换一个候选版本');
           showToast(`🎵「${track.title}」暂无法获取直链，请尝试其他版本`);
@@ -245,38 +313,79 @@ export const BgmPlayerWidget: React.FC = () => {
         if (seq === reqSeqRef.current) setLoading(false);
       }
     },
-    [playStream, showToast],
+    [playStream, pokemonOnly, showToast],
   );
 
-  // Auto-follow story <bgm> tags whenever a save loads or AI emits a new <bgm> tag
+  // Per-floor location / <bgm> + Battle automatic Pokémon OST switcher
   useEffect(() => {
-    if (!autoFollow || !currentSave) return;
-    const latestMsgWithBgm = [...currentSave.messages].reverse().find(m => m.bgm && m.bgm.trim());
-    if (!latestMsgWithBgm?.bgm) return;
-    const key = `${currentSave.id}|${latestMsgWithBgm.id}|${latestMsgWithBgm.bgm.trim()}`;
+    if (!autoFollow) return;
+
+    // 1. Active battle screen -> automatically switch to the exact official Pokémon battle OST tier
+    if (tab === 'battle' && battle && !battle.ended) {
+      const key = `battle|${battle.battleId}|${battle.kind}`;
+      if (key === lastAutoKeyRef.current) return;
+      lastAutoKeyRef.current = key;
+      resolveAndPlay(
+        { battleKind: battle.kind, pokemonOnly: true },
+        { silentToast: true, keepIfSameTrack: true },
+      );
+      return;
+    }
+
+    // 2. Story / Adventure mode -> resolve strictly from the LATEST floor's <bgm> + location/region
+    if (!currentSave) return;
+    const latestAssistant = [...currentSave.messages].reverse().find(m => m.role === 'assistant');
+    const floorBgm = latestAssistant?.bgm?.trim() || '';
+    const env = latestAssistant?.stateSnapshot?.environment || currentSave.state.environment;
+    const region = env?.region || '';
+    const location = env?.location || '';
+    const time = env?.time || '';
+
+    const key = `story|${currentSave.id}|${latestAssistant?.id || 'init'}|${floorBgm}|${region}|${location}|${pokemonOnly ? '1' : '0'}`;
     if (key === lastAutoKeyRef.current) return;
     lastAutoKeyRef.current = key;
-    playByQuery(latestMsgWithBgm.bgm.trim(), { silentToast: true });
-  }, [autoFollow, currentSave, playByQuery]);
 
-  // Listen to explicit store bgmRequest (e.g. clicking any floor's BGM tag or opening theme button)
+    resolveAndPlay(
+      {
+        query: floorBgm || undefined,
+        region,
+        location,
+        time,
+        pokemonOnly,
+      },
+      { silentToast: true, keepIfSameTrack: true },
+    );
+  }, [autoFollow, tab, battle?.battleId, battle?.kind, battle?.ended, currentSave, pokemonOnly, resolveAndPlay]);
+
+  // Listen to explicit store bgmRequest (e.g. clicking any floor's BGM/location chip or opening theme button)
   useEffect(() => {
     if (!bgmRequest) return;
     if (bgmRequest.track) {
       setMinimized(false);
       playSpecificTrack(bgmRequest.track);
-    } else if (bgmRequest.query) {
+    } else if (bgmRequest.query || bgmRequest.location || bgmRequest.region || bgmRequest.battleKind) {
       setMinimized(false);
-      playByQuery(bgmRequest.query, { silentToast: Boolean(bgmRequest.auto) });
+      resolveAndPlay(
+        {
+          query: bgmRequest.query,
+          region: bgmRequest.region,
+          location: bgmRequest.location,
+          time: bgmRequest.time,
+          battleKind: bgmRequest.battleKind,
+          pokemonOnly: bgmRequest.pokemonOnly ?? pokemonOnly,
+        },
+        { silentToast: Boolean(bgmRequest.auto), openCandidatesTab: true },
+      );
     }
     clearBgmRequest();
-  }, [bgmRequest, clearBgmRequest, playByQuery, playSpecificTrack]);
+  }, [bgmRequest, clearBgmRequest, playSpecificTrack, pokemonOnly, resolveAndPlay]);
 
   // Try next candidate automatically if an audio stream errors out
   const handleAudioError = () => {
     setPlaying(false);
+    playingRef.current = false;
     if (!currentTrack || candidates.length <= 1 || errorHopCountRef.current >= 2) {
-      setStatusNote('当前音源播放中断，可展开选择其他候选版本');
+      setStatusNote('当前音源播放中断，可展开选择其他官方版本');
       return;
     }
     const idx = candidates.findIndex(c => c.source === currentTrack.source && c.id === currentTrack.id);
@@ -293,12 +402,18 @@ export const BgmPlayerWidget: React.FC = () => {
     const a = audioRef.current;
     if (!a) return;
     if (!currentTrack) {
-      // Quick-start either latest story BGM or curated Opening theme
-      const latestStoryBgm = currentSave
-        ? [...currentSave.messages].reverse().find(m => m.bgm?.trim())?.bgm?.trim()
-        : '';
-      if (latestStoryBgm) {
-        playByQuery(latestStoryBgm);
+      if (tab === 'battle' && battle && !battle.ended) {
+        resolveAndPlay({ battleKind: battle.kind, pokemonOnly: true });
+      } else if (currentSave) {
+        const latestAssistant = [...currentSave.messages].reverse().find(m => m.role === 'assistant');
+        const env = latestAssistant?.stateSnapshot?.environment || currentSave.state.environment;
+        resolveAndPlay({
+          query: latestAssistant?.bgm?.trim() || undefined,
+          region: env?.region,
+          location: env?.location,
+          time: env?.time,
+          pokemonOnly,
+        });
       } else if (curatedList[0]) {
         playSpecificTrack(curatedList[0]);
       }
@@ -335,8 +450,7 @@ export const BgmPlayerWidget: React.FC = () => {
     e.preventDefault();
     const q = searchInput.trim();
     if (!q) return;
-    setPanelTab('candidates');
-    await playByQuery(q);
+    await resolveAndPlay({ query: q, pokemonOnly }, { openCandidatesTab: true });
   };
 
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -356,11 +470,18 @@ export const BgmPlayerWidget: React.FC = () => {
         onLoadedMetadata={e => setDuration(e.currentTarget.duration || 0)}
         onPlay={() => {
           setPlaying(true);
+          playingRef.current = true;
           setAutoplayBlocked(false);
         }}
-        onPause={() => setPlaying(false)}
+        onPause={() => {
+          setPlaying(false);
+          playingRef.current = false;
+        }}
         onEnded={() => {
-          if (!loop) setPlaying(false);
+          if (!loop) {
+            setPlaying(false);
+            playingRef.current = false;
+          }
         }}
         onError={handleAudioError}
       />
@@ -370,20 +491,34 @@ export const BgmPlayerWidget: React.FC = () => {
         {expanded && (
           <div className="bgm-panel card">
             <div className="bgm-panel-head">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Radio size={15} color="var(--accent)" />
-                <strong>洛托姆 BGM 音乐盒</strong>
+                <strong>洛托姆 OST 音乐盒</strong>
                 {loading && <Loader2 size={13} className="spin" />}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div className="bgm-panel-toggles">
+                <button
+                  type="button"
+                  className={`btn ${pokemonOnly ? 'btn-primary' : ''}`}
+                  style={{ padding: '2px 7px', fontSize: 11 }}
+                  title={
+                    pokemonOnly
+                      ? '已锁定仅播宝可梦官方游戏/动画原声，自动过滤无关流行歌与轻音乐（点击可解锁手动搜任意曲目）'
+                      : '当前已解锁任意曲目搜索（建议开启以保持纯正宝可梦原声氛围）'
+                  }
+                  onClick={() => setPokemonOnly(v => !v)}
+                >
+                  {pokemonOnly ? <ShieldCheck size={11} /> : <Unlock size={11} />}
+                  {pokemonOnly ? '仅宝可梦OST' : '不限曲库'}
+                </button>
                 <button
                   type="button"
                   className={`btn ${autoFollow ? 'btn-primary' : ''}`}
                   style={{ padding: '2px 7px', fontSize: 11 }}
-                  title="开启后，AI 每次在剧情里输出 <bgm>歌名 | 歌手</bgm> 会自动搜索并切歌播放"
+                  title="开启后：每楼按所在地点/剧情标签自动切宝可梦原声，进入战斗自动切对应战曲，战后切回地点曲"
                   onClick={() => setAutoFollow(v => !v)}
                 >
-                  <Sparkles size={11} /> {autoFollow ? '自动点歌: 开' : '自动点歌: 关'}
+                  <Sparkles size={11} /> {autoFollow ? '逐楼切歌: 开' : '逐楼切歌: 关'}
                 </button>
                 <button
                   type="button"
@@ -411,11 +546,17 @@ export const BgmPlayerWidget: React.FC = () => {
                   {currentTrack?.title || (currentQuery ? `待播：${currentQuery}` : '暂未播放曲目')}
                 </div>
                 <div className="bgm-now-sub">
-                  <span>{currentTrack?.artist || '点击下方经典歌单或等 AI 自动点歌'}</span>
+                  <span>{currentTrack?.artist || '点击下方宝可梦官方歌单或随剧情地点自动播放'}</span>
                   {currentTrack && (
                     <span className="bgm-src-pill">{SOURCE_LABELS[currentTrack.source]}</span>
                   )}
                 </div>
+                {sceneLabel && (
+                  <div className="bgm-scene-badge">
+                    {matchedBy === 'battle' ? <Swords size={11} /> : <MapPin size={11} />}
+                    <span>{sceneLabel}</span>
+                  </div>
+                )}
                 {statusNote && <div className="bgm-status-note">{statusNote}</div>}
               </div>
             </div>
@@ -452,7 +593,7 @@ export const BgmPlayerWidget: React.FC = () => {
                     type="button"
                     className="btn"
                     style={{ padding: '5px 8px', fontSize: 12 }}
-                    title="切换到下一候选版本 / 下一首"
+                    title="切换到下一首同场景/候选宝可梦原声"
                     onClick={playNextCandidate}
                   >
                     <SkipForward size={13} /> 换一首
@@ -502,7 +643,11 @@ export const BgmPlayerWidget: React.FC = () => {
                 style={{ fontSize: 12, padding: '6px 9px' }}
                 value={searchInput}
                 onChange={e => setSearchInput(e.target.value)}
-                placeholder="手动搜歌（如 カンナギタウン / 戦闘!チャンピオン / 真新镇）..."
+                placeholder={
+                  pokemonOnly
+                    ? '搜宝可梦 OST（如 神和镇 / 戦闘!ジムリーダー / 真新镇 / XY&Z）...'
+                    : '自由搜歌（已解除宝可梦曲库锁定）...'
+                }
               />
               <button type="submit" className="btn btn-primary" style={{ padding: '6px 10px', fontSize: 12 }} disabled={loading}>
                 <Search size={13} /> 搜歌
@@ -513,19 +658,19 @@ export const BgmPlayerWidget: React.FC = () => {
             <div className="bgm-list-tabs">
               <button
                 type="button"
-                className={`btn ${panelTab === 'candidates' ? 'btn-primary' : ''}`}
-                style={{ padding: '3px 8px', fontSize: 11.5 }}
-                onClick={() => setPanelTab('candidates')}
-              >
-                搜索候选 ({candidates.length})
-              </button>
-              <button
-                type="button"
                 className={`btn ${panelTab === 'curated' ? 'btn-primary' : ''}`}
                 style={{ padding: '3px 8px', fontSize: 11.5 }}
                 onClick={() => setPanelTab('curated')}
               >
-                宝可梦精选 ({curatedList.length})
+                官方原声库 ({curatedList.length})
+              </button>
+              <button
+                type="button"
+                className={`btn ${panelTab === 'candidates' ? 'btn-primary' : ''}`}
+                style={{ padding: '3px 8px', fontSize: 11.5 }}
+                onClick={() => setPanelTab('candidates')}
+              >
+                当前候选 ({candidates.length})
               </button>
               <button
                 type="button"
@@ -541,10 +686,37 @@ export const BgmPlayerWidget: React.FC = () => {
             </div>
 
             <div className="bgm-track-list">
+              {panelTab === 'curated' &&
+                groupedCurated.map(group => (
+                  <div key={group.key}>
+                    <div className="bgm-cat-header">{group.label}</div>
+                    {group.tracks.map(t => {
+                      const active = currentTrack?.source === t.source && currentTrack?.id === t.id;
+                      return (
+                        <button
+                          key={`${t.source}:${t.id}`}
+                          type="button"
+                          className={`bgm-track-row ${active ? 'active' : ''}`}
+                          onClick={() => playSpecificTrack(t)}
+                        >
+                          <div className="bgm-track-main">
+                            <div className="bgm-track-title">{t.title}</div>
+                            <div className="bgm-track-sub">
+                              {t.sceneTag ? `${t.sceneTag} · ` : ''}
+                              {t.artist}
+                            </div>
+                          </div>
+                          <span className="bgm-src-pill">{SOURCE_LABELS[t.source]}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ))}
+
               {panelTab === 'candidates' &&
                 (candidates.length === 0 ? (
                   <div className="bgm-empty-hint">
-                    剧情里出现 <code>&lt;bgm&gt;曲名 | 歌手&lt;/bgm&gt;</code> 会自动在这里列出候选版本，也可以直接在上方搜歌或点「宝可梦精选」。
+                    每一楼剧情将根据当前所在地点、战斗阶段或 <code>&lt;bgm&gt;</code> 标签自动匹配官方宝可梦 OST 并在此列出同场景候选。
                   </div>
                 ) : (
                   candidates.map(t => {
@@ -559,8 +731,9 @@ export const BgmPlayerWidget: React.FC = () => {
                         <div className="bgm-track-main">
                           <div className="bgm-track-title">{t.title}</div>
                           <div className="bgm-track-sub">
+                            {t.sceneTag ? `${t.sceneTag} · ` : ''}
                             {t.artist}
-                            {t.album ? ` · ${t.album}` : ''}
+                            {!t.sceneTag && t.album ? ` · ${t.album}` : ''}
                           </div>
                         </div>
                         <span className="bgm-src-pill">{SOURCE_LABELS[t.source]}</span>
@@ -569,29 +742,10 @@ export const BgmPlayerWidget: React.FC = () => {
                   })
                 ))}
 
-              {panelTab === 'curated' &&
-                curatedList.map(t => {
-                  const active = currentTrack?.source === t.source && currentTrack?.id === t.id;
-                  return (
-                    <button
-                      key={`${t.source}:${t.id}`}
-                      type="button"
-                      className={`bgm-track-row ${active ? 'active' : ''}`}
-                      onClick={() => playSpecificTrack(t)}
-                    >
-                      <div className="bgm-track-main">
-                        <div className="bgm-track-title">{t.title}</div>
-                        <div className="bgm-track-sub">{t.artist}</div>
-                      </div>
-                      <span className="bgm-src-pill">{SOURCE_LABELS[t.source]}</span>
-                    </button>
-                  );
-                })}
-
               {panelTab === 'local' &&
                 (localList.length === 0 ? (
                   <div className="bgm-empty-hint">
-                    将 <code>.mp3 / .ogg / .flac / .wav</code> 放入 <code>{localDirHint}</code> 文件夹即可免联网本地点播，文件名支持 <code>曲名 | 歌手.mp3</code>。
+                    将 <code>.mp3 / .ogg / .flac / .wav</code> 放入 <code>{localDirHint}</code> 文件夹即可免联网本地点播，文件名支持 <code>曲名 | 作曲家.mp3</code>。
                   </div>
                 ) : (
                   localList.map(t => {
@@ -621,7 +775,7 @@ export const BgmPlayerWidget: React.FC = () => {
           <button
             type="button"
             className={`bgm-fab ${playing ? 'is-playing' : ''}`}
-            title={currentTrack ? `洛托姆 BGM：${currentTrack.title}（点击展开）` : '展开洛托姆 BGM 播放器'}
+            title={currentTrack ? `洛托姆 OST：${currentTrack.title}（点击展开）` : '展开洛托姆 OST 音乐盒'}
             onClick={() => {
               setMinimized(false);
               setExpanded(true);
@@ -649,18 +803,18 @@ export const BgmPlayerWidget: React.FC = () => {
             <button
               type="button"
               className="bgm-mini-info"
-              title="点击展开/收起洛托姆 BGM 音乐盒（换版本 / 搜歌 / 调音量）"
+              title="点击展开/收起洛托姆 OST 音乐盒（切换地区原声 / 锁定纯宝可梦 / 调音量）"
               onClick={() => setExpanded(v => !v)}
             >
               <Music size={12} style={{ flexShrink: 0, color: 'var(--accent)' }} />
               <span className="bgm-mini-text">
                 {loading
-                  ? `搜歌中: ${currentQuery}`
+                  ? `匹配中: ${currentQuery}`
                   : autoplayBlocked
                     ? `点此播放: ${currentTrack?.title || currentQuery}`
                     : currentTrack
-                      ? `${currentTrack.title} · ${currentTrack.artist}`
-                      : '洛托姆 BGM 播放器'}
+                      ? `${sceneLabel ? `[${sceneLabel.replace(/^[^·]+·\s*/, '')}] ` : ''}${currentTrack.title}`
+                      : '洛托姆 OST 音乐盒'}
               </span>
               {expanded ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
             </button>

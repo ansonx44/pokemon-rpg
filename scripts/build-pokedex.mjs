@@ -115,17 +115,27 @@ function buildLangMap(rows, idCol, nameCol) {
   return { byEnId, byNumId };
 }
 
-function buildFlavorMap(rows, idCol, textCol) {
+const DEXIT_MOVE_PLACEHOLDER_RE =
+  /无法使用这个招式|無法使用這個招式|无法使用此招式|建议忘记这个招式|建議忘記這個招式|This move can[’']t be used/i;
+
+function buildFlavorMap(rows, idCol, textCol, opts = {}) {
+  const skipDexitPlaceholder = Boolean(opts.skipDexitPlaceholder);
   const map = new Map();
   for (const r of rows) {
     const lang = r.language_id;
     if (lang !== '12' && lang !== '4') continue;
     const id = Number(r[idCol]);
-    const clean = (r[textCol] || '').replace(/\s+/g, ' ').trim();
+    const clean = (r[textCol] || '')
+      .replace(/\s+/g, ' ')
+      .replace(/([\u4e00-\u9fff，。！？、；：（）「」])\s+([\u4e00-\u9fff])/g, '$1$2')
+      .replace(/([\u4e00-\u9fff])\s+([\u4e00-\u9fff，。！？、；：（）「」])/g, '$1$2')
+      .trim();
     if (!clean) continue;
+    if (skipDexitPlaceholder && DEXIT_MOVE_PLACEHOLDER_RE.test(clean)) continue;
+    const vg = Number(r.version_group_id || 0);
     const cur = map.get(id);
-    if (!cur || (cur.lang !== '12' && lang === '12') || lang === '12') {
-      map.set(id, { lang, text: clean });
+    if (!cur || (cur.lang !== '12' && lang === '12') || (cur.lang === lang && vg >= cur.vg)) {
+      map.set(id, { lang, vg, text: clean });
     }
   }
   return new Map([...map.entries()].map(([k, v]) => [k, v.text]));
@@ -294,7 +304,7 @@ async function main() {
   }
 
   const moveNames = buildLangMap(parseCsv(moveNamesCsv), 'move_id', 'name');
-  const moveFlavor = buildFlavorMap(parseCsv(moveFlavorCsv), 'move_id', 'flavor_text');
+  const moveFlavor = buildFlavorMap(parseCsv(moveFlavorCsv), 'move_id', 'flavor_text', { skipDexitPlaceholder: true });
   const moveIdBySlug = new Map();
   for (const r of parseCsv(movesCsv)) moveIdBySlug.set(toId(r.identifier), Number(r.id));
 
@@ -338,29 +348,56 @@ async function main() {
     }
 
     const bst = sp.baseStats.hp + sp.baseStats.atk + sp.baseStats.def + sp.baseStats.spa + sp.baseStats.spd + sp.baseStats.spe;
-    const learnsetData = dex.data.Learnsets[sp.id]?.learnset
-      || dex.data.Learnsets[dex.toID(sp.baseSpecies)]?.learnset
-      || null;
-    const levelUpMoves = [];
-    const tmMoves = [];
-    if (learnsetData) {
-      for (const [moveId, sources] of Object.entries(learnsetData)) {
-        let minLv = null;
-        let isTm = false;
-        for (const src of sources) {
-          const m = src.match(/^\d+L(\d+)$/);
-          if (m) {
-            const lv = Number(m[1]);
-            if (minLv === null || lv < minLv) minLv = lv;
-          } else if (/^\d+[MT]$/.test(src)) {
-            isTm = true;
+
+    // Collect full Gen 1~9 level-up & TM learnsets across this species + its pre-evolution chain
+    // (Respect regional formes: regional formes follow their own prevo chain rather than leaking Kantonian/base learnsets)
+    const isRegionalForme = /(Alola|Galar|Hisui|Paldea)/i.test(sp.forme || '');
+    const visitedLearn = new Set();
+    const learnQueue = [sp.id];
+    const levelMap = new Map();
+    const tmSet = new Set();
+
+    while (learnQueue.length > 0) {
+      const curId = learnQueue.shift();
+      if (!curId || visitedLearn.has(curId)) continue;
+      visitedLearn.add(curId);
+
+      const curLearnset = dex.data.Learnsets[curId]?.learnset;
+      if (curLearnset) {
+        for (const [moveId, sources] of Object.entries(curLearnset)) {
+          if (!Array.isArray(sources)) continue;
+          for (const src of sources) {
+            const m = src.match(/^\d+L(\d+)$/i);
+            if (m) {
+              const lv = Number(m[1]);
+              const prev = levelMap.get(moveId);
+              if (prev === undefined || lv < prev) levelMap.set(moveId, lv);
+            } else if (/^\d+M/i.test(src)) {
+              tmSet.add(moveId);
+            }
           }
         }
-        if (minLv !== null) levelUpMoves.push([minLv, moveId]);
-        else if (isTm) tmMoves.push(moveId);
       }
-      levelUpMoves.sort((a, b) => a[0] - b[0]);
+
+      const curSp = dex.species.get(curId);
+      if (curSp?.prevo) {
+        const preId = dex.toID(curSp.prevo);
+        if (preId && !visitedLearn.has(preId)) learnQueue.push(preId);
+      }
+      if (curSp?.changesFrom) {
+        const cfId = dex.toID(curSp.changesFrom);
+        if (cfId && !visitedLearn.has(cfId)) learnQueue.push(cfId);
+      }
+      if (!isRegionalForme && !curLearnset && curSp?.baseSpecies) {
+        const baseId = dex.toID(curSp.baseSpecies);
+        if (baseId && !visitedLearn.has(baseId)) learnQueue.push(baseId);
+      }
     }
+
+    const levelUpMoves = Array.from(levelMap.entries())
+      .map(([moveId, lv]) => [lv, moveId])
+      .sort((a, b) => a[0] - b[0] || a[1].localeCompare(b[1]));
+    const tmMoves = Array.from(tmSet);
 
     const meta = speciesMetaByNum.get(baseNum);
     const eggGroups = Array.isArray(sp.eggGroups) ? sp.eggGroups : [];
@@ -408,7 +445,7 @@ async function main() {
       isPrimal: Boolean(sp.isPrimal),
       canGigantamax: sp.canGigantamax || '',
       flavorCn: speciesFlavor.get(baseNum) || '',
-      levelUpMoves: levelUpMoves.slice(0, 60),
+      levelUpMoves,
       tmCount: tmMoves.length,
     };
     speciesList.push(item);

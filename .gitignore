@@ -15,6 +15,8 @@ node_modules/
 /data/user_personas.json
 /data/pokemon_home.json
 /data/arena_teams.json
+/data/worldbook_overrides.json
+/data/bgm/
 /data/diy/
 /data/pokedex/_csv_cache/
 /arena/
