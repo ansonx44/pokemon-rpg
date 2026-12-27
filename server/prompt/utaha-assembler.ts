@@ -8,6 +8,7 @@ import type {
   ParsedStoryMessage,
   PendingBattleTrigger,
   PokemonInstance,
+  StoryActionOption,
   StoryPresetPack,
   TrainerStateSnapshot,
   WorldbookInspectEntry,
@@ -29,6 +30,7 @@ import {
   resolveTrainerAuras,
 } from '../../shared/constants';
 import { store } from '../data/store';
+import { diyRegistry } from '../data/diy-registry';
 import type { ChatMessage } from '../ai/providers';
 import { sanitizePromptForStandalone } from './preset-manager';
 import { StMacroContext } from './macro-eval';
@@ -139,9 +141,57 @@ export function inspectWorldbookEntries(
   const corpus = buildWorldbookCorpus(save, probeText);
   const ovState = store.getWorldbookOverrides();
 
+  const diyCharEntries = diyRegistry.listEnabledCharacters().map(ch => {
+    const teamText =
+      ch.team.length > 0
+        ? `\n\n【战斗引擎预设队伍（触发对战时程序自动调用）】：\n${ch.team
+            .map(m => {
+              const spCn = store.findSpecies(m.speciesId)?.nameCn || m.speciesId;
+              return `- ${spCn}${m.nickname ? `（昵称「${m.nickname}」）` : ''} Lv.${m.level}`;
+            })
+            .join('\n')}`
+        : '';
+    const auraText = ch.aura ? `\n【专属气场】：${ch.aura.rank}级「${ch.aura.title}」—— ${ch.aura.description}` : '';
+    return {
+      id: `diy_char_${ch.id}`,
+      comment: `${ch.isDlc ? '【DLC角色】' : '【DIY角色】'}${ch.name}`,
+      keys: ch.keys,
+      content: `${ch.loreContent || ch.summary}${auraText}${teamText}`.trim(),
+      constant: Boolean(ch.constant),
+      enabled: true,
+      order: 150,
+      position: 0,
+      category: 'characters',
+      hasEjs: false,
+      _id: `diy_char_${ch.id}`,
+      _isCustom: true,
+    };
+  });
+
+  const diySpeciesEntries = diyRegistry.listEnabledSpecies().map(sp => {
+    const bs = sp.baseStats;
+    const bst = bs.hp + bs.atk + bs.def + bs.spa + bs.spd + bs.spe;
+    return {
+      id: `diy_sp_${sp.id}`,
+      comment: `【DIY宝可梦】${sp.nameCn}`,
+      keys: [sp.nameCn, sp.nameEn || sp.id, sp.id].filter(Boolean),
+      content: `【DIY 原创宝可梦图鉴】${sp.nameCn}（${sp.id}）\n属性：${sp.types.join('/')}\n种族值（总和 ${bst}）：HP ${bs.hp} / 攻 ${bs.atk} / 防 ${bs.def} / 特攻 ${bs.spa} / 特防 ${bs.spd} / 速 ${bs.spe}\n特性：${sp.abilities.join(' / ')}\n简介：${sp.flavorCn || '原创 DIY 宝可梦。'}`,
+      constant: false,
+      enabled: true,
+      order: 155,
+      position: 0,
+      category: 'species',
+      hasEjs: false,
+      _id: `diy_sp_${sp.id}`,
+      _isCustom: true,
+    };
+  });
+
   const allSource = [
     ...store.worldbookEntries.map(e => ({ ...e, _id: String(e.id), _isCustom: false })),
     ...ovState.customEntries.map(e => ({ ...e, _id: String(e.id), _isCustom: true })),
+    ...diyCharEntries,
+    ...diySpeciesEntries,
   ];
 
   let enabledCount = 0;
@@ -504,7 +554,57 @@ export function previewSystemPrompt(save: GameSave | null, pack: StoryPresetPack
 }
 
 const KNOWN_STRUCT_BOUNDARY =
-  '(?:<\\/?(?:recorder_output|recorder_thinking|recorder_body|recorder_after_format|recorder_done|gametxt|tp|summary|special_status|current_event|progress|tl_patch|state_patch|battle_trigger|bgm|utaha_whisper|lore_search|utaha_drafting~?|UpdateVariable|think|thinking|action_options|options)\\b|【(?:在场女性NPC专属状态栏|文字自校|正文自审|勘误补丁)】|$)';
+  '(?:<\\/?(?:recorder_output|recorder_thinking|recorder_body|recorder_after_format|recorder_done|gametxt|tp|summary|special_status|current_event|progress|tl_patch|state_patch|battle_trigger|bgm|utaha_whisper|lore_search|utaha_drafting~?|UpdateVariable|think|thinking|action_options|options|choices)\\b|【(?:在场女性NPC专属状态栏|文字自校|正文自审|勘误补丁)】|$)';
+
+/**
+ * Parse Utaha 1029 <options> / generic <action_options> / <choices> blocks into clean clickable options.
+ * Handles formats such as:
+ *   >选项一：[整活行动]
+ *   >选项二：主动推进主线……
+ *   1. xxx / ① xxx / - 【推进】xxx / A. xxx
+ */
+export function parseStoryOptionsBlock(raw?: string): StoryActionOption[] {
+  if (!raw) return [];
+  const lines = raw
+    .split(/\r?\n/)
+    .map(l => l.trim())
+    .filter(Boolean);
+  const out: StoryActionOption[] = [];
+
+  for (const line of lines) {
+    if (/^[-=*_]{3,}$/.test(line) || /^(?:Format|选项栏|行动选项)[:：]?$/i.test(line)) continue;
+
+    let body = line.replace(/^(?:[>•\-*]+\s*)+/, '').trim();
+    if (!body) continue;
+
+    let label = '';
+    const cnOptMatch = body.match(/^(?:\*\*|【|\[)?(选项[一二三四五六七八九十\d]+|Option\s*\d+|分支[一二三四\d]+)(?:\*\*|】|\])?\s*[:：\-—·.]?\s*(.+)$/i);
+    if (cnOptMatch) {
+      label = cnOptMatch[1].trim();
+      body = cnOptMatch[2].trim();
+    } else {
+      const numMatch = body.match(/^(?:([①②③④⑤⑥⑦⑧⑨⑩])|(?:(\d{1,2}|[A-D])[\.、\)）:：])|(?:【([^】]{1,10})】)|(?:\[([^\]]{1,10})\]))\s*(.+)$/);
+      if (numMatch) {
+        label = (numMatch[1] || numMatch[2] || numMatch[3] || numMatch[4] || '').trim();
+        body = numMatch[5].trim();
+      }
+    }
+
+    body = body.replace(/^\*\*([\s\S]+)\*\*$/, '$1').trim();
+    if (/^\[[^\[\]]+\]$/.test(body)) {
+      body = body.slice(1, -1).trim();
+    }
+    if (!body) continue;
+
+    const idx = out.length + 1;
+    out.push({
+      index: idx,
+      label: label || `选项${idx}`,
+      text: body,
+    });
+  }
+  return out;
+}
 
 function extractTag(text: string, tag: string): { content?: string; rest: string } {
   const esc = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -696,11 +796,17 @@ export function parseAiStoryOutput(
   working = battleTrigRes.rest;
   const statePatchRes = extractTagTolerant(working, 'state_patch');
   working = statePatchRes.rest;
-  // Strip any legacy MVU <UpdateVariable> or Reverie <action_options> blocks if user toggled them on
+  // Strip legacy MVU <UpdateVariable> and extract Utaha <options> / <action_options> / <choices> for clickable UI buttons!
   const updateVarRes = extractTagTolerant(working, 'UpdateVariable');
   working = updateVarRes.rest;
+  const optionsRes = extractTagTolerant(working, 'options');
+  working = optionsRes.rest;
   const actionOptRes = extractTagTolerant(working, 'action_options');
   working = actionOptRes.rest;
+  const choicesRes = extractTagTolerant(working, 'choices');
+  working = choicesRes.rest;
+  const rawOptionsBlock = [optionsRes.content, actionOptRes.content, choicesRes.content].filter(Boolean).join('\n');
+  const actionOptions = parseStoryOptionsBlock(rawOptionsBlock);
 
   // 2b. Fallback extraction for bare 【在场女性NPC专属状态栏】 or bare `[角色名] ... 👤 当前行动:` blocks without <special_status> wrapper
   let specialStatus = specialRes.content;
@@ -735,7 +841,7 @@ export function parseAiStoryOutput(
   //     and remove leftover Utaha/ST boilerplate or truncated trailing half-tags from prose
   working = working
     .replace(/<\/?(?:recorder_output|recorder_body|recorder_after_format|gametxt|recorder_done|content|utaha_drafting~?)(?:\s[^>]*)?\/?>/gi, '')
-    .replace(/<(?:disclaimer|guifan|danmu|options|htmlcontent|UtahaEdit|done|appendix)>[\s\S]*?(?:<\/(?:disclaimer|guifan|danmu|options|htmlcontent|UtahaEdit|done|appendix)>|$)/gi, '')
+    .replace(/<(?:disclaimer|guifan|danmu|htmlcontent|UtahaEdit|done|appendix)>[\s\S]*?(?:<\/(?:disclaimer|guifan|danmu|htmlcontent|UtahaEdit|done|appendix)>|$)/gi, '')
     .replace(/<done>|```start|```end/gi, '')
     // Strip dangling truncated XML tag fragment at the very end if stream got cut mid-tag (e.g. "</special_stat" or "<state_pat")
     .replace(/<\/?[a-zA-Z_][a-zA-Z0-9_~-]{0,30}\s*$/g, '')
@@ -788,6 +894,7 @@ export function parseAiStoryOutput(
       proofreadReport,
       bgm: extractedBgm,
       appliedPatches: appliedPatches.length > 0 ? appliedPatches : undefined,
+      actionOptions: actionOptions.length > 0 ? actionOptions : undefined,
       battleTrigger,
     },
     statePatch,
@@ -800,11 +907,14 @@ export function repairSaveMessagesIfNeeded(save: GameSave): { save: GameSave; ch
   const nextMessages = save.messages.map(m => {
     if (m.role !== 'assistant' || !m.rawText) return m;
     const hasLeak =
-      /<\/?(?:state_patch|current_event|progress|summary|tp|special_status|tl_patch|battle_trigger|recorder_output|recorder_thinking|recorder_body|recorder_after_format|gametxt|recorder_done|utaha_drafting~?)\b/i.test(
+      /<\/?(?:state_patch|current_event|progress|summary|tp|special_status|tl_patch|battle_trigger|options|action_options|choices|recorder_output|recorder_thinking|recorder_body|recorder_after_format|gametxt|recorder_done|utaha_drafting~?)\b/i.test(
         m.prose,
       ) ||
       /【在场女性NPC专属状态栏】|【文字自校】|\[[^\[\]\/\n]{1,24}\][^\n]*👤\s*当前行动[:：]/i.test(m.prose);
-    if (!hasLeak) return m;
+    const missingOptions =
+      (!m.actionOptions || m.actionOptions.length === 0) &&
+      /<(?:options|action_options|choices)(?:\s[^>]*)?>/i.test(m.rawText);
+    if (!hasLeak && !missingOptions) return m;
     const { parsed } = parseAiStoryOutput(m.rawText, '', true);
     changed = true;
     return {

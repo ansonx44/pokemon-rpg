@@ -28,6 +28,7 @@ import {
   isAiProviderConfigured,
   normalizeAuraSpec,
 } from '@shared/constants';
+import { resolveIdentityUiProfile } from '@shared/identity-ui';
 import type {
   AuraHookType,
   AuraMode,
@@ -846,6 +847,11 @@ export const OpeningCreatorView: React.FC = () => {
       ? `${identityKey}（${identityExtra.trim()}${selectedIdObj.extra.suffix || ''}）`
       : identityKey;
 
+  const previewIdProfile = useMemo(
+    () => resolveIdentityUiProfile(finalIdentity || identityKey),
+    [finalIdentity, identityKey],
+  );
+
   const formatDraftSummary = (label: string, d: OpeningPokemonDraft) => {
     const spName = d.customSpeciesName?.trim() || d.speciesId || '（未选择物种）';
     const movesStr = d.moves.filter(Boolean).join('/');
@@ -1316,8 +1322,14 @@ export const OpeningCreatorView: React.FC = () => {
                     className="select"
                     value={identityKey}
                     onChange={e => {
-                      setIdentityKey(e.target.value);
+                      const nextKey = e.target.value;
+                      setIdentityKey(nextKey);
                       setIdentityExtra('');
+                      if (nextKey === '野生宝可梦') {
+                        setStartingMoney(0);
+                      } else if (identityKey === '野生宝可梦' && startingMoney === 0) {
+                        setStartingMoney(3000);
+                      }
                     }}
                   >
                     {CREATOR_IDENTITY_GROUPS.map(g => (
@@ -1370,6 +1382,42 @@ export const OpeningCreatorView: React.FC = () => {
                   )}
                 </>
               )}
+
+              {/* Live Route / Organization / Pokemon-Self UI & Medal System Preview Banner */}
+              <div
+                className="identity-route-banner"
+                style={{
+                  marginTop: 10,
+                  borderLeftColor: previewIdProfile.bannerAccent,
+                  background: previewIdProfile.bannerBg,
+                  padding: '9px 12px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                  <strong style={{ fontSize: 12.5, color: 'var(--text-primary)' }}>
+                    {previewIdProfile.badgeEmblem} {previewIdProfile.bannerLabel}
+                  </strong>
+                  <span className="tag-badge" style={{ fontSize: 10.5 }}>
+                    默认荣誉盒：{previewIdProfile.badgeCaseButtonLabel}
+                  </span>
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 4, lineHeight: 1.55 }}>
+                  <span>当前阶段：{previewIdProfile.rankHintFn(0)}</span>
+                  <span style={{ marginLeft: 10 }}>
+                    · 界面自动适配：{previewIdProfile.partyTabLabel} / {previewIdProfile.bagTabLabel} / {previewIdProfile.boxShortLabel} / {previewIdProfile.commandLabel}
+                  </span>
+                </div>
+                {previewIdProfile.isOrgMember && (
+                  <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 3 }}>
+                    🏴 组织阶梯：0~1 枚徽记下层成员 → 2~3 枚行动队长 → 4 枚干部候补 → ≥5 枚核心干部（直属首领）
+                  </div>
+                )}
+                {previewIdProfile.isWildPokemon && (
+                  <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 3 }}>
+                    🐾 荒野规则：无初始金钱（以物易物）、自身固定占 1 号位本体、超 6 只同伴自动回巢穴；收集 5 枚族群护符解锁「霸主」形态！
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Independent User Persona Profile Picker + Freeform Box */}
@@ -1545,15 +1593,19 @@ export const OpeningCreatorView: React.FC = () => {
 
             <div style={{ display: 'grid', gridTemplateColumns: '240px 1fr', gap: 12, alignItems: 'center' }}>
               <div>
-                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>初始金钱 (₽)</label>
+                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
+                  {previewIdProfile.isWildPokemon
+                    ? '初始金钱 / 交换物价值 (₽，野生默认 0)'
+                    : `初始${previewIdProfile.moneyLabel} (₽)`}
+                </label>
                 <input className="input" type="number" min={0} step={500} value={startingMoney} onChange={e => setStartingMoney(Number(e.target.value) || 0)} />
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.6, paddingTop: 14 }}>
                 <strong style={{ color: 'var(--accent)' }}>
-                  当前身份初始可命令等级：Lv.{startCmdLv}（搭档自动定档：{startPartnerTierLabel}）
+                  当前身份初始{previewIdProfile.commandLabel}等级：Lv.{startCmdLv}（搭档自动定档：{startPartnerTierLabel}）
                 </strong>
                 <div>
-                  按原卡 14.5 身份定级自动分配（常规新手 Lv.15 起步覆盖首馆 ｜ 馆主 Lv.65 持8徽章 ｜ 天王 Lv.75 ｜ 冠军 Lv.90），后续随认可按递减公式成长（&lt;30 +10 ｜ 30~49 +7 ｜ 50~69 +4 ｜ ≥70 +2，上限 100）。
+                  按原卡 14.5 身份定级自动分配（常规新手 Lv.15 起步覆盖首馆 ｜ 馆主 Lv.65 持8徽章 ｜ 天王 Lv.75 ｜ 冠军 Lv.90），后续随{previewIdProfile.approvalNoun}按递减公式成长（&lt;30 +10 ｜ 30~49 +7 ｜ 50~69 +4 ｜ ≥70 +2，上限 100）。
                 </div>
               </div>
             </div>
@@ -1641,7 +1693,7 @@ export const OpeningCreatorView: React.FC = () => {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             {isPokemonSelf && (
               <PokemonDraftCard
-                title="玩家自身（1号槽）"
+                title="★ 玩家自身本体（1号槽 · 不可离队）"
                 draft={selfPokemon}
                 isPixel={isPixel}
                 onChange={setSelfPokemon}

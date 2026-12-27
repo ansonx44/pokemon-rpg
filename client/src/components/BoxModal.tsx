@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { BOX_SLOTS_PER_PAGE, DEFAULT_BOX_NAMES } from '@shared/constants';
+import { resolveIdentityUiProfile } from '@shared/identity-ui';
 import type { GameSave, PokemonInstance } from '@shared/types';
 import { api } from '../api';
 import { PokemonSprite } from './PokemonSprite';
@@ -40,6 +41,11 @@ export const BoxModal: React.FC<BoxModalProps> = ({
   showToast,
 }) => {
   const { party, box } = save.state;
+  const idProfile = useMemo(
+    () => resolveIdentityUiProfile(save.state.trainer.identity, save.state.trainer.origin),
+    [save.state.trainer.identity, save.state.trainer.origin],
+  );
+  const selfMonUid = idProfile.isPokemonSelf ? party[0]?.uid : undefined;
   const boxNames = useMemo(() => {
     const base =
       save.state.boxNames && save.state.boxNames.length > 0
@@ -173,11 +179,15 @@ export const BoxModal: React.FC<BoxModalProps> = ({
       showToast('对战进行中无法使用盒子寄放系统！');
       return;
     }
+    if (selfMonUid && partyUid === selfMonUid) {
+      showToast('主角自身（1 号位本体）无法存入盒子/巢穴！');
+      return;
+    }
     const mon = party.find(p => p.uid === partyUid);
     if (!mon) return;
     await runAction(
       () => api.depositToBox(save.id, partyUid, targetBox ?? activeBoxIdx, targetSlot),
-      `已将 ${mon.nickname || mon.nameCn} 存入盒子（HP 已自动回满并清除异常）！`,
+      `已将 ${mon.nickname || mon.nameCn} 存入${idProfile.boxShortLabel}（HP 已自动回满并清除异常）！`,
     );
     setSelected({ zone: 'box', uid: partyUid });
     setMovingUid(null);
@@ -201,6 +211,10 @@ export const BoxModal: React.FC<BoxModalProps> = ({
   const handleSwap = async (partyUid: string, boxUid: string) => {
     if (inBattle) {
       showToast('对战进行中无法换队！');
+      return;
+    }
+    if (selfMonUid && partyUid === selfMonUid) {
+      showToast('主角自身（1 号位本体）不可被替换离队！');
       return;
     }
     const pMon = party.find(p => p.uid === partyUid);
@@ -282,9 +296,15 @@ export const BoxModal: React.FC<BoxModalProps> = ({
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <HardDrive size={18} color="var(--accent)" />
             <div>
-              <strong style={{ fontSize: 15 }}>💻 正辉宝可梦寄放系统 · 电脑盒子（共寄放 {box.length} 只）</strong>
+              <strong style={{ fontSize: 15 }}>
+                {idProfile.boxTitleLabel}（共寄放 {box.length} 只）
+              </strong>
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                原卡14.5规则：非战斗状态随时通过手机/图鉴远程存取；存入盒子自动回满 HP 并清除异常状态。
+                {idProfile.isWildPokemon
+                  ? '原卡14.5荒野规则：主角本体固定 1 号位不可离队；超出 6 只的族群同伴自动回归巢穴休养，入巢自动回满 HP 并清除异常。'
+                  : idProfile.isOrgMember && idProfile.orgMeta
+                    ? `原卡14.5阵营规则：非战斗状态通过${idProfile.orgMeta.name}终端随时调配战备宝可梦，入库自动回满 HP 并清除异常状态。`
+                    : '原卡14.5规则：非战斗状态随时通过手机/图鉴远程存取；存入盒子自动回满 HP 并清除异常状态。'}
               </div>
             </div>
           </div>
@@ -362,7 +382,9 @@ export const BoxModal: React.FC<BoxModalProps> = ({
           {/* LEFT: Current Party (6 Slots) */}
           <div className="card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 7 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontSize: 13 }}>🎒 当前同行队伍（{party.length} / 6）</strong>
+              <strong style={{ fontSize: 13 }}>
+                {idProfile.badgeEmblem} 当前{idProfile.partyTabLabel}（{party.length} / 6）
+              </strong>
               <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>点选可存入/互换</span>
             </div>
 
@@ -382,9 +404,10 @@ export const BoxModal: React.FC<BoxModalProps> = ({
                   </div>
                 );
               }
+              const isSelfSlot = Boolean(selfMonUid && mon.uid === selfMonUid);
               const isSelected = selected?.zone === 'party' && selected.uid === mon.uid;
               const hpPct = mon.maxHp ? Math.round(((mon.currentHp ?? mon.maxHp) / mon.maxHp) * 100) : 100;
-              const canSwapWithSelectedBox = Boolean(!inBattle && selected?.zone === 'box' && selectedMon);
+              const canSwapWithSelectedBox = Boolean(!inBattle && !isSelfSlot && selected?.zone === 'box' && selectedMon);
 
               return (
                 <div
@@ -402,9 +425,16 @@ export const BoxModal: React.FC<BoxModalProps> = ({
                         {mon.isPartner ? '★' : ''}
                         {mon.nickname || mon.nameCn}
                         {mon.shiny ? '✨' : ''}
-                        {slotIdx === 0 && (
+                        {isSelfSlot ? (
+                          <span
+                            className="self-mon-pill"
+                            style={{ borderColor: idProfile.bannerAccent, background: idProfile.bannerBg, color: 'var(--text-primary)' }}
+                          >
+                            ★ 本体
+                          </span>
+                        ) : slotIdx === 0 ? (
                           <span style={{ marginLeft: 4, fontSize: 10, color: 'var(--gold)' }}>首发</span>
-                        )}
+                        ) : null}
                       </span>
                       <span style={{ fontSize: 11, color: 'var(--text-secondary)', flexShrink: 0 }}>Lv.{mon.level}</span>
                     </div>
@@ -628,11 +658,17 @@ export const BoxModal: React.FC<BoxModalProps> = ({
                       type="button"
                       className="btn btn-gold"
                       style={{ padding: '5px 10px', fontSize: 12 }}
-                      disabled={busy || inBattle || party.length <= 1}
-                      title={party.length <= 1 ? '队伍至少保留 1 只宝可梦' : '存入当前箱并自动回满 HP'}
+                      disabled={busy || inBattle || party.length <= 1 || (Boolean(selfMonUid) && selectedMon.uid === selfMonUid)}
+                      title={
+                        selfMonUid && selectedMon.uid === selfMonUid
+                          ? '主角自身（1 号位本体）不可存入盒子/巢穴'
+                          : party.length <= 1
+                            ? '队伍至少保留 1 只宝可梦'
+                            : `存入当前${idProfile.boxShortLabel}并自动回满 HP`
+                      }
                       onClick={() => handleDeposit(selectedMon.uid, activeBoxIdx)}
                     >
-                      📦 存入当前箱（回满HP）
+                      {selfMonUid && selectedMon.uid === selfMonUid ? '🔒 本体不可存入' : `📦 存入${idProfile.boxShortLabel}（回满HP）`}
                     </button>
                   ) : (
                     <>

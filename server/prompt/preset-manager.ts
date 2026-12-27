@@ -94,7 +94,7 @@ export function buildEngineDivisionBlock(): PresetPromptBlock {
       '<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","opponentName":"对手名","opponentTitle":"称号","fieldId":"standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street","speciesIds":["pikachu"],"levels":[18],"auraId":"aura_brock","reason":"开战缘由"}</battle_trigger>',
       '- 状态同步（有变化时输出，只填变更项）：',
       '<state_patch>{"region":"关都地区","location":"华蓝市","time":"15:20","moneyDelta":300,"vitalityDelta":0,"badgesAdd":[],"approvalsAdd":0,"itemsDelta":{"技能机·铁尾":1},"relationships":{"小霞":{"affinityDelta":5,"note":"并肩击退了捣乱者"}},"questMain":"","questSideAdd":"","worldNearby":""}</state_patch>',
-      '- 可命令等级由程序严格按原卡14.5公式自动结算（每得1枚认可：<30+10｜30~49+7｜50~69+4｜≥70+2；大会 leagueRank:"top8|top4|champion"；事迹 deedUpgrade:"A|S|AS_swap"）。',
+      '- 可命令等级由程序严格按原卡14.5公式自动结算（每得1枚认可：<30+10｜30~49+7｜50~69+4｜≥70+2；大会 leagueRank:"top8|top4|champion"；事迹 deedUpgrade:"A|S|AS_swap"）。所有路线的认可与荣誉（道馆徽章、华丽大赛缎带、各地冠军奖章、对战塔/开拓区象征、学徽、育成章、警务勋章、组织徽记、野生宝可梦护符、纪念奖章）获得时均写入 `badgesAdd` 数组（如 `badgesAdd:["美丽大师缎带"]`、`badgesAdd:["组织下层行动徽记"]`、`badgesAdd:["秘林之羽护符"]`），程序会自动点亮对应勋章盒展厅！',
       '- 留空开局生成气场/初始宝可梦或剧情学招：`customAura:{"rank":"C","title":"气场名","description":"①触发时机：精确量化效果（全队生效）","hookType":"contact_power_boost","hookValue":1.2}`、`partyAdd:[{"speciesId":"eevee","level":5,"isPartner":false}]`（⚠️初始宝可梦与普通新收服宝可梦默认**不是搭档** `isPartner:false`，个体值潜力与性格由程序内置真随机骰自动 Roll；后续亲密度≥200 且经历关键羁绊事件后，可通过 `partnerAwaken:["伊布"]` 正式觉醒为搭档）、`learnMoves:[{"target":"皮卡丘","moves":["铁尾"]}]`。',
       '  【原卡14.5 气场生成铁律（严格执行，禁止纯文艺空话）】：',
       '  • `description` 必须写清「① 触发时机 × 精确量化机制/倍率（全队生效）」，严禁只写“提升威慑力/突破力/气势更盛”等无数值叙述！',
@@ -293,7 +293,8 @@ export function ensureDefaultPresetPacks() {
             blk.id === 'engine_core_division' &&
             (!blk.content.includes('纯正宝可梦 BGM 铁律') ||
               !blk.content.includes('全世代双层招式') ||
-              !blk.content.includes('不存在也不需要「秘传技能机'))
+              !blk.content.includes('不存在也不需要「秘传技能机') ||
+              !blk.content.includes('华丽大赛缎带、各地冠军奖章'))
           ) {
             blk.content = freshEngine.content;
             changed = true;

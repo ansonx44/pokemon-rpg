@@ -93,7 +93,7 @@ export const ALL_REGIONS_CITIES: Record<string, { cities: string[]; defaultField
 };
 
 export const CREATOR_ORGS = [
-  '火箭队', '海洋队', '熔岩队', '银河队', '等离子队', '闪焰队',
+  '火箭队', '彩虹火箭队', '海洋队', '熔岩队', '银河队', '等离子队', '闪焰队',
   '骷髅队', '以太基金会', '天星队', '探索者队', '抢夺队', '呐喊团', '宝可梦巡护员',
 ];
 

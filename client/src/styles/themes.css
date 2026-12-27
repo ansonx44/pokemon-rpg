@@ -46,6 +46,13 @@ html, body, #root {
   --text-primary: #f1f5f9;
   --text-secondary: #a6b4c8;
   --text-muted: #73839b;
+  --text-on-app: #f1f5f9;
+  --text-on-app-secondary: #cbd5e1;
+  --text-on-app-muted: #94a3b8;
+  --tag-on-app-bg: rgba(56, 189, 248, 0.16);
+  --tag-on-app-text: #f1f5f9;
+  --tag-on-app-border: rgba(167, 139, 250, 0.32);
+  --border-on-app: rgba(167, 139, 250, 0.24);
   --accent: #38bdf8;
   --accent-strong: #0284c7;
   --accent-text: #06111c;
@@ -72,7 +79,7 @@ html, body, #root {
 
 body {
   font-family: var(--font-main);
-  color: var(--text-primary);
+  color: var(--text-on-app);
   background: var(--bg-app);
   -webkit-font-smoothing: antialiased;
 }
@@ -85,7 +92,7 @@ body {
   width: 100vw;
   font-family: var(--font-main);
   background: var(--bg-app);
-  color: var(--text-primary);
+  color: var(--text-on-app);
   position: relative;
 }
 
@@ -326,9 +333,26 @@ body {
 /* ==================== CARDS / BUTTONS / INPUTS ==================== */
 .card {
   background: var(--bg-card);
+  color: var(--text-primary);
   border: var(--border-width) solid var(--border-color);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-card);
+}
+
+/* Explicit card/panel text scope so --text-on-app (for canvas headings) never bleeds into light/dark cards */
+.story-toolbar,
+.msg-bubble,
+.story-composer,
+.hud-sidebar,
+.battle-log-panel,
+.dmg-report-card,
+.modal-panel,
+.utaha-widget,
+.bgm-mini-pill,
+.bgm-panel,
+.pc-party-slot,
+.pc-box-cell {
+  color: var(--text-primary);
 }
 
 [data-retro="1"] .card {
@@ -1001,6 +1025,16 @@ body {
   flex: 1;
   overflow-y: auto;
   padding: 18px 22px;
+  color: var(--text-on-app);
+}
+
+.page-canvas-header {
+  color: var(--text-on-app);
+}
+.page-canvas-header .tag-badge {
+  background: var(--tag-on-app-bg);
+  color: var(--tag-on-app-text);
+  border-color: var(--tag-on-app-border);
 }
 
 .dex-grid {
@@ -2927,7 +2961,13 @@ body {
   gap: 8px;
   flex-wrap: wrap;
   padding-bottom: 5px;
-  border-bottom: 1px solid var(--border-color);
+  color: var(--text-on-app);
+  border-bottom: 1px solid var(--border-on-app);
+}
+.ui-gen-section-head .tag-badge {
+  background: var(--tag-on-app-bg);
+  color: var(--tag-on-app-text);
+  border-color: var(--tag-on-app-border);
 }
 
 .ui-gen-pill {
@@ -3906,4 +3946,211 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
+}
+
+/* ==================== CARD 14.5 ALL-REGION BADGE CASE ==================== */
+.hud-badge-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 5px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.hud-badge-row:hover {
+  border-color: var(--gold);
+  background: var(--bg-card-hover);
+}
+.hud-badge-cell {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(128, 128, 128, 0.08);
+  border: 1px solid transparent;
+}
+.hud-badge-cell.is-owned {
+  background: rgba(251, 191, 36, 0.15);
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.badge-case-tray {
+  padding: 14px;
+  border-radius: var(--radius-md);
+  border: var(--border-width) solid var(--border-strong);
+  background:
+    radial-gradient(circle at 20% 15%, rgba(251, 191, 36, 0.08), transparent 55%),
+    var(--bg-subtle);
+  box-shadow: inset 0 2px 10px rgba(0, 0, 0, 0.12);
+}
+
+.badge-case-grid {
+  display: grid;
+  gap: 9px;
+}
+
+.badge-slot-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 11px 8px;
+  border-radius: var(--radius-md);
+  border: var(--border-width) solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+.badge-slot-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--accent);
+}
+.badge-slot-card.is-owned {
+  border-color: rgba(251, 191, 36, 0.55);
+  box-shadow: 0 3px 12px rgba(251, 191, 36, 0.14);
+}
+.badge-slot-card.is-locked {
+  border-style: dashed;
+}
+.badge-slot-card.is-selected {
+  border-style: solid;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.badge-slot-icon-wrap {
+  position: relative;
+  width: 56px;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@keyframes badgePolishPop {
+  0% { transform: scale(0.92); filter: brightness(1); }
+  45% { transform: scale(1.16) rotate(-5deg); filter: brightness(1.45); }
+  100% { transform: scale(1) rotate(0deg); filter: brightness(1); }
+}
+.badge-slot-card.is-polished .badge-slot-icon-wrap {
+  animation: badgePolishPop 0.55s ease;
+}
+.badge-polish-sparkle {
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  color: var(--gold);
+  pointer-events: none;
+}
+
+/* ==================== PRESET ACTION OPTIONS (<options>) ==================== */
+.utaha-options-card {
+  border-color: var(--border-strong);
+}
+.utaha-options-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-color);
+  cursor: pointer;
+  user-select: none;
+}
+.utaha-options-list {
+  padding: 9px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.utaha-option-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+.utaha-option-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: var(--border-width) solid var(--border-color);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-family: var(--font-main);
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.08s ease;
+}
+.utaha-option-main:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--bg-card-hover);
+  transform: translateY(-1px);
+}
+.utaha-option-main:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.utaha-option-badge {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border-radius: var(--radius-sm);
+  border: 1.5px solid var(--accent);
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.utaha-option-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+.utaha-option-hint {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+.utaha-option-send {
+  flex-shrink: 0;
+  padding: 0 11px;
+  font-size: 11.5px;
+}
+
+/* ==================== IDENTITY / FACTION / POKEMON-SELF ADAPTIVE UI ==================== */
+.identity-route-banner {
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  border-left: 3.5px solid var(--accent);
+  background: var(--bg-subtle);
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.self-mon-pill {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent);
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.5;
+  flex-shrink: 0;
 }

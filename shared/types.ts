@@ -232,6 +232,7 @@ export interface PresetFeatures {
   enableSpecialStatusFemale: boolean;
   autoApplyTlPatch: boolean;
   enableBgmTag: boolean;
+  enableOptions?: boolean;
   injectCleanWorldbook: boolean;
   stripLegacyBattleRules: boolean;
 }
@@ -741,6 +742,12 @@ export interface BattlePlayerAction {
   targetSlot?: number;
 }
 
+export interface StoryActionOption {
+  index: number;
+  label: string;
+  text: string;
+}
+
 export interface ParsedStoryMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -758,6 +765,7 @@ export interface ParsedStoryMessage {
   bgm?: string;
   finishReason?: string;
   appliedPatches?: { old: string; next: string }[];
+  actionOptions?: StoryActionOption[];
   battleTrigger?: PendingBattleTrigger;
   diceSequence?: number[]; // Built-in CSPRNG 1d100 sequence generated for this story turn
   stateSnapshot?: TrainerStateSnapshot;
@@ -849,8 +857,45 @@ export interface BattleAiEngineInfo {
 }
 
 // ============================================================================
-// Reserved DIY Workshop Registry Protocol (Pokemon / Move / Ability / Item)
+// DIY / DLC Workshop Registry Protocol (Character / Pokemon / Move / Ability / Item)
 // ============================================================================
+export interface DiyCharacterPokemonSpec {
+  speciesId: string;
+  nickname?: string;
+  level: number;
+  abilityId?: string;
+  itemId?: string;
+  moves?: string[];
+  shiny?: boolean;
+  isPartner?: boolean;
+}
+
+export interface DiyCharacterEntry {
+  id: string;
+  name: string;
+  aliases: string[];
+  title: string;
+  gender?: string;
+  age?: string;
+  region: string;
+  locations: string[];
+  summary: string;
+  loreContent: string;
+  keys: string[];
+  constant?: boolean;
+  enabled: boolean;
+  isDlc?: boolean;
+  dlcPackName?: string;
+  avatarDataUrl?: string;
+  defaultAffinity?: number;
+  sampleLines?: string[];
+  aiDifficulty?: BattleAiDifficulty;
+  fieldId?: string;
+  aura?: AuraSpec;
+  team: DiyCharacterPokemonSpec[];
+  createdAt: string;
+}
+
 export interface DiySpeciesEntry {
   id: string;
   nameCn: string;
@@ -862,6 +907,9 @@ export interface DiySpeciesEntry {
   learnset?: string[];
   spriteDataUrl?: string;
   flavorCn?: string;
+  weightkg?: number;
+  heightm?: number;
+  enabled?: boolean;
   createdAt: string;
 }
 
@@ -898,6 +946,7 @@ export interface DiyItemEntry {
 export interface DiyRegistryData {
   schemaVersion: number;
   updatedAt: string;
+  characters: DiyCharacterEntry[];
   species: DiySpeciesEntry[];
   moves: DiyMoveEntry[];
   abilities: DiyAbilityEntry[];
@@ -975,6 +1024,10 @@ export interface PhoneContact {
   pinned?: boolean;
   memories?: string; // Shared memories / promises
   lastSyncedAffinity?: number;
+  diyCharacterId?: string;
+  isDlc?: boolean;
+  avatarDataUrl?: string;
+  sampleLines?: string[];
 }
 
 export interface PhoneChatMessage {
@@ -1118,6 +1171,8 @@ export interface PokedexSpecies {
   isPrimal: boolean;
   canGigantamax: string;
   flavorCn: string;
+  isDiy?: boolean;
+  customSpriteDataUrl?: string;
   levelUpMoves: [number, string][];
   tmCount: number;
   // Optional computed metadata returned by regional/collection list queries

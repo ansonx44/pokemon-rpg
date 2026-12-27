@@ -152,7 +152,9 @@ export const BattleView: React.FC = () => {
     return (
       <div className="page-scroll">
         <div style={{ maxWidth: 960, margin: '0 auto' }}>
-          <h2 style={{ margin: '0 0 8px' }}>⚔️ 宝可梦原版向 + 14.5 特色魔改战斗舞台</h2>
+          <h2 className="page-canvas-header" style={{ margin: '0 0 8px', color: 'var(--text-on-app)' }}>
+            ⚔️ 宝可梦原版向 + 14.5 特色魔改战斗舞台
+          </h2>
           {!config.cheatMode ? (
             <div className="card" style={{ padding: 24, marginTop: 14, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
               <div style={{ fontSize: 15, fontWeight: 800 }}>当前没有进行中的宝可梦对战</div>

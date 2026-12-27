@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   X,
   Home,
@@ -14,8 +14,7 @@ import {
   Users,
   Trees,
   Sun,
-  Upload,
-  Download,
+  Swords,
   Lock,
 } from 'lucide-react';
 import type {
@@ -31,9 +30,12 @@ import type {
   PhoneForumType,
   SavePhoneData,
 } from '@shared/types';
+import { resolveIdentityUiProfile } from '@shared/identity-ui';
 import { api } from '../api';
+import { useAppStore } from '../store';
 import { PokemonSprite } from './PokemonSprite';
 import { ItemIcon } from './ItemIcon';
+import { DiyWorkshopPanel } from './DiyWorkshopPanel';
 
 interface PhoneModalProps {
   save: GameSave;
@@ -52,7 +54,7 @@ interface PhoneMetaData {
   shopCatalog: DevonShopItem[];
   pastureBiomes: { id: PastureBiomeId; name: string; icon: string; desc: string; rewards: string[] }[];
   pastureFacilities: { id: PastureFacilityId; name: string; bonusDesc: string }[];
-  diyCounts: { species: number; moves: number; abilities: number; items: number };
+  diyCounts: { characters?: number; species: number; moves: number; abilities: number; items: number };
 }
 
 const SHOP_CAT_LABELS: Record<string, string> = {
@@ -75,6 +77,21 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
   showToast,
 }) => {
   const [activeApp, setActiveApp] = useState<ActiveApp>('home_screen');
+  const idProfile = resolveIdentityUiProfile(save.state.trainer.identity, save.state.trainer.origin);
+  const phoneDeviceTitle = idProfile.isWildPokemon
+    ? '荒野见闻 & 目击终端'
+    : idProfile.isOrgMember && idProfile.orgMeta
+      ? `${idProfile.orgMeta.name} · 加密行动终端`
+      : idProfile.routeKind === 'officer'
+        ? '国际警察 / 君莎警务终端'
+        : '洛托姆宝可梦小手机';
+  const phoneDeviceIcon = idProfile.isWildPokemon
+    ? '🐾'
+    : idProfile.isOrgMember && idProfile.orgMeta
+      ? idProfile.orgMeta.emblem
+      : idProfile.routeKind === 'officer'
+        ? '🚓'
+        : '📱';
   const [meta, setMeta] = useState<PhoneMetaData | null>(null);
   const [phone, setPhone] = useState<SavePhoneData | null>(save.phone || null);
   const [homeMons, setHomeMons] = useState<HomeStoredPokemon[]>([]);
@@ -123,7 +140,6 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
 
   // Home note state
   const [homeNote, setHomeNote] = useState('');
-  const diyImportRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     Promise.all([api.getPhoneMeta(), api.getSavePhone(save.id)])
@@ -215,8 +231,8 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
               </button>
             )}
             <strong style={{ fontSize: 15, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <span>{currentAppMeta ? currentAppMeta.icon : '📱'}</span>
-              <span>{currentAppMeta ? currentAppMeta.title : '洛托姆宝可梦小手机'}</span>
+              <span>{currentAppMeta ? currentAppMeta.icon : phoneDeviceIcon}</span>
+              <span>{currentAppMeta ? currentAppMeta.title : phoneDeviceTitle}</span>
             </strong>
             <span className="tag-badge" style={{ fontSize: 11 }}>
               📍 {save.state.environment.location} · {save.state.environment.time}
@@ -225,7 +241,9 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
 
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <span className="tag-badge" style={{ color: 'var(--gold)', fontWeight: 800 }}>
-              💰 ₽{(save.state.trainer.money || 0).toLocaleString()}
+              {idProfile.hideMoneyInCompact && (save.state.trainer.money || 0) <= 0
+                ? '🍃 荒野以物易物'
+                : `💰 ${idProfile.moneyLabel !== '资金' ? `${idProfile.moneyLabel} ` : ''}₽${(save.state.trainer.money || 0).toLocaleString()}`}
             </span>
             <button type="button" className="btn" style={{ padding: '4px 8px' }} onClick={onClose}>
               <X size={15} />
@@ -252,15 +270,21 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                   alignItems: 'center',
                   flexWrap: 'wrap',
                   gap: 10,
-                  borderColor: 'var(--accent)',
+                  borderColor: idProfile.bannerAccent,
+                  background: idProfile.routeKind !== 'trainer' ? idProfile.bannerBg : undefined,
                 }}
               >
                 <div>
                   <div style={{ fontWeight: 900, fontSize: 15 }}>
-                    📱 你好，{save.state.trainer.name}！今天也和伙伴一起出发吧
+                    {phoneDeviceIcon}{' '}
+                    {idProfile.isWildPokemon
+                      ? `荒野频道 · ${save.state.trainer.name}（人类论坛目击与族群动态）`
+                      : idProfile.isOrgMember && idProfile.orgMeta
+                        ? `${idProfile.orgMeta.name}加密频道 · 欢迎归队，${save.state.trainer.name}`
+                        : `你好，${save.state.trainer.name}！今天也和伙伴一起出发吧`}
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-                    同行 {save.state.party.length}/6 · 盒子 {save.state.box.length} 只 · 孵蛋 {phone.nurseryEggs.length} 枚 · 后院 {phone.pastureEntries.length} 只 · 云仓 HOME {homeMons.length} 只
+                    {idProfile.partyTabLabel} {save.state.party.length}/6 · {idProfile.boxShortLabel} {save.state.box.length} 只 · 孵蛋 {phone.nurseryEggs.length} 枚 · 后院 {phone.pastureEntries.length} 只 · 云仓 HOME {homeMons.length} 只
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -391,7 +415,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
               {/* Reserved Plugin Extension Slots */}
               <div>
                 <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--text-muted)', marginBottom: 8 }}>
-                  🔌 扩展插件与预留接口（DIY 创意工坊已打通本地注册表接口）
+                  🔌 预留扩展插件插槽（DIY / DLC 工坊已正式上线至上方主功能区！）
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: 8 }}>
                   {meta.plugins
@@ -795,12 +819,30 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                             setActiveChatId(res.thread.id);
                           }}
                         >
-                          <div style={{ textAlign: 'left', overflow: 'hidden' }}>
-                            <div style={{ fontWeight: 800 }}>{ct.name}</div>
-                            <div style={{ fontSize: 10.5, opacity: 0.75 }}>{ct.roleTitle || '训练家'}</div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 7, textAlign: 'left', overflow: 'hidden', flex: 1 }}>
+                            {ct.avatarDataUrl && (
+                              <img
+                                src={ct.avatarDataUrl}
+                                alt={ct.name}
+                                style={{ width: 26, height: 26, borderRadius: 6, objectFit: 'cover', flexShrink: 0 }}
+                              />
+                            )}
+                            <div style={{ overflow: 'hidden' }}>
+                              <div style={{ fontWeight: 800, display: 'flex', alignItems: 'center', gap: 4 }}>
+                                <span>{ct.name}</span>
+                                {ct.isDlc && (
+                                  <span className="tag-badge" style={{ fontSize: 9.5, padding: '0 4px' }}>
+                                    DLC
+                                  </span>
+                                )}
+                              </div>
+                              <div style={{ fontSize: 10.5, opacity: 0.75, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                {ct.roleTitle || '训练家'}
+                              </div>
+                            </div>
                           </div>
                           {ct.lastSyncedAffinity !== undefined && (
-                            <span style={{ fontSize: 10.5, color: 'var(--danger)' }}>❤️{ct.lastSyncedAffinity}</span>
+                            <span style={{ fontSize: 10.5, color: 'var(--danger)', flexShrink: 0 }}>❤️{ct.lastSyncedAffinity}</span>
                           )}
                         </button>
                       );
@@ -817,8 +859,37 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                   </div>
                 ) : (
                   <>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', borderBottom: '1px solid var(--border-color)', paddingBottom: 8 }}>
                       <strong>{activeChat.isGroup ? '👥 ' : '💬 '}{activeChat.title}</strong>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        {(() => {
+                          const diyContact = !activeChat.isGroup
+                            ? phone.contacts.find(c => c.id === activeChat.memberIds[0] && c.diyCharacterId)
+                            : undefined;
+                          if (!diyContact?.diyCharacterId) return null;
+                          return (
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              style={{ padding: '3px 9px', fontSize: 11.5 }}
+                              disabled={inBattle || busy}
+                              onClick={async () => {
+                                setBusy(true);
+                                try {
+                                  await useAppStore.getState().startQuickBattle({ diyCharacterId: diyContact.diyCharacterId });
+                                  onClose();
+                                  showToast(`⚔️ 已向 ${diyContact.name} 发起切磋对战！`);
+                                } catch (err: any) {
+                                  showToast(`发起对战失败：${err?.message || err}`);
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                            >
+                              <Swords size={12} /> 邀请切磋
+                            </button>
+                          );
+                        })()}
                       <button
                         type="button"
                         className={`btn ${activeChat.syncToStory ? 'btn-gold' : ''}`}
@@ -831,6 +902,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                       >
                         <Pin size={12} /> {activeChat.syncToStory ? '已同步主线' : '同步到主线剧情'}
                       </button>
+                      </div>
                     </div>
 
                     <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -1461,74 +1533,20 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
               </div>
             </div>
           ) : activeApp === 'diy' ? (
-            /* ==================== RESERVED DIY REGISTRY INTERFACE ==================== */
-            <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <div>
-                  <strong style={{ fontSize: 15 }}>🧩 DIY 创意工坊（本地注册表预留接口）</strong>
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-                    后端已预留完备的 <code>/api/diy/registry</code>、<code>/api/diy/import</code>、<code>/api/diy/export</code> 数据契约与本地存储 <code>data/diy/registry.json</code>，后续可直接接入可视化 DIY 编辑器。
-                  </div>
-                </div>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <input
-                    ref={diyImportRef}
-                    type="file"
-                    accept=".json"
-                    style={{ display: 'none' }}
-                    onChange={async e => {
-                      const file = e.target.files?.[0];
-                      if (!file) return;
-                      try {
-                        const parsed = JSON.parse(await file.text());
-                        const res = await api.importDiyBundle(parsed);
-                        setDiyData(res.registry);
-                        showToast(
-                          `DIY 包导入成功（新增 宝可梦${res.added.species} / 招式${res.added.moves} / 特性${res.added.abilities} / 道具${res.added.items}）`,
-                        );
-                      } catch (err: any) {
-                        showToast(`DIY 导入失败：${err?.message || err}`);
-                      } finally {
-                        e.target.value = '';
-                      }
-                    }}
-                  />
-                  <button type="button" className="btn btn-primary" style={{ fontSize: 12 }} onClick={() => diyImportRef.current?.click()}>
-                    <Upload size={13} /> 导入 DIY JSON
-                  </button>
-                  <button
-                    type="button"
-                    className="btn"
-                    style={{ fontSize: 12 }}
-                    onClick={() => {
-                      const blob = new Blob([JSON.stringify(diyData || { schemaVersion: 1, species: [], moves: [], abilities: [], items: [] }, null, 2)], {
-                        type: 'application/json',
-                      });
-                      const a = document.createElement('a');
-                      a.href = URL.createObjectURL(blob);
-                      a.download = 'pokemon_diy_bundle.json';
-                      a.click();
-                    }}
-                  >
-                    <Download size={13} /> 导出注册表
-                  </button>
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
-                {[
-                  ['自创宝可梦', diyData?.species.length ?? meta.diyCounts.species],
-                  ['自创招式', diyData?.moves.length ?? meta.diyCounts.moves],
-                  ['自创特性', diyData?.abilities.length ?? meta.diyCounts.abilities],
-                  ['自创道具', diyData?.items.length ?? meta.diyCounts.items],
-                ].map(([label, cnt]) => (
-                  <div key={String(label)} className="card" style={{ padding: 12, textAlign: 'center' }}>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{label}</div>
-                    <div style={{ fontSize: 22, fontWeight: 900, marginTop: 4 }}>{cnt}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
+            <DiyWorkshopPanel
+              diyData={diyData}
+              isPixel={isPixel}
+              inBattle={inBattle}
+              onRegistryUpdated={next => {
+                setDiyData(next);
+                api.getSavePhone(save.id).then(pRes => {
+                  setPhone(pRes.phone);
+                  onSaveUpdated(pRes.save);
+                }).catch(() => {});
+              }}
+              onClosePhone={onClose}
+              showToast={showToast}
+            />
           ) : (
             <div className="card" style={{ padding: 28, textAlign: 'center', color: 'var(--text-secondary)' }}>
               <Lock size={24} style={{ marginBottom: 8, opacity: 0.6 }} />

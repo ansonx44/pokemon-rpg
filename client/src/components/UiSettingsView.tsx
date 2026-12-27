@@ -650,7 +650,7 @@ export const UiSettingsView: React.FC = () => {
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                       <span className="ui-gen-pill">GEN {genMeta.gen}</span>
                       <strong style={{ fontSize: 14.5 }}>{genMeta.title}</strong>
-                      <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>{genMeta.subtitle}</span>
+                      <span style={{ fontSize: 12, color: 'var(--text-on-app-secondary)' }}>{genMeta.subtitle}</span>
                       {genMeta.gen === 1 && (
                         <span className="tag-badge">实机说明：初代 4 版结构一致，仅区别 DMG 绿屏 / SGB 染色</span>
                       )}

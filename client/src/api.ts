@@ -9,7 +9,9 @@ import type {
   BattleSnapshot,
   CustomUiConfig,
   CustomUiSavedSlot,
+  DiyCharacterEntry,
   DiyRegistryData,
+  DiySpeciesEntry,
   GameSave,
   HomeStoredPokemon,
   JudgeAiConfig,
@@ -395,6 +397,11 @@ export const api = {
       `/api/saves/${encodeURIComponent(saveId)}/pokemon/${encodeURIComponent(uid)}/moves`,
       { method: 'PUT', body: JSON.stringify({ moves }) },
     ),
+  toggleSaveBadge: (saveId: string, badgeId: string, owned: boolean) =>
+    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/badges/toggle`, {
+      method: 'PUT',
+      body: JSON.stringify({ badgeId, owned }),
+    }),
 
   // Pokedex Search & Encyclopedia APIs
   getPokedexMeta: () =>
@@ -504,13 +511,43 @@ export const api = {
   closeBattle: (battleId: string) =>
     req<{ ok: boolean }>(`/api/battle/${encodeURIComponent(battleId)}/close`, { method: 'POST' }),
 
-  // Reserved DIY Registry
+  // DIY / DLC Workshop Registry
   getDiyRegistry: () => req<DiyRegistryData>('/api/diy/registry'),
+  saveDiyCharacter: (entry: Partial<DiyCharacterEntry>) =>
+    req<{ registry: DiyRegistryData; entry: DiyCharacterEntry }>('/api/diy/characters', {
+      method: 'POST',
+      body: JSON.stringify(entry),
+    }),
+  toggleDiyCharacter: (id: string, enabled: boolean) =>
+    req<{ registry: DiyRegistryData }>(`/api/diy/characters/${encodeURIComponent(id)}/toggle`, {
+      method: 'PATCH',
+      body: JSON.stringify({ enabled }),
+    }),
+  deleteDiyCharacter: (id: string) =>
+    req<{ registry: DiyRegistryData }>(`/api/diy/characters/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  saveDiySpecies: (entry: Partial<DiySpeciesEntry>) =>
+    req<{ registry: DiyRegistryData; entry: DiySpeciesEntry }>('/api/diy/species', {
+      method: 'POST',
+      body: JSON.stringify(entry),
+    }),
+  deleteDiySpecies: (id: string) =>
+    req<{ registry: DiyRegistryData }>(`/api/diy/species/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  parseSillyTavernWorldbook: (rawJson: unknown) =>
+    req<{
+      entries: { uid: string; comment: string; keys: string[]; content: string; constant: boolean; enabled: boolean }[];
+    }>('/api/diy/parse-st-worldbook', {
+      method: 'POST',
+      body: JSON.stringify(rawJson),
+    }),
   importDiyBundle: (bundle: Partial<DiyRegistryData>) =>
-    req<{ registry: DiyRegistryData; added: { species: number; moves: number; abilities: number; items: number } }>(
-      '/api/diy/import',
-      { method: 'POST', body: JSON.stringify(bundle) },
-    ),
+    req<{
+      registry: DiyRegistryData;
+      added: { characters: number; species: number; moves: number; abilities: number; items: number };
+    }>('/api/diy/import', { method: 'POST', body: JSON.stringify(bundle) }),
 
   // Card 14.5 Phone Suite (小手机)
   getPhoneMeta: () => req<any>('/api/phone/meta'),

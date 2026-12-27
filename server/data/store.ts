@@ -22,6 +22,7 @@ import type {
 import {
   normalizeUiAppearance,
 } from '../../shared/ui-themes';
+import { diyRegistry } from './diy-registry';
 import { DEFAULT_AI_CONFIG, DEFAULT_AI_PROFILES, DEFAULT_JUDGE_AI_CONFIG, DEFAULT_UTAHA_PRESET, isAiProviderConfigured } from '../../shared/constants';
 
 export const ROOT_DIR = process.env.POKEMON_RPG_ROOT
@@ -247,6 +248,7 @@ class DataStore {
     return (
       this.speciesById.get(id) ||
       this.speciesByCn.get(q) ||
+      diyRegistry.findSpeciesAsPokedex(q) ||
       this.speciesList.find(s => s.name.toLowerCase() === q.toLowerCase() || s.nameCn === q) ||
       this.speciesList.find(s => s.nameCn.includes(q) || s.id.includes(id))
     );

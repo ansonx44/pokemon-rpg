@@ -46,9 +46,19 @@ import type { AuraHookType, AuraRank, BattleStatKey, ParsedStoryMessage, Pokedex
 import { api } from '../api';
 import { useAppStore } from '../store';
 import { PokemonSprite } from './PokemonSprite';
-import { UtahaEventProgressCard, UtahaProofreadCard, UtahaSpecialStatusCard } from './UtahaWidgets';
+import { UtahaEventProgressCard, UtahaOptionsCard, UtahaProofreadCard, UtahaSpecialStatusCard } from './UtahaWidgets';
+import {
+  ALL_HONOR_MEDALS,
+  BADGE_GALLERY_TABS,
+  BADGE_REGION_GROUPS,
+  TOTAL_ALL_COLLECTIBLE_BADGES,
+  normalizeRegionShortName,
+  resolveBadgeCase,
+} from '@shared/badges';
+import { resolveIdentityUiProfile, type BadgeGalleryCategoryId } from '@shared/identity-ui';
 import { BoxModal } from './BoxModal';
 import { PhoneModal } from './PhoneModal';
+import { BadgeCaseModal, BadgeIcon, HonorMedalIcon } from './BadgeCaseModal';
 import { ItemIcon, ensureItemMeta, getItemCategoryCn } from './ItemIcon';
 import { RegionMapViewer } from './RegionMapViewer';
 
@@ -121,6 +131,8 @@ export const StoryView: React.FC = () => {
   const [boxModalOpen, setBoxModalOpen] = useState(false);
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
+  const [badgeModalOpen, setBadgeModalOpen] = useState(false);
+  const [hudBadgeView, setHudBadgeView] = useState<string | null>(null);
   const [bagCategoryFilter, setBagCategoryFilter] = useState('全部');
   const [activeBagTmKey, setActiveBagTmKey] = useState<string | null>(null);
   const [itemMetaReady, setItemMetaReady] = useState(false);
@@ -606,6 +618,20 @@ export const StoryView: React.FC = () => {
         {(m.proofreadReport || (m.appliedPatches && m.appliedPatches.length > 0)) && (
           <UtahaProofreadCard report={m.proofreadReport} appliedPatches={m.appliedPatches} />
         )}
+        {m.actionOptions && m.actionOptions.length > 0 && (
+          <UtahaOptionsCard
+            options={m.actionOptions}
+            defaultOpen={isLatest}
+            disabled={streaming}
+            onFill={text => {
+              setInput(text);
+              window.setTimeout(() => composerRef.current?.focus(), 20);
+            }}
+            onSend={text => {
+              void handleSend(text);
+            }}
+          />
+        )}
 
         {m.battleTrigger && (
           <div
@@ -823,21 +849,80 @@ export const StoryView: React.FC = () => {
       </div>
 
       {/* RIGHT: Rotom / Handheld Live HUD Sidebar */}
+      {(() => {
+        const idProfile = resolveIdentityUiProfile(state.trainer.identity, state.trainer.origin);
+        const badgeCase = resolveBadgeCase(state.trainer.badges, state.environment.region);
+        const currentRegShort = normalizeRegionShortName(state.environment.region);
+        const relevantApprovalCount = idProfile.defaultCareerSubGroup
+          ? badgeCase.byCareerSubGroupCounts[idProfile.defaultCareerSubGroup]?.owned || 0
+          : idProfile.defaultBadgeCategory === 'gym'
+            ? Math.max(badgeCase.byRegionCounts[currentRegShort]?.owned || 0, badgeCase.totalGymOwned)
+            : badgeCase.byCategoryCounts[idProfile.defaultBadgeCategory]?.owned || 0;
+        const routeRankHint = idProfile.rankHintFn(relevantApprovalCount);
+
+        const defaultHudSlide =
+          idProfile.defaultBadgeCategory === 'gym'
+            ? `gym:${currentRegShort}`
+            : `honor:${idProfile.defaultBadgeCategory}`;
+        const allHudSlides = [
+          ...BADGE_REGION_GROUPS.map(g => `gym:${g.region}`),
+          ...BADGE_GALLERY_TABS.filter(t => t.id !== 'gym').map(t => `honor:${t.id}`),
+        ];
+        const activeSlide = hudBadgeView && allHudSlides.includes(hudBadgeView) ? hudBadgeView : defaultHudSlide;
+        const isHonorSlide = activeSlide.startsWith('honor:');
+        const activeHonorCat = (isHonorSlide ? activeSlide.slice(6) : idProfile.defaultBadgeCategory) as BadgeGalleryCategoryId;
+        const activeGymRegion = !isHonorSlide ? activeSlide.slice(4) : currentRegShort;
+        const cycleHudSlide = (e: React.MouseEvent) => {
+          e.stopPropagation();
+          const idx = allHudSlides.indexOf(activeSlide);
+          const next = allHudSlides[(idx + 1 + allHudSlides.length) % allHudSlides.length];
+          setHudBadgeView(next);
+        };
+
+        return (
       <aside className="hud-sidebar">
-        {/* Trainer Card */}
-        <div className="card" style={{ padding: 13 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <div>
-              <div style={{ fontWeight: 900, fontSize: 16 }}>{state.trainer.name}</div>
+        {/* Trainer / Identity Card */}
+        <div
+          className="card"
+          style={{
+            padding: 13,
+            borderTop: idProfile.routeKind !== 'trainer' ? `3px solid ${idProfile.bannerAccent}` : undefined,
+          }}
+        >
+          {/* Identity / Faction / Pokemon-Self Route Banner */}
+          <div
+            className="identity-route-banner"
+            style={{
+              borderLeftColor: idProfile.bannerAccent,
+              background: idProfile.bannerBg,
+              marginBottom: 8,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <span style={{ fontWeight: 800, fontSize: 11.5, color: 'var(--text-primary)' }}>
+                {idProfile.badgeEmblem} {idProfile.bannerLabel}
+              </span>
+            </div>
+            <div style={{ fontSize: 10.8, color: 'var(--text-secondary)', marginTop: 2 }}>
+              {routeRankHint}
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 900, fontSize: 16, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {state.trainer.name}
+              </div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                 {state.trainer.identity} · {state.trainer.reputationTitle} ({state.trainer.reputation})
               </div>
             </div>
             <span
               className="tag-badge"
-              title={`原卡14.5可命令等级（上限100）｜当前搭档定档：${partnerTierLabel}｜每得1枚认可 <30:+10 / 30~49:+7 / 50~69:+4 / ≥70:+2`}
+              style={{ flexShrink: 0 }}
+              title={`原卡14.5${idProfile.commandLabel}等级（上限100）｜当前搭档定档：${partnerTierLabel}｜每得1枚认可 <30:+10 / 30~49:+7 / 50~69:+4 / ≥70:+2`}
             >
-              可命令 Lv.{cmdLv} · {partnerTierLabel}
+              {idProfile.commandLabel} Lv.{cmdLv} · {partnerTierLabel}
             </span>
           </div>
 
@@ -846,7 +931,14 @@ export const StoryView: React.FC = () => {
               <Heart size={13} color="var(--danger)" /> 活力 {state.trainer.vitality}/{state.trainer.maxVitality}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-              <Coins size={13} color="var(--gold)" /> ₽ {state.trainer.money.toLocaleString()}
+              {idProfile.hideMoneyInCompact && state.trainer.money <= 0 ? (
+                <span style={{ color: 'var(--text-secondary)', fontSize: 11.5 }}>🍃 荒野以物易物</span>
+              ) : (
+                <>
+                  <Coins size={13} color="var(--gold)" />{' '}
+                  {idProfile.moneyLabel !== '资金' ? `${idProfile.moneyLabel} ` : ''}₽ {state.trainer.money.toLocaleString()}
+                </>
+              )}
             </div>
           </div>
 
@@ -898,22 +990,137 @@ export const StoryView: React.FC = () => {
             </button>
           </div>
 
-          {state.trainer.badges.length > 0 && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 8 }}>
-              {state.trainer.badges.map(b => (
-                <span key={b} className="tag-badge" style={{ fontSize: 10.5 }}>
-                  🏅 {b}
-                </span>
-              ))}
-            </div>
-          )}
+          {/* Card 14.5 All-Route Badge & Honor Case Strip */}
+          {(() => {
+            if (!isHonorSlide) {
+              const grp = BADGE_REGION_GROUPS.find(g => g.region === activeGymRegion) || BADGE_REGION_GROUPS[0];
+              const regStat = badgeCase.byRegionCounts[grp.region] || { owned: 0, total: grp.badges.length };
+              return (
+                <div className="hud-badge-strip" style={{ marginTop: 8, paddingTop: 7, borderTop: '1px dashed var(--border-color)' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 5 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '1px 6px', fontSize: 10.5 }}
+                        title="点击循环切换 9 大地区道馆徽章与 5 大荣誉勋章馆"
+                        onClick={cycleHudSlide}
+                      >
+                        🏅 {grp.region} {regStat.owned}/{regStat.total} ⇄
+                      </button>
+                      <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                        全馆 {badgeCase.totalOwned}/{TOTAL_ALL_COLLECTIBLE_BADGES}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '2px 7px', fontSize: 10.5, flexShrink: 0 }}
+                      title={idProfile.badgeCaseTitle}
+                      onClick={() => setBadgeModalOpen(true)}
+                    >
+                      {idProfile.badgeCaseButtonLabel}
+                    </button>
+                  </div>
+                  <div
+                    className="hud-badge-row"
+                    title="点击打开全 6 馆 165 枚徽章 & 勋章收藏盒"
+                    onClick={() => setBadgeModalOpen(true)}
+                  >
+                    {grp.badges.map(b => {
+                      const owned = badgeCase.ownedBadgeIds.has(b.id);
+                      return (
+                        <span
+                          key={b.id}
+                          className={`hud-badge-cell ${owned ? 'is-owned' : ''}`}
+                          title={`${b.nameCn} · ${b.cityCn} · ${b.giverCn}${owned ? '（已获得）' : '（未获得）'}`}
+                        >
+                          <BadgeIcon dir={b.dir} no={b.no} nameCn={b.nameCn} owned={owned} size={22} />
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            }
+
+            const tabMeta = BADGE_GALLERY_TABS.find(t => t.id === activeHonorCat) || BADGE_GALLERY_TABS[1];
+            const useCareerSub = activeHonorCat === 'career' && idProfile.defaultCareerSubGroup;
+            const rawList = ALL_HONOR_MEDALS.filter(m =>
+              useCareerSub ? m.careerSubGroup === idProfile.defaultCareerSubGroup : m.category === activeHonorCat,
+            );
+            const sortedPreview = [...rawList]
+              .sort((a, b) => Number(badgeCase.ownedHonorIds.has(b.id)) - Number(badgeCase.ownedHonorIds.has(a.id)))
+              .slice(0, 8);
+            const ownedCount = rawList.filter(m => badgeCase.ownedHonorIds.has(m.id)).length;
+            const labelPrefix = useCareerSub
+              ? `${idProfile.badgeEmblem} ${idProfile.orgMeta ? `${idProfile.orgMeta.name}徽记` : idProfile.approvalNoun}`
+              : `${tabMeta.icon} ${tabMeta.shortLabel}`;
+
+            return (
+              <div className="hud-badge-strip" style={{ marginTop: 8, paddingTop: 7, borderTop: '1px dashed var(--border-color)' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 5 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '1px 6px', fontSize: 10.5 }}
+                      title="点击循环切换 9 大地区道馆徽章与 5 大荣誉勋章馆"
+                      onClick={cycleHudSlide}
+                    >
+                      {labelPrefix} {ownedCount}/{rawList.length} ⇄
+                    </button>
+                    <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                      全馆 {badgeCase.totalOwned}/{TOTAL_ALL_COLLECTIBLE_BADGES}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '2px 7px', fontSize: 10.5, flexShrink: 0 }}
+                    title={idProfile.badgeCaseTitle}
+                    onClick={() => setBadgeModalOpen(true)}
+                  >
+                    {idProfile.badgeCaseButtonLabel}
+                  </button>
+                </div>
+                <div
+                  className="hud-badge-row"
+                  title={`点击打开${idProfile.badgeCaseTitle}`}
+                  onClick={() => setBadgeModalOpen(true)}
+                >
+                  {sortedPreview.map(m => {
+                    const owned = badgeCase.ownedHonorIds.has(m.id);
+                    const displayTitle =
+                      m.careerSubGroup === 'org' && idProfile.orgMeta
+                        ? m.nameCn.replace(/^组织/, `${idProfile.orgMeta.name}`)
+                        : m.nameCn;
+                    return (
+                      <span
+                        key={m.id}
+                        className={`hud-badge-cell ${owned ? 'is-owned' : ''}`}
+                        title={`${displayTitle} · ${m.originCn}${m.giverCn ? ` · ${m.giverCn}` : ''}${owned ? '（已获得）' : '（未获得）'}`}
+                      >
+                        <HonorMedalIcon
+                          medal={m}
+                          owned={owned}
+                          size={22}
+                          accentOverride={m.careerSubGroup === 'org' ? idProfile.orgMeta?.accentColor : undefined}
+                        />
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })()}
         </div>
 
         {/* HUD Sub-tabs */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
           {[
-            ['party', '队伍'],
-            ['bag', '背包'],
+            ['party', idProfile.partyTabLabel],
+            ['bag', idProfile.bagTabLabel],
             ['quests', '任务'],
             ['npc', '人际'],
           ].map(([key, label]) => (
@@ -970,9 +1177,16 @@ export const StoryView: React.FC = () => {
                         {mon.isPartner ? '★' : ''}
                         {mon.nickname || mon.nameCn}
                         {mon.shiny ? '✨' : ''}
-                        {pIdx === 0 && (
+                        {pIdx === 0 && idProfile.isPokemonSelf ? (
+                          <span
+                            className="self-mon-pill"
+                            style={{ borderColor: idProfile.bannerAccent, background: idProfile.bannerBg, color: 'var(--text-primary)' }}
+                          >
+                            ★ 本体
+                          </span>
+                        ) : pIdx === 0 ? (
                           <span style={{ marginLeft: 3, fontSize: 10, fontWeight: 700, color: 'var(--gold)' }}>首发</span>
-                        )}
+                        ) : null}
                       </span>
                       <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', flexShrink: 0 }}>Lv.{mon.level}</span>
                     </div>
@@ -1001,10 +1215,10 @@ export const StoryView: React.FC = () => {
                 className="btn"
                 style={{ fontSize: 12, padding: '6px 8px' }}
                 disabled={isInActiveBattle}
-                title={isInActiveBattle ? '战斗中禁含盒子，战后可通过手机/图鉴随时存取' : '打开正辉宝可梦寄放系统（非战斗随时存取，存入自动回满 HP）'}
+                title={isInActiveBattle ? `战斗中禁开${idProfile.boxShortLabel}，战后可随时存取` : `打开${idProfile.boxTitleLabel}（非战斗随时存取，存入自动回满 HP）`}
                 onClick={() => setBoxModalOpen(true)}
               >
-                <HardDrive size={13} /> {isInActiveBattle ? '🔒 盒子(战中)' : `盒子 (${state.box.length})`}
+                <HardDrive size={13} /> {isInActiveBattle ? `🔒 ${idProfile.boxShortLabel}(战中)` : `${idProfile.boxShortLabel} (${state.box.length})`}
               </button>
               <button type="button" className="btn" style={{ fontSize: 12, padding: '6px 8px' }} onClick={() => setTab('pokedex')}>
                 {config.cheatMode ? '+ 图鉴配队' : '📘 图鉴招式'}
@@ -1017,6 +1231,11 @@ export const StoryView: React.FC = () => {
               const linkedCount =
                 (phone?.forumThreads || []).filter(t => t.injectedToStory).length +
                 (phone?.chatThreads || []).filter(c => c.syncToStory && c.messages.length > 0).length;
+              const phoneBtnLabel = idProfile.isWildPokemon
+                ? '🐾 荒野见闻终端（论坛目击 / 伙伴 / 后院 / 云仓）'
+                : idProfile.isOrgMember && idProfile.orgMeta
+                  ? `${idProfile.orgMeta.emblem} ${idProfile.orgMeta.name}加密终端（暗网 / 通讯 / 补给 / 培育 / 云仓）`
+                  : '洛托姆小手机（论坛 / 通讯 / 商店 / 培育 / 后院 / 云仓）';
               return (
                 <button
                   type="button"
@@ -1025,7 +1244,7 @@ export const StoryView: React.FC = () => {
                   title="打开洛托姆小手机（宝可梦论坛 / 训练家通讯录 / 得文商店 / 培育中心 / 后院 / 云仓 HOME / 扩展预留）"
                   onClick={() => setPhoneModalOpen(true)}
                 >
-                  <Smartphone size={13} /> 洛托姆小手机（论坛 / 通讯 / 商店 / 培育 / 后院 / 云仓）
+                  <Smartphone size={13} /> {phoneBtnLabel}
                   {readyEggs > 0 ? (
                     <span className="tag-badge" style={{ fontSize: 10, padding: '0 5px', background: 'var(--gold)', color: '#111' }}>
                       🥚可孵{readyEggs}
@@ -1226,6 +1445,8 @@ export const StoryView: React.FC = () => {
           </div>
         )}
       </aside>
+        );
+      })()}
 
       {/* Quick Interactive Region Map Modal */}
       {mapModalOpen && (
@@ -1260,6 +1481,30 @@ export const StoryView: React.FC = () => {
           showToast={showToast}
         />
       )}
+
+      {/* Card 14.5 All-Route Badge & Honor Medal Case Modal (6 Galleries, 165 Items) */}
+      {badgeModalOpen && (() => {
+        const curProfile = resolveIdentityUiProfile(state.trainer.identity, state.trainer.origin);
+        const modalInitCat: BadgeGalleryCategoryId = hudBadgeView?.startsWith('honor:')
+          ? (hudBadgeView.slice(6) as BadgeGalleryCategoryId)
+          : hudBadgeView?.startsWith('gym:')
+            ? 'gym'
+            : curProfile.defaultBadgeCategory;
+        const modalInitReg = hudBadgeView?.startsWith('gym:')
+          ? hudBadgeView.slice(4)
+          : state.environment.region;
+        return (
+          <BadgeCaseModal
+            save={currentSave}
+            cheatMode={Boolean(config.cheatMode)}
+            initialCategory={modalInitCat}
+            initialRegion={modalInitReg}
+            onClose={() => setBadgeModalOpen(false)}
+            onSaveUpdated={updated => setCurrentSave(updated)}
+            showToast={showToast}
+          />
+        );
+      })()}
 
       {/* Card 14.5 Rotom Phone Suite Modal */}
       {phoneModalOpen && (

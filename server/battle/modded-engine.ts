@@ -34,6 +34,7 @@ import {
   getUnlockedMechanicsFromBag,
 } from '../../shared/constants';
 import { store } from '../data/store';
+import { diyRegistry } from '../data/diy-registry';
 import { formatBoostsCn, pickEnemyTacticForTurn } from './physics-judge';
 import { ensureLearnedMoves, getNewlyUnlockedLevelUpMoves } from './move-pool';
 import { rollD100 } from '../dice';
@@ -49,6 +50,10 @@ import {
 interface MonMeta {
   uid: string;
   source: PokemonInstance;
+  isDiySpecies?: boolean;
+  diyBaseStats?: StatsBlock;
+  diyTypes?: string[];
+  diyNameCn?: string;
   isMega: boolean;
   isDynamax: boolean;
   dynamaxTurnsLeft: number;
@@ -374,8 +379,10 @@ export class ModdedPokemonBattle {
   }
 
   private toShowdownSet(mon: PokemonInstance) {
+    const diyEntry = diyRegistry.getSpeciesEntry(mon.speciesId);
     const sp = store.findSpecies(mon.speciesId);
-    const speciesName = sp?.name || mon.speciesId;
+    // For DIY species not present in official @pkmn/sim Dex, safely host inside Silvally shell and override baseStats/types/name at runtime!
+    const speciesName = diyEntry ? 'Silvally' : sp?.name || mon.speciesId;
     const clampedIvs = {
       hp: Math.min(31, Math.max(0, mon.ivs?.hp ?? 31)),
       atk: Math.min(31, Math.max(0, mon.ivs?.atk ?? 31)),
@@ -385,11 +392,13 @@ export class ModdedPokemonBattle {
       spe: Math.min(31, Math.max(0, mon.ivs?.spe ?? 31)),
     };
     const safeMoves = (mon.moves && mon.moves.length > 0 ? mon.moves : ['tackle']).slice(0, 4);
+    const chosenAbility = mon.abilityId || diyEntry?.abilities?.[0] || sp?.abilities[0] || 'Pressure';
+    const validAbility = Dex.abilities.get(chosenAbility).exists ? chosenAbility : 'Pressure';
     return {
-      name: mon.nickname || sp?.name || mon.speciesId,
+      name: mon.nickname || diyEntry?.nameCn || sp?.name || mon.speciesId,
       species: speciesName,
       item: mon.itemId || '',
-      ability: mon.abilityId || sp?.abilities[0] || 'Pressure',
+      ability: validAbility,
       moves: safeMoves,
       nature: mon.nature || 'Hardy',
       gender: mon.gender === 'N' ? '' : mon.gender,
@@ -398,7 +407,7 @@ export class ModdedPokemonBattle {
       level: Math.max(1, Math.min(100, mon.level || 5)),
       shiny: Boolean(mon.shiny),
       happiness: mon.happiness ?? 70,
-      teraType: mon.teraType || sp?.types[0] || 'Normal',
+      teraType: mon.teraType || diyEntry?.types?.[0] || sp?.types[0] || 'Normal',
     };
   }
 
@@ -409,9 +418,33 @@ export class ModdedPokemonBattle {
       const src = team[i];
       if (!simMon || !src) continue;
 
+      const diyEntry = diyRegistry.getSpeciesEntry(src.speciesId);
+      if (diyEntry) {
+        try {
+          const diyTypes = diyEntry.types.length > 0 ? [...diyEntry.types] : ['Normal'];
+          const diyWeightKg = diyEntry.weightkg || 35;
+          const patchedSpecies = {
+            ...simMon.species,
+            types: diyTypes,
+            baseStats: { ...diyEntry.baseStats },
+            weightkg: diyWeightKg,
+            weighthg: Math.max(1, Math.round(diyWeightKg * 10)),
+          };
+          (simMon as any).species = patchedSpecies;
+          (simMon as any).baseSpecies = patchedSpecies;
+          (simMon as any).types = [...diyTypes];
+          (simMon as any).baseTypes = [...diyTypes];
+          simMon.setType(diyTypes as any);
+        } catch {}
+      }
+
       const meta: MonMeta = {
         uid: src.uid,
         source: src,
+        isDiySpecies: Boolean(diyEntry),
+        diyBaseStats: diyEntry ? { ...diyEntry.baseStats } : undefined,
+        diyTypes: diyEntry ? [...diyEntry.types] : undefined,
+        diyNameCn: diyEntry?.nameCn,
         isMega: false,
         isDynamax: false,
         dynamaxTurnsLeft: 0,
@@ -442,7 +475,7 @@ export class ModdedPokemonBattle {
 
   private recomputeModdedStats(simMon: SimPokemon, meta: MonMeta, auras: AuraSpec[], resetHp: boolean) {
     const src = meta.source;
-    const base = { ...simMon.species.baseStats } as StatsBlock;
+    const base = (meta.diyBaseStats ? { ...meta.diyBaseStats } : { ...simMon.species.baseStats }) as StatsBlock;
 
     // 1. Partner BST breakthrough (Card 14.5 rule: player partner tier dynamically follows commandLevel!)
     let effectiveTier: PartnerTier = src.partnerTier;
@@ -573,8 +606,8 @@ export class ModdedPokemonBattle {
 
   private displayName(simMon: SimPokemon): string {
     const meta = this.metaBySim.get(simMon);
-    const sp = store.findSpecies(simMon.species.id);
-    const baseCn = meta?.unofficialMegaApplied?.nameCn || meta?.source.nickname || sp?.nameCn || simMon.name;
+    const sp = store.findSpecies(meta?.isDiySpecies ? meta.source.speciesId : simMon.species.id);
+    const baseCn = meta?.unofficialMegaApplied?.nameCn || meta?.source.nickname || meta?.diyNameCn || sp?.nameCn || simMon.name;
     const prefix = meta?.source.isPartner ? '搭档' : meta?.source.bossKind === 'totem' ? '霸主' : meta?.source.bossKind === 'alpha' ? '头目' : '';
     return prefix && !baseCn.startsWith(prefix) ? `${prefix}${baseCn}` : baseCn;
   }
@@ -2954,8 +2987,8 @@ export class ModdedPokemonBattle {
     return {
       slot,
       uid: meta.uid,
-      speciesId: mon.species.id,
-      speciesNum: mon.species.num || store.findSpecies(mon.species.id)?.num || 25,
+      speciesId: meta.isDiySpecies ? meta.source.speciesId : mon.species.id,
+      speciesNum: meta.isDiySpecies ? (meta.source.speciesNum || 9001) : (mon.species.num || store.findSpecies(mon.species.id)?.num || 25),
       nameCn: this.displayName(mon),
       nickname: meta.source.nickname,
       level: mon.level,

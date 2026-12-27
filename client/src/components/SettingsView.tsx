@@ -311,10 +311,10 @@ export const SettingsView: React.FC = () => {
   return (
     <div className="page-scroll">
       <div style={{ maxWidth: 1080, margin: '0 auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+        <div className="page-canvas-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <h2 style={{ margin: 0 }}>⚙️ AI 接口 · 可扩展预设中枢 · 本地存档</h2>
-            <span className="tag-badge" style={{ color: saveIndicator === 'saved' ? 'var(--success)' : 'var(--gold)' }}>
+            <h2 style={{ margin: 0, color: 'var(--text-on-app)' }}>⚙️ AI 接口 · 可扩展预设中枢 · 本地存档</h2>
+            <span className="tag-badge">
               {saveIndicator === 'saved' ? '✓ 已自动保存' : '⏳ 正在保存...'}
             </span>
           </div>
@@ -914,12 +914,21 @@ export const SettingsView: React.FC = () => {
                     ['enableSpecialStatusFemale', '👾 启用在场女性 NPC 专属状态栏（联动「特殊状态栏」块）'],
                     ['autoApplyTlPatch', '🛠️ 自动静默应用 <tl_patch> 文字自校与精修'],
                     ['enableBgmTag', '🎵 启用 <bgm> 宝可梦原曲点歌（联动「BGM点歌」块）'],
+                    ['enableOptions', '⏩ 启用预设行动选项栏（联动「⏩选项栏」块，输出可点击选项）'],
                   ] as const
-                ).map(([k, label]) => (
+                ).map(([k, label]) => {
+                  const isChecked =
+                    k === 'enableOptions'
+                      ? Boolean(
+                          editingPack.blocks.some(b => /选项栏/.test(b.name) && b.enabled) ||
+                            editingPack.features.enableOptions,
+                        )
+                      : Boolean(editingPack.features[k]);
+                  return (
                   <label key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
                     <input
                       type="checkbox"
-                      checked={Boolean(editingPack.features[k])}
+                      checked={isChecked}
                       onChange={e => {
                         const checked = e.target.checked;
                         const nextBlocks = editingPack.blocks.map(b => {
@@ -928,6 +937,7 @@ export const SettingsView: React.FC = () => {
                             return { ...b, enabled: checked };
                           }
                           if (k === 'enableBgmTag' && b.name.includes('剧情BGM自动点歌')) return { ...b, enabled: checked };
+                          if (k === 'enableOptions' && /选项栏/.test(b.name)) return { ...b, enabled: checked };
                           return b;
                         });
                         persistPack({ ...editingPack, features: { ...editingPack.features, [k]: checked }, blocks: nextBlocks });
@@ -935,7 +945,8 @@ export const SettingsView: React.FC = () => {
                     />
                     {label}
                   </label>
-                ))}
+                  );
+                })}
               </div>
             </div>
 

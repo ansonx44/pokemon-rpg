@@ -3034,7 +3034,7 @@ export function buildThemeCssVars(themeId: UiTheme, mode: UiThemeMode): Record<s
     shadowCard = `0 4px 16px ${p.shadowColor}`;
   }
 
-  return {
+  return calibrateThemeContrast({
     '--font-main': fontMain,
     '--font-display': fontDisplay,
     '--font-mono': fontMono,
@@ -3083,7 +3083,224 @@ export function buildThemeCssVars(themeId: UiTheme, mode: UiThemeMode): Record<s
     '--radius-lg': radiusLg,
     '--border-width': borderWidth,
     '--retro-btn-shadow': retro ? `3px 3px 0 ${p.shadowColor}` : 'none',
+  });
+}
+
+// =============================================================================
+// WCAG 2.1 LUMINANCE & CONTRAST AUTO-CALIBRATION (Prevents Dark-on-Dark / Light-on-Light)
+// =============================================================================
+interface RgbColor {
+  r: number;
+  g: number;
+  b: number;
+  a: number;
+}
+
+function clampByte(n: number): number {
+  return Math.max(0, Math.min(255, Math.round(n)));
+}
+
+function parseSingleCssColor(token: string): RgbColor | null {
+  const s = token.trim().toLowerCase();
+  if (!s) return null;
+  if (s === 'white') return { r: 255, g: 255, b: 255, a: 1 };
+  if (s === 'black') return { r: 0, g: 0, b: 0, a: 1 };
+  const hexMatch = s.match(/^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+  if (hexMatch) {
+    const h = hexMatch[1];
+    if (h.length === 3 || h.length === 4) {
+      const r = parseInt(h[0] + h[0], 16);
+      const g = parseInt(h[1] + h[1], 16);
+      const b = parseInt(h[2] + h[2], 16);
+      const a = h.length === 4 ? parseInt(h[3] + h[3], 16) / 255 : 1;
+      return { r, g, b, a };
+    }
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    const a = h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1;
+    return { r, g, b, a };
+  }
+  const rgbMatch = s.match(/^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/);
+  if (rgbMatch) {
+    let a = 1;
+    if (rgbMatch[4] != null) {
+      a = rgbMatch[4].endsWith('%') ? parseFloat(rgbMatch[4]) / 100 : parseFloat(rgbMatch[4]);
+    }
+    return {
+      r: clampByte(parseFloat(rgbMatch[1])),
+      g: clampByte(parseFloat(rgbMatch[2])),
+      b: clampByte(parseFloat(rgbMatch[3])),
+      a: Math.max(0, Math.min(1, Number.isFinite(a) ? a : 1)),
+    };
+  }
+  return null;
+}
+
+function compositeOver(fg: RgbColor, bg: RgbColor): RgbColor {
+  const a = Math.max(0, Math.min(1, fg.a));
+  if (a >= 0.999) return { r: fg.r, g: fg.g, b: fg.b, a: 1 };
+  return {
+    r: clampByte(fg.r * a + bg.r * (1 - a)),
+    g: clampByte(fg.g * a + bg.g * (1 - a)),
+    b: clampByte(fg.b * a + bg.b * (1 - a)),
+    a: 1,
   };
+}
+
+export function resolveCssBackgroundRgb(cssValue: string | undefined, backdrop?: RgbColor): RgbColor {
+  const fallback = backdrop || { r: 24, g: 28, b: 36, a: 1 };
+  if (!cssValue) return fallback;
+  const trimmed = cssValue.trim();
+  const direct = parseSingleCssColor(trimmed);
+  if (direct) return backdrop ? compositeOver(direct, backdrop) : { ...direct, a: 1 };
+
+  // Extract color stops from linear-gradient / radial-gradient and average them
+  const matches = trimmed.match(/#[0-9a-fA-F]{3,8}|rgba?\([^)]+\)/g);
+  if (!matches || matches.length === 0) return fallback;
+  let sumR = 0;
+  let sumG = 0;
+  let sumB = 0;
+  let count = 0;
+  for (const m of matches) {
+    const parsed = parseSingleCssColor(m);
+    if (!parsed) continue;
+    const flat = backdrop ? compositeOver(parsed, backdrop) : parsed;
+    sumR += flat.r;
+    sumG += flat.g;
+    sumB += flat.b;
+    count++;
+  }
+  if (count === 0) return fallback;
+  return {
+    r: clampByte(sumR / count),
+    g: clampByte(sumG / count),
+    b: clampByte(sumB / count),
+    a: 1,
+  };
+}
+
+function relativeLuminance(c: RgbColor): number {
+  const toLinear = (ch: number) => {
+    const s = ch / 255;
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * toLinear(c.r) + 0.7152 * toLinear(c.g) + 0.0722 * toLinear(c.b);
+}
+
+export function wcagContrastRatio(a: RgbColor, b: RgbColor): number {
+  const la = relativeLuminance(a);
+  const lb = relativeLuminance(b);
+  const lighter = Math.max(la, lb);
+  const darker = Math.min(la, lb);
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+function pickHighContrastColor(bg: RgbColor, lightHex = '#ffffff', darkHex = '#020617'): string {
+  const lightRgb = parseSingleCssColor(lightHex)!;
+  const darkRgb = parseSingleCssColor(darkHex)!;
+  return wcagContrastRatio(lightRgb, bg) >= wcagContrastRatio(darkRgb, bg) ? lightHex : darkHex;
+}
+
+/**
+ * Calibrate surface-specific text tokens so headings on --bg-app canvas, text inside --bg-card panels,
+ * topbar links, accent buttons, and badges NEVER clash with their background across all 76 built-in themes
+ * or arbitrary custom color combinations.
+ */
+function calibrateThemeContrast(vars: Record<string, string>): Record<string, string> {
+  const appBg = resolveCssBackgroundRgb(vars['--bg-app']);
+  const appIsDark = relativeLuminance(appBg) < 0.34;
+  const cardBg = resolveCssBackgroundRgb(vars['--bg-card'], appBg);
+  const cardIsDark = relativeLuminance(cardBg) < 0.34;
+  const topbarBg = resolveCssBackgroundRgb(vars['--topbar-bg'], appBg);
+  const topbarIsDark = relativeLuminance(topbarBg) < 0.34;
+  const accentBg = resolveCssBackgroundRgb(vars['--accent'], cardBg);
+
+  // 1. Ensure card text (--text-primary / secondary / muted) is always crisp against --bg-card
+  const curCardText = resolveCssBackgroundRgb(vars['--text-primary'], cardBg);
+  if (wcagContrastRatio(curCardText, cardBg) < 4.8) {
+    vars['--text-primary'] = cardIsDark ? '#f1f5f9' : '#111827';
+    vars['--text-secondary'] = cardIsDark ? '#cbd5e1' : '#334155';
+    vars['--text-muted'] = cardIsDark ? '#94a3b8' : '#64748b';
+  } else {
+    const curSec = resolveCssBackgroundRgb(vars['--text-secondary'], cardBg);
+    if (wcagContrastRatio(curSec, cardBg) < 4.0) {
+      vars['--text-secondary'] = cardIsDark ? '#cbd5e1' : '#374151';
+    }
+    const curMuted = resolveCssBackgroundRgb(vars['--text-muted'], cardBg);
+    if (wcagContrastRatio(curMuted, cardBg) < 3.0) {
+      vars['--text-muted'] = cardIsDark ? '#94a3b8' : '#4b5563';
+    }
+  }
+
+  // 2. Compute dedicated canvas text tokens (--text-on-app*) for page titles / subtitles placed directly over --bg-app
+  const primaryRgb = resolveCssBackgroundRgb(vars['--text-primary'], appBg);
+  const primaryContrastOnApp = wcagContrastRatio(primaryRgb, appBg);
+  if (primaryContrastOnApp >= 5.5) {
+    vars['--text-on-app'] = vars['--text-primary'];
+    const secRgb = resolveCssBackgroundRgb(vars['--text-secondary'], appBg);
+    vars['--text-on-app-secondary'] =
+      wcagContrastRatio(secRgb, appBg) >= 4.2 ? vars['--text-secondary'] : appIsDark ? '#cbd5e1' : '#334155';
+    const mutedRgb = resolveCssBackgroundRgb(vars['--text-muted'], appBg);
+    vars['--text-on-app-muted'] =
+      wcagContrastRatio(mutedRgb, appBg) >= 3.2 ? vars['--text-muted'] : appIsDark ? '#94a3b8' : '#475569';
+    vars['--tag-on-app-bg'] = vars['--tag-bg'];
+    const tagOnAppBg = resolveCssBackgroundRgb(vars['--tag-bg'], appBg);
+    const tagTextRgb = resolveCssBackgroundRgb(vars['--tag-text'], tagOnAppBg);
+    vars['--tag-on-app-text'] =
+      wcagContrastRatio(tagTextRgb, tagOnAppBg) >= 4.2 ? vars['--tag-text'] : pickHighContrastColor(tagOnAppBg);
+    vars['--tag-on-app-border'] = vars['--border-color'];
+    vars['--border-on-app'] = vars['--border-color'];
+  } else {
+    // High-contrast mismatch (e.g. Dark NDS/Platinum/BW/Switch canvas paired with crisp white cards!)
+    if (appIsDark) {
+      vars['--text-on-app'] = '#f8fafc';
+      vars['--text-on-app-secondary'] = '#cbd5e1';
+      vars['--text-on-app-muted'] = '#94a3b8';
+      vars['--tag-on-app-bg'] = 'rgba(255, 255, 255, 0.13)';
+      vars['--tag-on-app-text'] = '#f1f5f9';
+      vars['--tag-on-app-border'] = 'rgba(255, 255, 255, 0.28)';
+      vars['--border-on-app'] = 'rgba(255, 255, 255, 0.22)';
+    } else {
+      vars['--text-on-app'] = '#0f172a';
+      vars['--text-on-app-secondary'] = '#334155';
+      vars['--text-on-app-muted'] = '#475569';
+      vars['--tag-on-app-bg'] = 'rgba(15, 23, 42, 0.08)';
+      vars['--tag-on-app-text'] = '#0f172a';
+      vars['--tag-on-app-border'] = 'rgba(15, 23, 42, 0.22)';
+      vars['--border-on-app'] = 'rgba(15, 23, 42, 0.2)';
+    }
+  }
+
+  // 3. Topbar text & nav links contrast against --topbar-bg (bold UI chrome uses >= 3.2 AA-large threshold so rich red/blue/green headers keep crisp white text)
+  const curTopText = resolveCssBackgroundRgb(vars['--topbar-text'], topbarBg);
+  if (wcagContrastRatio(curTopText, topbarBg) < 3.2) {
+    vars['--topbar-text'] = pickHighContrastColor(topbarBg, '#ffffff', '#020617');
+  }
+  const curNavText = resolveCssBackgroundRgb(vars['--nav-text'], topbarBg);
+  if (wcagContrastRatio(curNavText, topbarBg) < 3.2) {
+    vars['--nav-text'] = topbarIsDark ? 'rgba(255,255,255,0.92)' : '#1e293b';
+  }
+  const navActiveBg = resolveCssBackgroundRgb(vars['--nav-active-bg'], topbarBg);
+  const curNavActiveText = resolveCssBackgroundRgb(vars['--nav-active-text'], navActiveBg);
+  if (wcagContrastRatio(curNavActiveText, navActiveBg) < 3.5) {
+    vars['--nav-active-text'] = pickHighContrastColor(navActiveBg, '#ffffff', '#020617');
+  }
+
+  // 4. Primary button (--accent-text) contrast against --accent (bold buttons use >= 3.2 threshold; bright yellow/pastel still flips to dark ink)
+  const curAccentText = resolveCssBackgroundRgb(vars['--accent-text'], accentBg);
+  if (wcagContrastRatio(curAccentText, accentBg) < 3.2) {
+    vars['--accent-text'] = pickHighContrastColor(accentBg, '#ffffff', '#020617');
+  }
+
+  // 5. Card badge (--tag-text) contrast against --tag-bg composited over --bg-card
+  const tagCardBg = resolveCssBackgroundRgb(vars['--tag-bg'], cardBg);
+  const curTagText = resolveCssBackgroundRgb(vars['--tag-text'], tagCardBg);
+  if (wcagContrastRatio(curTagText, tagCardBg) < 4.2) {
+    vars['--tag-text'] = pickHighContrastColor(tagCardBg, '#ffffff', '#020617');
+  }
+
+  return vars;
 }
 
 export function createDefaultCustomUi(baseTheme: UiTheme = DEFAULT_UI_THEME): CustomUiConfig {
@@ -3178,6 +3395,9 @@ export function resolveActiveUiAppearance(opts: {
     if (c.frameInner) cssVars['--frame-inner'] = c.frameInner;
     if (c.textPrimary) cssVars['--text-primary'] = c.textPrimary;
   }
+
+  // Re-calibrate surface-specific text & contrast after any custom color overrides
+  calibrateThemeContrast(cssVars);
 
   const retroFamilies = new Set<UiStyleFamily>([
     'gb_rby',

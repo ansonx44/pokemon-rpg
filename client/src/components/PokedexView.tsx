@@ -235,10 +235,10 @@ export const PokedexView: React.FC = () => {
     <div className="page-scroll">
       <div style={{ maxWidth: 1320, margin: '0 auto' }}>
         {/* Top Encyclopedia Mode Bar */}
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
+        <div className="page-canvas-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
           <div>
-            <h2 style={{ margin: 0 }}>📘 宝可梦全能图鉴大百科（原卡 14.5 离线全量库）</h2>
-            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+            <h2 style={{ margin: 0, color: 'var(--text-on-app)' }}>📘 宝可梦全能图鉴大百科（原卡 14.5 离线全量库）</h2>
+            <div style={{ fontSize: 12, color: 'var(--text-on-app-secondary)', marginTop: 2 }}>
               内置全国 + 13 大地区图鉴 · 全形态切换 · 官方叫声 · 等级能力区间 · 属性相克 · 中文进化链 · 全招式 / 特性 / 道具百科
             </div>
           </div>

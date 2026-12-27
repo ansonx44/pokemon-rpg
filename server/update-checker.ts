@@ -133,7 +133,7 @@ function escapePsSingle(s: string): string {
   return s.replace(/'/g, "''");
 }
 
-function buildWindowsUpdaterScript(opts: {
+export function buildWindowsUpdaterScript(opts: {
   parentPid: number;
   serverPid: number;
   installDir: string;
@@ -146,7 +146,7 @@ function buildWindowsUpdaterScript(opts: {
   const preferredExeName = opts.edition === 'arena' ? '宝可梦全图鉴对战测试版.exe' : '宝可梦RPG.exe';
   const legacyExeName = opts.edition === 'arena' ? '' : '宝可梦战斗爽14.5.exe';
 
-  return `$ErrorActionPreference = 'Stop'
+  return `$ErrorActionPreference = 'Continue'
 $parentPid = ${opts.parentPid}
 $serverPid = ${opts.serverPid}
 $installDir = '${escapePsSingle(opts.installDir)}'
@@ -154,60 +154,220 @@ $currentExe = '${escapePsSingle(opts.currentExePath)}'
 $extractedDir = '${escapePsSingle(opts.extractedDir)}'
 $tempRoot = '${escapePsSingle(opts.tempRoot)}'
 $isPatch = $${opts.isPatch ? 'true' : 'false'}
-$preferredExe = Join-Path $installDir '${escapePsSingle(preferredExeName)}'
+$preferredExe = [System.IO.Path]::Combine($installDir, '${escapePsSingle(preferredExeName)}')
 $legacyExe = '${escapePsSingle(legacyExeName)}'
+$logPath = [System.IO.Path]::Combine([System.IO.Path]::GetTempPath(), 'pokemon-rpg-last-update.log')
 
-# 1. Wait for Electron + embedded Node server to exit cleanly (up to 20s)
-for ($i = 0; $i -lt 40; $i++) {
-  $p1 = Get-Process -Id $parentPid -ErrorAction SilentlyContinue
-  $p2 = Get-Process -Id $serverPid -ErrorAction SilentlyContinue
-  if (-not $p1 -and -not $p2) { break }
+function Write-UpdLog([string]$msg) {
+  try {
+    $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff')
+    [System.IO.File]::AppendAllText($logPath, "[$ts] $msg\`r\`n", [System.Text.Encoding]::UTF8)
+  } catch {}
+}
+
+try {
+  [System.IO.File]::WriteAllText($logPath, "=== Pokemon RPG Updater Started ===\`r\`n", [System.Text.Encoding]::UTF8)
+} catch {}
+
+Write-UpdLog "installDir=$installDir | currentExe=$currentExe | isPatch=$isPatch | parentPid=$parentPid | serverPid=$serverPid"
+
+# Helper: robust recursive file copy via .NET System.IO (immune to [] wildcard bugs & retries transient file locks)
+function Copy-DirWithRetry([string]$srcDir, [string]$dstDir, [string[]]$skipTopNames = @()) {
+  if (-not [System.IO.Directory]::Exists($srcDir)) {
+    Write-UpdLog "Skip missing srcDir: $srcDir"
+    return
+  }
+  [System.IO.Directory]::CreateDirectory($dstDir) | Out-Null
+
+  foreach ($file in [System.IO.Directory]::GetFiles($srcDir)) {
+    $name = [System.IO.Path]::GetFileName($file)
+    if ($skipTopNames -contains $name) { continue }
+    $targetFile = [System.IO.Path]::Combine($dstDir, $name)
+    $copied = $false
+    for ($try = 1; $try -le 10; $try++) {
+      try {
+        [System.IO.File]::Copy($file, $targetFile, $true)
+        $copied = $true
+        break
+      } catch {
+        if ($try -eq 10) {
+          Write-UpdLog "ERROR copying file '$file' -> '$targetFile': $($_.Exception.Message)"
+        } else {
+          Start-Sleep -Milliseconds 350
+        }
+      }
+    }
+  }
+
+  foreach ($sub in [System.IO.Directory]::GetDirectories($srcDir)) {
+    $name = [System.IO.Path]::GetFileName($sub)
+    if ($skipTopNames -contains $name) { continue }
+    $targetSub = [System.IO.Path]::Combine($dstDir, $name)
+    Copy-DirWithRetry -srcDir $sub -dstDir $targetSub
+  }
+}
+
+# 1. Wait for Electron main, GPU, renderer, utility & embedded Node server processes inside $installDir to exit cleanly
+$normInstall = $installDir.TrimEnd('\\') + '\\'
+for ($i = 0; $i -lt 36; $i++) {
+  $alive = @()
+  if ($parentPid -gt 0) {
+    $p1 = Get-Process -Id $parentPid -ErrorAction SilentlyContinue
+    if ($p1) { $alive += $p1 }
+  }
+  if ($serverPid -gt 0) {
+    $p2 = Get-Process -Id $serverPid -ErrorAction SilentlyContinue
+    if ($p2) { $alive += $p2 }
+  }
+  # Also detect lingering Electron renderer/GPU helper processes running from $installDir
+  try {
+    $sameDirProcs = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+      try { $_.Path -and $_.Path.StartsWith($normInstall, [System.StringComparison]::OrdinalIgnoreCase) } catch { $false }
+    }
+    if ($sameDirProcs) { $alive += $sameDirProcs }
+  } catch {}
+
+  if ($alive.Count -eq 0) {
+    Write-UpdLog "All old processes exited cleanly at tick $i."
+    break
+  }
+  # After 7 seconds, force-stop any stuck child process holding locks
+  if ($i -ge 14) {
+    foreach ($proc in $alive) {
+      try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
+    }
+  }
   Start-Sleep -Milliseconds 500
 }
 Start-Sleep -Milliseconds 600
 
-# 2. Apply extracted files safely WITHOUT touching user's portable ./data folder!
-if ($isPatch) {
-  $srcRes = Join-Path $extractedDir 'resources'
-  if (-not (Test-Path $srcRes)) { $srcRes = $extractedDir }
-  $dstRes = Join-Path $installDir 'resources'
-  Copy-Item -Path (Join-Path $srcRes '*') -Destination $dstRes -Recurse -Force
+# 2. Apply extracted files safely WITHOUT touching user's portable ./data folder (wrapped so relaunch ALWAYS runs!)
+try {
+  if ($isPatch) {
+    $srcRes = [System.IO.Path]::Combine($extractedDir, 'resources')
+    if (-not [System.IO.Directory]::Exists($srcRes)) { $srcRes = $extractedDir }
+    $dstRes = [System.IO.Path]::Combine($installDir, 'resources')
+    Write-UpdLog "Applying patch from '$srcRes' -> '$dstRes'"
+    Copy-DirWithRetry -srcDir $srcRes -dstDir $dstRes
+  } else {
+    Write-UpdLog "Applying full update from '$extractedDir' -> '$installDir'"
+    Copy-DirWithRetry -srcDir $extractedDir -dstDir $installDir -skipTopNames @('data', 'arena-data')
+    if ($legacyExe -and [System.IO.File]::Exists($preferredExe)) {
+      $oldPath = [System.IO.Path]::Combine($installDir, $legacyExe)
+      if ([System.IO.File]::Exists($oldPath) -and ($oldPath -ine $preferredExe)) {
+        try { [System.IO.File]::Delete($oldPath) } catch {}
+      }
+    }
+  }
+
+  # 3. Refresh static seed files in portable ./data (pokedex/world/presets ONLY; never overwrite config.json/saves/home)
+  $portableData = [System.IO.Path]::Combine($installDir, 'data')
+  $bundledData = [System.IO.Path]::Combine($installDir, 'resources', 'data')
+  if ([System.IO.Directory]::Exists($portableData) -and [System.IO.Directory]::Exists($bundledData)) {
+    foreach ($sub in @('pokedex', 'world', 'presets')) {
+      $s = [System.IO.Path]::Combine($bundledData, $sub)
+      $d = [System.IO.Path]::Combine($portableData, $sub)
+      if ([System.IO.Directory]::Exists($s)) {
+        Copy-DirWithRetry -srcDir $s -dstDir $d
+      }
+    }
+  }
+  Write-UpdLog "File replacement finished."
+} catch {
+  Write-UpdLog "ERROR during file apply: $($_.Exception.Message)"
+}
+
+# 4. Relaunch updated app with triple fallback so it ALWAYS reopens cleanly in foreground!
+Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
+
+$launchExe = $null
+if ([System.IO.File]::Exists($preferredExe)) {
+  $launchExe = $preferredExe
+} elseif ([System.IO.File]::Exists($currentExe)) {
+  $launchExe = $currentExe
 } else {
-  $items = Get-ChildItem -Path $extractedDir -Force
-  foreach ($item in $items) {
-    if ($item.Name -ieq 'data') { continue }
-    $dest = Join-Path $installDir $item.Name
-    Copy-Item -Path $item.FullName -Destination $dest -Recurse -Force
-  }
-  # Remove renamed old exe if new exe exists
-  if ($legacyExe -and (Test-Path $preferredExe)) {
-    $oldPath = Join-Path $installDir $legacyExe
-    if ((Test-Path $oldPath) -and ($oldPath -ine $preferredExe)) {
-      Remove-Item -Path $oldPath -Force -ErrorAction SilentlyContinue
-    }
-  }
+  try {
+    $fallbackExe = [System.IO.Directory]::GetFiles($installDir, '*.exe') | Select-Object -First 1
+    if ($fallbackExe) { $launchExe = $fallbackExe }
+  } catch {}
 }
 
-# 3. Refresh static seed files in portable ./data (pokedex/world/presets ONLY; never overwrite config.json/saves/home)
-$portableData = Join-Path $installDir 'data'
-$bundledData = Join-Path $installDir 'resources\\data'
-if ((Test-Path $portableData) -and (Test-Path $bundledData)) {
-  foreach ($sub in @('pokedex', 'world', 'presets')) {
-    $s = Join-Path $bundledData $sub
-    $d = Join-Path $portableData $sub
-    if (Test-Path $s) {
-      Copy-Item -Path $s -Destination $portableData -Recurse -Force
+Write-UpdLog "Launching updated exe: $launchExe"
+$launched = $false
+
+if ($launchExe) {
+  # Attempt 1: Native Win32 ShellExecuteExW via .NET ProcessStartInfo
+  # (Immune to PowerShell Start-Process [] wildcard bug AND ANSI codepage issues on Chinese paths!)
+  try {
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $launchExe
+    $psi.WorkingDirectory = $installDir
+    $psi.UseShellExecute = $true
+    $psi.WindowStyle = [System.Diagnostics.ProcessWindowStyle]::Normal
+    $proc = [System.Diagnostics.Process]::Start($psi)
+    Start-Sleep -Milliseconds 1200
+    if ($proc -and -not $proc.HasExited) {
+      $launched = $true
+      Write-UpdLog "Attempt 1 (Process.Start ShellExecute) succeeded! PID=$($proc.Id)"
+    } else {
+      # Electron single-instance or fast launcher might hand off to a sibling process from $installDir
+      $aliveNew = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        try { $_.Path -and $_.Path.Equals($launchExe, [System.StringComparison]::OrdinalIgnoreCase) } catch { $false }
+      }
+      if ($aliveNew) {
+        $launched = $true
+        Write-UpdLog "Attempt 1 (Process.Start ShellExecute) confirmed running process in installDir!"
+      }
+    }
+  } catch {
+    Write-UpdLog "Attempt 1 (Process.Start ShellExecute) failed: $($_.Exception.Message)"
+  }
+
+  # Attempt 2: Launch via explorer.exe (completely detached into interactive user desktop session)
+  if (-not $launched) {
+    try {
+      $psi2 = New-Object System.Diagnostics.ProcessStartInfo
+      $psi2.FileName = 'explorer.exe'
+      $psi2.Arguments = '"' + $launchExe + '"'
+      $psi2.UseShellExecute = $false
+      [System.Diagnostics.Process]::Start($psi2) | Out-Null
+      Start-Sleep -Milliseconds 1500
+      $check = Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        try { $_.Path -and $_.Path.Equals($launchExe, [System.StringComparison]::OrdinalIgnoreCase) } catch { $false }
+      }
+      if ($check) {
+        $launched = $true
+        Write-UpdLog "Attempt 2 (explorer.exe) succeeded!"
+      }
+    } catch {
+      Write-UpdLog "Attempt 2 (explorer.exe) failed: $($_.Exception.Message)"
     }
   }
+
+  # Attempt 3: WScript.Shell COM Run with SW_SHOWNORMAL (1)
+  if (-not $launched) {
+    try {
+      $wsh = New-Object -ComObject WScript.Shell
+      $wsh.CurrentDirectory = $installDir
+      $wsh.Run('"' + $launchExe + '"', 1, $false) | Out-Null
+      $launched = $true
+      Write-UpdLog "Attempt 3 (WScript.Shell) invoked."
+    } catch {
+      Write-UpdLog "Attempt 3 (WScript.Shell) failed: $($_.Exception.Message)"
+    }
+  }
+} else {
+  Write-UpdLog "CRITICAL: No launchable exe found in $installDir"
 }
 
-# 4. Relaunch updated app!
-$launchExe = if (Test-Path $preferredExe) { $preferredExe } else { $currentExe }
-Start-Process -FilePath $launchExe -WorkingDirectory $installDir
-
-# 5. Cleanup temp files in background
+# 5. Cleanup temp extracted package in background
 Start-Sleep -Seconds 2
-Remove-Item -Path $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+try {
+  if ([System.IO.Directory]::Exists($tempRoot)) {
+    [System.IO.Directory]::Delete($tempRoot, $true)
+  }
+} catch {}
+Write-UpdLog "Updater finished. launched=$launched"
 `;
 }
 

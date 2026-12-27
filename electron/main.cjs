@@ -1,10 +1,12 @@
 const { app, BrowserWindow, Menu, globalShortcut, nativeImage, dialog, shell } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
+const os = require('node:os');
 const { spawn } = require('node:child_process');
 
 let mainWindow = null;
 let serverProc = null;
+let isApplyingUpdate = false;
 
 function createPokeballIcon() {
   // 32x32 Pokeball SVG data URL icon for Windows taskbar/titlebar
@@ -98,13 +100,16 @@ function startEmbeddedServer() {
         resolve(Number(m[1]));
       }
       const upd = text.match(/POKEMON_RPG_APPLY_UPDATE:(.+)/);
-      if (upd && upd[1]) {
+      if (upd && upd[1] && !isApplyingUpdate) {
         const scriptPath = upd[1].trim();
         if (fs.existsSync(scriptPath)) {
+          isApplyingUpdate = true;
+          const cleanEnv = { ...process.env };
+          delete cleanEnv.ELECTRON_RUN_AS_NODE;
           const helper = spawn(
             'powershell.exe',
             ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
-            { detached: true, stdio: 'ignore', windowsHide: true },
+            { cwd: os.tmpdir(), env: cleanEnv, detached: true, stdio: 'ignore', windowsHide: true },
           );
           helper.unref();
           if (serverProc && !serverProc.killed) {
@@ -112,6 +117,7 @@ function startEmbeddedServer() {
             serverProc = null;
           }
           app.quit();
+          setTimeout(() => app.exit(0), 1500);
         }
       }
     });
@@ -158,6 +164,7 @@ async function createMainWindow() {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
+    mainWindow.focus();
   });
 
   mainWindow.on('closed', () => {

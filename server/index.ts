@@ -27,14 +27,23 @@ import {
   DYNAMIC_FIELDS,
   TYPE_CHART,
   TYPE_CN,
+  applyCard145Approvals,
   getStartingCommandLevelByIdentity,
   getTypeEffectiveness,
   normalizeAuraSpec,
   resolveBattleAiDifficulty,
   resolveTrainerAuras,
 } from '../shared/constants';
+import {
+  ALL_HONOR_MEDALS,
+  ALL_OFFICIAL_BADGES,
+  canonicalBadgeLabel,
+  canonicalHonorMedalLabel,
+  findAnyBadgeOrMedalById,
+  resolveBadgeCase,
+} from '../shared/badges';
 import { store } from './data/store';
-import { diyRegistry } from './data/diy-registry';
+import { diyRegistry, parseSillyTavernWorldbookEntries } from './data/diy-registry';
 import { ModdedPokemonBattle, activeBattles, calculatePokemonStatsSummary } from './battle/modded-engine';
 import { battleAiRegistry } from './battle/ai-registry';
 import {
@@ -696,7 +705,10 @@ app.get('/api/pokedex/species', (req, res) => {
       list.push({ ...sp, regionalNo: row.id, collectionStatus: status });
     }
   } else {
-    const baseSrc = baseOnly ? store.speciesList.filter(s => !s.forme) : store.speciesList;
+    const diySpecies = diyRegistry.listAllSpeciesAsPokedex();
+    const baseSrc = baseOnly
+      ? [...diySpecies, ...store.speciesList.filter(s => !s.forme)]
+      : [...diySpecies, ...store.speciesList];
     list = baseSrc.map(sp => ({
       ...sp,
       collectionStatus: caughtNums.has(sp.num) ? 'caught' : seenNums.has(sp.num) ? 'seen' : 'unknown',
@@ -897,11 +909,18 @@ app.get('/api/world/maps', (_req, res) => {
 });
 
 app.get('/api/world/overview', (_req, res) => {
+  const diyChars = diyRegistry.listEnabledCharacters().map(ch => ({
+    id: `diy_${ch.id}`,
+    name: `${ch.name}${ch.isDlc ? ' (DLC)' : ' (DIY)'}`,
+    region: ch.region,
+    content: ch.loreContent || ch.summary,
+    keys: ch.keys,
+  }));
   res.json({
     regions: store.regions,
     specialLocations: store.specialLocations,
     factions: store.factions,
-    characters: store.characters,
+    characters: [...diyChars, ...store.characters],
     auras: BUILTIN_AURAS,
     fields: Object.values(DYNAMIC_FIELDS),
     bagCatalog: BAG_ITEM_CATALOG,
@@ -1545,6 +1564,46 @@ app.put('/api/saves/:id/pokemon/:uid/moves', (req, res) => {
 // Note: Bag TM usage is intentionally handled via Story LLM narration + <state_patch>
 // (itemsDelta -1 & learnMoves) rather than direct local mutation.
 
+// Cheat-mode Badge & Honor Medal Case toggle (supports all 80 Gym Badges + 85 Contest/Champion/Tower/Career/Org/Wild/Memorial Medals)
+app.put('/api/saves/:id/badges/toggle', (req, res) => {
+  if (!store.getConfig().cheatMode) {
+    return res.status(403).json({ error: '请先在「存档与档案」开启作弊模式后再手动编辑勋章盒！' });
+  }
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const badgeId = String(req.body?.badgeId || '').trim();
+  const owned = Boolean(req.body?.owned);
+  const found = findAnyBadgeOrMedalById(badgeId);
+  if (!found) return res.status(404).json({ error: '未找到对应的徽章或荣誉奖章' });
+
+  const resolved = resolveBadgeCase(save.state.trainer.badges, save.state.environment.region);
+  const alreadyOwned = found.kind === 'gym' ? resolved.ownedBadgeIds.has(badgeId) : resolved.ownedHonorIds.has(badgeId);
+
+  if (owned && !alreadyOwned) {
+    save.state.trainer.badges = [...(save.state.trainer.badges || []), found.label];
+    save.state.trainer.commandLevel = applyCard145Approvals(
+      save.state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL,
+      1,
+    );
+  } else if (!owned && alreadyOwned) {
+    const remaining: string[] = [];
+    for (const g of ALL_OFFICIAL_BADGES) {
+      if ((found.kind !== 'gym' || g.id !== badgeId) && resolved.ownedBadgeIds.has(g.id)) {
+        remaining.push(canonicalBadgeLabel(g));
+      }
+    }
+    for (const h of ALL_HONOR_MEDALS) {
+      if ((found.kind !== 'honor' || h.id !== badgeId) && resolved.ownedHonorIds.has(h.id)) {
+        remaining.push(canonicalHonorMedalLabel(h));
+      }
+    }
+    save.state.trainer.badges = [...remaining, ...resolved.extraCustomBadges];
+  }
+
+  const updated = store.writeSave(save);
+  res.json({ save: updated });
+});
+
 // ---------- Story Generation (SSE Streaming with Active StoryPresetPack) ----------
 app.post('/api/story/turn', async (req, res) => {
   const { saveId, userInput } = req.body as { saveId: string; userInput: string };
@@ -1904,6 +1963,53 @@ app.post('/api/battle/start', async (req, res) => {
           bagItems: save?.state.bag || { pokeball: 10, greatball: 5, ultraball: 3, quickball: 3, potion: 5 },
         };
       } else {
+        // Check if battle targets an enabled DLC / DIY character (either explicitly by diyCharacterId or matched by opponentName from <battle_trigger>)
+        const matchedDiyChar =
+          (req.body?.diyCharacterId ? diyRegistry.getCharacterById(String(req.body.diyCharacterId)) : undefined) ||
+          (req.body?.kind !== 'wild' && req.body?.opponentName ? diyRegistry.findEnabledCharacter(String(req.body.opponentName)) : undefined);
+
+        if (matchedDiyChar && matchedDiyChar.team.length > 0 && (!req.body?.speciesIds || req.body.speciesIds.length === 0 || req.body?.diyCharacterId)) {
+          const battleKind: BattleKind = req.body?.kind || 'trainer';
+          const diyTeam = matchedDiyChar.team.map((tm, idx) =>
+            createPokemonInstance(tm.speciesId, tm.level, {
+              nickname: tm.nickname,
+              abilityId: tm.abilityId,
+              itemId: tm.itemId,
+              moves: tm.moves,
+              shiny: tm.shiny,
+              isPartner: Boolean(tm.isPartner || idx === 0),
+              partnerTier: tm.isPartner ? 'elite' : 'none',
+            }),
+          );
+          const aiDiff: BattleAiDifficulty =
+            explicitDiff ||
+            (globalAiMode !== 'auto' ? globalAiMode : matchedDiyChar.aiDifficulty || resolveBattleAiDifficulty(battleKind, 'auto'));
+          config = {
+            kind: battleKind,
+            format: 'singles',
+            allowNoPP: true,
+            allowMultiMechanics: true,
+            playerName: save?.state.trainer.name || '训练家',
+            playerCommandLevel: savedCommandLevel ?? 35,
+            playerVitality: save?.state.trainer.vitality ?? 3,
+            playerMaxVitality: save?.state.trainer.maxVitality ?? 3,
+            playerAura,
+            playerMechanicsLimit: 2,
+            playerTeam,
+            opponentName: matchedDiyChar.name,
+            opponentTitle: req.body?.opponentTitle || matchedDiyChar.title,
+            opponentTactic: req.body?.opponentTactic || matchedDiyChar.summary.slice(0, 48) || '专属战术联防',
+            opponentAura: matchedDiyChar.aura || null,
+            opponentMechanicsLimit: battleKind === 'champion' || battleKind === 'e4' ? 3 : battleKind === 'gym' ? 2 : 1,
+            opponentTeam: diyTeam,
+            fieldId: req.body?.fieldId || matchedDiyChar.fieldId || 'standard',
+            canCatch: false,
+            canRun: false,
+            aiDifficulty: aiDiff,
+            enableEnemyPhysics,
+            bagItems: save?.state.bag || { superpotion: 3, fullrestore: 2 },
+          };
+        } else {
         const customSpecies: string[] =
           Array.isArray(req.body?.speciesIds) && req.body.speciesIds.length > 0
             ? req.body.speciesIds
@@ -1913,7 +2019,7 @@ app.post('/api/battle/start', async (req, res) => {
         const oppAura =
           battleKind === 'wild'
             ? null
-            : BUILTIN_AURAS.find(a => a.id === (req.body?.auraId || 'aura_misty')) || BUILTIN_AURAS[2];
+            : matchedDiyChar?.aura || BUILTIN_AURAS.find(a => a.id === (req.body?.auraId || 'aura_misty')) || BUILTIN_AURAS[2];
         const oppMechLimit =
           battleKind === 'wild'
             ? 0
@@ -1934,8 +2040,8 @@ app.post('/api/battle/start', async (req, res) => {
           playerAura,
           playerMechanicsLimit: 2,
           playerTeam,
-          opponentName: req.body?.opponentName || '小霞',
-          opponentTitle: req.body?.opponentTitle || '华蓝道馆馆主',
+          opponentName: req.body?.opponentName || matchedDiyChar?.name || '小霞',
+          opponentTitle: req.body?.opponentTitle || matchedDiyChar?.title || '华蓝道馆馆主',
           opponentTactic: req.body?.opponentTactic || (battleKind === 'wild' ? '野生本能' : '战术压制与联防'),
           opponentAura: oppAura,
           opponentMechanicsLimit: oppMechLimit,
@@ -1945,13 +2051,14 @@ app.post('/api/battle/start', async (req, res) => {
               partnerTier: battleKind === 'champion' ? 'champion' : battleKind === 'e4' ? 'e4' : battleKind === 'gym' ? 'gym' : 'none',
             }),
           ),
-          fieldId: req.body?.fieldId || 'flooded_cave',
+          fieldId: req.body?.fieldId || matchedDiyChar?.fieldId || 'flooded_cave',
           canCatch: battleKind === 'wild' || battleKind === 'boss_legendary',
           canRun: battleKind === 'wild' || battleKind === 'boss_legendary',
           aiDifficulty: resolveBattleAiDifficulty(battleKind, globalAiMode, explicitDiff),
           enableEnemyPhysics,
           bagItems: save?.state.bag || { superpotion: 3, fullrestore: 2 },
         };
+        }
       }
     }
 
@@ -2164,9 +2271,54 @@ app.put('/api/battle/:battleId/ai-engine', (req, res) => {
   res.json(battle.setAiEngine(engineId));
 });
 
-// ---------- Reserved DIY Registry Endpoints ----------
+// ---------- DIY / DLC Workshop Registry Endpoints ----------
 app.get('/api/diy/registry', (_req, res) => {
   res.json(diyRegistry.getRegistry());
+});
+
+app.post('/api/diy/characters', (req, res) => {
+  try {
+    res.json(diyRegistry.upsertCharacter(req.body || {}));
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.patch('/api/diy/characters/:id/toggle', (req, res) => {
+  try {
+    const enabled = Boolean(req.body?.enabled);
+    res.json({ registry: diyRegistry.toggleCharacter(req.params.id, enabled) });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.delete('/api/diy/characters/:id', (req, res) => {
+  res.json({ registry: diyRegistry.deleteCharacter(req.params.id) });
+});
+
+app.post('/api/diy/species', (req, res) => {
+  try {
+    res.json(diyRegistry.upsertSpecies(req.body || {}));
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.delete('/api/diy/species/:id', (req, res) => {
+  res.json({ registry: diyRegistry.deleteSpecies(req.params.id) });
+});
+
+app.post('/api/diy/parse-st-worldbook', (req, res) => {
+  try {
+    const entries = parseSillyTavernWorldbookEntries(req.body || {});
+    if (entries.length === 0) {
+      return res.status(400).json({ error: '未在该 JSON 中识别到有效的酒馆世界书条目（需要包含 entries 字段）' });
+    }
+    res.json({ entries });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
 });
 
 app.post('/api/diy/import', (req, res) => {
@@ -2191,7 +2343,13 @@ app.get('/api/phone/meta', (_req, res) => {
     pastureFacilities: PASTURE_FACILITIES,
     diyCounts: (() => {
       const r = diyRegistry.getRegistry();
-      return { species: r.species.length, moves: r.moves.length, abilities: r.abilities.length, items: r.items.length };
+      return {
+        characters: r.characters.length,
+        species: r.species.length,
+        moves: r.moves.length,
+        abilities: r.abilities.length,
+        items: r.items.length,
+      };
     })(),
   });
 });

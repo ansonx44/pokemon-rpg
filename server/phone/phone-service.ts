@@ -24,6 +24,7 @@ import type {
 } from '../../shared/types';
 import { DEFAULT_START_COMMAND_LEVEL, isAiProviderConfigured } from '../../shared/constants';
 import { DATA_DIR, store } from '../data/store';
+import { diyRegistry } from '../data/diy-registry';
 import { generateWithAi } from '../ai/providers';
 import { ensureLearnedMoves, getSpeciesEggMoves } from '../battle/move-pool';
 import { calculatePokemonStatsSummary } from '../battle/modded-engine';
@@ -87,12 +88,12 @@ export const PHONE_APP_PLUGINS: PhoneAppPluginDescriptor[] = [
   },
   {
     id: 'diy',
-    title: 'DIY 创意工坊',
-    subtitle: '自定义宠/招式/特性（预留接口）',
+    title: 'DIY / DLC 工坊',
+    subtitle: '原创角色 · DLC 扩展 · 自创宝可梦',
     icon: '🧩',
-    section: 'reserved',
-    status: 'reserved',
-    description: '已打通本地 DIY 注册表后端接口（/api/diy/*），支持 JSON 备份导入导出，可视化编辑器预留扩展位。',
+    section: 'local',
+    status: 'active',
+    description: '可视化管理额外 DLC 角色（自动联动世界书、通讯录与回合制对战）与 DIY 自创宝可梦，支持导入酒馆世界书 JSON 与打包分享。',
   },
   {
     id: 'arcade',
@@ -266,6 +267,36 @@ export function ensureSavePhone(save: GameSave): SavePhoneData {
       });
     } else {
       existing.lastSyncedAffinity = rel.affinity;
+    }
+  }
+
+  // Sync enabled DLC / DIY characters into contacts automatically (and remove disabled ones if untouched)
+  const enabledDiyChars = diyRegistry.listEnabledCharacters();
+  const enabledDiyIds = new Set(enabledDiyChars.map(c => c.id));
+  p.contacts = p.contacts.filter(c => !c.diyCharacterId || enabledDiyIds.has(c.diyCharacterId));
+  for (const ch of enabledDiyChars) {
+    const existing = p.contacts.find(c => c.diyCharacterId === ch.id || c.name === ch.name);
+    const relAff = rels[ch.name]?.affinity;
+    if (!existing) {
+      p.contacts.push({
+        id: `ct_diy_${ch.id}`,
+        name: ch.name,
+        roleTitle: ch.title.slice(0, 26),
+        region: ch.region,
+        lastSyncedAffinity: typeof relAff === 'number' ? relAff : (ch.defaultAffinity ?? 40),
+        diyCharacterId: ch.id,
+        isDlc: Boolean(ch.isDlc),
+        avatarDataUrl: ch.avatarDataUrl,
+        sampleLines: ch.sampleLines,
+      });
+    } else {
+      existing.diyCharacterId = ch.id;
+      existing.isDlc = Boolean(ch.isDlc);
+      existing.roleTitle = existing.roleTitle || ch.title.slice(0, 26);
+      existing.region = ch.region || existing.region;
+      if (ch.avatarDataUrl) existing.avatarDataUrl = ch.avatarDataUrl;
+      if (ch.sampleLines && ch.sampleLines.length > 0) existing.sampleLines = ch.sampleLines;
+      if (typeof relAff === 'number') existing.lastSyncedAffinity = relAff;
     }
   }
   return p;

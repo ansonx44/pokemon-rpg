@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Heart, Sparkles, Star, BookOpen, Eye, EyeOff, CheckCircle2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Heart, Sparkles, Star, BookOpen, Eye, EyeOff, CheckCircle2, Compass, Send, CornerDownLeft } from 'lucide-react';
+import type { StoryActionOption } from '@shared/types';
 
 interface ParsedCharacterStatus {
   name: string;
@@ -268,6 +269,71 @@ export const UtahaProofreadCard: React.FC<{
             </div>
           )}
           {report && <div style={{ whiteSpace: 'pre-wrap' }}>{report}</div>}
+        </div>
+      )}
+    </div>
+  );
+};
+
+const OPTION_ACCENTS = ['#f59e0b', '#38bdf8', '#f472b6', '#a78bfa', '#34d399', '#fb7185'];
+
+/** Preset <options> / <action_options> / <choices> interactive quick-action bar */
+export const UtahaOptionsCard: React.FC<{
+  options: StoryActionOption[];
+  defaultOpen?: boolean;
+  disabled?: boolean;
+  onFill: (text: string) => void;
+  onSend: (text: string) => void;
+}> = ({ options, defaultOpen = true, disabled = false, onFill, onSend }) => {
+  const [open, setOpen] = useState(defaultOpen);
+  if (!options || options.length === 0) return null;
+
+  return (
+    <div className="utaha-widget utaha-options-card">
+      <div className="utaha-options-header" onClick={() => setOpen(v => !v)}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+          <Compass size={14} color="var(--accent)" />
+          <span style={{ fontWeight: 900, fontSize: 12.5 }}>⏩ 预设行动选项</span>
+          <span className="utaha-count-pill">{options.length} 条 · 点击填入或一键发送</span>
+        </div>
+        <button type="button" className="btn" style={{ padding: '2px 7px', fontSize: 11 }}>
+          {open ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+        </button>
+      </div>
+
+      {open && (
+        <div className="utaha-options-list">
+          {options.map((opt, idx) => {
+            const dotColor = OPTION_ACCENTS[idx % OPTION_ACCENTS.length];
+            return (
+              <div key={`${opt.index}_${idx}`} className="utaha-option-row">
+                <button
+                  type="button"
+                  className="utaha-option-main"
+                  disabled={disabled}
+                  title="点击填入下方输入框（可先修改再发送）"
+                  onClick={() => onFill(opt.text)}
+                >
+                  <span className="utaha-option-badge" style={{ borderColor: dotColor, color: dotColor }}>
+                    {opt.label}
+                  </span>
+                  <span className="utaha-option-text">{opt.text}</span>
+                  <span className="utaha-option-hint">
+                    <CornerDownLeft size={11} /> 填入
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary utaha-option-send"
+                  disabled={disabled}
+                  title="直接发送这条选项推进剧情"
+                  onClick={() => onSend(opt.text)}
+                >
+                  <Send size={11} /> 发送
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
     </div>

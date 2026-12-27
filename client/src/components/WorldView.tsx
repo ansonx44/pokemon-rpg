@@ -78,10 +78,10 @@ export const WorldView: React.FC = () => {
   return (
     <div className="page-scroll">
       <div style={{ maxWidth: 1280, margin: '0 auto' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+        <div className="page-canvas-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
           <div>
-            <h2 style={{ margin: 0 }}>🗺️ 全地区 · 全人物 · 全势力百科（清洗自 14.5 完整世界书）</h2>
-            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+            <h2 style={{ margin: 0, color: 'var(--text-on-app)' }}>🗺️ 全地区 · 全人物 · 全势力百科（清洗自 14.5 完整世界书）</h2>
+            <div style={{ fontSize: 12.5, color: 'var(--text-on-app-secondary)' }}>
               已自动剔除 ACU 存档残留 · 共收录 {regions.length} 大地区、{specialLocations.length} 处特别地标、{characters.length} 位原作人物与 {factions.length} 大势力
             </div>
           </div>
@@ -141,7 +141,7 @@ export const WorldView: React.FC = () => {
               ))}
             </div>
 
-            <h3 style={{ marginTop: 22, marginBottom: 10 }}>✨ 剧场版与特殊地点</h3>
+            <h3 className="page-canvas-header" style={{ marginTop: 22, marginBottom: 10, color: 'var(--text-on-app)' }}>✨ 剧场版与特殊地点</h3>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(270px, 1fr))', gap: 12 }}>
               {specialLocations.map((loc: any) => (
                 <div
