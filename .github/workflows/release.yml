@@ -1,0 +1,82 @@
+name: Release Windows Builds
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: '发布版本号（例如 v1.0.0）'
+        required: true
+        default: 'v1.0.0'
+      release_notes:
+        description: '本次更新说明（可选）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: TypeScript typecheck
+        run: pnpm typecheck
+
+      - name: Build Full RPG Standalone App
+        run: pnpm build:exe
+
+      - name: Build Standalone Battle Arena App
+        run: pnpm build:arena-exe
+
+      - name: Package Release Zips
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag_name }}" } else { "${{ github.ref_name }}" }
+          New-Item -ItemType Directory -Force -Path dist-release | Out-Null
+
+          $fullZip = "dist-release/PokemonRPG-14.5-$tag-win-x64.zip"
+          $arenaZip = "dist-release/PokemonArena-Test-$tag-win-x64.zip"
+
+          Compress-Archive -Path "release/win-unpacked/*" -DestinationPath $fullZip -CompressionLevel Optimal
+          Compress-Archive -Path "release-arena/win-unpacked/*" -DestinationPath $arenaZip -CompressionLevel Optimal
+
+          echo "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
+          Get-ChildItem dist-release | Format-Table Name, Length
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: "宝可梦战斗爽 14.5 · ${{ env.RELEASE_TAG }}"
+          body: |
+            ${{ inputs.release_notes }}
+
+            ### 下载说明
+            - **`PokemonRPG-14.5-${{ env.RELEASE_TAG }}-win-x64.zip`**：完整正式版（AI 剧情冒险 + 回合制战斗 + 全图鉴 + 洛托姆小手机）。
+            - **`PokemonArena-Test-${{ env.RELEASE_TAG }}-win-x64.zip`**：纯对战测试版（免 API Key，离线全图鉴配队 + 6 档公平暗牌 AI）。
+
+            ### 覆盖更新说明
+            关闭旧版程序后，将新版压缩包解压覆盖至原目录即可，程序不会覆盖你原有的 `data/config.json`、`data/saves/` 与 `data/pokemon_home.json`。
+          generate_release_notes: true
+          files: |
+            dist-release/*.zip

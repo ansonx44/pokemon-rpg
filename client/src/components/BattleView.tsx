@@ -1,0 +1,1115 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Swords,
+  Shield,
+  Sparkles,
+  Zap,
+  RefreshCw,
+  Backpack,
+  LogOut,
+  Crown,
+  Flame,
+  Trees,
+  ArrowLeft,
+  Heart,
+  Gauge,
+  FastForward,
+  Calculator,
+  ScrollText,
+} from 'lucide-react';
+import {
+  BAG_ITEM_CATALOG,
+  BATTLE_AI_DIFFICULTY_META,
+  BATTLE_AI_DIFFICULTY_ORDER,
+  TYPE_CN,
+  TYPE_COLORS,
+  getUnlockedMechanicsFromBag,
+} from '@shared/constants';
+import type {
+  ActiveMonView,
+  BattleAiDifficulty,
+  BattleAiMode,
+  BattleTurnStep,
+  BondCommandType,
+  DamageBreakdownReport,
+  PhysicsPresetId,
+} from '@shared/types';
+import { api } from '../api';
+import { useAppStore } from '../store';
+import { PokemonSprite } from './PokemonSprite';
+import { ItemIcon } from './ItemIcon';
+
+const ALL_TYPES = Object.keys(TYPE_CN).filter(t => t !== 'Stellar');
+
+const BOND_OPTIONS: { id: BondCommandType; label: string; desc: string }[] = [
+  { id: 'dodge', label: '快躲开', desc: '本回合敌方必MISS，速/闪+1' },
+  { id: 'standup', label: '站起来', desc: '本回合锁血1HP防秒杀，双攻+1' },
+  { id: 'endure', label: '坚持住', desc: '清异常+双防+1+回30%HP' },
+  { id: 'now', label: '趁现在', desc: '本回合必先手+必暴击爆发' },
+  { id: 'bond_mega', label: '羁绊Mega', desc: '亲密≥200免机制池直接Mega' },
+];
+
+const PHYSICS_PRESET_OPTIONS: { id: PhysicsPresetId; label: string; desc: string }[] = [
+  { id: 'clash', label: '⚔️ 正面对波', desc: '14.5 招式对抗：与对手攻击正面碰撞，势均力敌吃余波，强方直接贯通无伤' },
+  { id: 'dive_momentum', label: '🦅 借势俯冲', desc: '借场地高低差俯冲强攻（D100 成功伤×1.25，失衡×0.75并自伤6%）' },
+  { id: 'cover_dodge', label: '🧱 地形掩体', desc: '利用场地掩体缓冲（D100 成功受击×0.65/大成功完全闪避，失败×1.15）' },
+  { id: 'weakpoint_strike', label: '🎯 瞄准弱点', desc: '精准打击要害部位（D100 55% 成功伤×1.35+破防，失手×0.72）' },
+  { id: 'terrain_disrupt', label: '🌍 改造场地', desc: '用招式轰击改写战场地貌并增幅 ×1.15（失败威力分散 ×0.80）' },
+];
+
+type SpeedPreset = 'slow' | 'normal' | 'fast' | 'instant';
+const SPEED_MS: Record<SpeedPreset, number> = {
+  slow: 1350,
+  normal: 850,
+  fast: 400,
+  instant: 0,
+};
+
+export const BattleView: React.FC = () => {
+  const { battle, setBattle, config, currentSave, setCurrentSave, startQuickBattle, setTab, showToast } = useAppStore();
+  const [subMenu, setSubMenu] = useState<'moves' | 'switch' | 'bag'>('moves');
+  const [rightTab, setRightTab] = useState<'report' | 'log'>('report');
+  const [speed, setSpeed] = useState<SpeedPreset>('normal');
+  const [selectedMechanic, setSelectedMechanic] = useState<'none' | 'mega' | 'zmove' | 'dynamax' | 'tera'>('none');
+  const [teraType, setTeraType] = useState<string>('Fire');
+  const [selectedBond, setSelectedBond] = useState<BondCommandType | undefined>(undefined);
+  const [physicsPreset, setPhysicsPreset] = useState<PhysicsPresetId>('none');
+  const [physicsText, setPhysicsText] = useState('');
+  const [enableEnemyPhysics, setEnableEnemyPhysics] = useState<boolean>(Boolean(config.judgeAi?.enableEnemyPhysics));
+  const [trialAiMode, setTrialAiMode] = useState<BattleAiMode>(config.battleAiMode || 'auto');
+  const [judgingPhysics, setJudgingPhysics] = useState(false);
+  const [busy, setBusy] = useState(false);
+
+  // Step-by-step cinematic playback state
+  const [playbackQueue, setPlaybackQueue] = useState<BattleTurnStep[]>([]);
+  const [playbackIdx, setPlaybackIdx] = useState(-1);
+  const [displayHp, setDisplayHp] = useState<{ p1?: number; p1Max?: number; p2?: number; p2Max?: number }>({});
+  const [displayMon, setDisplayMon] = useState<{ p1?: ActiveMonView; p2?: ActiveMonView }>({});
+  const timerRef = useRef<number | null>(null);
+  const logListRef = useRef<HTMLDivElement>(null);
+
+  const isPixel = config.theme === 'pixel';
+  const isPlaying = playbackIdx >= 0 && playbackIdx < playbackQueue.length;
+  const activeStep: BattleTurnStep | null = isPlaying ? playbackQueue[playbackIdx] : null;
+
+  useEffect(() => {
+    if (logListRef.current) {
+      logListRef.current.scrollTop = logListRef.current.scrollHeight;
+    }
+  }, [battle?.logs.length, battle?.damageReports?.length, rightTab]);
+
+  useEffect(() => {
+    if (battle?.awaitingForceSwitch && !isPlaying) setSubMenu('switch');
+  }, [battle?.awaitingForceSwitch, isPlaying]);
+
+  // Advance cinematic turn playback step by step
+  useEffect(() => {
+    if (!isPlaying) return;
+    const step = playbackQueue[playbackIdx];
+    if (step) {
+      if ((step.kind === 'switch' || step.kind === 'mechanic') && step.switchedMon) {
+        const nextMon = step.switchedMon;
+        if (step.actorSide === 'player') {
+          setDisplayMon(prev => ({ ...prev, p1: nextMon }));
+        } else if (step.actorSide === 'opponent') {
+          setDisplayMon(prev => ({ ...prev, p2: nextMon }));
+        }
+      }
+      setDisplayHp(prev => ({
+        p1: step.playerHp ?? prev.p1,
+        p1Max: step.playerMaxHp ?? prev.p1Max,
+        p2: step.opponentHp ?? prev.p2,
+        p2Max: step.opponentMaxHp ?? prev.p2Max,
+      }));
+    }
+    const baseDelay = SPEED_MS[speed];
+    const stepDelay = step?.kind === 'move_hit' ? Math.round(baseDelay * 1.15) : baseDelay;
+    timerRef.current = window.setTimeout(() => {
+      if (playbackIdx + 1 < playbackQueue.length) {
+        setPlaybackIdx(i => i + 1);
+      } else {
+        setPlaybackIdx(-1);
+        setPlaybackQueue([]);
+        setDisplayHp({});
+        setDisplayMon({});
+      }
+    }, Math.max(120, stepDelay));
+
+    return () => {
+      if (timerRef.current) window.clearTimeout(timerRef.current);
+    };
+  }, [isPlaying, playbackIdx, playbackQueue, speed]);
+
+  const skipPlayback = () => {
+    if (timerRef.current) window.clearTimeout(timerRef.current);
+    setPlaybackIdx(-1);
+    setPlaybackQueue([]);
+    setDisplayHp({});
+    setDisplayMon({});
+  };
+
+  if (!battle) {
+    return (
+      <div className="page-scroll">
+        <div style={{ maxWidth: 960, margin: '0 auto' }}>
+          <h2 style={{ margin: '0 0 8px' }}>⚔️ 宝可梦原版向 + 14.5 特色魔改战斗舞台</h2>
+          {!config.cheatMode ? (
+            <div className="card" style={{ padding: 24, marginTop: 14, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
+              <div style={{ fontSize: 15, fontWeight: 800 }}>当前没有进行中的宝可梦对战</div>
+              <div style={{ fontSize: 13, color: 'var(--text-secondary)', maxWidth: 540, lineHeight: 1.7 }}>
+                在「故事冒险」中推进剧情、触发野外宝可梦遭遇或训练家/道馆/传说对战时，程序会自动把战斗移交至本魔改回合制引擎，战后真实战报自动回流续写剧情！
+              </div>
+              <button className="btn btn-primary" onClick={() => setTab('story')}>
+                <ArrowLeft size={15} /> 返回故事冒险
+              </button>
+            </div>
+          ) : (
+            <>
+              <div className="card" style={{ padding: '10px 14px', marginTop: 10, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                  🔧 <strong>作弊 / 自由试炼模式已开启</strong>：可选定任意 AI 强度档位直接测试本地战术引擎与 14.5 规则：
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 12, fontWeight: 700 }}>🧠 试炼 AI 强度：</span>
+                  <select
+                    className="select"
+                    style={{ width: 210, padding: '4px 8px', fontSize: 12, fontWeight: 700 }}
+                    value={trialAiMode}
+                    onChange={e => setTrialAiMode(e.target.value as BattleAiMode)}
+                  >
+                    <option value="auto">✨ 按对手身份自动分档</option>
+                    {BATTLE_AI_DIFFICULTY_ORDER.map(id => (
+                      <option key={id} value={id}>
+                        {BATTLE_AI_DIFFICULTY_META[id].label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, marginTop: 14 }}>
+                <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontWeight: 900, fontSize: 16, color: 'var(--accent)' }}>🌊 华蓝道馆 · 小霞</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', flex: 1 }}>
+                    积水洞窟场地 · A级气场「激流连打」（首回合速×2 + 高速水流追击30%）· 搭档暴鲤龙双机制压制（默认 Lv.4 道馆主 AI）。
+                  </div>
+                  <button
+                    className="btn btn-primary"
+                    onClick={() => startQuickBattle({ presetBattle: 'misty', ...(trialAiMode !== 'auto' ? { aiDifficulty: trialAiMode } : {}) })}
+                  >
+                    <Swords size={15} /> 开始道馆挑战
+                  </button>
+                </div>
+
+                <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontWeight: 900, fontSize: 16, color: 'var(--gold)' }}>👑 神奥冠军 · 竹兰</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', flex: 1 }}>
+                    古代神殿遗迹 · S级气场「神话霸权」（同步偷强化 + 绝佳减伤30% + 全能力×1.2）· 冠军600档搭档烈咬陆鲨（默认 Lv.6 冠军大师 AI）。
+                  </div>
+                  <button
+                    className="btn btn-gold"
+                    onClick={() => startQuickBattle({ presetBattle: 'cynthia', ...(trialAiMode !== 'auto' ? { aiDifficulty: trialAiMode } : {}) })}
+                  >
+                    <Crown size={15} /> 挑战冠军竹兰
+                  </button>
+                </div>
+
+                <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontWeight: 900, fontSize: 16, color: 'var(--danger)' }}>⏳ 神兽降临 · 帝牙卢卡</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', flex: 1 }}>
+                    神兽 HP×2 + 2/3 &amp; 1/3 两阶段锁血破盾 + S级「时光支配」（全能力×1.5 + 时光倒流复活1次）· 可扔球收服（默认 Lv.6 大师 AI）。
+                  </div>
+                  <button
+                    className="btn btn-danger"
+                    onClick={() => startQuickBattle({ presetBattle: 'dialga', ...(trialAiMode !== 'auto' ? { aiDifficulty: trialAiMode } : {}) })}
+                  >
+                    <Flame size={15} /> 迎战时间之神
+                  </button>
+                </div>
+
+                <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontWeight: 900, fontSize: 16, color: 'var(--success)' }}>🌿 野外宝可梦遭遇战</div>
+                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', flex: 1 }}>
+                    幽深密林动态场地 · 15% 概率遭遇自带非法强力特性的闪光异色个体 · 支持原卡 D-2 投球收服与破球递增（默认 Lv.1 野生 AI）。
+                  </div>
+                  <button
+                    className="btn"
+                    onClick={() => startQuickBattle({ presetBattle: 'wild', ...(trialAiMode !== 'auto' ? { aiDifficulty: trialAiMode } : {}) })}
+                  >
+                    <Trees size={15} /> 踏入草丛探索
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const doAction = async (payload: any) => {
+    if (busy || isPlaying) return;
+    setBusy(true);
+    const hasFreePhysics = payload.type === 'move' && Boolean(payload.physicsText?.trim());
+    if (hasFreePhysics) setJudgingPhysics(true);
+    const prevP1Mon = battle.playerActive;
+    const prevP2Mon = battle.opponentActive;
+    const prevP1Hp = battle.playerActive.hp;
+    const prevP1Max = battle.playerActive.maxHp;
+    const prevP2Hp = battle.opponentActive.hp;
+    const prevP2Max = battle.opponentActive.maxHp;
+
+    try {
+      const next = await api.battleAction(battle.battleId, {
+        ...payload,
+        saveId: currentSave?.id,
+      });
+      setBattle(next);
+      setSelectedMechanic('none');
+      setSelectedBond(undefined);
+      setPhysicsPreset('none');
+      setPhysicsText('');
+
+      // Start step-by-step cinematic playback unless instant mode
+      if (speed !== 'instant' && next.turnEvents && next.turnEvents.length > 0) {
+        setDisplayMon({ p1: prevP1Mon, p2: prevP2Mon });
+        setDisplayHp({ p1: prevP1Hp, p1Max: prevP1Max, p2: prevP2Hp, p2Max: prevP2Max });
+        setPlaybackQueue(next.turnEvents);
+        setPlaybackIdx(0);
+      } else {
+        setDisplayHp({});
+        setDisplayMon({});
+      }
+
+      if (next.ended && currentSave) {
+        const refreshed = await api.getSave(currentSave.id);
+        setCurrentSave(refreshed);
+      }
+    } catch (err: any) {
+      showToast(`指令执行失败：${err?.message || err}`);
+    } finally {
+      setBusy(false);
+      setJudgingPhysics(false);
+    }
+  };
+
+  const renderMonHud = (mon: ActiveMonView, sideLabel: string, side: 'player' | 'opponent') => {
+    const shownHp = side === 'player' ? (displayHp.p1 ?? mon.hp) : (displayHp.p2 ?? mon.hp);
+    const shownMax = side === 'player' ? (displayHp.p1Max ?? mon.maxHp) : (displayHp.p2Max ?? mon.maxHp);
+    const pct = Math.max(0, Math.min(100, Math.round((shownHp / Math.max(1, shownMax)) * 100)));
+    const hpClass = pct > 50 ? 'hp-high' : pct > 20 ? 'hp-mid' : 'hp-low';
+    const boostTags = Object.entries(mon.boosts)
+      .filter(([, v]) => v !== 0)
+      .map(([k, v]) => `${k.toUpperCase()}${v > 0 ? `+${v}` : v}`);
+
+    return (
+      <div className="mon-hud-box">
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+          <div style={{ fontWeight: 900, fontSize: 15, display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+            <span>{mon.nameCn}</span>
+            {mon.shiny && <span>✨</span>}
+            {mon.isMega && <span className="tag-badge" style={{ background: '#f59e0b', color: '#111' }}>MEGA</span>}
+            {mon.isDynamax && <span className="tag-badge" style={{ background: '#e11d48', color: '#fff' }}>极巨({mon.dynamaxTurnsLeft})</span>}
+            {mon.terastallized && (
+              <span className="tag-badge" style={{ background: TYPE_COLORS[mon.terastallized] || '#38bdf8', color: '#fff' }}>
+                太晶·{TYPE_CN[mon.terastallized] || mon.terastallized}
+              </span>
+            )}
+          </div>
+          <span style={{ fontWeight: 800, fontSize: 13 }}>Lv.{mon.level}</span>
+        </div>
+
+        <div style={{ display: 'flex', gap: 4, alignItems: 'center', marginTop: 5, flexWrap: 'wrap' }}>
+          {mon.types.map((t, i) => (
+            <span key={t + i} className="type-pill" style={{ background: TYPE_COLORS[t] || '#64748b' }}>
+              {mon.typesCn[i] || t}
+            </span>
+          ))}
+          <span style={{ fontSize: 11.5, opacity: 0.85, marginLeft: 4 }}>特性：{mon.abilityCn}</span>
+          {mon.status && (
+            <span className="tag-badge" style={{ background: '#dc2626', color: '#fff' }}>
+              {mon.status}
+            </span>
+          )}
+        </div>
+
+        <div style={{ marginTop: 8 }}>
+          <div className="hp-track">
+            <div className={`hp-fill ${hpClass}`} style={{ width: `${pct}%` }} />
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginTop: 3 }}>
+            <span>{sideLabel} HP</span>
+            <strong>
+              {shownHp} / {shownMax} ({pct}%)
+            </strong>
+          </div>
+        </div>
+
+        {/* Compact live 6-stat readout so player sees partner/aura stat differences */}
+        <div style={{ marginTop: 5, fontSize: 10.5, opacity: 0.8, display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+          <span>攻{mon.stats.atk}</span>
+          <span>防{mon.stats.def}</span>
+          <span>特攻{mon.stats.spa}</span>
+          <span>特防{mon.stats.spd}</span>
+          <span>速{mon.stats.spe}</span>
+        </div>
+
+        {mon.shieldStacks > 0 && (
+          <div style={{ marginTop: 5, fontSize: 11.5, color: '#fbbf24', fontWeight: 800 }}>
+            🛡️ 神格减伤护盾生效中：剩余 {mon.shieldStacks} 层（受伤害 ×0.25）
+          </div>
+        )}
+
+        {boostTags.length > 0 && (
+          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 5 }}>
+            {boostTags.map(b => (
+              <span key={b} className="tag-badge" style={{ fontSize: 10.5 }}>
+                {b}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderDamageReportCard = (rep: DamageBreakdownReport) => {
+    const isPlayerAtk = rep.attackerSide === 'player';
+    return (
+      <div key={rep.id} className="dmg-report-card" style={{ borderLeft: `4px solid ${isPlayerAtk ? 'var(--accent)' : 'var(--danger)'}` }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+          <strong style={{ fontSize: 12.5 }}>
+            [T{rep.turn}] {rep.attackerName} → {rep.defenderName}
+          </strong>
+          <span className="type-pill" style={{ background: TYPE_COLORS[rep.moveType] || '#64748b' }}>
+            {rep.moveNameCn} ({rep.moveTypeCn}·{rep.categoryCn} {rep.basePower})
+          </span>
+        </div>
+
+        {/* Attack vs Defense effective stat bar */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6, padding: '5px 7px', background: 'rgba(128,128,128,0.1)', borderRadius: 'var(--radius-sm)' }}>
+          <div>
+            <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>攻方实战 {rep.atkStatLabel} (Lv.{rep.attackerLevel})</div>
+            <strong>
+              {rep.atkBaseStat}
+              {rep.atkStage !== 0 ? ` (${rep.atkStage > 0 ? '+' : ''}${rep.atkStage}阶 → ${rep.atkEffectiveStat})` : ''}
+            </strong>
+          </div>
+          <div>
+            <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>守方实战 {rep.defStatLabel}</div>
+            <strong>
+              {rep.defBaseStat}
+              {rep.defStage !== 0 ? ` (${rep.defStage > 0 ? '+' : ''}${rep.defStage}阶 → ${rep.defEffectiveStat})` : ''}
+            </strong>
+          </div>
+        </div>
+
+        {/* Multiplier Chain */}
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+          <span className="mult-chip">基伤估算 {rep.rawFormulaEstimate}</span>
+          {rep.multipliers.map((m, idx) => (
+            <span key={idx} className="mult-chip" title={m.detail}>
+              {m.label} <strong>{m.factor}</strong>
+              {m.detail ? <small style={{ opacity: 0.75 }}>({m.detail})</small> : null}
+            </span>
+          ))}
+        </div>
+
+        {/* Final Damage & HP Bar Result */}
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 4, borderTop: '1px dashed var(--border-color)' }}>
+          <span style={{ fontWeight: 900, color: rep.finalDamage > 0 ? 'var(--danger)' : 'var(--text-muted)', fontSize: 13 }}>
+            最终伤害：{rep.hit ? `-${rep.finalDamage} HP` : '0 HP (闪避/无效)'}
+            {rep.isCrit ? ' 💥要害' : ''}
+          </span>
+          <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+            HP {rep.hpBefore} → <strong>{rep.hpAfter}</strong> / {rep.maxHp}
+          </span>
+        </div>
+
+        {rep.notes.length > 0 && (
+          <div style={{ fontSize: 11, color: 'var(--purple)' }}>
+            {rep.notes.map((n, i) => (
+              <div key={i}>✦ {n}</div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const pMon = isPlaying && displayMon.p1 ? displayMon.p1 : battle.playerActive;
+  const oMon = isPlaying && displayMon.p2 ? displayMon.p2 : battle.opponentActive;
+  const canUseMechanic = battle.playerMechanicsUsed < battle.playerMechanicsLimit;
+  const canUseBond = !pMon.bondUsed && (pMon.happiness >= 100 || pMon.isPartner);
+
+  // Determine live sprite animation classes from active playback step
+  const p1Anim =
+    activeStep?.kind === 'move_announce' && activeStep.actorSide === 'player'
+      ? 'anim-lunge-right'
+      : activeStep?.kind === 'move_hit' && activeStep.targetSide === 'player' && !activeStep.missed
+        ? 'anim-hit-shake'
+        : activeStep?.kind === 'faint' && activeStep.targetSide === 'player'
+          ? 'anim-faint-drop'
+          : activeStep?.kind === 'switch' && activeStep.actorSide === 'player'
+            ? 'anim-switch-in'
+            : activeStep?.kind === 'item_use'
+              ? 'anim-heal-glow'
+              : (activeStep?.kind === 'mechanic' || activeStep?.kind === 'bond') && activeStep.actorSide === 'player'
+                ? 'anim-mega-glow'
+                : '';
+
+  const p2Anim =
+    activeStep?.kind === 'move_announce' && activeStep.actorSide === 'opponent'
+      ? 'anim-lunge-left'
+      : activeStep?.kind === 'move_hit' && activeStep.targetSide === 'opponent' && !activeStep.missed
+        ? 'anim-hit-shake'
+        : activeStep?.kind === 'faint' && activeStep.targetSide === 'opponent'
+          ? 'anim-faint-drop'
+          : activeStep?.kind === 'switch' && activeStep.actorSide === 'opponent'
+            ? 'anim-switch-in'
+            : activeStep?.kind === 'mechanic' && activeStep.actorSide === 'opponent'
+              ? 'anim-mega-glow'
+              : '';
+
+  const hideOppForBall =
+    activeStep?.kind === 'ball_shake' || (activeStep?.kind === 'catch' && activeStep.ballCaught);
+
+  const ballsInBag = Object.entries(battle.bagItems).filter(([k, v]) => v > 0 && BAG_ITEM_CATALOG[k]?.category === 'ball');
+  const medsInBag = Object.entries(battle.bagItems).filter(([k, v]) => v > 0 && (BAG_ITEM_CATALOG[k]?.category === 'medicine' || BAG_ITEM_CATALOG[k]?.category === 'status'));
+
+  return (
+    <div className="battle-layout">
+      {/* LEFT: Arena + Controls */}
+      <div className="battle-main">
+        {/* Top Banner: Turn / Field / Speed Preset */}
+        <div className="card" style={{ padding: '10px 14px', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+            <span className="tag-badge">第 {battle.turn} 回合</span>
+            <span className="tag-badge">场地：{battle.field.nameCn}</span>
+            <span className="tag-badge">我方机制：{battle.playerMechanicsLimit - battle.playerMechanicsUsed}/{battle.playerMechanicsLimit}</span>
+            <span className="tag-badge">敌方机制：{battle.opponentMechanicsLimit - battle.opponentMechanicsUsed}/{battle.opponentMechanicsLimit}</span>
+            <label
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.5 }}
+              title={`引擎：${battle.aiEngineName || battle.aiEngineId || '内置战术引擎'}｜${BATTLE_AI_DIFFICULTY_META[battle.aiDifficulty]?.summary || '当前对手 AI 强度档位（支持战中实时切换对比）'}`}
+            >
+              <span>🧠</span>
+              <select
+                className="select"
+                style={{
+                  width: 126,
+                  padding: '2px 6px',
+                  fontSize: 11.5,
+                  fontWeight: 800,
+                  borderColor: BATTLE_AI_DIFFICULTY_META[battle.aiDifficulty]?.color || 'var(--accent)',
+                  color: BATTLE_AI_DIFFICULTY_META[battle.aiDifficulty]?.color || 'var(--accent)',
+                }}
+                value={battle.aiDifficulty || 'tactical'}
+                disabled={busy || battle.ended}
+                onChange={async e => {
+                  const nextDiff = e.target.value as BattleAiDifficulty;
+                  try {
+                    const updated = await api.setBattleDifficulty(battle.battleId, nextDiff);
+                    setBattle(updated);
+                    showToast(`对手 AI 已实时切换为：${BATTLE_AI_DIFFICULTY_META[nextDiff].label}`);
+                  } catch (err: any) {
+                    showToast(`切换 AI 强度失败：${err?.message || err}`);
+                  }
+                }}
+              >
+                {BATTLE_AI_DIFFICULTY_ORDER.map(id => (
+                  <option key={id} value={id}>
+                    {BATTLE_AI_DIFFICULTY_META[id].shortLabel}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, flexWrap: 'wrap' }}>
+            <Gauge size={13} color="var(--accent)" />
+            <select
+              className="select"
+              style={{ width: 128, padding: '3px 6px', fontSize: 11.5 }}
+              value={speed}
+              onChange={e => setSpeed(e.target.value as SpeedPreset)}
+              title="调节每拍战斗演出的节奏速度"
+            >
+              <option value="slow">慢速细品 (1.35s)</option>
+              <option value="normal">标准掌机 (0.85s)</option>
+              <option value="fast">较快演出 (0.4s)</option>
+              <option value="instant">瞬间跳过动画</option>
+            </select>
+            <Heart size={13} color="var(--danger)" /> {battle.playerVitality}/{battle.playerMaxVitality}
+            <button
+              className="btn"
+              style={{ padding: '4px 9px', fontSize: 11.5 }}
+              onClick={() => {
+                api.closeBattle(battle.battleId).catch(() => {});
+                setBattle(null);
+              }}
+            >
+              切换试炼
+            </button>
+          </div>
+        </div>
+
+        {/* Aura Strip */}
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 11.5 }}>
+          <div className="card" style={{ padding: '7px 10px' }}>
+            <strong style={{ color: 'var(--accent)' }}>
+              我方气场 {battle.playerAura ? `[${battle.playerAura.rank}级] ${battle.playerAura.title}` : '（暂未觉醒）'}
+            </strong>
+            <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>
+              {battle.playerAura?.description || '可在剧情中交由 AI 觉醒生成，或在「存档与档案」中随时装备'}
+            </div>
+          </div>
+          <div className="card" style={{ padding: '7px 10px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <strong style={{ color: 'var(--danger)' }}>
+                敌方气场 {battle.opponentAura ? `[${battle.opponentAura.rank}级] ${battle.opponentAura.title}` : '（无）'}
+              </strong>
+              {battle.lastOpponentIntent && (
+                <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                  🎯 上轮战术：{battle.lastOpponentIntent}
+                </span>
+              )}
+            </div>
+            <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>{battle.opponentAura?.description || '无特殊气场'}</div>
+          </div>
+        </div>
+
+        {/* Battle Visual Stage */}
+        <div className="battle-arena">
+          {/* Opponent Row */}
+          <div className="arena-row">
+            {renderMonHud(oMon, `${battle.opponentName}`, 'opponent')}
+            <div className="sprite-stage-slot">
+              {activeStep?.kind === 'move_hit' && activeStep.targetSide === 'opponent' && (
+                <div
+                  key={activeStep.id}
+                  className={`floating-dmg ${activeStep.missed ? 'miss' : activeStep.isCrit ? 'crit' : ''}`}
+                >
+                  {activeStep.missed ? 'MISS!' : activeStep.effectiveness === 0 ? '无效' : `-${activeStep.damageAmount ?? 0}`}
+                </div>
+              )}
+              {(activeStep?.kind === 'ball_throw' || activeStep?.kind === 'ball_shake' || (activeStep?.kind === 'catch' && activeStep.ballCaught)) && (
+                <div
+                  key={activeStep.id}
+                  className={`pokeball-fx ${activeStep.ballId || 'pokeball'} ${
+                    activeStep.kind === 'ball_throw' ? 'throw' : activeStep.kind === 'ball_shake' ? 'shake' : 'caught'
+                  }`}
+                />
+              )}
+              {!hideOppForBall && (
+                <PokemonSprite
+                  speciesId={oMon.speciesId}
+                  num={oMon.speciesNum}
+                  shiny={oMon.shiny}
+                  pixel={isPixel}
+                  className={`battle-sprite ${p2Anim}`}
+                  alt={oMon.nameCn}
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Player Row */}
+          <div className="arena-row bottom">
+            <div className="sprite-stage-slot">
+              {activeStep?.kind === 'move_hit' && activeStep.targetSide === 'player' && (
+                <div
+                  key={activeStep.id}
+                  className={`floating-dmg ${activeStep.missed ? 'miss' : activeStep.isCrit ? 'crit' : ''}`}
+                >
+                  {activeStep.missed ? 'MISS!' : activeStep.effectiveness === 0 ? '无效' : `-${activeStep.damageAmount ?? 0}`}
+                </div>
+              )}
+              {activeStep?.kind === 'item_use' && (
+                <div key={activeStep.id} className="floating-dmg heal">
+                  {activeStep.healAmount && activeStep.healAmount > 0 ? `+${activeStep.healAmount} HP` : '状态治愈!'}
+                </div>
+              )}
+              <PokemonSprite
+                speciesId={pMon.speciesId}
+                num={pMon.speciesNum}
+                shiny={pMon.shiny}
+                back
+                pixel={isPixel}
+                className={`battle-sprite ${p1Anim}`}
+                alt={pMon.nameCn}
+              />
+            </div>
+            {renderMonHud(pMon, `${battle.playerName}`, 'player')}
+          </div>
+
+          {/* Live Step-by-Step Cinematic Dialog Banner */}
+          <div
+            className="stage-banner"
+            style={
+              activeStep?.kind === 'physics'
+                ? { borderColor: 'var(--gold)', boxShadow: '0 0 0 1px var(--gold) inset' }
+                : undefined
+            }
+          >
+            <div>
+              <div style={{ fontWeight: 900, fontSize: 14 }}>
+                {activeStep
+                  ? activeStep.bannerText
+                  : battle.lastSpeedComparison
+                    ? `上回合先手：${battle.lastSpeedComparison.first}（${battle.lastSpeedComparison.detail}）`
+                    : `${battle.opponentName} 的 ${oMon.nameCn} 虎视眈眈！请选择 ${pMon.nameCn} 的行动。`}
+              </div>
+              {activeStep?.subText && (
+                <div style={{ fontSize: 12, opacity: 0.82, marginTop: 2 }}>{activeStep.subText}</div>
+              )}
+            </div>
+            {isPlaying && (
+              <button className="btn" style={{ padding: '4px 10px', fontSize: 11.5, flexShrink: 0 }} onClick={skipPlayback}>
+                <FastForward size={13} /> 跳过 ({playbackIdx + 1}/{playbackQueue.length})
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Ended Summary Card */}
+        {battle.ended && !isPlaying && battle.summary ? (
+          <div className="card" style={{ padding: 16, borderColor: 'var(--gold)' }}>
+            <div style={{ fontWeight: 900, fontSize: 16, color: 'var(--gold)', marginBottom: 8 }}>
+              🏆 对战结算完成！
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                fontFamily: 'var(--font-main)',
+                fontSize: 13,
+                whiteSpace: 'pre-wrap',
+                lineHeight: 1.7,
+              }}
+            >
+              {battle.summary.narrativeBrief}
+            </pre>
+            <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
+              <button
+                className="btn btn-primary"
+                onClick={() => {
+                  setBattle(null);
+                  setTab('story');
+                }}
+              >
+                <ArrowLeft size={15} /> 带着战报返回 AI 剧情续写演出
+              </button>
+              <button className="btn" onClick={() => setBattle(null)}>
+                再来一场试炼对战
+              </button>
+            </div>
+          </div>
+        ) : (
+          /* Action Command Deck */
+          <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12, opacity: isPlaying ? 0.65 : 1 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  className={`btn ${subMenu === 'moves' ? 'btn-primary' : ''}`}
+                  disabled={battle.awaitingForceSwitch || isPlaying}
+                  onClick={() => setSubMenu('moves')}
+                >
+                  <Swords size={14} /> 战斗招式
+                </button>
+                <button
+                  className={`btn ${subMenu === 'switch' ? 'btn-primary' : ''}`}
+                  disabled={isPlaying}
+                  onClick={() => setSubMenu('switch')}
+                >
+                  <RefreshCw size={14} /> 宝可梦 ({battle.playerBench.filter(m => !m.fainted).length}/{battle.playerBench.length})
+                </button>
+                <button
+                  className={`btn ${subMenu === 'bag' ? 'btn-primary' : ''}`}
+                  disabled={battle.awaitingForceSwitch || isPlaying}
+                  onClick={() => setSubMenu('bag')}
+                >
+                  <Backpack size={14} /> 背包 / 精灵球
+                </button>
+                {battle.canRun && !battle.awaitingForceSwitch && (
+                  <button className="btn" disabled={busy || isPlaying} onClick={() => doAction({ type: 'run' })}>
+                    <LogOut size={14} /> 逃跑
+                  </button>
+                )}
+              </div>
+
+              {battle.awaitingForceSwitch && !isPlaying && (
+                <span style={{ color: 'var(--danger)', fontWeight: 800, fontSize: 13 }}>
+                  ⚠️ 当前宝可梦已倒下，请选择下一只上场的宝可梦！
+                </span>
+              )}
+              {isPlaying && (
+                <span style={{ color: 'var(--accent)', fontWeight: 800, fontSize: 12.5 }}>
+                  ▶ 回合演出进行中 ({playbackIdx + 1}/{playbackQueue.length})...
+                </span>
+              )}
+            </div>
+
+            {subMenu === 'moves' && !battle.awaitingForceSwitch && (
+              <>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '8px 10px', background: 'rgba(128,128,128,0.08)', borderRadius: 'var(--radius-sm)' }}>
+                  <span style={{ fontSize: 12, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <Zap size={13} color="var(--gold)" /> 机制：
+                  </span>
+                  {(['none', 'mega', 'dynamax', 'zmove', 'tera'] as const).map(mech => {
+                    const labels = { none: '常规', mega: 'Mega/全民Mega', dynamax: '极巨化', zmove: 'Z招式', tera: '太晶化' };
+                    const reqItems = { none: '', mega: 'Mega手镯/钥石', dynamax: '极巨腕带', zmove: 'Z强力手环', tera: '太晶珠' };
+                    const unlocked = getUnlockedMechanicsFromBag(battle.bagItems);
+                    const hasDevice = mech === 'none' ? true : unlocked[mech];
+                    const disabled =
+                      isPlaying ||
+                      (mech !== 'none' &&
+                        (!hasDevice ||
+                          !canUseMechanic ||
+                          (mech === 'mega' && pMon.isMega) ||
+                          (mech === 'dynamax' && pMon.isDynamax) ||
+                          (mech === 'tera' && Boolean(pMon.terastallized))));
+                    return (
+                      <button
+                        key={mech}
+                        className={`btn ${selectedMechanic === mech ? 'btn-gold' : ''}`}
+                        style={{ padding: '4px 9px', fontSize: 11.5, opacity: hasDevice ? 1 : 0.52 }}
+                        disabled={disabled}
+                        title={
+                          hasDevice
+                            ? labels[mech]
+                            : `未持有【${reqItems[mech]}】：按原卡 14.5 规则，需在旅途中完成机制指引委托或击败野外异变宝可梦获得！`
+                        }
+                        onClick={() => setSelectedMechanic(mech)}
+                      >
+                        {!hasDevice ? '🔒 ' : ''}
+                        {labels[mech]}
+                      </button>
+                    );
+                  })}
+                  {selectedMechanic === 'tera' && (
+                    <select
+                      className="select"
+                      style={{ width: 96, padding: '4px 6px', fontSize: 11.5 }}
+                      value={teraType}
+                      onChange={e => setTeraType(e.target.value)}
+                    >
+                      {ALL_TYPES.map(t => (
+                        <option key={t} value={t}>
+                          太晶·{TYPE_CN[t]}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  <span style={{ fontSize: 12, fontWeight: 800, marginLeft: 8, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                    <Sparkles size={13} color="#ec4899" /> 羁绊：
+                  </span>
+                  {BOND_OPTIONS.map(b => (
+                    <button
+                      key={b.id}
+                      className={`btn ${selectedBond === b.id ? 'btn-danger' : ''}`}
+                      style={{ padding: '4px 8px', fontSize: 11.5 }}
+                      disabled={!canUseBond || isPlaying}
+                      title={b.desc}
+                      onClick={() => setSelectedBond(prev => (prev === b.id ? undefined : b.id))}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Dual-Track Anime Physics / Player Freeform Maneuver ("口糊") Bar */}
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 7,
+                    padding: '9px 10px',
+                    background: 'rgba(139, 92, 246, 0.08)',
+                    border: '1px solid var(--border-color)',
+                    borderRadius: 'var(--radius-sm)',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+                      <span style={{ fontSize: 12, fontWeight: 800, color: 'var(--purple)' }}>🎬 动画战术 / 口糊：</span>
+                      {PHYSICS_PRESET_OPTIONS.map(p => {
+                        const usedCnt = battle.physicsRepeatCounts?.[p.id] || 0;
+                        const decayHint = p.id !== 'clash' && usedCnt > 0 ? ` · 已用${usedCnt}次(看穿-${Math.min(60, usedCnt * 20)}%)` : '';
+                        return (
+                          <button
+                            key={p.id}
+                            type="button"
+                            className={`btn ${physicsPreset === p.id ? 'btn-primary' : ''}`}
+                            style={{ padding: '3px 8px', fontSize: 11 }}
+                            disabled={busy || isPlaying}
+                            title={`${p.desc}${decayHint}`}
+                            onClick={() => setPhysicsPreset(prev => (prev === p.id ? 'none' : p.id))}
+                          >
+                            {p.label}
+                            {p.id !== 'clash' && usedCnt > 0 ? ` (-${Math.min(60, usedCnt * 20)}%)` : ''}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      {battle.enemyTactics && battle.enemyTactics.length > 0 && (
+                        <span className="tag-badge" style={{ fontSize: 10.5, color: 'var(--danger)' }} title={battle.enemyTactics.map(t => `${t.name}(${t.usedCount}/${t.maxUses})`).join(' / ')}>
+                          ⚡ 对手招牌套路：{battle.enemyTactics.reduce((s, t) => s + Math.max(0, t.maxUses - t.usedCount), 0)}次待发
+                        </span>
+                      )}
+                      <label style={{ fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 5, color: 'var(--text-secondary)' }} title="开启后，对手将按战前生成的招牌套路顺势借地形发动压制">
+                        <input
+                          type="checkbox"
+                          checked={enableEnemyPhysics}
+                          onChange={e => setEnableEnemyPhysics(e.target.checked)}
+                        />
+                        敌方招牌套路
+                      </label>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                    <input
+                      className="input"
+                      style={{ fontSize: 12, padding: '6px 9px' }}
+                      disabled={busy || isPlaying}
+                      value={physicsText}
+                      onChange={e => setPhysicsText(e.target.value)}
+                      placeholder={
+                        (config.judgeAi?.mode || 'disabled') === 'disabled'
+                          ? '自由口糊（当前对战小AI未设置→纯本地0延迟裁决，支持能力阶/场地/对波；不可破免疫改属性）'
+                          : '自由口糊（走对战小AI裁决：支持能力阶升降/地形/对波，重复同类将被看穿衰减；不可破免疫改属性）'
+                      }
+                    />
+                    {(physicsText.trim() || physicsPreset !== 'none') && (
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '5px 8px', fontSize: 11.5, flexShrink: 0 }}
+                        disabled={busy || isPlaying}
+                        onClick={() => {
+                          setPhysicsText('');
+                          setPhysicsPreset('none');
+                        }}
+                      >
+                        清空
+                      </button>
+                    )}
+                  </div>
+                  {judgingPhysics && (
+                    <div style={{ fontSize: 11.5, color: 'var(--gold)', fontWeight: 700 }}>
+                      ⚖️ 轻量物理裁判正在按动画常识裁决你的口糊并掷 D100 骰子……
+                    </div>
+                  )}
+                </div>
+
+                <div className="moves-grid">
+                  {pMon.moves.map((mv, idx) => {
+                    const effBadge =
+                      mv.effectiveness === undefined
+                        ? null
+                        : mv.effectiveness === 0
+                          ? { text: '无效 ×0', bg: '#475569' }
+                          : mv.effectiveness >= 4
+                            ? { text: '四倍绝佳 ×4!', bg: '#dc2626' }
+                            : mv.effectiveness >= 2
+                              ? { text: '效果绝佳 ×2', bg: '#ea580c' }
+                              : mv.effectiveness < 1
+                                ? { text: `效果不佳 ×${mv.effectiveness}`, bg: '#64748b' }
+                                : null;
+
+                    return (
+                      <button
+                        key={mv.id + idx}
+                        className="move-btn"
+                        disabled={busy || isPlaying || mv.disabled}
+                        onClick={() =>
+                          doAction({
+                            type: 'move',
+                            moveIndex: idx,
+                            mechanic: selectedMechanic,
+                            teraType: selectedMechanic === 'tera' ? teraType : undefined,
+                            bond: selectedBond,
+                            physicsPreset: physicsPreset !== 'none' ? physicsPreset : undefined,
+                            physicsText: physicsText.trim() || undefined,
+                            enableEnemyPhysics,
+                          })
+                        }
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                          <span style={{ fontWeight: 900, fontSize: 14 }}>{mv.nameCn}</span>
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <span className="type-pill" style={{ background: TYPE_COLORS[mv.type] || '#64748b' }}>
+                              {mv.typeCn}
+                            </span>
+                            <span className="tag-badge" style={{ fontSize: 10.5 }}>
+                              {mv.categoryCn}
+                            </span>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                          <span>
+                            威力 {mv.basePower || '—'} · 命中 {mv.accuracy === true ? '必中' : `${mv.accuracy}%`}
+                            {mv.stab ? ' · 本系' : ''}
+                          </span>
+                          {effBadge && (
+                            <span className="type-pill" style={{ background: effBadge.bg, fontSize: 10.5 }}>
+                              {effBadge.text}
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+
+            {subMenu === 'switch' && (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 8 }}>
+                {battle.playerBench.map((mon, idx) => {
+                  const isCurrent = mon.uid === pMon.uid;
+                  return (
+                    <button
+                      key={mon.uid}
+                      className="btn"
+                      style={{ justifyContent: 'flex-start', padding: 10, textAlign: 'left' }}
+                      disabled={busy || isPlaying || mon.fainted || isCurrent}
+                      onClick={() => {
+                        doAction({ type: 'switch', switchIndex: idx });
+                        setSubMenu('moves');
+                      }}
+                    >
+                      <PokemonSprite speciesId={mon.speciesId} num={mon.speciesNum} shiny={mon.shiny} pixel={isPixel} size={42} />
+                      <div style={{ flex: 1 }}>
+                        <div style={{ fontWeight: 800, fontSize: 13 }}>
+                          {mon.nameCn} {isCurrent ? '(场上)' : mon.fainted ? '(濒死)' : ''}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                          Lv.{mon.level} · HP {mon.hp}/{mon.maxHp}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {subMenu === 'bag' && (
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: 12.5, marginBottom: 6 }}>
+                    🔴 精灵球 {battle.canCatch ? '（可捕获当前目标）' : '（正式对战禁止投球）'}
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {ballsInBag.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>没有可用精灵球</div>}
+                    {ballsInBag.map(([id, count]) => (
+                      <button
+                        key={id}
+                        className="btn"
+                        style={{ justifyContent: 'space-between' }}
+                        disabled={busy || isPlaying || !battle.canCatch}
+                        onClick={() => {
+                          doAction({ type: 'ball', itemId: id });
+                          setSubMenu('moves');
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                          <ItemIcon itemId={id} nameCn={BAG_ITEM_CATALOG[id]?.nameCn || id} size={22} />
+                          <span>
+                            {BAG_ITEM_CATALOG[id]?.nameCn || id}
+                            <small style={{ color: 'var(--text-muted)', marginLeft: 6 }}>
+                              {BAG_ITEM_CATALOG[id]?.desc}
+                            </small>
+                          </span>
+                        </span>
+                        <strong>×{count}</strong>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <div style={{ fontWeight: 800, fontSize: 12.5, marginBottom: 6 }}>💊 回复与解异常道具</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {medsInBag.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>没有可用回复药剂</div>}
+                    {medsInBag.map(([id, count]) => (
+                      <button
+                        key={id}
+                        className="btn"
+                        style={{ justifyContent: 'space-between' }}
+                        disabled={busy || isPlaying}
+                        onClick={() => {
+                          doAction({ type: 'item', itemId: id, targetSlot: pMon.slot });
+                          setSubMenu('moves');
+                        }}
+                      >
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                          <ItemIcon itemId={id} nameCn={BAG_ITEM_CATALOG[id]?.nameCn || id} size={22} />
+                          <span>
+                            {BAG_ITEM_CATALOG[id]?.nameCn || id}
+                            <small style={{ color: 'var(--text-muted)', marginLeft: 6 }}>
+                              {BAG_ITEM_CATALOG[id]?.desc}
+                            </small>
+                          </span>
+                        </span>
+                        <strong>×{count}</strong>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* RIGHT: Dual Panel — Detailed Damage Breakdown Report + Full Battle Log */}
+      <aside className="battle-log-panel">
+        <div style={{ padding: '8px 10px', borderBottom: 'var(--border-width) solid var(--border-color)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+          <button
+            className={`btn ${rightTab === 'report' ? 'btn-primary' : ''}`}
+            style={{ padding: '6px 8px', fontSize: 12 }}
+            onClick={() => setRightTab('report')}
+          >
+            <Calculator size={13} /> 伤害计算报表 ({battle.damageReports?.length || 0})
+          </button>
+          <button
+            className={`btn ${rightTab === 'log' ? 'btn-primary' : ''}`}
+            style={{ padding: '6px 8px', fontSize: 12 }}
+            onClick={() => setRightTab('log')}
+          >
+            <ScrollText size={13} /> 完整战报 ({battle.logs.length})
+          </button>
+        </div>
+
+        <div className="battle-log-list" ref={logListRef}>
+          {rightTab === 'report' ? (
+            <>
+              {battle.lastSpeedComparison && (
+                <div className="card" style={{ padding: '7px 10px', fontSize: 11.5, borderColor: 'var(--gold)' }}>
+                  <strong style={{ color: 'var(--gold)' }}>⚡ 最新先手速度判定：</strong>
+                  <div style={{ marginTop: 2 }}>{battle.lastSpeedComparison.detail}</div>
+                </div>
+              )}
+              {(!battle.damageReports || battle.damageReports.length === 0) ? (
+                <div style={{ color: 'var(--text-muted)', fontSize: 12.5, padding: 14, textAlign: 'center' }}>
+                  <Shield size={24} style={{ opacity: 0.4, marginBottom: 6 }} />
+                  <div>出招后将在此生成每招的完整伤害计算报表：</div>
+                  <div style={{ marginTop: 4 }}>攻防实战值 · 能力阶级 · STAB · 属性克制 · 气场/机制乘区 · 精确 HP 扣减</div>
+                </div>
+              ) : (
+                battle.damageReports.map(renderDamageReportCard)
+              )}
+            </>
+          ) : (
+            battle.logs.map(l => (
+              <div key={l.id} className={`log-line ${l.kind}`}>
+                <span style={{ opacity: 0.6, marginRight: 6 }}>[T{l.turn}]</span>
+                {l.text}
+              </div>
+            ))
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+};

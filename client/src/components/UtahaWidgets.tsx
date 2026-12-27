@@ -1,0 +1,258 @@
+import React, { useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, Heart, Sparkles, Star, BookOpen, Eye, EyeOff, CheckCircle2 } from 'lucide-react';
+
+interface ParsedCharacterStatus {
+  name: string;
+  headerNote: string;
+  publicFields: { icon: string; label: string; value: string }[];
+  intimateFields: { icon: string; label: string; value: string }[];
+  rawFallback?: string;
+}
+
+const FIELD_PATTERNS: { icon: string; label: string; intimate?: boolean }[] = [
+  { icon: '👤', label: '当前行动' },
+  { icon: '👗', label: '当前服装' },
+  { icon: '🚺', label: '体型' },
+  { icon: '🌹', label: '肌肤' },
+  { icon: '🌙', label: '整体气质' },
+  { icon: '🙋', label: '姿势' },
+  { icon: '❤️', label: '内心想法' },
+  { icon: '🌸', label: '体香' },
+  { icon: '🧠', label: '情欲', intimate: false },
+  { icon: '🍓', label: '乳香前端', intimate: true },
+  { icon: '💧', label: '前穴幽谷', intimate: true },
+  { icon: '🤰', label: '孕育温床', intimate: true },
+  { icon: '🛌', label: '生理节律', intimate: true },
+  { icon: '🗓️', label: '最近', intimate: true },
+  { icon: '📜', label: '情欲烙印', intimate: true },
+];
+
+function parseSpecialStatusText(raw: string): ParsedCharacterStatus[] {
+  const cleaned = (raw || '')
+    .replace(/^【在场女性NPC专属状态栏】\s*/i, '')
+    .trim();
+  if (!cleaned) return [];
+
+  // Split by [角色名] ... [/角色名] blocks if present
+  const blocks: { name: string; body: string }[] = [];
+  const blockRe = /\[([^\[\]\/]{1,24})\]([\s\S]*?)\[\/\1\]/g;
+  let m: RegExpExecArray | null;
+  while ((m = blockRe.exec(cleaned)) !== null) {
+    blocks.push({ name: m[1].trim(), body: m[2].trim() });
+  }
+  if (blocks.length === 0) {
+    blocks.push({ name: '在场角色', body: cleaned });
+  }
+
+  // Known field boundary tokens to split inline emoji-delimited fields cleanly
+  const splitRe =
+    /(👤\s*当前行动[:：]|👗\s*当前服装[:：]|🚺\s*体型[:：]|🌹\s*肌肤[:：]|🌙\s*整体气质[:：]|🙋\s*姿势[:：]|❤️?\s*内心想法[:：]|🌸\s*体香[:：]|🧠\s*[^:：\n]{1,18}[:：]|🍓\s*[^:：\n]{1,14}[:：]|💧\s*[^:：\n]{1,14}[:：]|🤰\s*[^:：\n]{1,14}[:：]|🛌\s*[^:：\n]{1,14}[:：]|🗓️?\s*[^:：\n]{1,18}[:：]|📜\s*[^:：\n]{1,14}[:：])/g;
+
+  return blocks.map(blk => {
+    const parts = blk.body.split(splitRe);
+    const headerNote = (parts[0] || '').trim();
+    const publicFields: { icon: string; label: string; value: string }[] = [];
+    const intimateFields: { icon: string; label: string; value: string }[] = [];
+
+    for (let i = 1; i < parts.length; i += 2) {
+      const token = (parts[i] || '').trim();
+      const val = (parts[i + 1] || '').trim();
+      if (!val) continue;
+
+      const matchedMeta = FIELD_PATTERNS.find(fp => token.includes(fp.icon) || token.includes(fp.label));
+      const cleanLabel = token.replace(/[:：]\s*$/, '');
+      const icon = matchedMeta?.icon || cleanLabel.slice(0, 2);
+      const label = cleanLabel.replace(/^[^\u4e00-\u9fa5A-Za-z0-9]+/, '').trim() || cleanLabel;
+      const item = { icon, label, value: val };
+
+      if (matchedMeta?.intimate) intimateFields.push(item);
+      else publicFields.push(item);
+    }
+
+    return {
+      name: blk.name,
+      headerNote,
+      publicFields,
+      intimateFields,
+      rawFallback: publicFields.length === 0 && intimateFields.length === 0 ? blk.body : undefined,
+    };
+  });
+}
+
+/** Theme-integrated Female NPC Special Status Card (inspired by Utaha 1029 multi-tab status HUD) */
+export const UtahaSpecialStatusCard: React.FC<{ content: string }> = ({ content }) => {
+  const chars = useMemo(() => parseSpecialStatusText(content), [content]);
+  const [open, setOpen] = useState(true);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [showIntimate, setShowIntimate] = useState(false);
+
+  if (chars.length === 0) return null;
+  const cur = chars[Math.min(activeIdx, chars.length - 1)];
+
+  return (
+    <div className="utaha-widget utaha-status-card">
+      <div className="utaha-status-header" onClick={() => setOpen(v => !v)}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+          <Heart size={14} className="utaha-heart-icon" />
+          <strong>在场角色专属状态栏</strong>
+          <span className="utaha-count-pill">{chars.map(c => c.name).join(' · ')}</span>
+        </div>
+        <button type="button" className="utaha-mini-toggle">
+          {open ? (
+            <>收起 <ChevronUp size={13} /></>
+          ) : (
+            <>展开 <ChevronDown size={13} /></>
+          )}
+        </button>
+      </div>
+
+      {open && (
+        <div className="utaha-status-body">
+          {chars.length > 1 && (
+            <div className="utaha-char-tabs">
+              {chars.map((c, idx) => (
+                <button
+                  key={c.name + idx}
+                  type="button"
+                  className={`utaha-char-tab ${idx === activeIdx ? 'active' : ''}`}
+                  onClick={() => setActiveIdx(idx)}
+                >
+                  {c.name}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {cur.headerNote && (
+            <div className="utaha-char-subtitle">{cur.headerNote}</div>
+          )}
+
+          {cur.rawFallback ? (
+            <div style={{ whiteSpace: 'pre-wrap', fontSize: 12.5, lineHeight: 1.7 }}>{cur.rawFallback}</div>
+          ) : (
+            <>
+              <div className="utaha-field-grid">
+                {cur.publicFields.map((f, idx) => {
+                  const isWide = f.label.includes('内心想法') || f.label.includes('当前服装') || f.value.length > 42;
+                  return (
+                    <div
+                      key={f.label + idx}
+                      className={`utaha-field-item ${isWide ? 'wide' : ''} ${f.label.includes('内心想法') ? 'thought-highlight' : ''}`}
+                    >
+                      <div className="utaha-field-label">
+                        <span>{f.icon}</span> {f.label}
+                      </div>
+                      <div className="utaha-field-val">{f.value}</div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {cur.intimateFields.length > 0 && (
+                <div className="utaha-intimate-section">
+                  <button
+                    type="button"
+                    className="utaha-intimate-toggle"
+                    onClick={() => setShowIntimate(v => !v)}
+                  >
+                    {showIntimate ? <EyeOff size={12} /> : <Eye size={12} />}
+                    {showIntimate ? '收起私密状态详情' : `展开私密状态详情 (${cur.intimateFields.length} 项)`}
+                  </button>
+                  {showIntimate && (
+                    <div className="utaha-field-grid" style={{ marginTop: 8 }}>
+                      {cur.intimateFields.map((f, idx) => (
+                        <div key={f.label + idx} className={`utaha-field-item ${f.value.length > 36 ? 'wide' : ''}`}>
+                          <div className="utaha-field-label">
+                            <span>{f.icon}</span> {f.label}
+                          </div>
+                          <div className="utaha-field-val">{f.value}</div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/** Theme-integrated Event & Progress Log Card (inspired by Utaha 1029 Event/Progress drawer) */
+export const UtahaEventProgressCard: React.FC<{ currentEvent?: string; progressSummary?: string }> = ({
+  currentEvent,
+  progressSummary,
+}) => {
+  const [open, setOpen] = useState(false);
+  if (!currentEvent && !progressSummary) return null;
+
+  return (
+    <div className="utaha-widget utaha-event-wrap">
+      <button type="button" className="utaha-event-trigger" onClick={() => setOpen(v => !v)}>
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <Star size={13} />
+          <span>事件指引 &amp; 场记存档 Log</span>
+        </span>
+        {open ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+      </button>
+
+      {open && (
+        <div className="utaha-event-drawer">
+          {currentEvent && (
+            <div className="utaha-event-box quest">
+              <div className="utaha-event-box-title">
+                <Sparkles size={12} /> 当前任务指引
+              </div>
+              <div className="utaha-event-box-body">{currentEvent}</div>
+            </div>
+          )}
+          {progressSummary && (
+            <div className="utaha-event-box log">
+              <div className="utaha-event-box-title">
+                <BookOpen size={12} /> 场记存档 Log
+              </div>
+              <div className="utaha-event-box-body">{progressSummary}</div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/** Theme-integrated Proofread / Self-Review collapsible pill */
+export const UtahaProofreadCard: React.FC<{
+  report?: string;
+  appliedPatches?: { old: string; next: string }[];
+}> = ({ report, appliedPatches }) => {
+  const [open, setOpen] = useState(false);
+  if (!report && (!appliedPatches || appliedPatches.length === 0)) return null;
+  const count = appliedPatches?.length || 0;
+
+  return (
+    <div className="utaha-proofread-wrap">
+      <button type="button" className="utaha-proofread-btn" onClick={() => setOpen(v => !v)}>
+        <CheckCircle2 size={12} />
+        <span>尾段文字自校 · {count > 0 ? `已静默精修 ${count} 处` : '复核通过'}</span>
+        {open ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+      </button>
+      {open && (
+        <div className="utaha-proofread-body">
+          {appliedPatches && appliedPatches.length > 0 && (
+            <div style={{ marginBottom: 6 }}>
+              {appliedPatches.map((p, i) => (
+                <div key={i} style={{ marginBottom: 4 }}>
+                  <div style={{ opacity: 0.7, textDecoration: 'line-through' }}>旧：{p.old}</div>
+                  <div style={{ color: 'var(--success)' }}>新：{p.next}</div>
+                </div>
+              ))}
+            </div>
+          )}
+          {report && <div style={{ whiteSpace: 'pre-wrap' }}>{report}</div>}
+        </div>
+      )}
+    </div>
+  );
+};

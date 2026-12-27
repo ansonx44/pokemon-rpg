@@ -1,0 +1,2942 @@
+import { Battle, Dex, Teams, type Pokemon as SimPokemon, type Side } from '@pkmn/sim';
+import crypto from 'node:crypto';
+import type {
+  ActiveMonView,
+  AuraSpec,
+  BattleAiDifficulty,
+  BattleConfig,
+  BattleLogEntry,
+  BattlePlayerAction,
+  BattleSnapshot,
+  BattleStatKey,
+  BattleSummary,
+  BattleTurnStep,
+  BondCommandType,
+  DamageBreakdownReport,
+  DamageMultiplierItem,
+  DynamicFieldSpec,
+  EnemyTacticMove,
+  MoveSlotView,
+  PartnerTier,
+  PhysicsVerdict,
+  PokemonInstance,
+  StatKey,
+  StatsBlock,
+  UnofficialMegaSpec,
+} from '../../shared/types';
+import {
+  BAG_ITEM_CATALOG,
+  BATTLE_AI_DIFFICULTY_META,
+  DYNAMIC_FIELDS,
+  TYPE_CN,
+  getPartnerTierByCommandLevel,
+  getTypeEffectiveness,
+  getUnlockedMechanicsFromBag,
+} from '../../shared/constants';
+import { store } from '../data/store';
+import { formatBoostsCn, pickEnemyTacticForTurn } from './physics-judge';
+import { ensureLearnedMoves, getNewlyUnlockedLevelUpMoves } from './move-pool';
+import { rollD100 } from '../dice';
+import type { AiDecisionResult, BattleAiContext, ObservedMonIntel } from './battle-ai';
+import { battleAiRegistry } from './ai-registry';
+
+interface MonMeta {
+  uid: string;
+  source: PokemonInstance;
+  isMega: boolean;
+  isDynamax: boolean;
+  dynamaxTurnsLeft: number;
+  terastallized: string;
+  usedZMove: boolean;
+  bondUsed: boolean;
+  activeBond?: BondCommandType;
+  firstTurnOnField: boolean;
+  firstHitDodged: boolean;
+  reviveUsed: boolean;
+  shieldStacks: number;
+  shieldPhasesTriggered: number; // bitmask or count: 0 -> 1 (2/3) -> 2 (1/3)
+  expSettled: boolean;
+  participated: boolean;
+  breakBallBonus: number;
+  unofficialMegaApplied?: UnofficialMegaSpec;
+}
+
+const PARTNER_TIER_SPEC: Record<PartnerTier, { targetBst: number; bonus: number }> = {
+  none: { targetBst: 0, bonus: 0 },
+  iv31: { targetBst: 0, bonus: 0 },
+  elite: { targetBst: 510, bonus: 10 },
+  gym: { targetBst: 540, bonus: 20 },
+  e4: { targetBst: 570, bonus: 30 },
+  champion: { targetBst: 600, bonus: 40 },
+};
+
+const NATURE_MODS: Record<string, { plus?: BattleStatKey; minus?: BattleStatKey }> = {
+  Lonely: { plus: 'atk', minus: 'def' },
+  Brave: { plus: 'atk', minus: 'spe' },
+  Adamant: { plus: 'atk', minus: 'spa' },
+  Naughty: { plus: 'atk', minus: 'spd' },
+  Bold: { plus: 'def', minus: 'atk' },
+  Relaxed: { plus: 'def', minus: 'spe' },
+  Impish: { plus: 'def', minus: 'spa' },
+  Lax: { plus: 'def', minus: 'spd' },
+  Timid: { plus: 'spe', minus: 'atk' },
+  Hasty: { plus: 'spe', minus: 'def' },
+  Jolly: { plus: 'spe', minus: 'spa' },
+  Naive: { plus: 'spe', minus: 'spd' },
+  Modest: { plus: 'spa', minus: 'atk' },
+  Mild: { plus: 'spa', minus: 'def' },
+  Quiet: { plus: 'spa', minus: 'spe' },
+  Rash: { plus: 'spa', minus: 'spd' },
+  Calm: { plus: 'spd', minus: 'atk' },
+  Gentle: { plus: 'spd', minus: 'def' },
+  Sassy: { plus: 'spd', minus: 'spe' },
+  Careful: { plus: 'spd', minus: 'spa' },
+};
+
+const STAT_KEYS: StatKey[] = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
+const BATTLE_STAT_KEYS: BattleStatKey[] = ['atk', 'def', 'spa', 'spd', 'spe'];
+
+const STATUS_CN: Record<string, string> = {
+  brn: '灼伤',
+  par: '麻痹',
+  psn: '中毒',
+  tox: '剧毒',
+  slp: '睡眠',
+  frz: '冰冻',
+};
+
+const WEATHER_CN: Record<string, string> = {
+  SunnyDay: '大晴天',
+  DesolateLand: '终结之地',
+  RainDance: '下雨',
+  PrimordialSea: '始源之海',
+  Sandstorm: '沙暴',
+  Snow: '下雪',
+  Hail: '冰雹',
+  DeltaStream: '德尔塔气流',
+};
+
+const TERRAIN_CN: Record<string, string> = {
+  electricterrain: '电气场地',
+  grassyterrain: '青草场地',
+  mistyterrain: '薄雾场地',
+  psychicterrain: '精神场地',
+};
+
+function computePartnerBaseStats(base: StatsBlock, tier: PartnerTier, focus: StatKey[]): StatsBlock {
+  const spec = PARTNER_TIER_SPEC[tier];
+  if (!spec || spec.targetBst === 0) return { ...base };
+  const curBst = base.hp + base.atk + base.def + base.spa + base.spd + base.spe;
+  const out: StatsBlock = { ...base };
+
+  const addTotal = curBst < spec.targetBst ? spec.targetBst - curBst : spec.bonus;
+  if (addTotal <= 0) return out;
+
+  if (focus && focus.length > 0) {
+    const per = Math.floor(addTotal / focus.length);
+    let rem = addTotal - per * focus.length;
+    for (const k of focus) {
+      out[k] += per + (rem > 0 ? 1 : 0);
+      if (rem > 0) rem--;
+    }
+  } else {
+    // Proportional scale
+    let added = 0;
+    for (let i = 0; i < STAT_KEYS.length; i++) {
+      const k = STAT_KEYS[i];
+      const delta = i === STAT_KEYS.length - 1 ? addTotal - added : Math.round((addTotal * base[k]) / curBst);
+      out[k] += delta;
+      added += delta;
+    }
+  }
+  return out;
+}
+
+function buildUnofficialMegaSpec(spNameCn: string, types: string[], baseStats: StatsBlock): UnofficialMegaSpec {
+  // Distribute +100 prioritizing top 2 offensive/speed stats or top 2 overall
+  const ranked = [...BATTLE_STAT_KEYS].sort((a, b) => baseStats[b] - baseStats[a]);
+  const bonuses: StatsBlock = { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+  bonuses[ranked[0]] = 45;
+  bonuses[ranked[1]] = 35;
+  bonuses[ranked[2]] = 20;
+
+  let abilityId = 'adaptability';
+  let abilityCn = '适应力';
+  if (ranked[0] === 'atk') {
+    abilityId = 'toughclaws';
+    abilityCn = '硬爪';
+  } else if (ranked[0] === 'spa') {
+    abilityId = 'adaptability';
+    abilityCn = '适应力';
+  } else if (ranked[0] === 'spe') {
+    abilityId = 'speedboost';
+    abilityCn = '加速';
+  } else {
+    abilityId = 'regenerator';
+    abilityCn = '再生力';
+  }
+
+  return {
+    nameCn: `超级${spNameCn}`,
+    types: [...types],
+    abilityId,
+    abilityCn,
+    statBonuses: bonuses,
+  };
+}
+
+function calcStat(base: number, iv: number, ev: number, level: number, isHp: boolean, natureMult: number): number {
+  if (isHp) {
+    return Math.floor(((2 * base + iv + Math.floor(ev / 4)) * level) / 100) + level + 10;
+  }
+  const raw = Math.floor(((2 * base + iv + Math.floor(ev / 4)) * level) / 100) + 5;
+  return Math.max(1, Math.floor(raw * natureMult));
+}
+
+/**
+ * Compute exact battle-consistent stats & base stat breakdown for a PokemonInstance
+ * (including Card 14.5 partner tier BST boost & automatic 6V IV31 when isPartner).
+ */
+export function calculatePokemonStatsSummary(mon: PokemonInstance, commandLevel = 15) {
+  store.load();
+  const sp = store.findSpecies(mon.speciesId);
+  const rawBase: StatsBlock = sp?.baseStats
+    ? { ...sp.baseStats }
+    : { hp: 70, atk: 70, def: 70, spa: 70, spd: 70, spe: 70 };
+
+  const effectivePartnerTier: PartnerTier = mon.isPartner
+    ? getPartnerTierByCommandLevel(commandLevel)
+    : 'none';
+  const effectiveBase: StatsBlock = mon.isPartner
+    ? computePartnerBaseStats(rawBase, effectivePartnerTier, mon.partnerFocus || [])
+    : { ...rawBase };
+
+  const effectiveIvs: StatsBlock = mon.isPartner
+    ? { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 }
+    : {
+        hp: mon.ivs?.hp ?? 31,
+        atk: mon.ivs?.atk ?? 31,
+        def: mon.ivs?.def ?? 31,
+        spa: mon.ivs?.spa ?? 31,
+        spd: mon.ivs?.spd ?? 31,
+        spe: mon.ivs?.spe ?? 31,
+      };
+  const evs: StatsBlock = {
+    hp: mon.evs?.hp ?? 0,
+    atk: mon.evs?.atk ?? 0,
+    def: mon.evs?.def ?? 0,
+    spa: mon.evs?.spa ?? 0,
+    spd: mon.evs?.spd ?? 0,
+    spe: mon.evs?.spe ?? 0,
+  };
+
+  const natMod = NATURE_MODS[mon.nature] || {};
+  const level = Math.max(1, Math.min(100, mon.level || 1));
+  const stats: StatsBlock = {
+    hp: calcStat(effectiveBase.hp, effectiveIvs.hp, evs.hp, level, true, 1),
+    atk: calcStat(effectiveBase.atk, effectiveIvs.atk, evs.atk, level, false, natMod.plus === 'atk' ? 1.1 : natMod.minus === 'atk' ? 0.9 : 1),
+    def: calcStat(effectiveBase.def, effectiveIvs.def, evs.def, level, false, natMod.plus === 'def' ? 1.1 : natMod.minus === 'def' ? 0.9 : 1),
+    spa: calcStat(effectiveBase.spa, effectiveIvs.spa, evs.spa, level, false, natMod.plus === 'spa' ? 1.1 : natMod.minus === 'spa' ? 0.9 : 1),
+    spd: calcStat(effectiveBase.spd, effectiveIvs.spd, evs.spd, level, false, natMod.plus === 'spd' ? 1.1 : natMod.minus === 'spd' ? 0.9 : 1),
+    spe: calcStat(effectiveBase.spe, effectiveIvs.spe, evs.spe, level, false, natMod.plus === 'spe' ? 1.1 : natMod.minus === 'spe' ? 0.9 : 1),
+  };
+
+  const sumBlock = (b: StatsBlock) => b.hp + b.atk + b.def + b.spa + b.spd + b.spe;
+  const types = sp?.types || ['Normal'];
+  const typesCn = types.map(t => TYPE_CN[t] || t);
+  const ab = store.abilitiesById[mon.abilityId];
+  const item = mon.itemId ? store.itemsById[mon.itemId] : undefined;
+
+  return {
+    types,
+    typesCn,
+    rawBaseStats: rawBase,
+    rawBst: sumBlock(rawBase),
+    effectiveBaseStats: effectiveBase,
+    effectiveBst: sumBlock(effectiveBase),
+    effectivePartnerTier,
+    ivs: effectiveIvs,
+    evs,
+    evTotal: sumBlock(evs),
+    stats,
+    statTotal: sumBlock(stats),
+    abilityCn: mon.abilityCn || ab?.nameCn || mon.abilityId,
+    abilityDesc: ab?.descCn || ab?.shortDesc || '',
+    itemCn: mon.itemCn || item?.nameCn || (mon.itemId ? mon.itemId : ''),
+    itemDesc: item?.descCn || item?.shortDesc || '',
+    naturePlus: natMod.plus || null,
+    natureMinus: natMod.minus || null,
+  };
+}
+
+function stageMultiplier(stage: number): number {
+  const s = Math.max(-6, Math.min(6, Math.round(stage || 0)));
+  return s >= 0 ? (2 + s) / 2 : 2 / (2 - s);
+}
+
+function getEffectiveAuras(auras: (AuraSpec | null | undefined)[]): AuraSpec[] {
+  return auras.filter((a): a is AuraSpec => Boolean(a));
+}
+
+export class ModdedPokemonBattle {
+  readonly battleId: string;
+  readonly config: BattleConfig;
+  field: DynamicFieldSpec;
+  private battle: Battle;
+  private metaBySim = new WeakMap<SimPokemon, MonMeta>();
+  private logs: BattleLogEntry[] = [];
+  private nextLogId = 1;
+  private simLogCursor = 0;
+  private currentTurnSteps: BattleTurnStep[] = [];
+  private nextStepId = 1;
+  private damageReports: DamageBreakdownReport[] = [];
+  private nextReportId = 1;
+  private lastSpeedComparison?: { first: string; second: string; detail: string };
+  private trackedHp = { p1: 0, p1Max: 1, p2: 0, p2Max: 1 };
+  private turnTempFlags: {
+    p1Z: boolean;
+    p2Z: boolean;
+    p1Physics: PhysicsVerdict | null;
+    p2Physics: { label: string; dmgMult: number; desc: string } | null;
+  } = { p1Z: false, p2Z: false, p1Physics: null, p2Physics: null };
+
+  private playerMechanicsUsed = 0;
+  private opponentMechanicsUsed = 0;
+  private consecutiveOpponentSwitches = 0;
+  private lastOpponentMoveId = '';
+  private lastOpponentIntent = '';
+  private playerIntelByUid = new Map<string, ObservedMonIntel>();
+  private playerPhysicsPatternCounts: Record<string, number> = {};
+  private enemyTactics: EnemyTacticMove[] = [];
+  private playerVitality: number;
+  private ended = false;
+  private winner?: BattleSummary['winner'];
+  private caughtPokemon?: BattleSummary['caughtPokemon'];
+  private highlights: string[] = [];
+  private bagItems: Record<string, number>;
+  private pendingExpGains: BattleSummary['expGains'] = [];
+  private summary?: BattleSummary;
+
+  constructor(config: BattleConfig) {
+    store.load();
+    this.battleId = `bat_${crypto.randomBytes(6).toString('hex')}`;
+    this.config = config;
+    this.field = DYNAMIC_FIELDS[config.fieldId] || DYNAMIC_FIELDS.standard;
+    this.playerVitality = config.playerVitality;
+    this.bagItems = { ...(config.bagItems || {}) };
+    this.enemyTactics = Array.isArray(config.enemyTactics)
+      ? config.enemyTactics.map(t => ({ ...t, usedCount: t.usedCount || 0 }))
+      : [];
+
+    // Initialize @pkmn/sim Battle with National Dex AG (no Team Preview, all gens, illegal abilities allowed)
+    this.battle = new Battle({ formatid: 'gen9nationaldexag@@@!Team Preview' as any });
+
+    const p1Sets = config.playerTeam.map(p => this.toShowdownSet(p));
+    const p2Sets = config.opponentTeam.map(p => this.toShowdownSet(p));
+
+    this.battle.setPlayer('p1', { name: config.playerName || '训练家', team: Teams.pack(p1Sets) });
+    this.battle.setPlayer('p2', { name: config.opponentName || '对手', team: Teams.pack(p2Sets) });
+
+    // Attach 14.5 metadata & apply partner stats + boss HPx2 + aura stat multipliers
+    this.attachTeamMeta(this.battle.p1, config.playerTeam, [config.playerAura]);
+    this.attachTeamMeta(this.battle.p2, config.opponentTeam, [config.opponentAura, config.opponentBossAura]);
+
+    // Mark starting actives as participated
+    const p1Act = this.battle.p1.active[0];
+    const p2Act = this.battle.p2.active[0];
+    if (p1Act) {
+      const m = this.metaBySim.get(p1Act);
+      if (m) m.participated = true;
+    }
+
+    // Consume initial Showdown logs & emit intro logs
+    this.simLogCursor = this.battle.log.length;
+
+    const titleText = config.kind === 'wild'
+      ? `野生的 ${p2Act ? this.displayName(p2Act) : '宝可梦'} 跳了出来！`
+      : `${config.opponentTitle ? config.opponentTitle + ' ' : ''}${config.opponentName} 发起了宝可梦对战！`;
+    this.pushLog('system', titleText);
+    this.pushLog('field', `【场地】${this.field.nameCn}：${this.field.rules.join('；')}`);
+
+    // Emit & apply entry auras
+    this.emitAuraIntro('我方', [config.playerAura]);
+    this.emitAuraIntro('敌方', [config.opponentAura, config.opponentBossAura]);
+    if (p1Act) this.applyEntryHooks(p1Act, this.battle.p1, this.battle.p2, [config.playerAura]);
+    if (p2Act) this.applyEntryHooks(p2Act, this.battle.p2, this.battle.p1, [config.opponentAura, config.opponentBossAura]);
+  }
+
+  private toShowdownSet(mon: PokemonInstance) {
+    const sp = store.findSpecies(mon.speciesId);
+    const speciesName = sp?.name || mon.speciesId;
+    const clampedIvs = {
+      hp: Math.min(31, Math.max(0, mon.ivs?.hp ?? 31)),
+      atk: Math.min(31, Math.max(0, mon.ivs?.atk ?? 31)),
+      def: Math.min(31, Math.max(0, mon.ivs?.def ?? 31)),
+      spa: Math.min(31, Math.max(0, mon.ivs?.spa ?? 31)),
+      spd: Math.min(31, Math.max(0, mon.ivs?.spd ?? 31)),
+      spe: Math.min(31, Math.max(0, mon.ivs?.spe ?? 31)),
+    };
+    const safeMoves = (mon.moves && mon.moves.length > 0 ? mon.moves : ['tackle']).slice(0, 4);
+    return {
+      name: mon.nickname || sp?.name || mon.speciesId,
+      species: speciesName,
+      item: mon.itemId || '',
+      ability: mon.abilityId || sp?.abilities[0] || 'Pressure',
+      moves: safeMoves,
+      nature: mon.nature || 'Hardy',
+      gender: mon.gender === 'N' ? '' : mon.gender,
+      evs: mon.evs || { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+      ivs: clampedIvs,
+      level: Math.max(1, Math.min(100, mon.level || 5)),
+      shiny: Boolean(mon.shiny),
+      happiness: mon.happiness ?? 70,
+      teraType: mon.teraType || sp?.types[0] || 'Normal',
+    };
+  }
+
+  private attachTeamMeta(side: Side, team: PokemonInstance[], auras: (AuraSpec | null | undefined)[]) {
+    const activeAuras = getEffectiveAuras(auras);
+    for (let i = 0; i < side.pokemon.length; i++) {
+      const simMon = side.pokemon[i];
+      const src = team[i];
+      if (!simMon || !src) continue;
+
+      const meta: MonMeta = {
+        uid: src.uid,
+        source: src,
+        isMega: false,
+        isDynamax: false,
+        dynamaxTurnsLeft: 0,
+        terastallized: '',
+        usedZMove: false,
+        bondUsed: false,
+        firstTurnOnField: i === 0,
+        firstHitDodged: false,
+        reviveUsed: false,
+        shieldStacks: 0,
+        shieldPhasesTriggered: 0,
+        expSettled: false,
+        participated: i === 0,
+        breakBallBonus: 0,
+      };
+      this.metaBySim.set(simMon, meta);
+      this.recomputeModdedStats(simMon, meta, activeAuras, true);
+
+      // Restore persistent HP/status if provided
+      if (src.currentHp !== undefined && src.currentHp > 0 && src.currentHp < simMon.maxhp) {
+        simMon.hp = Math.min(simMon.maxhp, Math.max(1, Math.round(src.currentHp)));
+      }
+      if (src.status) {
+        simMon.status = src.status as any;
+      }
+    }
+  }
+
+  private recomputeModdedStats(simMon: SimPokemon, meta: MonMeta, auras: AuraSpec[], resetHp: boolean) {
+    const src = meta.source;
+    const base = { ...simMon.species.baseStats } as StatsBlock;
+
+    // 1. Partner BST breakthrough (Card 14.5 rule: player partner tier dynamically follows commandLevel!)
+    let effectiveTier: PartnerTier = src.partnerTier;
+    if (src.isPartner && simMon.side?.id === 'p1') {
+      const tierOrder: PartnerTier[] = ['none', 'iv31', 'elite', 'gym', 'e4', 'champion'];
+      const cmdTier = getPartnerTierByCommandLevel(this.config.playerCommandLevel);
+      effectiveTier =
+        tierOrder.indexOf(src.partnerTier) > tierOrder.indexOf(cmdTier) && this.config.playerCommandLevel >= 70
+          ? src.partnerTier
+          : cmdTier;
+    }
+    let moddedBase = src.isPartner
+      ? computePartnerBaseStats(base, effectiveTier, src.partnerFocus)
+      : base;
+
+    // 2. Unofficial Mega +100 stacked on top of partner BST
+    if (meta.unofficialMegaApplied) {
+      for (const k of STAT_KEYS) {
+        moddedBase[k] += meta.unofficialMegaApplied.statBonuses[k] || 0;
+      }
+    }
+
+    // 3. Support IV > 31 (14.5 training breakthrough)
+    const ivs = src.ivs || { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 };
+    const evs = src.evs || { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+    const nat = NATURE_MODS[src.nature] || {};
+
+    let newMaxHp = calcStat(moddedBase.hp, ivs.hp, evs.hp, simMon.level, true, 1);
+    // Boss / Alpha / Totem / Legendary HP x2
+    if (src.bossKind && src.bossKind !== 'none') {
+      newMaxHp *= 2;
+    }
+    // Dynamax HP x2 temporary
+    if (meta.isDynamax) {
+      newMaxHp *= 2;
+    }
+
+    const oldRatio = simMon.maxhp > 0 ? simMon.hp / simMon.maxhp : 1;
+    simMon.maxhp = Math.max(1, newMaxHp);
+    simMon.baseMaxhp = simMon.maxhp;
+    if (resetHp) {
+      simMon.hp = simMon.maxhp;
+    } else if (!simMon.fainted) {
+      simMon.hp = Math.max(1, Math.min(simMon.maxhp, Math.round(simMon.maxhp * oldRatio)));
+    }
+
+    // Compute 5 battle stats + Aura ② stat multipliers (multiplicative stack for trainer + boss aura)
+    for (const k of BATTLE_STAT_KEYS) {
+      const natMult = nat.plus === k ? 1.1 : nat.minus === k ? 0.9 : 1.0;
+      let val = calcStat(moddedBase[k], ivs[k], evs[k], simMon.level, false, natMult);
+      for (const aura of auras) {
+        const mult = aura.statMultipliers[k];
+        if (mult && mult !== 1) val = Math.round(val * mult);
+      }
+      simMon.storedStats[k] = Math.max(1, val);
+      (simMon as any).baseStoredStats[k] = Math.max(1, val);
+    }
+  }
+
+  private emitAuraIntro(sideLabel: string, auras: (AuraSpec | null | undefined)[]) {
+    for (const a of getEffectiveAuras(auras)) {
+      this.pushLog('aura', `【${sideLabel}气场 · ${a.rank}级】${a.ownerName}「${a.title}」：${a.description}`);
+    }
+  }
+
+  private applyEntryHooks(mon: SimPokemon, ownSide: Side, foeSide: Side, auras: (AuraSpec | null | undefined)[]) {
+    const activeAuras = getEffectiveAuras(auras);
+    const foe = foeSide.active[0];
+    for (const aura of activeAuras) {
+      for (const hook of aura.hooks) {
+        if (hook.type === 'entry_stealth_rock') {
+          if (!foeSide.sideConditions['stealthrock']) {
+            foeSide.addSideCondition('stealthrock' as any);
+            this.pushLog('aura', `气场「${aura.title}」发动！尖锐的隐形岩悬浮在对手场地周围！`);
+          }
+        } else if (hook.type === 'entry_sticky_web') {
+          if (!foeSide.sideConditions['stickyweb']) {
+            foeSide.addSideCondition('stickyweb' as any);
+            this.pushLog('aura', `气场「${aura.title}」发动！黏黏网铺满了对手脚下！`);
+          }
+        } else if (hook.type === 'entry_dragon_dance') {
+          this.battle.boost({ atk: 1, spe: 1 }, mon, mon);
+          this.pushLog('aura', `气场「${aura.title}」发动！${this.displayName(mon)} 登场便卷起龙之舞，攻击与速度提升！`);
+        } else if (hook.type === 'entry_toxic_random') {
+          if (foe && !foe.fainted && !foe.status) {
+            foe.trySetStatus('tox', mon);
+            this.pushLog('aura', `气场「${aura.title}」发动！毒雾弥漫，${this.displayName(foe)} 陷入了剧毒！`);
+          }
+        } else if (hook.type === 'entry_speed_x2_first_turn') {
+          this.pushLog('aura', `气场「${aura.title}」发动！${this.displayName(mon)} 登场首回合势如破竹，速度翻倍！`);
+        }
+      }
+    }
+  }
+
+  private getSideAuras(side: Side): AuraSpec[] {
+    return side.id === 'p1'
+      ? getEffectiveAuras([this.config.playerAura])
+      : getEffectiveAuras([this.config.opponentAura, this.config.opponentBossAura]);
+  }
+
+  private pushLog(kind: BattleLogEntry['kind'], text: string) {
+    this.logs.push({
+      id: this.nextLogId++,
+      turn: Math.max(1, this.battle.turn),
+      kind,
+      text,
+    });
+  }
+
+  private pushStep(step: Omit<BattleTurnStep, 'id' | 'turn'>) {
+    const p1Act = this.battle.p1.active[0];
+    const p2Act = this.battle.p2.active[0];
+    this.currentTurnSteps.push({
+      id: this.nextStepId++,
+      turn: Math.max(1, this.battle.turn),
+      playerHp: step.playerHp ?? p1Act?.hp,
+      playerMaxHp: step.playerMaxHp ?? p1Act?.maxhp,
+      opponentHp: step.opponentHp ?? p2Act?.hp,
+      opponentMaxHp: step.opponentMaxHp ?? p2Act?.maxhp,
+      ...step,
+    });
+  }
+
+  private displayName(simMon: SimPokemon): string {
+    const meta = this.metaBySim.get(simMon);
+    const sp = store.findSpecies(simMon.species.id);
+    const baseCn = meta?.unofficialMegaApplied?.nameCn || meta?.source.nickname || sp?.nameCn || simMon.name;
+    const prefix = meta?.source.isPartner ? '搭档' : meta?.source.bossKind === 'totem' ? '霸主' : meta?.source.bossKind === 'alpha' ? '头目' : '';
+    return prefix && !baseCn.startsWith(prefix) ? `${prefix}${baseCn}` : baseCn;
+  }
+
+  /** Activate Mega / Unofficial Mega / Dynamax / Tera / Z-Move before turn execution */
+  private triggerMechanic(side: Side, mon: SimPokemon, mechanic: 'mega' | 'zmove' | 'dynamax' | 'tera', teraType?: string, freeBond = false): string | null {
+    const meta = this.metaBySim.get(mon);
+    if (!meta) return null;
+    const isP1 = side.id === 'p1';
+    const used = isP1 ? this.playerMechanicsUsed : this.opponentMechanicsUsed;
+    const limit = isP1 ? this.config.playerMechanicsLimit : this.config.opponentMechanicsLimit;
+    if (!freeBond && used >= limit) {
+      this.pushLog('system', '本场机制次数已耗尽，无法再次发动。');
+      return null;
+    }
+    if (isP1 && !freeBond) {
+      const unlocked = getUnlockedMechanicsFromBag(this.bagItems);
+      if (!unlocked[mechanic]) {
+        const reqNames = { mega: 'Mega手镯/钥石', zmove: 'Z强力手环', dynamax: '极巨腕带', tera: '太晶珠' };
+        this.pushLog('system', `背包中尚未拥有【${reqNames[mechanic]}】，无法发动该机制（请在旅途中探索或击败野外异变宝可梦获得）！`);
+        return null;
+      }
+    }
+
+    const auras = this.getSideAuras(side);
+
+    if (mechanic === 'mega') {
+      if (meta.isMega) return null;
+      // Look for official Mega form in @pkmn/sim Dex
+      const baseId = this.battle.dex.toID(mon.species.baseSpecies);
+      const candidates = [`${baseId}mega`, `${baseId}megax`, `${baseId}megay`];
+      const officialMega = candidates.map(c => this.battle.dex.species.get(c)).find(s => s.exists);
+
+      meta.isMega = true;
+      if (isP1) {
+        this.getObservedPlayerIntel(mon).revealedAbility = true;
+      }
+      if (!freeBond) {
+        if (isP1) this.playerMechanicsUsed++;
+        else this.opponentMechanicsUsed++;
+      }
+
+      if (officialMega) {
+        mon.formeChange(officialMega, null, true);
+        if (officialMega.abilities['0']) {
+          mon.setAbility(officialMega.abilities['0']);
+        }
+        this.recomputeModdedStats(mon, meta, auras, false);
+        const cn = store.findSpecies(officialMega.id)?.nameCn || `超级${this.displayName(mon)}`;
+        this.pushLog('mechanic', `${freeBond ? '【羁绊超级进化】' : '【超级进化】'}耀眼光芒迸发！${this.displayName(mon)} 进化为 ${cn}（特性：${store.getAbilityCn(mon.ability)}）！`);
+        this.pushStep({
+          kind: 'mechanic',
+          actorSide: isP1 ? 'player' : 'opponent',
+          switchedMon: this.toActiveMonView(mon, side.pokemon.indexOf(mon), (isP1 ? this.battle.p2 : this.battle.p1).active[0]),
+          bannerText: `${freeBond ? '羁绊超级进化' : '超级进化'}！${this.displayName(mon)} → ${cn}`,
+          subText: `特性变更：${store.getAbilityCn(mon.ability)} · 战力全面解放`,
+        });
+        this.highlights.push(`${this.displayName(mon)} 发动超级进化`);
+      } else {
+        // 14.5 Unofficial Universal Mega!
+        const spec = meta.source.unofficialMegaSpec || buildUnofficialMegaSpec(
+          store.findSpecies(mon.species.id)?.nameCn || mon.name,
+          [...mon.types],
+          mon.species.baseStats as StatsBlock,
+        );
+        meta.unofficialMegaApplied = spec;
+        if (!meta.source.isIllegalAbility) {
+          mon.setAbility(spec.abilityId);
+        }
+        this.recomputeModdedStats(mon, meta, auras, false);
+        const finalAbCn = store.getAbilityCn(mon.ability);
+        this.pushLog('mechanic', `${freeBond ? '【羁绊·全民Mega】' : '【全民超级进化】'}羁绊共鸣突破物种界限！${this.displayName(mon)} 觉醒为 ${spec.nameCn}（种族+100，特性：${finalAbCn}）！`);
+        this.pushStep({
+          kind: 'mechanic',
+          actorSide: isP1 ? 'player' : 'opponent',
+          switchedMon: this.toActiveMonView(mon, side.pokemon.indexOf(mon), (isP1 ? this.battle.p2 : this.battle.p1).active[0]),
+          bannerText: `${freeBond ? '羁绊全民Mega' : '全民超级进化'}！${spec.nameCn} 觉醒！`,
+          subText: `种族值 +100 叠加 · 当前特性：${finalAbCn}`,
+        });
+        this.highlights.push(`${this.displayName(mon)} 觉醒全民 Mega 形态`);
+      }
+      return 'mega';
+    }
+
+    if (mechanic === 'dynamax') {
+      if (meta.isDynamax) return null;
+      meta.isDynamax = true;
+      meta.dynamaxTurnsLeft = 3;
+      if (isP1) this.playerMechanicsUsed++;
+      else this.opponentMechanicsUsed++;
+      this.recomputeModdedStats(mon, meta, auras, false);
+      this.pushLog('mechanic', `【极巨化】暗红伽勒尔能量席卷全场！${this.displayName(mon)} 巨大化，HP 临时翻倍（持续 3 回合）！`);
+      this.pushStep({
+        kind: 'mechanic',
+        actorSide: isP1 ? 'player' : 'opponent',
+        playerHp: isP1 ? mon.hp : undefined,
+        playerMaxHp: isP1 ? mon.maxhp : undefined,
+        opponentHp: !isP1 ? mon.hp : undefined,
+        opponentMaxHp: !isP1 ? mon.maxhp : undefined,
+        switchedMon: this.toActiveMonView(mon, side.pokemon.indexOf(mon), (isP1 ? this.battle.p2 : this.battle.p1).active[0]),
+        bannerText: `极巨化发动！${this.displayName(mon)} 体型暴涨！`,
+        subText: `HP 临时 ×2（${mon.hp}/${mon.maxhp}），招式威力 ×1.3，持续 3 回合`,
+      });
+      this.highlights.push(`${this.displayName(mon)} 发动极巨化`);
+      return 'dynamax';
+    }
+
+    if (mechanic === 'tera') {
+      if (meta.terastallized) return null;
+      const chosenType = teraType && TYPE_CN[teraType] ? teraType : (meta.source.teraType || mon.types[0] || 'Normal');
+      meta.terastallized = chosenType;
+      mon.terastallized = chosenType;
+      mon.setType(chosenType);
+      if (isP1) this.playerMechanicsUsed++;
+      else this.opponentMechanicsUsed++;
+      this.pushLog('mechanic', `【太晶化】璀璨结晶覆盖全身！${this.displayName(mon)} 太晶化为【${TYPE_CN[chosenType] || chosenType}】属性！`);
+      this.pushStep({
+        kind: 'mechanic',
+        actorSide: isP1 ? 'player' : 'opponent',
+        switchedMon: this.toActiveMonView(mon, side.pokemon.indexOf(mon), (isP1 ? this.battle.p2 : this.battle.p1).active[0]),
+        bannerText: `太晶化！${this.displayName(mon)} 转化为【${TYPE_CN[chosenType] || chosenType}】属性！`,
+        subText: `防御属性切换为${TYPE_CN[chosenType] || chosenType}，同系招式 STAB 提升至最高 ×2.0`,
+      });
+      this.highlights.push(`${this.displayName(mon)} 太晶化为${TYPE_CN[chosenType] || chosenType}属性`);
+      return 'tera';
+    }
+
+    if (mechanic === 'zmove') {
+      meta.usedZMove = true;
+      if (isP1) this.playerMechanicsUsed++;
+      else this.opponentMechanicsUsed++;
+      this.pushLog('mechanic', `【Z招式】训练家与 ${this.displayName(mon)} 的全力姿态共振！本回合招式升华为必中 Z 招式！`);
+      this.pushStep({
+        kind: 'mechanic',
+        actorSide: isP1 ? 'player' : 'opponent',
+        bannerText: `Z 招式全力共鸣！${this.displayName(mon)} 蓄力爆发！`,
+        subText: `本回合招式威力大幅跃升（×1.65 攻防乘区爆发）`,
+      });
+      this.highlights.push(`${this.displayName(mon)} 释放全力 Z 招式`);
+      return 'zmove';
+    }
+
+    return null;
+  }
+
+  /** Apply 14.5 Step B-1 Bond Command before turn execution */
+  private applyBondCommand(mon: SimPokemon, cmd: BondCommandType) {
+    const meta = this.metaBySim.get(mon);
+    if (!meta || meta.bondUsed) return;
+    if (meta.source.happiness < 100 && !meta.source.isPartner) {
+      this.pushLog('bond', `${this.displayName(mon)} 亲密度不足 100，尚未达到羁绊共鸣条件。`);
+      return;
+    }
+
+    if (cmd === 'bond_mega') {
+      if (meta.source.happiness < 200 && !meta.source.isPartner) {
+        this.pushLog('bond', `羁绊 Mega 需要亲密度达到 200 以上！`);
+        return;
+      }
+      meta.bondUsed = true;
+      this.triggerMechanic(this.battle.p1, mon, 'mega', undefined, true);
+      return;
+    }
+
+    meta.bondUsed = true;
+    meta.activeBond = cmd;
+    if (cmd === 'dodge') {
+      this.battle.boost({ spe: 1, evasion: 1 }, mon, mon);
+      this.pushLog('bond', `【羁绊指令 · 快躲开！】「快躲开！」${this.displayName(mon)} 眼神一凛敏捷闪身，本回合必定闪避敌方攻击且速度/闪避+1！`);
+      this.pushStep({ kind: 'bond', actorSide: 'player', bannerText: `羁绊指令「快躲开！」`, subText: `${this.displayName(mon)} 速度+1、闪避+1，本回合规避敌方直击！` });
+    } else if (cmd === 'standup') {
+      this.battle.boost({ atk: 1, spa: 1 }, mon, mon);
+      this.pushLog('bond', `【羁绊指令 · 站起来！】「站起来，绝不能在这里倒下！」${this.displayName(mon)} 咬牙稳住身形，攻/特攻+1 且本回合必保 1 点 HP！`);
+      this.pushStep({ kind: 'bond', actorSide: 'player', bannerText: `羁绊指令「站起来！」`, subText: `${this.displayName(mon)} 双攻+1，本回合锁定 1 点底线 HP！` });
+    } else if (cmd === 'endure') {
+      mon.cureStatus();
+      this.battle.boost({ def: 1, spd: 1 }, mon, mon);
+      const healAmt = Math.max(1, Math.round(mon.maxhp * 0.3));
+      mon.hp = Math.min(mon.maxhp, mon.hp + healAmt);
+      this.pushLog('bond', `【羁绊指令 · 坚持住！】${this.displayName(mon)} 振作精神，解除异常状态，双防+1 并回复 ${healAmt} 点 HP！`);
+      this.pushStep({ kind: 'bond', actorSide: 'player', bannerText: `羁绊指令「坚持住！」`, subText: `解除异常 + 双防+1 + 回复 ${healAmt} 点 HP！` });
+    } else if (cmd === 'now') {
+      this.pushLog('bond', `【羁绊指令 · 趁现在！】「就是现在，全力上吧！」${this.displayName(mon)} 锁定破绽，本回合必定先手且必定要害命中！`);
+      this.pushStep({ kind: 'bond', actorSide: 'player', bannerText: `羁绊指令「趁现在！」`, subText: `${this.displayName(mon)} 锁定先手与要害爆发！` });
+    }
+    this.highlights.push(`发动羁绊指令「${cmd}」`);
+  }
+
+  /** Execute one full player action + opponent AI response (with optional resolved PhysicsVerdict) */
+  public submitAction(action: BattlePlayerAction, physicsVerdict?: PhysicsVerdict | null): BattleSnapshot {
+    if (this.ended) return this.getSnapshot();
+    this.currentTurnSteps = [];
+    this.turnTempFlags = { p1Z: false, p2Z: false, p1Physics: null, p2Physics: null };
+
+    const p1 = this.battle.p1;
+    const p2 = this.battle.p2;
+    const p1Act = p1.active[0];
+    const p2Act = p2.active[0];
+    this.trackedHp = {
+      p1: p1Act?.hp ?? 0,
+      p1Max: p1Act?.maxhp ?? 1,
+      p2: p2Act?.hp ?? 0,
+      p2Max: p2Act?.maxhp ?? 1,
+    };
+
+    // Check awaiting forced switch after faint
+    if (this.isAwaitingForceSwitch()) {
+      if (action.type === 'switch' && typeof action.switchIndex === 'number') {
+        const slotNum = action.switchIndex + 1;
+        const ok = this.battle.choose('p1', `switch ${slotNum}`);
+        if (ok) {
+          this.drainSimLogs();
+        } else {
+          // Manual fallback swap when faint happened outside Showdown (e.g. Move Clash / Solo Turn)
+          const target = p1.pokemon[action.switchIndex];
+          if (target && !target.fainted && target.hp > 0) {
+            if (p1.active[0]) p1.active[0].isActive = false;
+            p1.active[0] = target;
+            target.isActive = true;
+            this.pushLog('system', `去吧，${this.displayName(target)}！`);
+            this.trackedHp.p1 = target.hp;
+            this.trackedHp.p1Max = target.maxhp;
+            this.pushStep({
+              kind: 'switch',
+              actorSide: 'player',
+              playerHp: target.hp,
+              playerMaxHp: target.maxhp,
+              switchedMon: this.toActiveMonView(target, p1.pokemon.indexOf(target), p2.active[0]),
+              bannerText: `换上 ${this.displayName(target)}！`,
+            });
+          }
+        }
+        const newAct = p1.active[0];
+        if (newAct) {
+          const m = this.metaBySim.get(newAct);
+          if (m) {
+            m.participated = true;
+            m.firstTurnOnField = true;
+          }
+          this.applyEntryHooks(newAct, p1, p2, [this.config.playerAura]);
+        }
+        this.checkBattleEnd();
+      }
+      return this.getSnapshot();
+    }
+
+    // Handle Run (Escape)
+    if (action.type === 'run') {
+      if (!this.config.canRun) {
+        this.pushLog('system', '正式对战中无法逃跑！');
+        return this.getSnapshot();
+      }
+      this.ended = true;
+      this.winner = 'escaped';
+      this.pushLog('result', '顺利脱离了战斗！');
+      this.finalizeBattle('escaped');
+      return this.getSnapshot();
+    }
+
+    // Handle Pokeball Throw (14.5 D-2 Catch Formula)
+    if (action.type === 'ball') {
+      if (!this.config.canCatch || !p2Act || p2Act.fainted) {
+        this.pushLog('catch', '无法对训练家的宝可梦使用精灵球！');
+        return this.getSnapshot();
+      }
+      const ballId = action.itemId || 'pokeball';
+      if ((this.bagItems[ballId] || 0) <= 0) {
+        this.pushLog('catch', `背包里没有足够的 ${BAG_ITEM_CATALOG[ballId]?.nameCn || ballId}！`);
+        return this.getSnapshot();
+      }
+      this.bagItems[ballId]--;
+      const ballInfo = BAG_ITEM_CATALOG[ballId] || BAG_ITEM_CATALOG.pokeball;
+      const meta2 = this.metaBySim.get(p2Act)!;
+
+      let caught = false;
+      let roll = 1;
+      let threshold = 100;
+      if (ballId === 'masterball') {
+        caught = true;
+      } else {
+        let ballMult = ballInfo.ballRate || 1.0;
+        if (ballId === 'quickball' && this.battle.turn > 1) ballMult = 1.0;
+        const hpRatio = p2Act.hp / Math.max(1, p2Act.maxhp);
+        const statusBonus = p2Act.status === 'slp' || p2Act.status === 'frz' ? 20 : p2Act.status ? 10 : 0;
+        const sp = store.findSpecies(p2Act.species.id);
+        const isLegend = meta2.source.bossKind === 'legendary' || (sp?.tags || []).some(t => t.includes('Legendary') || t.includes('Mythical'));
+        const rarityMult = isLegend ? 0.12 : (meta2.source.bossKind !== 'none' || (sp && sp.evos.length === 0 && sp.prevo)) ? 0.5 : 1.0;
+
+        threshold = (30 + (1 - hpRatio) * 40 + statusBonus) * ballMult * rarityMult + meta2.breakBallBonus;
+        threshold = Math.min(95, Math.max(5, Math.round(threshold)));
+        roll = rollD100();
+        this.pushLog('catch', `掷出了【${ballInfo.nameCn}】！内置真随机捕获判定 1d100=${roll} / 阈值 ${threshold}%`);
+        caught = roll <= threshold;
+      }
+
+      // Step 1: Throw Pokeball arc animation
+      this.pushStep({
+        kind: 'ball_throw',
+        actorSide: 'player',
+        targetSide: 'opponent',
+        ballId,
+        bannerText: `${this.config.playerName} 掷出了【${ballInfo.nameCn}】！`,
+        subText: `红光将 ${this.displayName(p2Act)} 吸入球中……`,
+      });
+
+      // Step 2: Pokeball shake animation
+      this.pushStep({
+        kind: 'ball_shake',
+        actorSide: 'player',
+        targetSide: 'opponent',
+        ballId,
+        ballCaught: caught,
+        bannerText: `【${ballInfo.nameCn}】在地面剧烈晃动……`,
+        subText: ballId === 'masterball' ? '大师球锁定捕获！' : `捕获判定 D100=${roll} / 阈值 ${threshold}%`,
+      });
+
+      if (caught) {
+        this.caughtPokemon = {
+          speciesId: p2Act.species.id,
+          nameCn: this.displayName(p2Act),
+          level: p2Act.level,
+          shiny: meta2.source.shiny,
+          ballId,
+        };
+        this.pushLog('catch', `叮咚！成功收服了 ${this.displayName(p2Act)}（Lv.${p2Act.level}）！`);
+        this.pushStep({
+          kind: 'catch',
+          actorSide: 'player',
+          targetSide: 'opponent',
+          ballId,
+          ballCaught: true,
+          bannerText: `✦ 叮咚！成功收服了 ${this.displayName(p2Act)}（Lv.${p2Act.level}）！`,
+          subText: `已收编至同行队伍或电脑盒子`,
+        });
+        this.highlights.push(`用${ballInfo.nameCn}收服了 Lv.${p2Act.level} ${this.displayName(p2Act)}`);
+        this.settleExpForDefeated(p2Act);
+        this.ended = true;
+        this.winner = 'caught';
+        this.finalizeBattle('caught');
+        return this.getSnapshot();
+      } else {
+        meta2.breakBallBonus += 15;
+        this.pushLog('catch', `啊呀！${this.displayName(p2Act)} 挣脱了精灵球！（下次投球捕获率 +15%）`);
+        this.pushStep({
+          kind: 'catch',
+          actorSide: 'player',
+          targetSide: 'opponent',
+          ballId,
+          ballCaught: false,
+          bannerText: `砰！${this.displayName(p2Act)} 破球脱出了！`,
+          subText: `下次投球捕获阈值 +15%（当前累计加成 +${meta2.breakBallBonus}%）`,
+        });
+        // Opponent gets a free turn to attack
+        this.executeOpponentSoloTurn();
+        this.postTurnProcessing();
+        return this.getSnapshot();
+      }
+    }
+
+    // Handle Bag Medicine Item
+    if (action.type === 'item') {
+      const itemId = action.itemId || 'potion';
+      const itemInfo = BAG_ITEM_CATALOG[itemId];
+      if (!itemInfo || (this.bagItems[itemId] || 0) <= 0) {
+        this.pushLog('system', '道具数量不足！');
+        return this.getSnapshot();
+      }
+      const targetMon = typeof action.targetSlot === 'number' ? p1.pokemon[action.targetSlot] : p1Act;
+      if (!targetMon || targetMon.fainted) {
+        this.pushLog('system', '无法对濒死宝可梦使用该回复道具。');
+        return this.getSnapshot();
+      }
+      this.bagItems[itemId]--;
+      const beforeHp = targetMon.hp;
+      const hadStatus = Boolean(targetMon.status);
+      if (itemInfo.cureStatus && targetMon.status) {
+        targetMon.cureStatus();
+      }
+      let healed = 0;
+      if (itemInfo.healPercent) {
+        healed = targetMon.maxhp - targetMon.hp;
+        targetMon.hp = targetMon.maxhp;
+        this.pushLog('system', `对 ${this.displayName(targetMon)} 使用了【${itemInfo.nameCn}】，回复了 ${healed} 点 HP 并解除异常！`);
+      } else if (itemInfo.healHp) {
+        targetMon.hp = Math.min(targetMon.maxhp, targetMon.hp + itemInfo.healHp);
+        healed = targetMon.hp - beforeHp;
+        this.pushLog('system', `对 ${this.displayName(targetMon)} 使用了【${itemInfo.nameCn}】，回复了 ${healed} 点 HP！`);
+      } else if (itemInfo.cureStatus) {
+        this.pushLog('system', `对 ${this.displayName(targetMon)} 使用了【${itemInfo.nameCn}】，异常状态已解除！`);
+      }
+
+      if (targetMon === p1Act) {
+        this.trackedHp.p1 = targetMon.hp;
+      }
+      this.pushStep({
+        kind: 'item_use',
+        actorSide: 'player',
+        targetSide: 'player',
+        playerHp: p1Act?.hp,
+        playerMaxHp: p1Act?.maxhp,
+        opponentHp: p2Act?.hp,
+        opponentMaxHp: p2Act?.maxhp,
+        healAmount: healed,
+        bannerText: `${this.config.playerName} 使用了【${itemInfo.nameCn}】！`,
+        subText:
+          healed > 0
+            ? `${this.displayName(targetMon)} 回复了 +${healed} HP（${beforeHp} → ${targetMon.hp}/${targetMon.maxhp}）${hadStatus && itemInfo.cureStatus ? '，并解除异常！' : ''}`
+            : `${this.displayName(targetMon)} 的状态恢复了正常！`,
+      });
+
+      // Opponent executes its move while player used an item
+      this.executeOpponentSoloTurn();
+      this.postTurnProcessing();
+      return this.getSnapshot();
+    }
+
+    // 1. Opponent AI locks its action & mechanic FIRST on the pre-turn public state!
+    //    This guarantees ZERO input reading & ZERO mechanic/bond peeking.
+    const oppDecision = this.planOpponentAction();
+
+    // 2. Normal Move / Switch turn: now reveal & apply player's Bond command & Mechanic
+    if (p1Act && action.bond) {
+      this.applyBondCommand(p1Act, action.bond);
+    }
+
+    let playerZBoost = false;
+    if (action.type === 'move' && p1Act && action.mechanic && action.mechanic !== 'none') {
+      const triggered = this.triggerMechanic(p1, p1Act, action.mechanic, action.teraType);
+      if (triggered === 'zmove') playerZBoost = true;
+    }
+
+    // Disobedience check (14.5 rule: Lv > commandLevel && happiness < 120)
+    let playerChoice = 'default';
+    if (action.type === 'switch' && typeof action.switchIndex === 'number') {
+      // Check Koga aura trap if player is badly poisoned
+      const foeAuras = this.getSideAuras(p2);
+      const trapped = p1Act?.status === 'tox' && foeAuras.some(a => a.hooks.some(h => h.type === 'poison_toxic_and_trap'));
+      if (trapped) {
+        this.pushLog('aura', `剧毒忍法封锁了换人路线，${this.displayName(p1Act)} 无法退回精灵球！改由原地迎战！`);
+        playerChoice = 'move 1';
+      } else {
+        playerChoice = `switch ${action.switchIndex + 1}`;
+      }
+    } else if (action.type === 'move') {
+      const p1Meta = p1Act ? this.metaBySim.get(p1Act) : undefined;
+      // Card 14.5 rule: Lv > commandLevel && happiness < 120 -> disobeys and acts on its own
+      if (
+        p1Act &&
+        p1Meta &&
+        p1Act.level > this.config.playerCommandLevel &&
+        p1Meta.source.happiness < 120 &&
+        Math.random() < 0.35
+      ) {
+        const randMove = Math.floor(Math.random() * Math.max(1, p1Act.moveSlots.length)) + 1;
+        this.pushLog('status', `${this.displayName(p1Act)}（Lv.${p1Act.level} > 可命令等级 ${this.config.playerCommandLevel} 且亲密度 ${p1Meta.source.happiness} < 120）没听从指令，按自己的脾气使出了其他招式！`);
+        playerChoice = `move ${randMove}`;
+      } else {
+        playerChoice = `move ${(action.moveIndex ?? 0) + 1}`;
+      }
+    }
+
+    // 3. Commit opponent's pre-locked mechanic & choice
+    const { choice: oppChoice, usedZ: oppZBoost } = this.commitOpponentAction(oppDecision);
+
+    // Snapshot HPs & boosts before Sim resolves turn so our 14.5 hooks can adjust/post-process cleanly
+    const p1PreHp = p1Act?.hp ?? 0;
+    const p2PreHp = p2Act?.hp ?? 0;
+    this.trackedHp = {
+      p1: p1PreHp,
+      p1Max: p1Act?.maxhp ?? 1,
+      p2: p2PreHp,
+      p2Max: p2Act?.maxhp ?? 1,
+    };
+
+    // Apply player freeform/preset Physics Verdict if provided on a move turn
+    let activePhysics: PhysicsVerdict | null = action.type === 'move' ? (physicsVerdict || null) : null;
+    if (activePhysics) {
+      if (activePhysics.patternKey) {
+        this.playerPhysicsPatternCounts[activePhysics.patternKey] =
+          (this.playerPhysicsPatternCounts[activePhysics.patternKey] || 0) + 1;
+      }
+
+      const verdictTag = activePhysics.isMoveClash
+        ? '触发对波'
+        : `D100=${activePhysics.roll}/${activePhysics.threshold}% · ${activePhysics.succeeded ? '成功' : '失误'}${activePhysics.seenThroughPenalty ? ` · 被看穿-${activePhysics.seenThroughPenalty}%` : ''}`;
+      this.pushLog('field', `【物理交互·${activePhysics.title}】(${verdictTag}) ${activePhysics.narration}（${activePhysics.reason}）`);
+      this.pushStep({
+        kind: 'physics',
+        actorSide: 'player',
+        playerHp: p1PreHp,
+        playerMaxHp: p1Act?.maxhp ?? 1,
+        opponentHp: p2PreHp,
+        opponentMaxHp: p2Act?.maxhp ?? 1,
+        bannerText: `🎬 ${activePhysics.title} [${verdictTag}]`,
+        subText: `${activePhysics.narration} — ${activePhysics.reason}`,
+      });
+      // Preserve complete anime narration sentence for post-battle story AI!
+      this.highlights.push(
+        `【口糊名场面·${activePhysics.succeeded ? '成功' : '受挫'}】「${activePhysics.title}」：${activePhysics.narration}（${activePhysics.reason}）`,
+      );
+
+      // Apply stat-stage boosts / debuffs from approved physics maneuver (NO immunity breaking or type override!)
+      if (activePhysics.succeeded && !activePhysics.isMoveClash) {
+        if (activePhysics.selfBoosts && p1Act && !p1Act.fainted) {
+          this.battle.boost(activePhysics.selfBoosts as any, p1Act, p1Act);
+          const bTxt = formatBoostsCn(activePhysics.selfBoosts);
+          if (bTxt) this.pushLog('status', `【战术能力变动】${this.displayName(p1Act)} ${bTxt}！`);
+        }
+        if (activePhysics.foeBoosts && p2Act && !p2Act.fainted) {
+          this.battle.boost(activePhysics.foeBoosts as any, p2Act, p1Act || p2Act);
+          const bTxt = formatBoostsCn(activePhysics.foeBoosts);
+          if (bTxt) this.pushLog('status', `【战术能力压制】${this.displayName(p2Act)} ${bTxt}！`);
+        }
+      }
+
+      if (activePhysics.succeeded && activePhysics.fieldChange && DYNAMIC_FIELDS[activePhysics.fieldChange]) {
+        this.field = DYNAMIC_FIELDS[activePhysics.fieldChange];
+        this.pushLog('field', `【场地变动】战场环境已被改写为【${this.field.nameCn}】：${this.field.rules.join('；')}`);
+        this.pushStep({
+          kind: 'field',
+          playerHp: p1PreHp,
+          playerMaxHp: p1Act?.maxhp ?? 1,
+          opponentHp: p2PreHp,
+          opponentMaxHp: p2Act?.maxhp ?? 1,
+          bannerText: `🌍 场地变动 → ${this.field.nameCn}！`,
+          subText: this.field.rules.join('；'),
+        });
+      }
+
+      // 14.5 Move Clash ("招式对抗 / 正面对波") direct branch
+      if (activePhysics.isMoveClash && p1Act && p2Act && !p1Act.fainted && !p2Act.fainted) {
+        const clashed = this.tryExecuteMoveClashTurn(
+          p1Act,
+          p2Act,
+          action.moveIndex ?? 0,
+          playerZBoost,
+          oppChoice,
+          oppZBoost,
+          activePhysics,
+        );
+        if (clashed) {
+          this.postTurnProcessing();
+          return this.getSnapshot();
+        }
+        // Fallback to normal exchange if opponent switched or used a status move
+        activePhysics = {
+          ...activePhysics,
+          isMoveClash: false,
+          damageMultiplier: 1.1,
+          reason: '对手未使出攻击招式，直接转为强攻突进（威力 ×1.10）',
+        };
+      }
+    }
+
+    // Enemy pre-battle generated signature tactics (scaled by opponent tier)
+    const enemyPhysEnabled = action.enableEnemyPhysics ?? this.config.enableEnemyPhysics ?? this.enemyTactics.length > 0;
+    let oppPhysics: { label: string; dmgMult: number; desc: string } | null = null;
+    if (
+      enemyPhysEnabled &&
+      this.enemyTactics.length > 0 &&
+      p2Act &&
+      !p2Act.fainted &&
+      oppChoice.startsWith('move')
+    ) {
+      const tactic = pickEnemyTacticForTurn(this.enemyTactics, this.config.aiDifficulty);
+      if (tactic) {
+        const boostParts: string[] = [];
+        if (tactic.selfBoosts && !p2Act.fainted) {
+          this.battle.boost(tactic.selfBoosts as any, p2Act, p2Act);
+          const b = formatBoostsCn(tactic.selfBoosts);
+          if (b) boostParts.push(`自身${b}`);
+        }
+        if (tactic.foeBoosts && p1Act && !p1Act.fainted) {
+          this.battle.boost(tactic.foeBoosts as any, p1Act, p2Act);
+          const b = formatBoostsCn(tactic.foeBoosts);
+          if (b) boostParts.push(`我方${b}`);
+        }
+        const effectSummary = `威力×${tactic.dmgMult.toFixed(2)}${boostParts.length > 0 ? `，${boostParts.join('、')}` : ''}`;
+        oppPhysics = {
+          label: `敌方招牌套路·${tactic.name}`,
+          dmgMult: tactic.dmgMult,
+          desc: `${tactic.narration}（${effectSummary}）`,
+        };
+        this.pushLog('field', `【${oppPhysics.label}】${oppPhysics.desc}`);
+        this.pushStep({
+          kind: 'physics',
+          actorSide: 'opponent',
+          playerHp: p1PreHp,
+          playerMaxHp: p1Act?.maxhp ?? 1,
+          opponentHp: p2PreHp,
+          opponentMaxHp: p2Act?.maxhp ?? 1,
+          bannerText: `⚡ ${tactic.name}`,
+          subText: oppPhysics.desc,
+        });
+        this.highlights.push(`【对手招牌套路】${this.config.opponentName}发动「${tactic.name}」：${tactic.narration}`);
+      }
+    }
+
+    this.turnTempFlags = { p1Z: playerZBoost, p2Z: oppZBoost, p1Physics: activePhysics, p2Physics: oppPhysics };
+    const p1PreBoosts = p1Act ? { ...p1Act.boosts } : null;
+    const p2PreBoosts = p2Act ? { ...p2Act.boosts } : null;
+
+    // Emit explicit speed comparison step before executing turn
+    if (p1Act && p2Act) {
+      const p1Spe = Math.round(p1Act.storedStats.spe * stageMultiplier(p1Act.boosts.spe) * (this.metaBySim.get(p1Act)?.activeBond === 'now' ? 4 : 1));
+      const p2Spe = Math.round(p2Act.storedStats.spe * stageMultiplier(p2Act.boosts.spe));
+      const p1Name = this.displayName(p1Act);
+      const p2Name = this.displayName(p2Act);
+      const p1First = p1Spe >= p2Spe;
+      const detail = `${p1Name}(速 ${p1Spe}${p1Act.boosts.spe ? `, ${p1Act.boosts.spe > 0 ? '+' : ''}${p1Act.boosts.spe}阶` : ''}) vs ${p2Name}(速 ${p2Spe}${p2Act.boosts.spe ? `, ${p2Act.boosts.spe > 0 ? '+' : ''}${p2Act.boosts.spe}阶` : ''})`;
+      this.lastSpeedComparison = {
+        first: p1First ? p1Name : p2Name,
+        second: p1First ? p2Name : p1Name,
+        detail,
+      };
+      this.pushStep({
+        kind: 'speed_order',
+        playerHp: p1PreHp,
+        playerMaxHp: p1Act.maxhp,
+        opponentHp: p2PreHp,
+        opponentMaxHp: p2Act.maxhp,
+        bannerText: `行动权判定：${p1First ? p1Name : p2Name} 占得先手！`,
+        subText: detail,
+      });
+    }
+
+    // Temporary pre-turn stat boosts for Z-Move / Dynamax / Bond 'now' / Misty first-turn speed
+    const tempRestore = this.applyPreTurnModifiers(p1Act, p2Act, playerZBoost, oppZBoost);
+
+    // Run authentic @pkmn/sim turn!
+    const ok1 = this.battle.choose('p1', playerChoice);
+    if (!ok1) this.battle.choose('p1', 'default');
+    const ok2 = this.battle.choose('p2', oppChoice);
+    if (!ok2) this.battle.choose('p2', 'default');
+
+    // Restore temporary pre-turn modifiers
+    tempRestore();
+
+    // Translate newly emitted Showdown logs into crisp Chinese battle logs
+    const turnRawLogs = this.drainSimLogs();
+
+    // Apply 14.5 post-hit hooks (Bond dodge/standup, Boss 2/3 & 1/3 Shield, Auras, Dynamic Field)
+    this.applyPostTurnModHooks(turnRawLogs, p1PreHp, p2PreHp, p1PreBoosts, p2PreBoosts);
+
+    // Handle auto opponent force-switch if opponent fainted
+    if (!this.battle.ended && (p2.activeRequest as any)?.forceSwitch) {
+      const nextSlot = this.pickBestSwitchSlot(p2, p1.active[0]);
+      if (nextSlot !== null) {
+        this.battle.choose('p2', `switch ${nextSlot + 1}`);
+        this.drainSimLogs();
+        const newOpp = p2.active[0];
+        if (newOpp) {
+          const m = this.metaBySim.get(newOpp);
+          if (m) m.firstTurnOnField = true;
+          this.applyEntryHooks(newOpp, p2, p1, this.getSideAuras(p2));
+        }
+      }
+    }
+
+    this.postTurnProcessing();
+    return this.getSnapshot();
+  }
+
+  private applyPreTurnModifiers(
+    p1Act: SimPokemon | undefined,
+    p2Act: SimPokemon | undefined,
+    p1Z: boolean,
+    p2Z: boolean,
+  ): () => void {
+    const restores: (() => void)[] = [];
+
+    const boostTemp = (mon: SimPokemon | undefined, factor: number, speedFactor = 1) => {
+      if (!mon || mon.fainted) return;
+      const origAtk = mon.storedStats.atk;
+      const origSpa = mon.storedStats.spa;
+      const origSpe = mon.storedStats.spe;
+      mon.storedStats.atk = Math.round(origAtk * factor);
+      mon.storedStats.spa = Math.round(origSpa * factor);
+      mon.storedStats.spe = Math.round(origSpe * speedFactor);
+      restores.push(() => {
+        mon.storedStats.atk = origAtk;
+        mon.storedStats.spa = origSpa;
+        mon.storedStats.spe = origSpe;
+      });
+    };
+
+    const p1Meta = p1Act ? this.metaBySim.get(p1Act) : undefined;
+    const p2Meta = p2Act ? this.metaBySim.get(p2Act) : undefined;
+
+    // Z-Move burst (x1.65 offensive output) or Dynamax burst (x1.3)
+    if (p1Z) boostTemp(p1Act, 1.65);
+    else if (p1Meta?.isDynamax) boostTemp(p1Act, 1.3);
+
+    if (p2Z) boostTemp(p2Act, 1.65);
+    else if (p2Meta?.isDynamax) boostTemp(p2Act, 1.3);
+
+    // Bond 'now' -> guaranteed first + crit-like x1.5 burst
+    if (p1Meta?.activeBond === 'now') {
+      boostTemp(p1Act, 1.5, 4.0);
+    }
+
+    // Player & Enemy Physics maneuver offensive multipliers
+    const p1Phys = this.turnTempFlags.p1Physics;
+    if (p1Phys && !p1Phys.isMoveClash) {
+      const physFactor = p1Phys.damageMultiplier * (p1Phys.critBonus ? 1.35 : 1);
+      if (Math.abs(physFactor - 1) > 0.01) {
+        boostTemp(p1Act, physFactor, 1);
+      }
+    }
+    const p2Phys = this.turnTempFlags.p2Physics;
+    if (p2Phys && Math.abs(p2Phys.dmgMult - 1) > 0.01) {
+      boostTemp(p2Act, p2Phys.dmgMult, 1);
+    }
+
+    // Aura hooks: Misty first turn x2 speed / Dialga odd turn priority / Damage multiplier all
+    for (const [side, act, meta] of [
+      [this.battle.p1, p1Act, p1Meta],
+      [this.battle.p2, p2Act, p2Meta],
+    ] as const) {
+      if (!act || !meta) continue;
+      for (const aura of this.getSideAuras(side)) {
+        for (const h of aura.hooks) {
+          if (h.type === 'entry_speed_x2_first_turn' && meta.firstTurnOnField) {
+            boostTemp(act, 1, 2.0);
+          } else if (h.type === 'odd_turn_priority_even_stun' && this.battle.turn % 2 === 1) {
+            boostTemp(act, 1, 3.0);
+          } else if (h.type === 'damage_multiplier_all' && h.value) {
+            boostTemp(act, h.value, 1);
+          }
+        }
+      }
+    }
+
+    return () => {
+      for (let i = restores.length - 1; i >= 0; i--) restores[i]();
+    };
+  }
+
+  private restoreUndeadMon(mon: SimPokemon, side: Side, targetHp: number) {
+    const wasFainted = mon.fainted || mon.status === 'fnt' || mon.hp <= 0;
+    mon.hp = Math.max(1, Math.min(mon.maxhp, targetHp));
+    mon.fainted = false;
+    if (mon.status === 'fnt') {
+      mon.status = '' as any;
+      mon.statusState = {} as any;
+    }
+    if (wasFainted) {
+      (side as any).pokemonLeft = side.pokemon.filter(p => !p.fainted && p.hp > 0).length;
+      if ((side as any).faintedThisTurn === mon) (side as any).faintedThisTurn = null;
+      this.battle.ended = false;
+      this.battle.winner = '';
+      // If Showdown put side in forceSwitch solely because this mon fainted, rebuild normal move request
+      if ((side.activeRequest as any)?.forceSwitch && side.active[0] === mon) {
+        (side as any).activeRequest = {
+          active: [
+            {
+              moves: mon.moveSlots.map(ms => ({
+                move: ms.move,
+                id: ms.id,
+                pp: ms.pp,
+                maxpp: ms.maxpp,
+                target: ms.target,
+                disabled: false,
+              })),
+            },
+          ],
+          side: side.getRequestData(),
+          rqid: (this.battle as any).rqid,
+        };
+        (this.battle as any).requestState = 'move';
+      }
+    }
+  }
+
+  private applyPostTurnModHooks(
+    turnRawLogs: string[],
+    p1PreHp: number,
+    p2PreHp: number,
+    p1PreBoosts: Record<string, number> | null,
+    p2PreBoosts: Record<string, number> | null,
+  ) {
+    const p1 = this.battle.p1;
+    const p2 = this.battle.p2;
+    const p1Act = p1.active[0];
+    const p2Act = p2.active[0];
+
+    // 1. Bond Dodge (undo damage received by p1Act) & Bond Standup (survive at 1 HP)
+    if (p1Act) {
+      const m1 = this.metaBySim.get(p1Act);
+      if (m1?.activeBond === 'dodge' && p1Act.hp < p1PreHp) {
+        this.restoreUndeadMon(p1Act, p1, p1PreHp);
+        this.patchLatestReportForSide('opponent', rep => {
+          rep.multipliers.push({ label: '羁绊·快躲开', factor: '×0', detail: '完美闪避免伤' });
+          rep.finalDamage = 0;
+          rep.hpAfter = p1PreHp;
+          rep.hit = false;
+          rep.notes.push('「快躲开！」触发：完美闪避本次直击伤害');
+        });
+        this.pushLog('bond', `「快躲开！」奏效！${this.displayName(p1Act)} 完美闪避了本回合所有伤害！`);
+        this.pushStep({
+          kind: 'bond',
+          actorSide: 'player',
+          bannerText: `「快躲开！」完美闪避！`,
+          subText: `${this.displayName(p1Act)} 毫发无损（HP 保持 ${p1Act.hp}/${p1Act.maxhp}）`,
+        });
+      } else if (m1?.activeBond === 'standup' && p1Act.hp <= 0) {
+        this.restoreUndeadMon(p1Act, p1, 1);
+        this.patchLatestReportForSide('opponent', rep => {
+          rep.hpAfter = 1;
+          rep.finalDamage = Math.max(0, rep.hpBefore - 1);
+          rep.notes.push('「站起来！」触发：死守 1 点 HP 抵住致命伤');
+        });
+        this.pushLog('bond', `「站起来！」奏效！${this.displayName(p1Act)} 死死咬牙撑在了 HP 1！`);
+        this.pushStep({
+          kind: 'bond',
+          actorSide: 'player',
+          bannerText: `「站起来！」顶住致命伤！`,
+          subText: `${this.displayName(p1Act)} 死死咬牙撑在 HP 1！`,
+        });
+      }
+      if (m1) {
+        m1.activeBond = undefined;
+        m1.firstTurnOnField = false;
+      }
+
+      // 1b. Player Physics Defense / Force-Dodge / Recoil modifiers
+      const p1Phys = this.turnTempFlags.p1Physics;
+      if (p1Phys && !p1Phys.isMoveClash) {
+        if (p1Phys.forceDodge && p1Act.hp < p1PreHp) {
+          this.restoreUndeadMon(p1Act, p1, p1PreHp);
+          this.patchLatestReportForSide('opponent', rep => {
+            rep.multipliers.push({ label: `物理交互·${p1Phys.title}`, factor: '×0', detail: '掩体完美规避' });
+            rep.finalDamage = 0;
+            rep.hpAfter = p1PreHp;
+            rep.hit = false;
+            rep.notes.push(`物理交互「${p1Phys.title}」完美闪避敌方直击！`);
+          });
+          this.pushLog('field', `【物理规避】${this.displayName(p1Act)} 完美借掩体闪过了本回合直击！`);
+          this.pushStep({
+            kind: 'physics',
+            actorSide: 'player',
+            playerHp: p1Act.hp,
+            playerMaxHp: p1Act.maxhp,
+            opponentHp: p2Act?.hp ?? 0,
+            opponentMaxHp: p2Act?.maxhp ?? 1,
+            bannerText: `✨ 物理规避：毫发无损！`,
+            subText: `${this.displayName(p1Act)} 借地形死角完全避开了正面轰击`,
+          });
+        } else if (Math.abs(p1Phys.incomingDamageMultiplier - 1) > 0.01 && p1Act.hp < p1PreHp) {
+          const origDmg = p1PreHp - p1Act.hp;
+          const adjDmg = Math.max(1, Math.round(origDmg * p1Phys.incomingDamageMultiplier));
+          const targetHp = Math.max(0, p1PreHp - adjDmg);
+          if (targetHp > 0 && p1Act.hp <= 0) {
+            this.restoreUndeadMon(p1Act, p1, targetHp);
+          } else if (targetHp <= 0 && p1Act.hp > 0) {
+            this.markFainted(p1Act);
+          } else {
+            p1Act.hp = targetHp;
+          }
+          this.patchLatestReportForSide('opponent', rep => {
+            rep.multipliers.push({
+              label: `物理防御·${p1Phys.title}`,
+              factor: `×${p1Phys.incomingDamageMultiplier.toFixed(2)}`,
+              detail: p1Phys.reason,
+            });
+            rep.finalDamage = adjDmg;
+            rep.hpAfter = targetHp;
+            rep.notes.push(`物理交互调整受击伤害：${origDmg} → ${adjDmg}`);
+          });
+        }
+
+        if (p1Phys.selfRecoilPercent > 0 && !p1Act.fainted && p1Act.hp > 1) {
+          const recoil = Math.max(1, Math.round(p1Act.maxhp * p1Phys.selfRecoilPercent));
+          p1Act.hp = Math.max(1, p1Act.hp - recoil);
+          this.pushLog('status', `【战术反伤】${this.displayName(p1Act)} 因动作失衡自伤 ${recoil} 点 HP！`);
+          this.pushStep({
+            kind: 'status',
+            actorSide: 'player',
+            playerHp: p1Act.hp,
+            playerMaxHp: p1Act.maxhp,
+            opponentHp: p2Act?.hp ?? 0,
+            opponentMaxHp: p2Act?.maxhp ?? 1,
+            damageAmount: recoil,
+            bannerText: `战术失衡反伤 -${recoil} HP`,
+            subText: `${this.displayName(p1Act)} 当前 HP ${p1Act.hp}/${p1Act.maxhp}`,
+          });
+        }
+      }
+    }
+
+    // 2. Boss Legendary 2/3 & 1/3 HP Lock + Shield mechanic (14.5 <特殊战斗> 神兽战)
+    if (p2Act) {
+      const m2 = this.metaBySim.get(p2Act);
+      if (m2 && m2.source.bossKind === 'legendary') {
+        const dmgTaken = p2PreHp - p2Act.hp;
+        if (dmgTaken > 0) {
+          if (m2.shieldStacks > 0) {
+            // While shield active: reduce damage to 25% and break 1 stack
+            const reduced = Math.max(1, Math.round(dmgTaken * 0.25));
+            p2Act.hp = Math.max(1, p2PreHp - reduced);
+            p2Act.fainted = false;
+            m2.shieldStacks--;
+            this.patchLatestReportForSide('player', rep => {
+              rep.multipliers.push({ label: '神格减伤护盾', factor: '×0.25', detail: `剩余护盾 ${m2.shieldStacks} 层` });
+              rep.finalDamage = reduced;
+              rep.hpAfter = p2Act.hp;
+              rep.notes.push(`神格护盾减伤 75%，实际扣血 ${reduced}（剩 ${m2.shieldStacks} 层）`);
+            });
+            this.pushLog('aura', `神格护盾大幅削减了伤害（减伤75%），护盾剩余 ${m2.shieldStacks} 层！${m2.shieldStacks === 0 ? '护盾应声碎裂！' : ''}`);
+            this.pushStep({ kind: 'aura', actorSide: 'opponent', bannerText: `神格护盾减伤 75%！`, subText: `仅受到 ${reduced} 点伤害，护盾剩余 ${m2.shieldStacks} 层` });
+          } else {
+            const twoThirds = Math.ceil((p2Act.maxhp * 2) / 3);
+            const oneThird = Math.ceil(p2Act.maxhp / 3);
+            if (m2.shieldPhasesTriggered === 0 && p2Act.hp < twoThirds) {
+              this.restoreUndeadMon(p2Act, p2, twoThirds);
+              m2.shieldPhasesTriggered = 1;
+              m2.shieldStacks = 2;
+              p2Act.cureStatus();
+              this.clearNegativeBoosts(p2Act);
+              this.patchLatestReportForSide('player', rep => {
+                rep.hpAfter = twoThirds;
+                rep.finalDamage = Math.max(0, rep.hpBefore - twoThirds);
+                rep.notes.push('神兽一阶段锁血（2/3 HP），展开 2 层减伤护盾');
+              });
+              this.pushLog('aura', `【神兽锁血阶段一】${this.displayName(p2Act)} 在 2/3 血线爆发神格威压！清除异常与负面状态并展开 2 层减伤护盾！`);
+              this.pushStep({ kind: 'aura', actorSide: 'opponent', bannerText: `神兽锁血阶段一（2/3 HP）！`, subText: `清除异常并展开 2 层 75% 减伤神格护盾！` });
+              this.highlights.push(`${this.displayName(p2Act)} 触发一阶段神格护盾`);
+            } else if (m2.shieldPhasesTriggered === 1 && p2Act.hp < oneThird) {
+              this.restoreUndeadMon(p2Act, p2, oneThird);
+              m2.shieldPhasesTriggered = 2;
+              m2.shieldStacks = 2;
+              p2Act.cureStatus();
+              this.clearNegativeBoosts(p2Act);
+              this.patchLatestReportForSide('player', rep => {
+                rep.hpAfter = oneThird;
+                rep.finalDamage = Math.max(0, rep.hpBefore - oneThird);
+                rep.notes.push('神兽二阶段锁血（1/3 HP），再次展开 2 层减伤护盾');
+              });
+              this.pushLog('aura', `【神兽锁血阶段二】${this.displayName(p2Act)} 在 1/3 血线彻底解放神威！再次展开 2 层神格护盾！`);
+              this.pushStep({ kind: 'aura', actorSide: 'opponent', bannerText: `神兽锁血阶段二（1/3 HP）！`, subText: `再次展开 2 层 75% 减伤神格护盾！` });
+              this.highlights.push(`${this.displayName(p2Act)} 触发二阶段神格护盾`);
+            }
+          }
+        }
+        m2.firstTurnOnField = false;
+      } else if (m2) {
+        m2.firstTurnOnField = false;
+      }
+    }
+
+    // 3. Aura post-hit / residual hooks for both sides
+    this.processSideAuraHooks(p1, p2, p1PreHp, p2PreHp, p2PreBoosts, turnRawLogs);
+    this.processSideAuraHooks(p2, p1, p2PreHp, p1PreHp, p1PreBoosts, turnRawLogs);
+
+    // 4. Dynamic Field end-of-turn effects
+    this.applyFieldEndTurn(p1Act);
+    this.applyFieldEndTurn(p2Act);
+
+    // 5. Dynamax turn countdown
+    for (const side of [p1, p2]) {
+      const act = side.active[0];
+      if (!act || act.fainted) continue;
+      const meta = this.metaBySim.get(act);
+      if (meta?.isDynamax) {
+        meta.dynamaxTurnsLeft--;
+        if (meta.dynamaxTurnsLeft <= 0) {
+          meta.isDynamax = false;
+          this.recomputeModdedStats(act, meta, this.getSideAuras(side), false);
+          this.pushLog('mechanic', `${this.displayName(act)} 的极巨化时间结束，恢复了原本的体型！`);
+        }
+      }
+    }
+
+    // 6. Optional 14.5 No-PP rule: refill PP each turn
+    if (this.config.allowNoPP) {
+      for (const side of [p1, p2]) {
+        for (const mon of side.pokemon) {
+          for (const slot of mon.moveSlots) {
+            slot.pp = slot.maxpp;
+          }
+        }
+      }
+    }
+  }
+
+  private processSideAuraHooks(
+    ownSide: Side,
+    foeSide: Side,
+    ownPreHp: number,
+    foePreHp: number,
+    foePreBoosts: Record<string, number> | null,
+    turnRawLogs: string[],
+  ) {
+    const own = ownSide.active[0];
+    const foe = foeSide.active[0];
+    if (!own) return;
+    const ownMeta = this.metaBySim.get(own);
+    const auras = this.getSideAuras(ownSide);
+    const ownDamaged = ownPreHp - own.hp;
+    const foeDamaged = foe ? foePreHp - foe.hp : 0;
+
+    for (const aura of auras) {
+      for (const hook of aura.hooks) {
+        if (hook.type === 'damage_cap_30_percent_shield' && ownDamaged > 0) {
+          const cap = Math.max(1, Math.round(own.maxhp * (hook.value || 0.3)));
+          if (ownDamaged > cap) {
+            this.restoreUndeadMon(own, ownSide, Math.max(1, ownPreHp - cap));
+            this.pushLog('aura', `气场「${aura.title}」精神护盾拦截！${this.displayName(own)} 本次受伤被压制至最大 HP 的 30%（${cap}）！`);
+          }
+        } else if (hook.type === 'revive_once_50_percent' && own.hp <= 0 && ownMeta && !ownMeta.reviveUsed) {
+          ownMeta.reviveUsed = true;
+          this.restoreUndeadMon(own, ownSide, Math.max(1, Math.round(own.maxhp * 0.5)));
+          own.cureStatus();
+          this.pushLog('aura', `气场「${aura.title}」时光倒流！${this.displayName(own)} 逆转时间恢复了 50% HP 并解除异常！`);
+          this.highlights.push(`${this.displayName(own)} 触发时光倒流复活`);
+        } else if (hook.type === 'contact_recoil_third' && ownDamaged > 0 && foe && !foe.fainted) {
+          const recoil = Math.max(1, Math.round(ownDamaged / 3));
+          foe.hp = Math.max(0, foe.hp - recoil);
+          this.pushLog('aura', `气场「${aura.title}」磐石反震！${this.displayName(foe)} 受到 ${recoil} 点反伤！`);
+          if (foe.hp <= 0) this.markFainted(foe);
+        } else if (hook.type === 'faster_bonus_hit_30' && foeDamaged > 0 && !own.fainted && foe && !foe.fainted && own.storedStats.spe > foe.storedStats.spe) {
+          const extra = Math.max(1, Math.round(foeDamaged * (hook.value || 0.3)));
+          foe.hp = Math.max(0, foe.hp - extra);
+          this.pushLog('aura', `气场「${aura.title}」激流追击！凭借速度优势追加 ${extra} 点水流伤害！`);
+          if (foe.hp <= 0) this.markFainted(foe);
+        } else if (hook.type === 'double_strike_60_ignore_def' && foeDamaged > 0 && !own.fainted && foe && !foe.fainted) {
+          const extra = Math.max(1, Math.round(foeDamaged * 0.4));
+          foe.hp = Math.max(0, foe.hp - extra);
+          this.pushLog('aura', `气场「${aura.title}」刚猛连拳追击！追加 ${extra} 点破防打击！`);
+          if (foe.hp <= 0) this.markFainted(foe);
+        } else if (hook.type === 'copy_foe_boosts_and_se_reduce_30') {
+          if (foe && foePreBoosts && !own.fainted) {
+            const gained: Partial<Record<BattleStatKey, number>> = {};
+            for (const k of BATTLE_STAT_KEYS) {
+              const diff = (foe.boosts[k] || 0) - (foePreBoosts[k] || 0);
+              if (diff > 0) gained[k] = diff;
+            }
+            if (Object.keys(gained).length > 0) {
+              this.battle.boost(gained, own, own);
+              this.pushLog('aura', `气场「${aura.title}」同步共鸣！${this.displayName(own)} 复制了对手本回合的能力提升！`);
+            }
+          }
+          const ownTag = `|-supereffective|${ownSide.id}`;
+          if (ownDamaged > 0 && turnRawLogs.some(l => l.startsWith(ownTag))) {
+            const refund = Math.round(ownDamaged * 0.3);
+            if (refund > 0 && !own.fainted) {
+              own.hp = Math.min(own.maxhp, own.hp + refund);
+              const attackerSide = ownSide.id === 'p1' ? 'opponent' : 'player';
+              this.patchLatestReportForSide(attackerSide, rep => {
+                rep.multipliers.push({ label: `气场·${aura.title}`, factor: '×0.7', detail: `绝佳减伤 -${refund} HP` });
+                rep.finalDamage = Math.max(0, rep.finalDamage - refund);
+                rep.hpAfter = own.hp;
+                rep.notes.push(`气场「${aura.title}」化解绝佳攻击，减轻 ${refund} 点伤害`);
+              });
+              this.pushLog('aura', `气场「${aura.title}」化解绝佳攻击，减轻了 ${refund} 点伤害！`);
+              this.pushStep({ kind: 'aura', actorSide: ownSide.id === 'p1' ? 'player' : 'opponent', bannerText: `气场「${aura.title}」绝佳减伤！`, subText: `减轻了 ${refund} 点绝佳伤害` });
+            }
+          }
+        } else if (hook.type === 'end_turn_team_heal_8_acc_drop' && !own.fainted) {
+          const heal = Math.max(1, Math.round(own.maxhp * 0.08));
+          own.hp = Math.min(own.maxhp, own.hp + heal);
+          if (foe && !foe.fainted) this.battle.boost({ accuracy: -1 }, foe, own);
+          this.pushLog('aura', `气场「${aura.title}」族群援护！${this.displayName(own)} 回复 ${heal} 点 HP，对手命中下降！`);
+        } else if (hook.type === 'end_turn_dragon_breath_eighth' && !own.fainted && foe && !foe.fainted) {
+          const chip = Math.max(1, Math.round(foe.maxhp / 8));
+          foe.hp = Math.max(0, foe.hp - chip);
+          this.pushLog('aura', `气场「${aura.title}」回合末威压爆发！${this.displayName(foe)} 受到 ${chip} 点伤害！`);
+          if (foe.hp <= 0) this.markFainted(foe);
+        }
+      }
+    }
+  }
+
+  private applyFieldEndTurn(mon: SimPokemon | undefined) {
+    if (!mon || mon.fainted) return;
+    if (this.field.id === 'dense_forest' && mon.types.includes('Grass') && mon.hp < mon.maxhp) {
+      const heal = Math.max(1, Math.round(mon.maxhp / 16));
+      mon.hp = Math.min(mon.maxhp, mon.hp + heal);
+      this.pushLog('field', `【幽深密林】草木滋养，${this.displayName(mon)} 回复了 ${heal} 点 HP！`);
+    } else if (this.field.id === 'volcanic_crater' && !mon.types.some(t => ['Fire', 'Rock', 'Steel', 'Ground'].includes(t))) {
+      const dmg = Math.max(1, Math.round(mon.maxhp / 16));
+      mon.hp = Math.max(0, mon.hp - dmg);
+      this.pushLog('field', `【炽热火山口】灼热气浪烤灼，${this.displayName(mon)} 损失了 ${dmg} 点 HP！`);
+      if (mon.hp <= 0) this.markFainted(mon);
+    } else if (this.field.id === 'wind_valley' && !mon.types.includes('Flying') && mon.species.weightkg <= 30 && Math.random() < 0.2) {
+      const dmg = Math.max(1, Math.round(mon.maxhp / 16));
+      mon.hp = Math.max(0, mon.hp - dmg);
+      this.pushLog('field', `【烈风峡谷】狂风卷起轻盈的 ${this.displayName(mon)}，造成 ${dmg} 点碰撞伤害！`);
+      if (mon.hp <= 0) this.markFainted(mon);
+    }
+  }
+
+  private clearNegativeBoosts(mon: SimPokemon) {
+    for (const k of Object.keys(mon.boosts) as (keyof typeof mon.boosts)[]) {
+      if (mon.boosts[k] < 0) mon.boosts[k] = 0;
+    }
+  }
+
+  private tryExecuteMoveClashTurn(
+    p1Act: SimPokemon,
+    p2Act: SimPokemon,
+    playerMoveIndex: number,
+    playerZBoost: boolean,
+    oppChoice: string,
+    oppZBoost: boolean,
+    verdict: PhysicsVerdict,
+  ): boolean {
+    if (!oppChoice.startsWith('move')) return false;
+    const oppMoveIdx = Math.max(0, Number(oppChoice.split(' ')[1] || 1) - 1);
+    const p1Slot = p1Act.moveSlots[playerMoveIndex] || p1Act.moveSlots[0];
+    const p2Slot = p2Act.moveSlots[oppMoveIdx] || p2Act.moveSlots[0];
+    if (!p1Slot || !p2Slot) return false;
+
+    const m1 = this.battle.dex.moves.get(p1Slot.id);
+    const m2 = this.battle.dex.moves.get(p2Slot.id);
+    if (!m1.basePower || !m2.basePower) return false;
+    // Publicly revealed via clash
+    this.getObservedPlayerIntel(p1Act).revealedMoves.add(m1.id);
+
+    const calcClashPower = (
+      mon: SimPokemon,
+      side: Side,
+      mv: ReturnType<typeof this.battle.dex.moves.get>,
+      zBoost: boolean,
+    ) => {
+      const meta = this.metaBySim.get(mon);
+      const isSp = mv.category === 'Special';
+      const baseStat = isSp ? mon.storedStats.spa : mon.storedStats.atk;
+      const stg = isSp ? mon.boosts.spa : mon.boosts.atk;
+      const effStat = Math.max(1, Math.round(baseStat * stageMultiplier(stg)));
+      const hasOrig = mon.species.types.includes(mv.type as any) || mon.types.includes(mv.type as any);
+      const hasTera = meta?.terastallized === mv.type;
+      const stab = hasOrig && hasTera ? 2.0 : hasOrig || hasTera ? 1.5 : 1.0;
+      let mult = stab;
+      if (zBoost) mult *= 1.65;
+      else if (meta?.isDynamax) mult *= 1.3;
+      if (meta?.activeBond === 'now') mult *= 1.5;
+      for (const a of this.getSideAuras(side)) {
+        for (const h of a.hooks) {
+          if (h.type === 'damage_multiplier_all' && h.value) mult *= h.value;
+        }
+      }
+      const core = Math.floor((((2 * mon.level) / 5 + 2) * mv.basePower * (effStat / 100)) / 50) + 2;
+      return {
+        power: Math.max(10, Math.round(core * mult)),
+        effStat,
+        baseStat,
+        stg,
+        stab,
+        mult,
+      };
+    };
+
+    const p1Name = this.displayName(p1Act);
+    const p2Name = this.displayName(p2Act);
+    const m1Cn = store.getMoveCn(m1.id);
+    const m2Cn = store.getMoveCn(m2.id);
+    const c1 = calcClashPower(p1Act, this.battle.p1, m1, playerZBoost);
+    const c2 = calcClashPower(p2Act, this.battle.p2, m2, oppZBoost);
+
+    const p1PreHp = p1Act.hp;
+    const p2PreHp = p2Act.hp;
+    const diff = Math.abs(c1.power - c2.power);
+    const diffRatio = diff / Math.max(1, Math.max(c1.power, c2.power));
+
+    this.pushLog('move', `【正面招式对波】${p1Name} 的【${m1Cn}】(势能 ${c1.power}) ⚔️ ${p2Name} 的【${m2Cn}】(势能 ${c2.power})！`);
+    this.pushStep({
+      kind: 'move_announce',
+      actorSide: 'player',
+      targetSide: 'opponent',
+      playerHp: p1PreHp,
+      playerMaxHp: p1Act.maxhp,
+      opponentHp: p2PreHp,
+      opponentMaxHp: p2Act.maxhp,
+      bannerText: `⚔️ 正面对波！【${m1Cn}】vs【${m2Cn}】`,
+      subText: `${p1Name} 势能 ${c1.power} ⚔️ ${p2Name} 势能 ${c2.power}（差值 ${(diffRatio * 100).toFixed(1)}%）`,
+    });
+
+    const curTurn = Math.max(1, this.battle.turn);
+
+    if (diffRatio <= 0.2) {
+      const recoil = Math.max(5, diff + 5);
+      p1Act.hp = Math.max(0, p1Act.hp - recoil);
+      p2Act.hp = Math.max(0, p2Act.hp - recoil);
+      if (p1Act.hp <= 0) this.markFainted(p1Act);
+      if (p2Act.hp <= 0) this.markFainted(p2Act);
+
+      const rep: DamageBreakdownReport = {
+        id: this.nextReportId++,
+        turn: curTurn,
+        attackerSide: 'player',
+        attackerName: p1Name,
+        defenderName: p2Name,
+        moveNameCn: `${m1Cn} ⚔️ ${m2Cn}（对波僵持）`,
+        moveType: m1.type,
+        moveTypeCn: TYPE_CN[m1.type] || m1.type,
+        categoryCn: m1.category === 'Special' ? '特殊' : '物理',
+        basePower: m1.basePower,
+        accuracyText: '对波必中',
+        hit: true,
+        isCrit: false,
+        effectiveness: 1,
+        attackerLevel: p1Act.level,
+        atkStatLabel: m1.category === 'Special' ? '特攻' : '物攻',
+        atkBaseStat: c1.baseStat,
+        atkStage: c1.stg,
+        atkEffectiveStat: c1.effStat,
+        defStatLabel: '敌方势能',
+        defBaseStat: c2.power,
+        defStage: 0,
+        defEffectiveStat: c2.power,
+        multipliers: [
+          { label: '对波规则·势均力敌', factor: `差值 ${(diffRatio * 100).toFixed(1)}% ≤ 20%`, detail: `双方各吃 ${recoil} 点冲击余波` },
+        ],
+        rawFormulaEstimate: c1.power,
+        finalDamage: recoil,
+        hpBefore: p2PreHp,
+        hpAfter: p2Act.hp,
+        maxHp: p2Act.maxhp,
+        notes: [verdict.reason, `我方势能 ${c1.power} vs 敌方势能 ${c2.power}，能量炸裂双方各受 ${recoil} 点余波伤害`],
+      };
+      this.damageReports.push(rep);
+      this.pushLog('damage', `两股能量势均力敌轰然炸裂！双方各自承受了 ${recoil} 点冲击余波！`);
+      this.pushStep({
+        kind: 'move_hit',
+        actorSide: 'player',
+        targetSide: 'opponent',
+        playerHp: p1Act.hp,
+        playerMaxHp: p1Act.maxhp,
+        opponentHp: p2Act.hp,
+        opponentMaxHp: p2Act.maxhp,
+        damageAmount: recoil,
+        bannerText: `💥 对波僵持爆裂！双方各受 -${recoil} HP 余波！`,
+        subText: `${p1Name} ${p1Act.hp}/${p1Act.maxhp} ｜ ${p2Name} ${p2Act.hp}/${p2Act.maxhp}`,
+        breakdown: rep,
+      });
+    } else if (c1.power > c2.power) {
+      const dmg = Math.max(12, diff);
+      p2Act.hp = Math.max(0, p2Act.hp - dmg);
+      if (p2Act.hp <= 0) this.markFainted(p2Act);
+      const rep: DamageBreakdownReport = {
+        id: this.nextReportId++,
+        turn: curTurn,
+        attackerSide: 'player',
+        attackerName: p1Name,
+        defenderName: p2Name,
+        moveNameCn: `${m1Cn}（对波压制）`,
+        moveType: m1.type,
+        moveTypeCn: TYPE_CN[m1.type] || m1.type,
+        categoryCn: m1.category === 'Special' ? '特殊' : '物理',
+        basePower: m1.basePower,
+        accuracyText: '贯通压制',
+        hit: true,
+        isCrit: false,
+        effectiveness: 1,
+        attackerLevel: p1Act.level,
+        atkStatLabel: m1.category === 'Special' ? '特攻' : '物攻',
+        atkBaseStat: c1.baseStat,
+        atkStage: c1.stg,
+        atkEffectiveStat: c1.effStat,
+        defStatLabel: '敌方势能',
+        defBaseStat: c2.power,
+        defStage: 0,
+        defEffectiveStat: c2.power,
+        multipliers: [
+          { label: '对波规则·强方贯通', factor: `${c1.power} - ${c2.power}`, detail: `贯通压制造成 ${dmg} 点伤害且我方无伤` },
+        ],
+        rawFormulaEstimate: c1.power,
+        finalDamage: dmg,
+        hpBefore: p2PreHp,
+        hpAfter: p2Act.hp,
+        maxHp: p2Act.maxhp,
+        notes: [verdict.reason, `${p1Name} 正面击溃【${m2Cn}】，余威直贯 ${p2Name}！`],
+      };
+      this.damageReports.push(rep);
+      this.pushLog('damage', `${p1Name} 的【${m1Cn}】彻底碾碎了对手的攻势！贯通造成 ${dmg} 点伤害，我方毫发无损！`);
+      this.pushStep({
+        kind: 'move_hit',
+        actorSide: 'player',
+        targetSide: 'opponent',
+        playerHp: p1Act.hp,
+        playerMaxHp: p1Act.maxhp,
+        opponentHp: p2Act.hp,
+        opponentMaxHp: p2Act.maxhp,
+        damageAmount: dmg,
+        bannerText: `🔥 对波胜利！${p1Name} 贯通击穿造成 -${dmg} HP！`,
+        subText: `我方势能 ${c1.power} 碾压敌方 ${c2.power}，完全抵消对手攻击！`,
+        breakdown: rep,
+      });
+    } else {
+      const dmg = Math.max(12, diff);
+      p1Act.hp = Math.max(0, p1Act.hp - dmg);
+      if (p1Act.hp <= 0) this.markFainted(p1Act);
+      const rep: DamageBreakdownReport = {
+        id: this.nextReportId++,
+        turn: curTurn,
+        attackerSide: 'opponent',
+        attackerName: p2Name,
+        defenderName: p1Name,
+        moveNameCn: `${m2Cn}（对波压制）`,
+        moveType: m2.type,
+        moveTypeCn: TYPE_CN[m2.type] || m2.type,
+        categoryCn: m2.category === 'Special' ? '特殊' : '物理',
+        basePower: m2.basePower,
+        accuracyText: '贯通压制',
+        hit: true,
+        isCrit: false,
+        effectiveness: 1,
+        attackerLevel: p2Act.level,
+        atkStatLabel: m2.category === 'Special' ? '特攻' : '物攻',
+        atkBaseStat: c2.baseStat,
+        atkStage: c2.stg,
+        atkEffectiveStat: c2.effStat,
+        defStatLabel: '我方势能',
+        defBaseStat: c1.power,
+        defStage: 0,
+        defEffectiveStat: c1.power,
+        multipliers: [
+          { label: '对波规则·敌方贯通', factor: `${c2.power} - ${c1.power}`, detail: `敌方压制造成 ${dmg} 点伤害` },
+        ],
+        rawFormulaEstimate: c2.power,
+        finalDamage: dmg,
+        hpBefore: p1PreHp,
+        hpAfter: p1Act.hp,
+        maxHp: p1Act.maxhp,
+        notes: [verdict.reason, `${p2Name} 的【${m2Cn}】反压击穿了我方攻势！`],
+      };
+      this.damageReports.push(rep);
+      this.pushLog('damage', `糟糕！${p2Name} 的【${m2Cn}】威力更胜一筹，贯通造成 ${dmg} 点伤害！`);
+      this.pushStep({
+        kind: 'move_hit',
+        actorSide: 'opponent',
+        targetSide: 'player',
+        playerHp: p1Act.hp,
+        playerMaxHp: p1Act.maxhp,
+        opponentHp: p2Act.hp,
+        opponentMaxHp: p2Act.maxhp,
+        damageAmount: dmg,
+        bannerText: `⚠️ 对波失利！${p2Name} 贯通造成 -${dmg} HP！`,
+        subText: `敌方势能 ${c2.power} 压过我方 ${c1.power}`,
+        breakdown: rep,
+      });
+    }
+
+    // If opponent active fainted during clash, auto-swap to next alive opponent mon
+    if (p2Act.fainted) {
+      const nextSlot = this.pickBestSwitchSlot(this.battle.p2, this.battle.p1.active[0]);
+      if (nextSlot !== null) {
+        const nextOpp = this.battle.p2.pokemon[nextSlot];
+        if (nextOpp && !nextOpp.fainted && nextOpp.hp > 0) {
+          p2Act.isActive = false;
+          this.battle.p2.active[0] = nextOpp;
+          nextOpp.isActive = true;
+          const m = this.metaBySim.get(nextOpp);
+          if (m) m.firstTurnOnField = true;
+          this.pushLog('system', `${this.config.opponentName} 派出了 ${this.displayName(nextOpp)}！`);
+          this.trackedHp.p2 = nextOpp.hp;
+          this.trackedHp.p2Max = nextOpp.maxhp;
+          this.pushStep({
+            kind: 'switch',
+            actorSide: 'opponent',
+            opponentHp: nextOpp.hp,
+            opponentMaxHp: nextOpp.maxhp,
+            switchedMon: this.toActiveMonView(nextOpp, this.battle.p2.pokemon.indexOf(nextOpp), this.battle.p1.active[0]),
+            bannerText: `${this.config.opponentName} 派出了 ${this.displayName(nextOpp)}！`,
+          });
+          this.applyEntryHooks(nextOpp, this.battle.p2, this.battle.p1, this.getSideAuras(this.battle.p2));
+        }
+      }
+    }
+
+    const m1Meta = this.metaBySim.get(p1Act);
+    if (m1Meta) m1Meta.activeBond = undefined;
+    this.applyFieldEndTurn(p1Act);
+    this.applyFieldEndTurn(this.battle.p2.active[0]);
+    this.battle.turn++;
+    return true;
+  }
+
+  private markFainted(mon: SimPokemon) {
+    mon.hp = 0;
+    mon.fainted = true;
+    mon.status = 'fnt' as any;
+    (mon.side as any).pokemonLeft = mon.side.pokemon.filter(p => !p.fainted && p.hp > 0).length;
+    this.pushLog('status', `${this.displayName(mon)} 失去了战斗能力！`);
+  }
+
+  private executeOpponentSoloTurn() {
+    const p1Act = this.battle.p1.active[0];
+    const p2Act = this.battle.p2.active[0];
+    if (!p1Act || !p2Act || p1Act.fainted || p2Act.fainted) return;
+
+    const engine = battleAiRegistry.resolve(this.config.aiEngineId);
+    const chosenId = engine.pickSoloTurnMove(this.buildAiContext());
+    const chosen = this.battle.dex.moves.get(chosenId || p2Act.moveSlots[0]?.id || 'tackle');
+    const p1Meta = this.metaBySim.get(p1Act);
+    const defTypes = p1Meta?.terastallized && p1Meta.terastallized !== 'Stellar' ? [p1Meta.terastallized] : [...p1Act.types];
+    const eff = getTypeEffectiveness(chosen.type, defTypes);
+    const stab = p2Act.types.includes(chosen.type) ? 1.5 : 1;
+    const isSpecial = chosen.category === 'Special';
+    const atkBase = isSpecial ? p2Act.storedStats.spa : p2Act.storedStats.atk;
+    const defBase = isSpecial ? p1Act.storedStats.spd : p1Act.storedStats.def;
+    const atkStage = isSpecial ? p2Act.boosts.spa : p2Act.boosts.atk;
+    const defStage = isSpecial ? p1Act.boosts.spd : p1Act.boosts.def;
+    const atkEff = Math.max(1, Math.round(atkBase * stageMultiplier(atkStage)));
+    const defEff = Math.max(1, Math.round(defBase * stageMultiplier(defStage)));
+
+    const raw = Math.floor((((2 * p2Act.level) / 5 + 2) * (chosen.basePower || 40) * (atkEff / defEff)) / 50) + 2;
+    const rand = 0.85 + Math.random() * 0.15;
+    const dmg = eff === 0 ? 0 : Math.max(1, Math.round(raw * stab * eff * rand));
+    const mvCn = store.getMoveCn(chosen.id);
+    const mvTypeCn = TYPE_CN[chosen.type] || chosen.type;
+    const catCn = isSpecial ? '特殊' : '物理';
+    const prevHp = p1Act.hp;
+
+    this.pushLog('move', `对手的 ${this.displayName(p2Act)} 趁机使出了【${mvCn}】！`);
+    this.pushStep({
+      kind: 'move_announce',
+      actorSide: 'opponent',
+      targetSide: 'player',
+      playerHp: prevHp,
+      playerMaxHp: p1Act.maxhp,
+      opponentHp: p2Act.hp,
+      opponentMaxHp: p2Act.maxhp,
+      bannerText: `对手的 ${this.displayName(p2Act)} 趁机使出了【${mvCn}】！`,
+      subText: `${mvTypeCn}属性 · ${catCn} · 威力 ${chosen.basePower || 40}`,
+    });
+
+    if (eff === 0) {
+      this.pushLog('damage', `似乎对 ${this.displayName(p1Act)} 没有效果……`);
+      this.pushStep({
+        kind: 'move_hit',
+        actorSide: 'opponent',
+        targetSide: 'player',
+        playerHp: prevHp,
+        playerMaxHp: p1Act.maxhp,
+        opponentHp: p2Act.hp,
+        opponentMaxHp: p2Act.maxhp,
+        effectiveness: 0,
+        bannerText: `完全免疫！对 ${this.displayName(p1Act)} 没有效果……`,
+      });
+    } else {
+      p1Act.hp = Math.max(0, p1Act.hp - dmg);
+      const mults: DamageMultiplierItem[] = [];
+      if (stab > 1) mults.push({ label: '本系一致 STAB', factor: `×${stab}` });
+      mults.push({ label: '属性克制', factor: `×${eff}`, detail: `${mvTypeCn} → ${defTypes.map(t => TYPE_CN[t] || t).join('·')}` });
+
+      const report: DamageBreakdownReport = {
+        id: this.nextReportId++,
+        turn: Math.max(1, this.battle.turn),
+        attackerSide: 'opponent',
+        attackerName: this.displayName(p2Act),
+        defenderName: this.displayName(p1Act),
+        moveNameCn: mvCn,
+        moveType: chosen.type,
+        moveTypeCn: mvTypeCn,
+        categoryCn: catCn,
+        basePower: chosen.basePower || 40,
+        accuracyText: chosen.accuracy === true ? '必中' : `${chosen.accuracy}%`,
+        hit: true,
+        isCrit: false,
+        effectiveness: eff,
+        attackerLevel: p2Act.level,
+        atkStatLabel: isSpecial ? '特攻' : '物攻',
+        atkBaseStat: atkBase,
+        atkStage,
+        atkEffectiveStat: atkEff,
+        defStatLabel: isSpecial ? '特防' : '物防',
+        defBaseStat: defBase,
+        defStage,
+        defEffectiveStat: defEff,
+        multipliers: mults,
+        rawFormulaEstimate: raw,
+        finalDamage: dmg,
+        hpBefore: prevHp,
+        hpAfter: p1Act.hp,
+        maxHp: p1Act.maxhp,
+        notes: ['玩家使用道具期间对手发动攻击'],
+      };
+      this.damageReports.push(report);
+
+      this.pushLog('damage', `${this.displayName(p1Act)} 受到 ${dmg} 点伤害${eff >= 2 ? '（效果绝佳！）' : eff < 1 ? '（效果不佳）' : ''}！`);
+      this.pushStep({
+        kind: 'move_hit',
+        actorSide: 'opponent',
+        targetSide: 'player',
+        playerHp: p1Act.hp,
+        playerMaxHp: p1Act.maxhp,
+        opponentHp: p2Act.hp,
+        opponentMaxHp: p2Act.maxhp,
+        damageAmount: dmg,
+        effectiveness: eff,
+        bannerText: `${this.displayName(p1Act)} 受到 ${dmg} 点伤害！${eff >= 2 ? '效果绝佳！' : ''}`,
+        subText: `${report.atkStatLabel}${atkEff} vs ${report.defStatLabel}${defEff} · HP ${prevHp} → ${p1Act.hp}/${p1Act.maxhp}`,
+        breakdown: report,
+      });
+
+      if (p1Act.hp <= 0) {
+        this.markFainted(p1Act);
+        this.pushStep({
+          kind: 'faint',
+          targetSide: 'player',
+          playerHp: 0,
+          playerMaxHp: p1Act.maxhp,
+          opponentHp: p2Act.hp,
+          opponentMaxHp: p2Act.maxhp,
+          bannerText: `${this.displayName(p1Act)} 失去了战斗能力！`,
+        });
+      }
+    }
+  }
+
+  public getPhysicsPatternCounts(): Record<string, number> {
+    return { ...this.playerPhysicsPatternCounts };
+  }
+
+  public setAiEngine(engineId: string): BattleSnapshot {
+    const resolved = battleAiRegistry.resolve(engineId);
+    this.config.aiEngineId = resolved.id;
+    this.pushLog('system', `【对战 AI 引擎切换】已切换至：${resolved.name} (v${resolved.version})`);
+    return this.getSnapshot();
+  }
+
+  public setAiDifficulty(difficulty: BattleAiDifficulty): BattleSnapshot {
+    if (!BATTLE_AI_DIFFICULTY_META[difficulty]) return this.getSnapshot();
+    this.config.aiDifficulty = difficulty;
+    const meta = BATTLE_AI_DIFFICULTY_META[difficulty];
+    this.pushLog('system', `【对战 AI 切换】当前对手战术强度已切换为 ${meta.label}（${meta.summary}）`);
+    return this.getSnapshot();
+  }
+
+  private getObservedPlayerIntel(mon: SimPokemon): ObservedMonIntel {
+    const uid = this.metaBySim.get(mon)?.uid || mon.species.id;
+    let intel = this.playerIntelByUid.get(uid);
+    if (!intel) {
+      intel = { revealedMoves: new Set<string>(), revealedAbility: false, revealedItem: false };
+      this.playerIntelByUid.set(uid, intel);
+    }
+    return intel;
+  }
+
+  private recordPublicIntelFromSimLogs(lines: string[]) {
+    const p1Act = this.battle.p1.active[0];
+    if (!p1Act) return;
+    const intel = this.getObservedPlayerIntel(p1Act);
+
+    for (const line of lines) {
+      if (!line.startsWith('|')) continue;
+      const parts = line.split('|');
+      const cmd = parts[1];
+      const actor = parts[2] || '';
+      const isP1Target = actor.startsWith('p1');
+
+      if (cmd === 'move' && isP1Target && parts[3]) {
+        const mv = this.battle.dex.moves.get(parts[3]);
+        const id = mv.id || parts[3].toLowerCase().replace(/[^a-z0-9]/g, '');
+        if (id) intel.revealedMoves.add(id);
+      }
+
+      if (
+        (cmd === '-ability' && isP1Target) ||
+        (cmd === '-activate' && isP1Target && line.includes('ability:')) ||
+        (isP1Target && line.includes('[from] ability:')) ||
+        line.includes('[of] p1') && line.includes('[from] ability:')
+      ) {
+        intel.revealedAbility = true;
+      }
+
+      if (
+        ((cmd === '-item' || cmd === '-enditem') && isP1Target) ||
+        (isP1Target && line.includes('[from] item:')) ||
+        (line.includes('[of] p1') && line.includes('[from] item:'))
+      ) {
+        intel.revealedItem = true;
+      }
+    }
+  }
+
+  private buildAiContext(): BattleAiContext {
+    return {
+      battle: this.battle,
+      field: this.field,
+      difficulty: this.config.aiDifficulty,
+      playerAuras: this.getSideAuras(this.battle.p1),
+      opponentAuras: this.getSideAuras(this.battle.p2),
+      opponentMechanicsUsed: this.opponentMechanicsUsed,
+      opponentMechanicsLimit: this.config.opponentMechanicsLimit,
+      consecutiveSwitches: this.consecutiveOpponentSwitches,
+      lastOpponentMoveId: this.lastOpponentMoveId,
+      getMeta: mon => this.metaBySim.get(mon),
+      getObservedPlayerIntel: mon => this.getObservedPlayerIntel(mon),
+      canMegaEvolve: mon => {
+        const m = this.metaBySim.get(mon);
+        if (!m || m.isMega || m.isDynamax || m.terastallized) return false;
+        const baseId = this.battle.dex.toID(mon.species.baseSpecies);
+        const hasOfficial = [`${baseId}mega`, `${baseId}megax`, `${baseId}megay`].some(c => this.battle.dex.species.get(c).exists);
+        // Official Mega always eligible; 14.5 Unofficial Universal Mega reserved for partners / aces
+        return hasOfficial || Boolean(m.source.isPartner || m.source.unofficialMegaSpec);
+      },
+    };
+  }
+
+  /** Step 1: Lock opponent's decision strictly BEFORE player's turn action/mechanic/bond is revealed */
+  private planOpponentAction(): AiDecisionResult {
+    const p2 = this.battle.p2;
+    const p1Act = this.battle.p1.active[0];
+    const p2Act = p2.active[0];
+    if (!p2Act || !p1Act) {
+      return { choice: 'default', mechanic: 'none', intentNote: '默认行动' };
+    }
+    const engine = battleAiRegistry.resolve(this.config.aiEngineId);
+    return engine.decideAction(this.buildAiContext());
+  }
+
+  /** Step 2: Execute the opponent's pre-locked mechanic & return its chosen action */
+  private commitOpponentAction(decision: AiDecisionResult): { choice: string; usedZ: boolean } {
+    const p2 = this.battle.p2;
+    const p2Act = p2.active[0];
+    this.lastOpponentIntent = decision.intentNote;
+
+    let usedZ = false;
+    if (p2Act && decision.mechanic !== 'none' && !decision.choice.startsWith('switch')) {
+      const triggered = this.triggerMechanic(p2, p2Act, decision.mechanic, decision.teraType);
+      if (triggered === 'zmove') usedZ = true;
+    }
+
+    if (decision.choice.startsWith('switch')) {
+      this.consecutiveOpponentSwitches++;
+      this.lastOpponentMoveId = '';
+    } else {
+      this.consecutiveOpponentSwitches = 0;
+      const moveMatch = decision.choice.match(/^move\s+(\d+)/);
+      const reqMoves = ((p2.activeRequest as any)?.active?.[0]?.moves || []) as { id: string }[];
+      const mvIdx = moveMatch ? Number(moveMatch[1]) - 1 : -1;
+      this.lastOpponentMoveId = mvIdx >= 0 && reqMoves[mvIdx]?.id ? reqMoves[mvIdx].id : '';
+    }
+
+    return { choice: decision.choice, usedZ };
+  }
+
+  private pickBestSwitchSlot(_side: Side, _foe: SimPokemon | undefined): number | null {
+    const engine = battleAiRegistry.resolve(this.config.aiEngineId);
+    return engine.pickForceSwitch(this.buildAiContext());
+  }
+
+  private patchLatestReportForSide(attackerSide: 'player' | 'opponent', fn: (rep: DamageBreakdownReport) => void) {
+    const curTurn = Math.max(1, this.battle.turn);
+    for (let i = this.damageReports.length - 1; i >= 0; i--) {
+      const r = this.damageReports[i];
+      if (r.turn === curTurn && r.attackerSide === attackerSide) {
+        fn(r);
+        return;
+      }
+    }
+  }
+
+  private parseHpFromToken(hpToken: string, fallbackMax: number): { hp: number; maxHp: number } {
+    const clean = (hpToken || '').split(' ')[0];
+    if (clean === '0') return { hp: 0, maxHp: fallbackMax };
+    const m = clean.match(/^(\d+)\/(\d+)$/);
+    if (m) return { hp: Number(m[1]), maxHp: Number(m[2]) };
+    return { hp: fallbackMax, maxHp: fallbackMax };
+  }
+
+  private drainSimLogs(): string[] {
+    const slice = this.battle.log.slice(this.simLogCursor);
+    this.simLogCursor = this.battle.log.length;
+    this.recordPublicIntelFromSimLogs(slice);
+
+    interface ActiveMoveCtx {
+      attackerSide: 'player' | 'opponent';
+      attackerMon?: SimPokemon;
+      defenderMon?: SimPokemon;
+      moveId: string;
+      moveCn: string;
+      moveType: string;
+      moveTypeCn: string;
+      category: string;
+      categoryCn: string;
+      basePower: number;
+      accuracyText: string;
+      isCrit: boolean;
+      effectiveness: number;
+      immune: boolean;
+      missed: boolean;
+      reported: boolean;
+    }
+
+    let activeMove: ActiveMoveCtx | null = null;
+    let skipNextAfterSplit = false;
+
+    for (let i = 0; i < slice.length; i++) {
+      const line = slice[i];
+      if (!line.startsWith('|')) continue;
+      const parts = line.split('|');
+      const cmd = parts[1];
+      if (cmd === 'split') {
+        skipNextAfterSplit = false;
+        continue;
+      }
+      if (skipNextAfterSplit) {
+        skipNextAfterSplit = false;
+        continue;
+      }
+      if (i > 0 && slice[i - 1].startsWith('|split|')) {
+        skipNextAfterSplit = true;
+      }
+
+      if (cmd === 'move') {
+        const isP1 = (parts[2] || '').startsWith('p1');
+        const actorSide: 'player' | 'opponent' = isP1 ? 'player' : 'opponent';
+        const attackerMon = isP1 ? this.battle.p1.active[0] : this.battle.p2.active[0];
+        const defenderMon = isP1 ? this.battle.p2.active[0] : this.battle.p1.active[0];
+        const dexMove = this.battle.dex.moves.get(parts[3]);
+        const moveId = dexMove.id || parts[3].toLowerCase().replace(/[^a-z0-9]/g, '');
+        const moveCn = store.getMoveCn(moveId);
+        const moveType = dexMove.type || 'Normal';
+        const moveTypeCn = TYPE_CN[moveType] || moveType;
+        const category = dexMove.category || 'Physical';
+        const categoryCn = store.movesById[moveId]?.categoryCn || (category === 'Physical' ? '物理' : category === 'Special' ? '特殊' : '变化');
+        const defMeta = defenderMon ? this.metaBySim.get(defenderMon) : undefined;
+        const defEffTypes = defenderMon
+          ? (defMeta?.terastallized && defMeta.terastallized !== 'Stellar' ? [defMeta.terastallized] : defenderMon.types)
+          : [];
+        const eff = defenderMon && dexMove.basePower > 0 ? getTypeEffectiveness(moveType, defEffTypes) : 1;
+
+        activeMove = {
+          attackerSide: actorSide,
+          attackerMon,
+          defenderMon,
+          moveId,
+          moveCn,
+          moveType,
+          moveTypeCn,
+          category,
+          categoryCn,
+          basePower: dexMove.basePower || 0,
+          accuracyText: dexMove.accuracy === true ? '必中' : `${dexMove.accuracy}%`,
+          isCrit: false,
+          effectiveness: eff,
+          immune: false,
+          missed: false,
+          reported: false,
+        };
+
+        const actor = this.resolveSlotName(parts[2]);
+        this.pushLog('move', `${actor} 使出了【${moveCn}】！`);
+        this.pushStep({
+          kind: 'move_announce',
+          actorSide,
+          targetSide: isP1 ? 'opponent' : 'player',
+          playerHp: this.trackedHp.p1,
+          playerMaxHp: this.trackedHp.p1Max,
+          opponentHp: this.trackedHp.p2,
+          opponentMaxHp: this.trackedHp.p2Max,
+          bannerText: `${actor} 使出了【${moveCn}】！`,
+          subText: `${moveTypeCn}属性 · ${categoryCn}${dexMove.basePower ? ` · 威力 ${dexMove.basePower}` : ''}`,
+        });
+      } else if (cmd === '-crit') {
+        if (activeMove) activeMove.isCrit = true;
+        this.pushLog('damage', '击中了要害！');
+      } else if (cmd === '-supereffective') {
+        this.pushLog('damage', '效果绝佳！');
+      } else if (cmd === '-resisted') {
+        this.pushLog('damage', '效果不是很理想……');
+      } else if (cmd === '-immune') {
+        if (activeMove) {
+          activeMove.immune = true;
+          activeMove.effectiveness = 0;
+        }
+        const target = this.resolveSlotName(parts[2]);
+        this.pushLog('damage', `似乎对 ${target} 没有效果……`);
+        this.pushStep({
+          kind: 'move_hit',
+          actorSide: activeMove?.attackerSide,
+          targetSide: (parts[2] || '').startsWith('p1') ? 'player' : 'opponent',
+          playerHp: this.trackedHp.p1,
+          playerMaxHp: this.trackedHp.p1Max,
+          opponentHp: this.trackedHp.p2,
+          opponentMaxHp: this.trackedHp.p2Max,
+          effectiveness: 0,
+          bannerText: `完全免疫！对 ${target} 没有效果……`,
+        });
+      } else if (cmd === '-miss') {
+        if (activeMove) activeMove.missed = true;
+        const actor = this.resolveSlotName(parts[2]);
+        this.pushLog('move', `${actor} 的攻击没有命中！`);
+        this.pushStep({
+          kind: 'move_hit',
+          actorSide: activeMove?.attackerSide,
+          targetSide: activeMove?.attackerSide === 'player' ? 'opponent' : 'player',
+          playerHp: this.trackedHp.p1,
+          playerMaxHp: this.trackedHp.p1Max,
+          opponentHp: this.trackedHp.p2,
+          opponentMaxHp: this.trackedHp.p2Max,
+          missed: true,
+          bannerText: `${actor} 的【${activeMove?.moveCn || '攻击'}】落空了！`,
+        });
+      } else if (cmd === '-damage') {
+        const targetIsP1 = (parts[2] || '').startsWith('p1');
+        const targetSide: 'player' | 'opponent' = targetIsP1 ? 'player' : 'opponent';
+        const targetName = this.resolveSlotName(parts[2]);
+        const hpStr = parts[3] || '';
+        const fromTag = parts[4] ? parts[4].replace('[from] ', '') : '';
+        const src = fromTag ? `（${fromTag}）` : '';
+        this.pushLog('damage', `${targetName} 受到了伤害（HP: ${hpStr}）${src}`);
+
+        const prevHp = targetIsP1 ? this.trackedHp.p1 : this.trackedHp.p2;
+        const fallbackMax = targetIsP1 ? this.trackedHp.p1Max : this.trackedHp.p2Max;
+        const { hp: nextHp, maxHp } = this.parseHpFromToken(hpStr, fallbackMax);
+        const dmg = Math.max(0, prevHp - nextHp);
+
+        if (targetIsP1) {
+          this.trackedHp.p1 = nextHp;
+          this.trackedHp.p1Max = maxHp;
+        } else {
+          this.trackedHp.p2 = nextHp;
+          this.trackedHp.p2Max = maxHp;
+        }
+
+        // If this is a direct move hit on the opposing side (not recoil/item chip), generate full DamageBreakdownReport!
+        const isDirectHit = activeMove && !fromTag && activeMove.attackerSide !== targetSide && activeMove.basePower > 0;
+        if (isDirectHit && activeMove) {
+          const atkMon = activeMove.attackerMon;
+          const defMon = activeMove.defenderMon;
+          const isSpecial = activeMove.category === 'Special';
+          const atkBase = atkMon ? (isSpecial ? atkMon.storedStats.spa : atkMon.storedStats.atk) : 100;
+          const defBase = defMon ? (isSpecial ? defMon.storedStats.spd : defMon.storedStats.def) : 100;
+          const atkStage = atkMon ? (isSpecial ? atkMon.boosts.spa : atkMon.boosts.atk) : 0;
+          const defStage = defMon ? (isSpecial ? defMon.boosts.spd : defMon.boosts.def) : 0;
+          // Crit ignores negative attack stage & positive defense stage
+          const effAtkStage = activeMove.isCrit && atkStage < 0 ? 0 : atkStage;
+          const effDefStage = activeMove.isCrit && defStage > 0 ? 0 : defStage;
+          const atkEff = Math.max(1, Math.round(atkBase * stageMultiplier(effAtkStage)));
+          const defEff = Math.max(1, Math.round(defBase * stageMultiplier(effDefStage)));
+
+          const mults: DamageMultiplierItem[] = [];
+          const atkMeta = atkMon ? this.metaBySim.get(atkMon) : undefined;
+          const ownSide = activeMove.attackerSide === 'player' ? this.battle.p1 : this.battle.p2;
+          const ownAuras = this.getSideAuras(ownSide);
+
+          // STAB
+          const hasOrigType = atkMon?.species.types.includes(activeMove.moveType as any) || atkMon?.types.includes(activeMove.moveType as any);
+          const hasTeraMatch = atkMeta?.terastallized === activeMove.moveType;
+          let stabVal = 1;
+          if (hasOrigType && hasTeraMatch) {
+            stabVal = 2.0;
+            mults.push({ label: '太晶双本系 STAB', factor: '×2.0' });
+          } else if (hasOrigType || hasTeraMatch) {
+            stabVal = atkMon?.ability === 'adaptability' ? 2.0 : 1.5;
+            mults.push({ label: atkMon?.ability === 'adaptability' ? '适应力本系 STAB' : '本系一致 STAB', factor: `×${stabVal}` });
+          }
+
+          // Type effectiveness (respect Terastallized defensive type)
+          const defMeta2 = defMon ? this.metaBySim.get(defMon) : undefined;
+          const realDefTypes = defMon
+            ? (defMeta2?.terastallized && defMeta2.terastallized !== 'Stellar' ? [defMeta2.terastallized] : defMon.types)
+            : [];
+          const defTypesCn = realDefTypes.map(t => TYPE_CN[t] || t).join('·');
+          mults.push({
+            label: '属性克制',
+            factor: `×${activeMove.effectiveness}`,
+            detail: `${activeMove.moveTypeCn} → ${defTypesCn}`,
+          });
+
+          // Crit
+          if (activeMove.isCrit) {
+            mults.push({ label: '击中要害', factor: '×1.5', detail: '无视攻降与防升' });
+          }
+
+          // 14.5 Mechanics / Z / Dynamax / Bond / Aura
+          if ((activeMove.attackerSide === 'player' && this.turnTempFlags.p1Z) || (activeMove.attackerSide === 'opponent' && this.turnTempFlags.p2Z)) {
+            mults.push({ label: 'Z招式爆发', factor: '×1.65' });
+          } else if (atkMeta?.isDynamax) {
+            mults.push({ label: '极巨化强化', factor: '×1.3' });
+          }
+          if (atkMeta?.activeBond === 'now') {
+            mults.push({ label: '羁绊·趁现在', factor: '×1.5', detail: '必先手要害增幅' });
+          }
+          for (const aura of ownAuras) {
+            for (const h of aura.hooks) {
+              if (h.type === 'damage_multiplier_all' && h.value) {
+                mults.push({ label: `气场·${aura.title}`, factor: `×${h.value}` });
+              }
+            }
+          }
+          if (atkMon?.item === 'lifeorb') {
+            mults.push({ label: '生命宝珠', factor: '×1.3' });
+          }
+          if (activeMove.attackerSide === 'player' && this.turnTempFlags.p1Physics && !this.turnTempFlags.p1Physics.isMoveClash) {
+            const pv = this.turnTempFlags.p1Physics;
+            if (Math.abs(pv.damageMultiplier - 1) > 0.01) {
+              mults.push({
+                label: `物理交互·${pv.title}`,
+                factor: `×${pv.damageMultiplier.toFixed(2)}`,
+                detail: `D100=${pv.roll}/${pv.threshold}% (${pv.succeeded ? '成功' : '失误'})`,
+              });
+            }
+            if (pv.critBonus) {
+              mults.push({ label: '物理交互·弱点破防', factor: '×1.35', detail: '精准命中要害部位' });
+            }
+          }
+          if (activeMove.attackerSide === 'opponent' && this.turnTempFlags.p2Physics) {
+            const ep = this.turnTempFlags.p2Physics;
+            mults.push({ label: ep.label, factor: `×${ep.dmgMult.toFixed(2)}`, detail: ep.desc });
+          }
+
+          const lv = atkMon?.level || 50;
+          const baseCore = Math.floor((((2 * lv) / 5 + 2) * activeMove.basePower * (atkEff / defEff)) / 50) + 2;
+
+          const report: DamageBreakdownReport = {
+            id: this.nextReportId++,
+            turn: Math.max(1, this.battle.turn),
+            attackerSide: activeMove.attackerSide,
+            attackerName: atkMon ? this.displayName(atkMon) : '攻方',
+            defenderName: defMon ? this.displayName(defMon) : targetName,
+            moveNameCn: activeMove.moveCn,
+            moveType: activeMove.moveType,
+            moveTypeCn: activeMove.moveTypeCn,
+            categoryCn: activeMove.categoryCn,
+            basePower: activeMove.basePower,
+            accuracyText: activeMove.accuracyText,
+            hit: true,
+            isCrit: activeMove.isCrit,
+            effectiveness: activeMove.effectiveness,
+            attackerLevel: lv,
+            atkStatLabel: isSpecial ? '特攻' : '物攻',
+            atkBaseStat: atkBase,
+            atkStage: effAtkStage,
+            atkEffectiveStat: atkEff,
+            defStatLabel: isSpecial ? '特防' : '物防',
+            defBaseStat: defBase,
+            defStage: effDefStage,
+            defEffectiveStat: defEff,
+            multipliers: mults,
+            rawFormulaEstimate: baseCore,
+            finalDamage: dmg,
+            hpBefore: prevHp,
+            hpAfter: nextHp,
+            maxHp,
+            notes: [],
+          };
+          this.damageReports.push(report);
+          activeMove.reported = true;
+
+          const effNote = activeMove.effectiveness >= 4 ? '四倍绝佳！' : activeMove.effectiveness >= 2 ? '效果绝佳！' : activeMove.effectiveness < 1 ? '效果不佳…' : '';
+          this.pushStep({
+            kind: 'move_hit',
+            actorSide: activeMove.attackerSide,
+            targetSide,
+            playerHp: this.trackedHp.p1,
+            playerMaxHp: this.trackedHp.p1Max,
+            opponentHp: this.trackedHp.p2,
+            opponentMaxHp: this.trackedHp.p2Max,
+            damageAmount: dmg,
+            effectiveness: activeMove.effectiveness,
+            isCrit: activeMove.isCrit,
+            bannerText: `${targetName} 受到 ${dmg} 点伤害！${activeMove.isCrit ? '（要害！）' : ''}${effNote}`,
+            subText: `${report.atkStatLabel}${atkEff} vs ${report.defStatLabel}${defEff} · HP ${prevHp} → ${nextHp}/${maxHp}`,
+            breakdown: report,
+          });
+        } else {
+          this.pushStep({
+            kind: 'status',
+            targetSide,
+            playerHp: this.trackedHp.p1,
+            playerMaxHp: this.trackedHp.p1Max,
+            opponentHp: this.trackedHp.p2,
+            opponentMaxHp: this.trackedHp.p2Max,
+            damageAmount: dmg,
+            bannerText: `${targetName} 损失了 ${dmg} 点 HP${src}`,
+            subText: `当前 HP：${nextHp}/${maxHp}`,
+          });
+        }
+      } else if (cmd === '-heal') {
+        const targetIsP1 = (parts[2] || '').startsWith('p1');
+        const target = this.resolveSlotName(parts[2]);
+        const { hp: nextHp, maxHp } = this.parseHpFromToken(parts[3] || '', targetIsP1 ? this.trackedHp.p1Max : this.trackedHp.p2Max);
+        if (targetIsP1) this.trackedHp.p1 = nextHp;
+        else this.trackedHp.p2 = nextHp;
+        this.pushLog('status', `${target} 回复了体力（HP: ${parts[3]}）`);
+      } else if (cmd === '-status') {
+        const target = this.resolveSlotName(parts[2]);
+        const stCn = STATUS_CN[parts[3]] || parts[3];
+        this.pushLog('status', `${target} 陷入了【${stCn}】状态！`);
+        this.pushStep({ kind: 'status', bannerText: `${target} 陷入了【${stCn}】状态！` });
+      } else if (cmd === '-curestatus') {
+        const target = this.resolveSlotName(parts[2]);
+        this.pushLog('status', `${target} 的【${STATUS_CN[parts[3]] || parts[3]}】状态解除了！`);
+      } else if (cmd === '-boost') {
+        const target = this.resolveSlotName(parts[2]);
+        this.pushLog('status', `${target} 的 ${parts[3].toUpperCase()} 提升了 +${parts[4]} 阶！`);
+      } else if (cmd === '-unboost') {
+        const target = this.resolveSlotName(parts[2]);
+        this.pushLog('status', `${target} 的 ${parts[3].toUpperCase()} 下降了 -${parts[4]} 阶！`);
+      } else if (cmd === '-ability') {
+        const target = this.resolveSlotName(parts[2]);
+        this.pushLog('status', `${target} 发动了特性【${store.getAbilityCn(parts[3])}】！`);
+      } else if (cmd === '-weather') {
+        const w = WEATHER_CN[parts[2]] || parts[2];
+        if (w !== 'none') this.pushLog('field', `天气变为【${w}】！`);
+      } else if (cmd === 'switch' || cmd === 'drag') {
+        const monName = this.resolveSlotName(parts[2]);
+        const isP1 = (parts[2] || '').startsWith('p1');
+        const switchedSim = this.resolveSimMonFromToken(parts[2]);
+        const fallbackMax = switchedSim?.maxhp || (isP1 ? this.trackedHp.p1Max : this.trackedHp.p2Max) || 100;
+        const parsedHp = parts[4]
+          ? this.parseHpFromToken(parts[4], fallbackMax)
+          : { hp: switchedSim?.hp ?? fallbackMax, maxHp: fallbackMax };
+        if (isP1) {
+          this.trackedHp.p1 = parsedHp.hp;
+          this.trackedHp.p1Max = parsedHp.maxHp;
+        } else {
+          this.trackedHp.p2 = parsedHp.hp;
+          this.trackedHp.p2Max = parsedHp.maxHp;
+        }
+        let switchedMon: ActiveMonView | undefined;
+        if (switchedSim) {
+          const ownSide = isP1 ? this.battle.p1 : this.battle.p2;
+          const oppSide = isP1 ? this.battle.p2 : this.battle.p1;
+          const view = this.toActiveMonView(switchedSim, ownSide.pokemon.indexOf(switchedSim), oppSide.active[0]);
+          switchedMon = { ...view, hp: parsedHp.hp, maxHp: parsedHp.maxHp };
+        }
+        this.pushLog('system', `${monName} 上场了！`);
+        this.pushStep({
+          kind: 'switch',
+          actorSide: isP1 ? 'player' : 'opponent',
+          playerHp: this.trackedHp.p1,
+          playerMaxHp: this.trackedHp.p1Max,
+          opponentHp: this.trackedHp.p2,
+          opponentMaxHp: this.trackedHp.p2Max,
+          switchedMon,
+          bannerText: `${monName} 跃上战场！`,
+        });
+      } else if (cmd === 'faint') {
+        const target = this.resolveSlotName(parts[2]);
+        const isP1 = (parts[2] || '').startsWith('p1');
+        if (isP1) this.trackedHp.p1 = 0;
+        else this.trackedHp.p2 = 0;
+        this.pushLog('status', `${target} 失去了战斗能力！`);
+        this.pushStep({
+          kind: 'faint',
+          targetSide: isP1 ? 'player' : 'opponent',
+          playerHp: this.trackedHp.p1,
+          playerMaxHp: this.trackedHp.p1Max,
+          opponentHp: this.trackedHp.p2,
+          opponentMaxHp: this.trackedHp.p2Max,
+          bannerText: `${target} 失去了战斗能力！`,
+        });
+      }
+    }
+    return slice;
+  }
+
+  private resolveSimMonFromToken(token?: string): SimPokemon | null {
+    if (!token) return null;
+    const isP1 = token.startsWith('p1');
+    const isP2 = token.startsWith('p2');
+    const rawName = token.includes(': ') ? token.split(': ')[1] : token;
+    const side = isP1 ? this.battle.p1 : isP2 ? this.battle.p2 : null;
+    if (!side) return null;
+    return (
+      side.pokemon.find(p => p.name === rawName || p.species.name === rawName) ||
+      side.active[0] ||
+      null
+    );
+  }
+
+  private resolveSlotName(token?: string): string {
+    if (!token) return '宝可梦';
+    const isP1 = token.startsWith('p1');
+    const isP2 = token.startsWith('p2');
+    const rawName = token.includes(': ') ? token.split(': ')[1] : token;
+    const side = isP1 ? this.battle.p1 : isP2 ? this.battle.p2 : null;
+    if (side) {
+      const found = side.pokemon.find(p => p.name === rawName || p.species.name === rawName);
+      if (found) return `${isP2 ? '对手的 ' : ''}${this.displayName(found)}`;
+    }
+    const sp = store.findSpecies(rawName);
+    return `${isP2 ? '对手的 ' : ''}${sp?.nameCn || rawName}`;
+  }
+
+  private postTurnProcessing() {
+    // Settle EXP for any newly fainted opponent Pokémon
+    for (const foe of this.battle.p2.pokemon) {
+      if (foe.fainted) this.settleExpForDefeated(foe);
+    }
+    this.checkBattleEnd();
+  }
+
+  private settleExpForDefeated(foe: SimPokemon) {
+    const foeMeta = this.metaBySim.get(foe);
+    if (!foeMeta || foeMeta.expSettled) return;
+    foeMeta.expSettled = true;
+
+    // 14.5 Step F-1 EXP formula: foeLv * 18 * (trainer 1.5 / wild 1.0)
+    const mult = this.config.kind === 'wild' ? 1.0 : 1.5;
+    const basePool = Math.round(foe.level * 18 * mult);
+
+    for (const ally of this.battle.p1.pokemon) {
+      const meta = this.metaBySim.get(ally);
+      if (!meta || ally.fainted) continue;
+      const gain = meta.participated ? basePool : Math.round(basePool * 0.5);
+      const src = meta.source;
+      const oldLv = src.level;
+      src.exp = (src.exp || 0) + gain;
+
+      let threshold = Math.round(16 * src.level + 0.6 * src.level * src.level);
+      while (src.exp >= threshold && src.level < 100) {
+        src.exp -= threshold;
+        src.level++;
+        (ally as any).level = src.level;
+        threshold = Math.round(16 * src.level + 0.6 * src.level * src.level);
+      }
+      if (src.level > oldLv) {
+        this.recomputeModdedStats(ally, meta, this.getSideAuras(this.battle.p1), false);
+      }
+      src.nextLevelExp = threshold;
+
+      let evolvedTo: string | undefined;
+      let newlyLearned: string[] = [];
+      if (src.level > oldLv) {
+        const sp = store.findSpecies(src.speciesId);
+        if (sp && sp.evos.length > 0 && sp.evoLevel && src.level >= sp.evoLevel) {
+          const nextSp = store.findSpecies(sp.evos[0]);
+          if (nextSp) evolvedTo = nextSp.nameCn;
+        }
+        // Automatically record all newly unlocked level-up moves into permanent learnedMoves pool (no forced forgetting!)
+        const unlocked = getNewlyUnlockedLevelUpMoves(src.speciesId, oldLv, src.level);
+        if (unlocked.length > 0) {
+          const pool = new Set(ensureLearnedMoves(src));
+          for (const mvId of unlocked) {
+            if (!pool.has(mvId)) newlyLearned.push(mvId);
+            pool.add(mvId);
+          }
+          src.learnedMoves = Array.from(pool);
+        }
+        const learnText =
+          newlyLearned.length > 0
+            ? `（领悟新招式：${newlyLearned.map(m => store.getMoveCn(m)).join('、')}，已收入招式库，战后可自由换装！）`
+            : '';
+        this.pushLog('exp', `${this.displayName(ally)} 获得 ${gain} EXP，升至 Lv.${src.level}！${evolvedTo ? `（达到进化条件：可进化为 ${evolvedTo}！）` : ''}${learnText}`);
+      } else {
+        this.pushLog('exp', `${this.displayName(ally)} 获得 ${gain} EXP（${src.exp}/${threshold}）`);
+      }
+
+      const existing = this.pendingExpGains.find(g => g.uid === src.uid);
+      if (existing) {
+        existing.expAdded += gain;
+        existing.newLevel = src.level;
+        if (evolvedTo) existing.evolvedTo = evolvedTo;
+        if (newlyLearned.length > 0) {
+          existing.learnedMoves = Array.from(new Set([...(existing.learnedMoves || []), ...newlyLearned]));
+        }
+      } else {
+        this.pendingExpGains.push({
+          uid: src.uid,
+          nameCn: this.displayName(ally),
+          expAdded: gain,
+          oldLevel: oldLv,
+          newLevel: src.level,
+          evolvedTo,
+          learnedMoves: newlyLearned.length > 0 ? newlyLearned : undefined,
+        });
+      }
+    }
+  }
+
+  private checkBattleEnd() {
+    if (this.ended) return;
+    const p1Alive = this.battle.p1.pokemon.some(p => !p.fainted && p.hp > 0);
+    const p2Alive = this.battle.p2.pokemon.some(p => !p.fainted && p.hp > 0);
+
+    if (!p2Alive && p1Alive) {
+      this.ended = true;
+      this.winner = 'player';
+      this.finalizeBattle('player');
+    } else if (!p1Alive && p2Alive) {
+      this.ended = true;
+      this.winner = 'opponent';
+      this.finalizeBattle('opponent');
+    } else if (!p1Alive && !p2Alive) {
+      this.ended = true;
+      this.winner = 'draw';
+      this.finalizeBattle('draw');
+    } else if (this.battle.ended) {
+      this.ended = true;
+      const w = this.battle.winner === this.battle.p1.name ? 'player' : this.battle.winner === this.battle.p2.name ? 'opponent' : 'draw';
+      this.winner = w;
+      this.finalizeBattle(w);
+    }
+  }
+
+  private finalizeBattle(winner: BattleSummary['winner']) {
+    const maxFoeLv = Math.max(...this.battle.p2.pokemon.map(p => p.level), 1);
+    const prizeMult = this.config.kind === 'gym' ? 400 : this.config.kind === 'e4' || this.config.kind === 'champion' ? 500 : this.config.kind === 'wild' ? 0 : 100;
+    const prizeMoney = winner === 'player' ? maxFoeLv * prizeMult : 0;
+
+    const playerSurvivors = this.battle.p1.pokemon.map(p => ({
+      nameCn: this.displayName(p),
+      hp: p.hp,
+      maxHp: p.maxhp,
+      level: p.level,
+      fainted: p.fainted || p.hp <= 0,
+    }));
+
+    const outcomeLabel =
+      winner === 'player' ? '我方获胜' :
+      winner === 'caught' ? `成功收服 ${this.caughtPokemon?.nameCn}` :
+      winner === 'escaped' ? '成功脱离战斗' :
+      winner === 'draw' ? '双方同归于尽平局' : '我方全灭战败';
+
+    this.pushLog('result', `【战斗结束】${outcomeLabel}！${prizeMoney > 0 ? `获得奖金 ₽${prizeMoney}。` : ''}`);
+
+    const briefLines = [
+      `[真实引擎战报] 对手：${this.config.opponentTitle ? this.config.opponentTitle + ' ' : ''}${this.config.opponentName}（${this.config.kind}，场地：${this.field.nameCn}）`,
+      `结果：${outcomeLabel}，历时 ${Math.max(1, this.battle.turn)} 回合${prizeMoney > 0 ? `，奖金 ₽${prizeMoney}` : ''}。`,
+      this.caughtPokemon ? `收服：Lv.${this.caughtPokemon.level} ${this.caughtPokemon.shiny ? '闪光' : ''}${this.caughtPokemon.nameCn}。` : '',
+      `我方状态：${playerSurvivors.map(s => `${s.nameCn}(Lv.${s.level} ${s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`})`).join('、')}。`,
+      this.pendingExpGains.filter(g => g.newLevel > g.oldLevel).length > 0
+        ? `升级成长：${this.pendingExpGains.filter(g => g.newLevel > g.oldLevel).map(g => `${g.nameCn} Lv.${g.oldLevel}→${g.newLevel}${g.evolvedTo ? `(可进化:${g.evolvedTo})` : ''}${g.learnedMoves && g.learnedMoves.length > 0 ? `(领悟新招式入库:${g.learnedMoves.map(m => store.getMoveCn(m)).join('·')})` : ''}`).join('、')}。`
+        : '',
+      this.highlights.length > 0 ? `高光与演出名场面：${this.highlights.slice(0, 10).join('；')}。` : '',
+    ].filter(Boolean);
+
+    this.summary = {
+      winner,
+      turns: Math.max(1, this.battle.turn),
+      opponentName: this.config.opponentName,
+      battleKind: this.config.kind,
+      caughtPokemon: this.caughtPokemon,
+      playerSurvivors,
+      expGains: this.pendingExpGains,
+      prizeMoney,
+      highlights: this.highlights,
+      narrativeBrief: briefLines.join('\n'),
+    };
+  }
+
+  private isAwaitingForceSwitch(): boolean {
+    if (this.ended) return false;
+    const act = this.battle.p1.active[0];
+    if (act && !act.fainted && act.hp > 0) return false;
+    return Boolean(this.battle.p1.pokemon.some(p => !p.fainted && p.hp > 0));
+  }
+
+  private toActiveMonView(mon: SimPokemon, slot: number, target?: SimPokemon): ActiveMonView {
+    const meta = this.metaBySim.get(mon)!;
+    const moves: MoveSlotView[] = mon.moveSlots.map(ms => {
+      const dexMove = this.battle.dex.moves.get(ms.id);
+      const cnMove = store.movesById[ms.id];
+      const eff = dexMove.basePower > 0 && target ? getTypeEffectiveness(dexMove.type, target.types) : undefined;
+      const stab = dexMove.basePower > 0 && (mon.types.includes(dexMove.type) || meta.terastallized === dexMove.type);
+      return {
+        id: ms.id,
+        name: dexMove.name,
+        nameCn: cnMove?.nameCn || dexMove.name,
+        type: dexMove.type,
+        typeCn: TYPE_CN[dexMove.type] || dexMove.type,
+        category: dexMove.category as 'Physical' | 'Special' | 'Status',
+        categoryCn: cnMove?.categoryCn || dexMove.category,
+        basePower: dexMove.basePower,
+        accuracy: dexMove.accuracy,
+        pp: ms.pp,
+        maxpp: ms.maxpp,
+        disabled: Boolean(ms.disabled),
+        effectiveness: eff,
+        stab,
+        descCn: cnMove?.descCn || dexMove.shortDesc || '',
+      };
+    });
+
+    return {
+      slot,
+      uid: meta.uid,
+      speciesId: mon.species.id,
+      speciesNum: mon.species.num || store.findSpecies(mon.species.id)?.num || 25,
+      nameCn: this.displayName(mon),
+      nickname: meta.source.nickname,
+      level: mon.level,
+      gender: mon.gender || 'N',
+      shiny: meta.source.shiny,
+      types: [...mon.types],
+      typesCn: mon.types.map(t => TYPE_CN[t] || t),
+      hp: mon.hp,
+      maxHp: mon.maxhp,
+      hpPercent: Math.round((mon.hp / Math.max(1, mon.maxhp)) * 100),
+      fainted: mon.fainted || mon.hp <= 0,
+      status: mon.status ? STATUS_CN[mon.status] || mon.status : '',
+      abilityId: mon.ability,
+      abilityCn: store.getAbilityCn(mon.ability),
+      itemId: mon.item || '',
+      itemCn: mon.item ? store.getItemCn(mon.item) : '无',
+      stats: {
+        hp: mon.maxhp,
+        atk: mon.storedStats.atk,
+        def: mon.storedStats.def,
+        spa: mon.storedStats.spa,
+        spd: mon.storedStats.spd,
+        spe: mon.storedStats.spe,
+      },
+      boosts: { ...mon.boosts },
+      isPartner: meta.source.isPartner,
+      partnerTier:
+        meta.source.isPartner && mon.side?.id === 'p1'
+          ? getPartnerTierByCommandLevel(this.config.playerCommandLevel)
+          : meta.source.partnerTier,
+      bossKind: meta.source.bossKind,
+      isMega: meta.isMega,
+      isDynamax: meta.isDynamax,
+      dynamaxTurnsLeft: meta.dynamaxTurnsLeft,
+      terastallized: meta.terastallized,
+      usedZMove: meta.usedZMove,
+      happiness: meta.source.happiness,
+      bondUsed: meta.bondUsed,
+      shieldStacks: meta.shieldStacks,
+      shieldPhasesTriggered: meta.shieldPhasesTriggered,
+      moves,
+    };
+  }
+
+  public getSnapshot(): BattleSnapshot {
+    const p1 = this.battle.p1;
+    const p2 = this.battle.p2;
+    const p1Act = p1.active[0] || p1.pokemon[0];
+    const p2Act = p2.active[0] || p2.pokemon[0];
+
+    const weatherId = this.battle.field.weather;
+    const terrainId = this.battle.field.terrain;
+
+    return {
+      battleId: this.battleId,
+      kind: this.config.kind,
+      turn: Math.max(1, this.battle.turn),
+      ended: this.ended,
+      winner: this.winner,
+      awaitingForceSwitch: this.isAwaitingForceSwitch(),
+      field: this.field,
+      weather: weatherId ? WEATHER_CN[this.battle.dex.conditions.get(weatherId).name] || weatherId : '晴朗',
+      terrain: terrainId ? TERRAIN_CN[terrainId] || terrainId : '常规',
+      playerName: this.config.playerName,
+      playerVitality: this.playerVitality,
+      playerMaxVitality: this.config.playerMaxVitality,
+      playerMechanicsUsed: this.playerMechanicsUsed,
+      playerMechanicsLimit: this.config.playerMechanicsLimit,
+      playerAura: this.config.playerAura,
+      playerActive: this.toActiveMonView(p1Act, p1.pokemon.indexOf(p1Act), p2Act),
+      playerBench: p1.pokemon.map((m, i) => this.toActiveMonView(m, i, p2Act)),
+      opponentName: this.config.opponentName,
+      opponentTitle: this.config.opponentTitle,
+      opponentTactic: this.config.opponentTactic,
+      aiDifficulty: this.config.aiDifficulty,
+      aiDifficultyLabel: BATTLE_AI_DIFFICULTY_META[this.config.aiDifficulty]?.label || this.config.aiDifficulty,
+      aiEngineId: battleAiRegistry.resolve(this.config.aiEngineId).id,
+      aiEngineName: battleAiRegistry.resolve(this.config.aiEngineId).name,
+      lastOpponentIntent: this.lastOpponentIntent || undefined,
+      enemyTactics: this.enemyTactics.map(t => ({ ...t })),
+      physicsRepeatCounts: { ...this.playerPhysicsPatternCounts },
+      opponentMechanicsUsed: this.opponentMechanicsUsed,
+      opponentMechanicsLimit: this.config.opponentMechanicsLimit,
+      opponentAura: this.config.opponentAura,
+      opponentBossAura: this.config.opponentBossAura,
+      opponentActive: this.toActiveMonView(p2Act, p2.pokemon.indexOf(p2Act), p1Act),
+      opponentBench: p2.pokemon.map((m, i) => this.toActiveMonView(m, i, p1Act)),
+      canCatch: this.config.canCatch,
+      canRun: this.config.canRun,
+      bagItems: { ...this.bagItems },
+      logs: this.logs.slice(-60),
+      turnEvents: this.currentTurnSteps,
+      damageReports: this.damageReports.slice(-24),
+      lastSpeedComparison: this.lastSpeedComparison,
+      summary: this.summary,
+    };
+  }
+}
+
+export const activeBattles = new Map<string, ModdedPokemonBattle>();

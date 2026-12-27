@@ -1,0 +1,981 @@
+import type {
+  AiProfilesMap,
+  AiProviderConfig,
+  AuraSpec,
+  BattleAiDifficulty,
+  BattleAiMode,
+  BattleKind,
+  DynamicFieldId,
+  DynamicFieldSpec,
+  JudgeAiConfig,
+  PartnerTier,
+  UtahaPresetConfig,
+} from './types';
+import { SHOWDOWN_FORM_SPRITE_MAP } from './sprite-form-map';
+
+export const DEFAULT_JUDGE_AI_CONFIG: JudgeAiConfig = {
+  mode: 'disabled',
+  useSeparateModel: false,
+  provider: 'vertex',
+  model: 'gemini-3-flash-preview',
+  enableEnemyPhysics: false,
+};
+
+/** Check whether an AiProviderConfig has valid credentials configured */
+export function isAiProviderConfigured(ai?: Partial<AiProviderConfig> | null): boolean {
+  if (!ai) return false;
+  if (ai.provider === 'vertex') {
+    if (ai.vertexAuthMode === 'serviceAccountJson') {
+      return Boolean(ai.vertexServiceAccountJson && ai.vertexServiceAccountJson.trim().length > 20);
+    }
+    return Boolean(ai.apiKey && ai.apiKey.trim().length > 4);
+  }
+  return Boolean(ai.apiKey && ai.apiKey.trim().length > 4);
+}
+
+export const ALL_REGIONS_CITIES: Record<string, { cities: string[]; defaultField: DynamicFieldId }> = {
+  关都地区: {
+    defaultField: 'urban_street',
+    cities: ['真新镇', '常青市', '深灰市', '华蓝市', '枯叶市', '紫苑镇', '玉虹市', '浅红市', '金黄市', '红莲镇', '石英高原', '七之岛'],
+  },
+  城都地区: {
+    defaultField: 'dense_forest',
+    cities: ['若叶镇', '吉花市', '桔梗市', '桧皮镇', '满金市', '缘朱市', '浅葱市', '湛蓝市', '卡吉镇', '烟墨市', '白银山'],
+  },
+  丰缘地区: {
+    defaultField: 'flooded_cave',
+    cities: ['未白镇', '古玫镇', '橙华市', '卡那兹市', '武斗镇', '凯那市', '紫堇市', '绿茵镇', '秋叶镇', '釜炎镇', '茵郁市', '水静市', '绿岭市', '琉璃市', '暮水镇', '彩悠市'],
+  },
+  神奥地区: {
+    defaultField: 'ancient_ruins',
+    cities: ['双叶镇', '真砂镇', '祝庆市', '黑金市', '花苑镇', '百代市', '家缘市', '随意镇', '帷幕市', '野原市', '神和镇', '水脉市', '雪峰市', '滨海市', '宝可梦联盟', '洗翠古遗迹'],
+  },
+  合众地区: {
+    defaultField: 'urban_street',
+    cities: ['鹿子镇', '唐草镇', '三曜市', '七宝市', '飞云市', '雷文市', '帆巴市', '吹寄市', '雪花市', '金轮镇', '双龙市', '笼目镇', '涟漪镇', '黑色市', '白森林', '桧扇市', '算木镇', '立涌市', '山路镇', '青海波市', '宝可梦联盟'],
+  },
+  卡洛斯地区: {
+    defaultField: 'urban_street',
+    cities: ['朝香镇', '名水镇', '白檀市', '古木镇', '遥香市', '石香镇', '古香镇', '娑罗市', '比翼市', '密阿雷市', '香薰市', '风絮镇', '百刻市', '连理镇', '映雪市', '奇楠市', '宝可梦联盟'],
+  },
+  阿罗拉地区: {
+    defaultField: 'volcanic_crater',
+    cities: ['利利小镇', '好奥乐市', '慷待市', '欧哈纳镇', '可霓可市', '魄镇', '卡璞村', '马利埃静市', '海洋居民之村', '以太乐园', '拉纳基拉山'],
+  },
+  伽勒尔地区: {
+    defaultField: 'wind_valley',
+    cities: ['化朗镇', '木杆镇', '机擎市', '草路镇', '水舟镇', '拳关市', '溯传镇', '舞姿镇', '战竞镇', '尖钉镇', '宫门市', '铠之孤岛', '王冠雪原'],
+  },
+  帕底亚地区: {
+    defaultField: 'ancient_ruins',
+    cities: ['小匙镇', '平碟镇', '桌台市', '圆模镇', '深钵镇', '酿光市', '渍沁镇', '玻瓶市', '锦汇镇', '穴扎镇', '焙固镇', '冰柜镇', '霜抹山', '宝可梦联盟', '北上乡', '蓝莓学园'],
+  },
+  橘子群岛: {
+    defaultField: 'flooded_cave',
+    cities: ['岱柑岛', '夏干岛', '奈普鲁岛', '柚子岛', '榴柑岛', '橘子联盟·胜利岛'],
+  },
+  欧雷地区: {
+    defaultField: 'volcanic_crater',
+    cities: ['黄铁镇', '玛瑙村', '绿洲镇', '港口城', '暗影实验室', '对战山'],
+  },
+  '菲欧雷/阿尔米亚/奥卜利比亚': {
+    defaultField: 'dense_forest',
+    cities: ['风来镇', '秋季城', '冬城', '夏城', '微风镇', '游侠联盟本部', '奥卜利比亚群岛'],
+  },
+  特殊剧场版地标: {
+    defaultField: 'ancient_ruins',
+    cities: ['水都奥多马雷', '欧鲁德朗城', '风来城', '对战开拓区'],
+  },
+};
+
+export const CREATOR_ORGS = [
+  '火箭队', '海洋队', '熔岩队', '银河队', '等离子队', '闪焰队',
+  '骷髅队', '以太基金会', '天星队', '探索者队', '抢夺队', '呐喊团', '宝可梦巡护员',
+];
+
+export interface IdentityOption {
+  key: string;
+  brief: string;
+  self?: boolean;
+  extra?: { label: string; placeholder: string; options?: string[]; suffix?: string };
+}
+
+export const CREATOR_IDENTITY_GROUPS: { group: string; items: IdentityOption[] }[] = [
+  {
+    group: '竞技｜徽章',
+    items: [
+      { key: '训练家', brief: '巡回各地挑战道馆，集齐8枚徽章报名联盟大会。无论胜负，馆主都会指点本地机制道具的取得处。' },
+      { key: '馆主', brief: '开局即持本地区8枚徽章，守擂时兼办联盟下派的本地事务。', extra: { label: '道馆属性', placeholder: '例如：岩石 / 水 / 超能力', suffix: '系馆主' } },
+      { key: '天王', brief: '联盟本部四席之一，接受挑战并受联盟指派处置地区级难题。', extra: { label: '专长属性', placeholder: '例如：冰 / 幽灵 / 龙', suffix: '系天王' } },
+      { key: '冠军', brief: '地区最强者，对外代表联盟处置神兽危机与跨地区交涉。', extra: { label: '所属地区', placeholder: '例如：关都 / 丰缘 / 神奥', suffix: '冠军' } },
+    ],
+  },
+  {
+    group: '演艺｜缎带',
+    items: [
+      { key: '协调家', brief: '带搭档巡回各城镇参加华丽大赛，集齐5枚缎带报名大型庆典。' },
+      { key: '表演者', brief: '带宝可梦各地出外景拍摄特摄、舞台剧与广告，凭作品反响赢取缎带。' },
+    ],
+  },
+  {
+    group: '学术｜学徽',
+    items: [
+      { key: '研究员', brief: '受研究所委托赴野外记录宝可梦习性、地区形态与传说目击，发表成果获学徽。' },
+      { key: '观察家', brief: '潜行追踪、记录族群演替与罕见行为，以观察层级换取学徽。' },
+    ],
+  },
+  {
+    group: '护育｜育成章',
+    items: [
+      { key: '培育家', brief: '各地旅行培育宝可梦、制作宝芬料理提升个体值与亲密度，凭实绩获育成章。' },
+      { key: '乔伊', brief: '宝可梦中心轮值救治伤病，育成章5枚起兼任宝可梦监察官。' },
+    ],
+  },
+  {
+    group: '技艺｜奖章',
+    items: [
+      { key: '赛事选手', brief: '巡回参加陆地/冲浪/空中竞速与拉力赛，凭名次赢取奖章。' },
+      { key: '寻宝家', brief: '跨地区寻回化石、机制遗物与珍贵委托品。' },
+    ],
+  },
+  {
+    group: '秩序｜勋章',
+    items: [
+      { key: '君莎', brief: '辖区警官，查办盗窃、非法交易、猎人陷阱与组织据点案件。' },
+      { key: '搜查官', brief: '国际警察外勤，跨地区秘密卧底调查大型反派阴谋。' },
+    ],
+  },
+  {
+    group: '组织｜徽记',
+    items: [
+      { key: '组织成员', brief: '效力于某大型组织，完成上级行动晋升取徽记。', extra: { label: '所属组织', placeholder: '选择或自填组织名', options: CREATOR_ORGS } },
+    ],
+  },
+  {
+    group: '宝可梦｜护符',
+    items: [
+      { key: '野生宝可梦', self: true, brief: '玩家自身即是宝可梦（占队伍1号槽），走访族群通过试炼收集护符成为霸主！' },
+      { key: '某人的宝可梦', self: true, brief: '玩家作为某位训练家的宝可梦（占队伍1号槽），随主人一同旅行与战斗。', extra: { label: '主人名字', placeholder: '例如：小茂 / 竹兰 / 莎莉娜', suffix: '的宝可梦' } },
+    ],
+  },
+];
+
+export const DEFAULT_AI_PROFILES: AiProfilesMap = {
+  openai: {
+    provider: 'openai',
+    apiKey: '',
+    baseUrl: 'https://api.openai.com/v1',
+    model: 'gpt-4.1',
+    temperature: 1.0,
+    topP: 1.0,
+    maxTokens: 8192,
+    stream: true,
+    reasoningEffort: 'low',
+    thinkingBudget: 2048,
+    disableSafetyFilters: true,
+    vertexProjectId: '',
+    vertexLocation: 'global',
+    vertexAuthMode: 'apiKey',
+    vertexServiceAccountJson: '',
+    vertexModelFamily: 'gemini',
+    anthropicVersion: '2023-06-01',
+    enablePromptCache: true,
+    enablePrefill: false,
+    customHeadersJson: '{}',
+  },
+  google: {
+    provider: 'google',
+    apiKey: '',
+    baseUrl: 'https://generativelanguage.googleapis.com',
+    model: 'gemini-2.5-pro',
+    temperature: 1.0,
+    topP: 1.0,
+    maxTokens: 8192,
+    stream: true,
+    reasoningEffort: 'low',
+    thinkingBudget: 2048,
+    disableSafetyFilters: true,
+    vertexProjectId: '',
+    vertexLocation: 'global',
+    vertexAuthMode: 'apiKey',
+    vertexServiceAccountJson: '',
+    vertexModelFamily: 'gemini',
+    anthropicVersion: '2023-06-01',
+    enablePromptCache: true,
+    enablePrefill: false,
+    customHeadersJson: '{}',
+  },
+  vertex: {
+    provider: 'vertex',
+    apiKey: '',
+    baseUrl: '',
+    model: 'gemini-3-flash-preview',
+    temperature: 1.0,
+    topP: 1.0,
+    maxTokens: 8192,
+    stream: true,
+    reasoningEffort: 'low',
+    thinkingBudget: 2048,
+    disableSafetyFilters: true,
+    vertexProjectId: '',
+    vertexLocation: 'global',
+    vertexAuthMode: 'serviceAccountJson',
+    vertexServiceAccountJson: '',
+    vertexModelFamily: 'gemini',
+    anthropicVersion: '2023-06-01',
+    enablePromptCache: true,
+    enablePrefill: false,
+    customHeadersJson: '{}',
+  },
+  claude: {
+    provider: 'claude',
+    apiKey: '',
+    baseUrl: 'https://api.anthropic.com',
+    model: 'claude-sonnet-4-20250514',
+    temperature: 1.0,
+    topP: 1.0,
+    maxTokens: 8192,
+    stream: true,
+    reasoningEffort: 'low',
+    thinkingBudget: 2048,
+    disableSafetyFilters: true,
+    vertexProjectId: '',
+    vertexLocation: 'global',
+    vertexAuthMode: 'apiKey',
+    vertexServiceAccountJson: '',
+    vertexModelFamily: 'gemini',
+    anthropicVersion: '2023-06-01',
+    enablePromptCache: true,
+    enablePrefill: false,
+    customHeadersJson: '{}',
+  },
+};
+
+export const TYPE_CN: Record<string, string> = {
+  Normal: '一般', Fire: '火', Water: '水', Electric: '电', Grass: '草', Ice: '冰',
+  Fighting: '格斗', Poison: '毒', Ground: '地面', Flying: '飞行', Psychic: '超能力',
+  Bug: '虫', Rock: '岩石', Ghost: '幽灵', Dragon: '龙', Dark: '恶', Steel: '钢',
+  Fairy: '妖精', Stellar: '星晶',
+};
+
+export const TYPE_COLORS: Record<string, string> = {
+  Normal: '#9FA19F', Fire: '#E62829', Water: '#2980EF', Electric: '#FAC000',
+  Grass: '#3FA129', Ice: '#3DCEF3', Fighting: '#FF8000', Poison: '#9141CB',
+  Ground: '#915121', Flying: '#81B9EF', Psychic: '#EF4179', Bug: '#91A119',
+  Rock: '#AFA981', Ghost: '#704170', Dragon: '#5060E1', Dark: '#624D4E',
+  Steel: '#60A1B8', Fairy: '#EF70EF', Stellar: '#40B5A5',
+};
+
+export const NATURES_CN: Record<string, { cn: string; plus?: string; minus?: string }> = {
+  Hardy: { cn: '勤奋' }, Lonely: { cn: '怕寂寞', plus: 'atk', minus: 'def' },
+  Brave: { cn: '勇敢', plus: 'atk', minus: 'spe' }, Adamant: { cn: '固执', plus: 'atk', minus: 'spa' },
+  Naughty: { cn: '顽皮', plus: 'atk', minus: 'spd' }, Bold: { cn: '大胆', plus: 'def', minus: 'atk' },
+  Docile: { cn: '坦率' }, Relaxed: { cn: '悠闲', plus: 'def', minus: 'spe' },
+  Impish: { cn: '淘气', plus: 'def', minus: 'spa' }, Lax: { cn: '乐天', plus: 'def', minus: 'spd' },
+  Timid: { cn: '胆小', plus: 'spe', minus: 'atk' }, Hasty: { cn: '急躁', plus: 'spe', minus: 'def' },
+  Serious: { cn: '认真' }, Jolly: { cn: '爽朗', plus: 'spe', minus: 'spa' },
+  Naive: { cn: '天真', plus: 'spe', minus: 'spd' }, Modest: { cn: '内敛', plus: 'spa', minus: 'atk' },
+  Mild: { cn: '慢吞吞', plus: 'spa', minus: 'def' }, Quiet: { cn: '冷静', plus: 'spa', minus: 'spe' },
+  Bashful: { cn: '害羞' }, Rash: { cn: '马虎', plus: 'spa', minus: 'spd' },
+  Calm: { cn: '温和', plus: 'spd', minus: 'atk' }, Gentle: { cn: '温顺', plus: 'spd', minus: 'def' },
+  Sassy: { cn: '自大', plus: 'spd', minus: 'spe' }, Careful: { cn: '慎重', plus: 'spd', minus: 'spa' },
+  Quirky: { cn: '浮躁' },
+};
+
+export const TYPE_CHART: Record<string, Record<string, number>> = {
+  Normal: { Rock: 0.5, Steel: 0.5, Ghost: 0 },
+  Fire: { Bug: 2, Grass: 2, Ice: 2, Steel: 2, Dragon: 0.5, Fire: 0.5, Rock: 0.5, Water: 0.5 },
+  Water: { Fire: 2, Ground: 2, Rock: 2, Dragon: 0.5, Grass: 0.5, Water: 0.5 },
+  Electric: { Flying: 2, Water: 2, Dragon: 0.5, Electric: 0.5, Grass: 0.5, Ground: 0 },
+  Grass: { Ground: 2, Rock: 2, Water: 2, Bug: 0.5, Dragon: 0.5, Fire: 0.5, Flying: 0.5, Grass: 0.5, Poison: 0.5, Steel: 0.5 },
+  Ice: { Dragon: 2, Flying: 2, Grass: 2, Ground: 2, Fire: 0.5, Ice: 0.5, Steel: 0.5, Water: 0.5 },
+  Fighting: { Dark: 2, Ice: 2, Normal: 2, Rock: 2, Steel: 2, Bug: 0.5, Fairy: 0.5, Flying: 0.5, Poison: 0.5, Psychic: 0.5, Ghost: 0 },
+  Poison: { Fairy: 2, Grass: 2, Ghost: 0.5, Ground: 0.5, Poison: 0.5, Rock: 0.5, Steel: 0 },
+  Ground: { Electric: 2, Fire: 2, Poison: 2, Rock: 2, Steel: 2, Bug: 0.5, Grass: 0.5, Flying: 0 },
+  Flying: { Bug: 2, Fighting: 2, Grass: 2, Electric: 0.5, Rock: 0.5, Steel: 0.5 },
+  Psychic: { Fighting: 2, Poison: 2, Psychic: 0.5, Steel: 0.5, Dark: 0 },
+  Bug: { Dark: 2, Grass: 2, Psychic: 2, Fairy: 0.5, Fighting: 0.5, Fire: 0.5, Flying: 0.5, Ghost: 0.5, Poison: 0.5, Steel: 0.5 },
+  Rock: { Bug: 2, Fire: 2, Flying: 2, Ice: 2, Fighting: 0.5, Ground: 0.5, Steel: 0.5 },
+  Ghost: { Ghost: 2, Psychic: 2, Dark: 0.5, Normal: 0 },
+  Dragon: { Dragon: 2, Steel: 0.5, Fairy: 0 },
+  Dark: { Ghost: 2, Psychic: 2, Dark: 0.5, Fairy: 0.5, Fighting: 0.5 },
+  Steel: { Fairy: 2, Ice: 2, Rock: 2, Electric: 0.5, Fire: 0.5, Steel: 0.5, Water: 0.5 },
+  Fairy: { Dark: 2, Dragon: 2, Fighting: 2, Fire: 0.5, Poison: 0.5, Steel: 0.5 },
+};
+
+export function getTypeEffectiveness(moveType: string, defTypes: string[]): number {
+  const row = TYPE_CHART[moveType];
+  if (!row) return 1;
+  let mult = 1;
+  for (const dt of defTypes) {
+    if (dt in row) mult *= row[dt];
+  }
+  return mult;
+}
+
+export const DYNAMIC_FIELDS: Record<string, DynamicFieldSpec> = {
+  standard: {
+    id: 'standard',
+    nameCn: '标准对战场地',
+    description: '平整开阔的联盟标准对战场，无额外环境干扰。',
+    rules: ['按标准 9 世代与 14.5 特色规则结算'],
+  },
+  dense_forest: {
+    id: 'dense_forest',
+    nameCn: '幽深密林',
+    description: '古木遮天、藤蔓垂落，草与虫属性宝可梦如鱼得水。',
+    rules: ['草属性宝可梦每回合末回复 1/16 最大HP', '虫属性宝可梦攻击命中 +10%，回避更灵活'],
+  },
+  wind_valley: {
+    id: 'wind_valley',
+    nameCn: '烈风峡谷',
+    description: '峡谷狂风呼啸，气流剧烈扰动。',
+    rules: ['飞行属性招式威力 ×1.2', '回合末体重轻的宝可梦有 20% 几率被乱流击退并损失 1/16 HP'],
+  },
+  ice_rink: {
+    id: 'ice_rink',
+    nameCn: '极寒冰面',
+    description: '光滑如镜的寒冰舞台，脚步稍有不慎便会打滑。',
+    rules: ['冰属性招式威力 ×1.2', '非冰系宝可梦使用招式落空时滑倒损失 1/8 最大HP'],
+  },
+  flooded_cave: {
+    id: 'flooded_cave',
+    nameCn: '积水洞窟',
+    description: '洞窟地面布满导电积水，水雾弥漫。',
+    rules: ['水属性与电属性招式威力 ×1.2', '火属性招式威力 ×0.85'],
+  },
+  volcanic_crater: {
+    id: 'volcanic_crater',
+    nameCn: '炽热火山口',
+    description: '灼热岩浆翻涌，空气滚烫刺鼻。',
+    rules: ['火属性招式威力 ×1.25，水属性招式威力 ×0.8', '回合末非火/岩/钢/地面系宝可梦受热浪灼烧损失 1/16 HP'],
+  },
+  ancient_ruins: {
+    id: 'ancient_ruins',
+    nameCn: '古代神殿遗迹',
+    description: '镌刻古老图腾的遗迹，隐约回荡着超能力与龙之共鸣。',
+    rules: ['超能力与龙属性招式威力 ×1.15', '幽灵属性宝可梦防御更稳固（受非克制伤害 ×0.9）'],
+  },
+  urban_street: {
+    id: 'urban_street',
+    nameCn: '城镇广场',
+    description: '阳光明媚的城镇石板广场，四周有路灯与长椅掩体。',
+    rules: ['一般与钢属性招式威力 ×1.1', '双方羁绊触发更易鼓舞士气'],
+  },
+};
+
+export const BUILTIN_AURAS: AuraSpec[] = [
+  {
+    id: 'aura_rookie',
+    ownerName: '默认旅人',
+    rank: 'C',
+    title: '新芽斗志',
+    description: '初踏旅途的不屈斗志：全招式伤害轻微提升（×1.1）。',
+    statMultipliers: {},
+    hooks: [{ type: 'damage_multiplier_all', label: '新芽斗志·全招式伤害×1.1', value: 1.1 }],
+  },
+  {
+    id: 'aura_swift_wind',
+    ownerName: '默认旅人',
+    rank: 'C',
+    title: '疾风先驱',
+    description: '偏好灵动抢攻的旅人风格：宝可梦登场首回合速度×2。',
+    statMultipliers: {},
+    hooks: [{ type: 'entry_speed_x2_first_turn', label: '登场首回合速度×2' }],
+  },
+  {
+    id: 'aura_iron_heart',
+    ownerName: '默认旅人',
+    rank: 'C',
+    title: '磐石守心',
+    description: '沉稳防守反击风格：受到接触招式攻击时反弹 1/3 伤害。',
+    statMultipliers: {},
+    hooks: [{ type: 'contact_recoil_third', label: '受接触招式反伤 1/3' }],
+  },
+  {
+    id: 'aura_steady_healer',
+    ownerName: '默认旅人',
+    rank: 'C',
+    title: '羁绊鼓舞',
+    description: '细心照料伙伴的旅途节拍：每回合末回复 8% 最大 HP 并扰乱对手命中。',
+    statMultipliers: {},
+    hooks: [{ type: 'end_turn_team_heal_8_acc_drop', label: '回合末鼓舞回血 8%' }],
+  },
+  {
+    id: 'aura_brock',
+    ownerName: '小刚',
+    rank: 'A',
+    title: '磐石意志',
+    description: '① 登场时在对手场地布下隐形岩；受接触类招式攻击时反弹 1/3 伤害 ② 防御×1.2',
+    statMultipliers: { def: 1.2 },
+    hooks: [
+      { type: 'entry_stealth_rock', label: '登场自动布下隐形岩' },
+      { type: 'contact_recoil_third', label: '受接触招式反伤 1/3' },
+    ],
+  },
+  {
+    id: 'aura_misty',
+    ownerName: '小霞',
+    rank: 'A',
+    title: '激流连打',
+    description: '① 宝可梦登场首回合速度×2；速度高于目标时追加水流追击（30%额外伤害） ② 速度×1.2',
+    statMultipliers: { spe: 1.2 },
+    hooks: [
+      { type: 'entry_speed_x2_first_turn', label: '登场首回合速度×2' },
+      { type: 'faster_bonus_hit_30', label: '高速水流追击 +30% 伤害', value: 0.3 },
+    ],
+  },
+  {
+    id: 'aura_koga',
+    ownerName: '阿桔',
+    rank: 'A',
+    title: '忍法毒锁',
+    description: '① 毒系招式命中 70% 追加剧毒，敌方剧毒时封锁换人 ② 防×1.2，特防×1.2',
+    statMultipliers: { def: 1.2, spd: 1.2 },
+    hooks: [{ type: 'poison_toxic_and_trap', label: '毒系70%剧毒且剧毒封锁换人' }],
+  },
+  {
+    id: 'aura_bruno',
+    ownerName: '希巴',
+    rank: 'A',
+    title: '刚猛连拳',
+    description: '① 一回合连续追加第二击（×0.6伤害）且无视防御强化 ② 攻×1.2，速×1.2',
+    statMultipliers: { atk: 1.2, spe: 1.2 },
+    hooks: [{ type: 'double_strike_60_ignore_def', label: '刚猛二连击（无视防阶）', value: 0.6 }],
+  },
+  {
+    id: 'aura_lorelei',
+    ownerName: '科拿',
+    rank: 'A',
+    title: '绝对零度阵',
+    description: '① 对手换人时 30% 冻结；对低速或冰冻目标冰系伤害×1.4 ② 特攻×1.2，特防×1.2',
+    statMultipliers: { spa: 1.2, spd: 1.2 },
+    hooks: [{ type: 'switch_freeze_30_and_ice_boost', label: '换人30%冰冻 + 冰系压制×1.4', value: 1.4 }],
+  },
+  {
+    id: 'aura_lance',
+    ownerName: '渡',
+    rank: 'S',
+    title: '御龙王威',
+    description: '① 换上宝可梦自动龙之舞；免疫冰/妖精伤害并转攻+1；回合末龙息扣敌方1/8最大HP ② 全能力×1.2',
+    statMultipliers: { atk: 1.2, def: 1.2, spa: 1.2, spd: 1.2, spe: 1.2 },
+    hooks: [
+      { type: 'entry_dragon_dance', label: '登场自动龙之舞' },
+      { type: 'immune_ice_fairy_atk_up', label: '免疫冰/妖精并攻击+1' },
+      { type: 'end_turn_dragon_breath_eighth', label: '回合末龙息 1/8 HP' },
+    ],
+  },
+  {
+    id: 'aura_cynthia',
+    ownerName: '竹兰',
+    rank: 'S',
+    title: '神话霸权',
+    description: '① 对手提升能力阶级时我方同步获得；受到绝佳伤害×0.7；压迫气势 ② 全能力×1.2',
+    statMultipliers: { atk: 1.2, def: 1.2, spa: 1.2, spd: 1.2, spe: 1.2 },
+    hooks: [
+      { type: 'copy_foe_boosts_and_se_reduce_30', label: '同步强化 + 绝佳减伤30%' },
+      { type: 'damage_multiplier_all', label: '冠军战术压制×1.15', value: 1.15 },
+    ],
+  },
+  {
+    id: 'aura_mewtwo',
+    ownerName: '超梦',
+    rank: 'S',
+    title: '精神壁垒',
+    description: '① 常驻精神护盾：单次受伤害不超过最大HP 30%；压倒性超能威压 ② 全能力×1.5',
+    statMultipliers: { atk: 1.5, def: 1.5, spa: 1.5, spd: 1.5, spe: 1.5 },
+    hooks: [
+      { type: 'damage_cap_30_percent_shield', label: '单次受伤上限30%最大HP', value: 0.3 },
+      { type: 'end_turn_dragon_breath_eighth', label: '精神波动余震 1/8 HP' },
+    ],
+  },
+  {
+    id: 'aura_dialga',
+    ownerName: '帝牙卢卡',
+    rank: 'S',
+    title: '时光支配',
+    description: '① 奇数回合先手压制；HP归零时时光倒流回复50%HP并清异常（限1次） ② 全能力×1.5',
+    statMultipliers: { atk: 1.5, def: 1.5, spa: 1.5, spd: 1.5, spe: 1.5 },
+    hooks: [
+      { type: 'odd_turn_priority_even_stun', label: '时空脉动（奇偶回合压制）' },
+      { type: 'revive_once_50_percent', label: '时光倒流复活 50% HP（限1次）' },
+    ],
+  },
+  {
+    id: 'aura_totem',
+    ownerName: '霸主气场',
+    rank: 'A',
+    title: '族群号令',
+    description: '① 回合末召唤同族援护，我方全队回复8%HP并降低敌方命中 ② 全能力×1.2',
+    statMultipliers: { atk: 1.2, def: 1.2, spa: 1.2, spd: 1.2, spe: 1.2 },
+    hooks: [{ type: 'end_turn_team_heal_8_acc_drop', label: '回合末族群援护回血8%' }],
+  },
+];
+
+export const BAG_ITEM_CATALOG: Record<string, { nameCn: string; category: 'ball' | 'medicine' | 'status' | 'key'; desc: string; price: number; ballRate?: number; healHp?: number; healPercent?: number; cureStatus?: boolean }> = {
+  pokeball: { nameCn: '精灵球', category: 'ball', desc: '基础精灵球（捕获倍率 ×1.0）', price: 200, ballRate: 1.0 },
+  greatball: { nameCn: '超级球', category: 'ball', desc: '性能更好的精灵球（捕获倍率 ×1.5）', price: 600, ballRate: 1.5 },
+  ultraball: { nameCn: '高级球', category: 'ball', desc: '高性能精灵球（捕获倍率 ×2.0）', price: 1200, ballRate: 2.0 },
+  quickball: { nameCn: '先机球', category: 'ball', desc: '第1回合投掷倍率高达 ×5.0，否则 ×1.0', price: 1000, ballRate: 5.0 },
+  duskball: { nameCn: '黑暗球', category: 'ball', desc: '洞窟或夜晚捕获倍率 ×3.0', price: 1000, ballRate: 3.0 },
+  luxuryball: { nameCn: '豪华球', category: 'ball', desc: '收服后初始亲密度大幅提升（×1.0）', price: 1500, ballRate: 1.0 },
+  masterball: { nameCn: '大师球', category: 'ball', desc: '必定捕获任何野生宝可梦', price: 0, ballRate: 255 },
+  potion: { nameCn: '伤药', category: 'medicine', desc: '回复 30 点 HP', price: 200, healHp: 30 },
+  superpotion: { nameCn: '好伤药', category: 'medicine', desc: '回复 70 点 HP', price: 700, healHp: 70 },
+  hyperpotion: { nameCn: '厉害伤药', category: 'medicine', desc: '回复 160 点 HP', price: 1500, healHp: 160 },
+  fullrestore: { nameCn: '全复药', category: 'medicine', desc: '回满全部 HP 并解除所有异常状态', price: 3000, healPercent: 1, cureStatus: true },
+  fullheal: { nameCn: '万灵药', category: 'status', desc: '解除全部异常状态', price: 600, cureStatus: true },
+  oranberry: { nameCn: '橙橙果', category: 'medicine', desc: '野生常见树果，回复 25 点 HP', price: 50, healHp: 25 },
+  phone: { nameCn: '手机', category: 'key', desc: '内置正辉宝可梦寄放系统与全地区地图', price: 0 },
+  pokedex_device: { nameCn: '宝可梦图鉴', category: 'key', desc: '记录全国各地宝可梦生态与招式资料', price: 0 },
+  megaring: { nameCn: 'Mega手镯', category: 'key', desc: '蕴含钥石，可在战斗中触发超级进化', price: 0 },
+  zpowerring: { nameCn: 'Z强力手环', category: 'key', desc: '可释放威力惊人的 Z 招式', price: 0 },
+  dynamaxband: { nameCn: '极巨腕带', category: 'key', desc: '凝聚伽勒尔粒子，让宝可梦极巨化 3 回合', price: 0 },
+  teraorb: { nameCn: '太晶珠', category: 'key', desc: '将宝可梦转化为任意指定太晶属性', price: 0 },
+};
+
+/**
+ * Determine which of the 4 battle mechanics (Mega / Z-Move / Dynamax / Tera)
+ * are unlocked based on the player's actual bag items (supports both EN IDs and CN names from AI <state_patch>).
+ */
+export function getUnlockedMechanicsFromBag(bag: Record<string, number> | undefined | null) {
+  const entries = Object.entries(bag || {}).filter(([, count]) => Number(count) > 0);
+  const hasAny = (matcher: RegExp) => entries.some(([k]) => matcher.test(k.trim()));
+  return {
+    mega: hasAny(/^(?:megaring|megabracelet|keystone)$/i) || hasAny(/mega手|超级手环|钥石/i),
+    zmove: hasAny(/^(?:zpowerring|zring)$/i) || hasAny(/z强力手环|z手环/i),
+    dynamax: hasAny(/^(?:dynamaxband)$/i) || hasAny(/极巨腕带|极巨手环/),
+    tera: hasAny(/^(?:teraorb)$/i) || hasAny(/太晶珠/),
+  };
+}
+
+export const DEFAULT_AI_CONFIG: AiProviderConfig = {
+  provider: 'openai',
+  apiKey: '',
+  baseUrl: 'https://api.openai.com/v1',
+  model: 'gpt-4.1',
+  temperature: 1.0,
+  topP: 1.0,
+  maxTokens: 8192,
+  stream: true,
+  reasoningEffort: 'low',
+  thinkingBudget: 2048,
+  disableSafetyFilters: true,
+  vertexProjectId: '',
+  vertexLocation: 'global',
+  vertexAuthMode: 'apiKey',
+  vertexServiceAccountJson: '',
+  vertexModelFamily: 'gemini',
+  anthropicVersion: '2023-06-01',
+  enablePromptCache: true,
+  enablePrefill: false,
+  customHeadersJson: '{}',
+};
+
+export const DEFAULT_UTAHA_PRESET: UtahaPresetConfig = {
+  writingStyle: 'pokemon_anime',
+  perspective: 'second',
+  pokemonTrpgCore: true,
+  pokemonAnimeCanon: true,
+  writingGuidance: true,
+  banWords: true,
+  antiOmniscience: true,
+  antiGodmode: true,
+  antiStereotype: true,
+  characterMotivation: true,
+  antiStealAgency: true,
+  naturalDialogue: true,
+  newSummary: true,
+  summaryWindowTurns: 10,
+  specialStatusFemale: true,
+  tlPatchProofread: true,
+  selfReviewPatch: true,
+  nsfwMode: 'gentle',
+  utahaPersona: false,
+  bgmTagEnabled: true,
+  minWords: 1200,
+  cotLanguage: 'zh',
+  customSystemAppend: '',
+};
+
+export function toShowdownSpriteId(speciesId: string): string {
+  const raw = (speciesId || 'pikachu').toLowerCase().replace(/[^a-z0-9-]/g, '');
+  const compact = raw.replace(/-/g, '');
+  if (SHOWDOWN_FORM_SPRITE_MAP[compact]) return SHOWDOWN_FORM_SPRITE_MAP[compact];
+  if (raw.includes('-')) return raw;
+  const suffixes = ['megax', 'megay', 'mega', 'gmax', 'alola', 'galar', 'hisui', 'paldea', 'primal', 'origin', 'therian', 'crowned', 'ultra', 'ash'];
+  for (const suf of suffixes) {
+    if (raw.length > suf.length + 2 && raw.endsWith(suf)) {
+      return `${raw.slice(0, -suf.length)}-${suf}`;
+    }
+  }
+  return raw;
+}
+
+/** Return the base species Showdown sprite ID without alternate form suffix (for resilient fallback) */
+export function getShowdownBaseSpriteId(speciesId: string): string {
+  const mapped = toShowdownSpriteId(speciesId);
+  const dash = mapped.indexOf('-');
+  return dash > 0 ? mapped.slice(0, dash) : mapped;
+}
+
+/** Helper to resolve PokeAPI / Showdown sprite URL with reliable fallback */
+export function getPokemonSpriteUrl(speciesId: string, num: number, opts?: { back?: boolean; shiny?: boolean; pixel?: boolean }): string {
+  const id = toShowdownSpriteId(speciesId);
+  if (opts?.pixel) {
+    // Authentic Gen 5 pixel sprites via Showdown (supports all forms & Mega!)
+    if (opts.back) {
+      return opts.shiny
+        ? `https://play.pokemonshowdown.com/sprites/gen5-back-shiny/${id}.png`
+        : `https://play.pokemonshowdown.com/sprites/gen5-back/${id}.png`;
+    }
+    return opts.shiny
+      ? `https://play.pokemonshowdown.com/sprites/gen5-shiny/${id}.png`
+      : `https://play.pokemonshowdown.com/sprites/gen5/${id}.png`;
+  }
+  // Modern animated sprites via Showdown
+  if (opts?.back) {
+    return opts.shiny
+      ? `https://play.pokemonshowdown.com/sprites/ani-back-shiny/${id}.gif`
+      : `https://play.pokemonshowdown.com/sprites/ani-back/${id}.gif`;
+  }
+  return opts?.shiny
+    ? `https://play.pokemonshowdown.com/sprites/ani-shiny/${id}.gif`
+    : `https://play.pokemonshowdown.com/sprites/ani/${id}.gif`;
+}
+
+export function getPokemonSpriteCandidates(
+  speciesId: string,
+  num: number,
+  opts?: { back?: boolean; shiny?: boolean; pixel?: boolean },
+): string[] {
+  const id = toShowdownSpriteId(speciesId);
+  const baseId = getShowdownBaseSpriteId(speciesId);
+  const shiny = Boolean(opts?.shiny);
+  const back = Boolean(opts?.back);
+  const pixel = Boolean(opts?.pixel);
+
+  const list: string[] = [
+    getPokemonSpriteUrl(speciesId, num, { back, shiny, pixel }),
+  ];
+
+  // If animated modern sprite or back sprite 404s, try static Gen5 front/back on the same form ID
+  if (!pixel) {
+    list.push(getPokemonSpriteUrl(speciesId, num, { back, shiny, pixel: true }));
+  }
+  if (back) {
+    list.push(getPokemonSpriteUrl(speciesId, num, { back: false, shiny, pixel }));
+    list.push(getPokemonSpriteUrl(speciesId, num, { back: false, shiny, pixel: true }));
+  }
+
+  // If alternate form sprite 404s, fall back to base species on Showdown (fast & same domain)
+  if (baseId !== id) {
+    list.push(
+      shiny
+        ? `https://play.pokemonshowdown.com/sprites/gen5-shiny/${baseId}.png`
+        : `https://play.pokemonshowdown.com/sprites/gen5/${baseId}.png`,
+    );
+  }
+
+  // Showdown high-res dex artwork + PokeAPI official artwork as final fallbacks
+  list.push(
+    shiny
+      ? `https://play.pokemonshowdown.com/sprites/dex-shiny/${baseId}.png`
+      : `https://play.pokemonshowdown.com/sprites/dex/${baseId}.png`,
+  );
+  list.push(getPokemonFallbackSpriteUrl(num, shiny));
+
+  return Array.from(new Set(list));
+}
+
+export function getPokemonFallbackSpriteUrl(num: number, shiny?: boolean): string {
+  const safeNum = num && num > 0 ? num : 25;
+  return shiny
+    ? `https://fastly.jsdelivr.net/gh/PokeAPI/sprites@master/sprites/pokemon/other/official-artwork/shiny/${safeNum}.png`
+    : `https://fastly.jsdelivr.net/gh/PokeAPI/sprites@master/sprites/pokemon/other/official-artwork/${safeNum}.png`;
+}
+
+export const DEFAULT_START_COMMAND_LEVEL = 15;
+
+/**
+ * Card 14.5 official command-level progression rules (initial = 15 so first gym Lv.12~15 is covered, cap = 100):
+ * - Earning 1 approval (徽章/缎带/学徽/育成章/奖章/勋章/徽记/护符):
+ *     <30 -> +10 | 30~49 -> +7 | 50~69 -> +4 | >=70 -> +2
+ * - League placement: top8 -> +3 | top4 -> +5 | champion -> +8
+ * - Deed/Aura rank up: ->A +5 | ->S +8 | A/S same-tier swap +1
+ */
+export function calcCard145CommandGainOnApproval(currentCmd: number): number {
+  const c = Math.max(0, Math.min(100, Math.floor(currentCmd || 0)));
+  if (c < 30) return 10;
+  if (c < 50) return 7;
+  if (c < 70) return 4;
+  return 2;
+}
+
+export function applyCard145Approvals(currentCmd: number, approvalCount: number): number {
+  let cmd = Math.max(0, Math.min(100, Math.floor(currentCmd ?? DEFAULT_START_COMMAND_LEVEL)));
+  for (let i = 0; i < Math.max(0, Math.floor(approvalCount)); i++) {
+    cmd = Math.min(100, cmd + calcCard145CommandGainOnApproval(cmd));
+  }
+  return cmd;
+}
+
+export function applyCard145LeagueBonus(currentCmd: number, rank: 'top8' | 'top4' | 'champion'): number {
+  const gain = rank === 'champion' ? 8 : rank === 'top4' ? 5 : 3;
+  return Math.min(100, Math.max(0, Math.floor(currentCmd ?? DEFAULT_START_COMMAND_LEVEL)) + gain);
+}
+
+export function applyCard145DeedBonus(currentCmd: number, upgrade: 'A' | 'S' | 'AS_swap'): number {
+  const gain = upgrade === 'S' ? 8 : upgrade === 'A' ? 5 : 1;
+  return Math.min(100, Math.max(0, Math.floor(currentCmd ?? DEFAULT_START_COMMAND_LEVEL)) + gain);
+}
+
+/**
+ * Card 14.5 partner BST tier derived from trainer's commandLevel:
+ * <=28 -> iv31 (满IV) | 29~43 -> elite (510) | 44~54 -> gym (540) | 55~69 -> e4 (570) | 70~100 -> champion (600)
+ */
+export function getPartnerTierByCommandLevel(commandLevel: number): PartnerTier {
+  const c = Math.max(0, Math.floor(commandLevel || 0));
+  if (c >= 70) return 'champion';
+  if (c >= 55) return 'e4';
+  if (c >= 44) return 'gym';
+  if (c >= 29) return 'elite';
+  return 'iv31';
+}
+
+export function getPartnerTierLabelCn(tier: PartnerTier): string {
+  switch (tier) {
+    case 'champion': return '冠军档(600+40)';
+    case 'e4': return '天王档(570+30)';
+    case 'gym': return '馆主档(540+20)';
+    case 'elite': return '精英档(510+10)';
+    case 'iv31': return '满IV档';
+    default: return '普通';
+  }
+}
+
+export function getRainbowRocketPhaseByCmd(commandLevel: number): string {
+  const c = Math.max(0, Math.floor(commandLevel || 0));
+  if (c >= 70) return 'P2 宣战降临期';
+  if (c >= 60) return 'P1 显影异动期';
+  return 'P0 暗中潜伏期';
+}
+
+/**
+ * Determine starting commandLevel based on Card 14.5 opening identity tier:
+ * - 冠军 -> 90 (Champion tier 600+40, holds 8 regional badges)
+ * - 天王 -> 75 (Elite Four tier Lv.75, holds 8 regional badges)
+ * - 馆主 -> 65 (Gym Leader full-power Lv.65, holds 8 regional badges)
+ * - All standard starter identities (训练家/协调家/研究员/培育家/etc.) -> 15 (covers 0-badge first gym Lv.12~15)
+ */
+export function getStartingCommandLevelByIdentity(identityKey: string, customIdentity?: string): number {
+  const full = `${identityKey || ''} ${customIdentity || ''}`.trim();
+  if (/冠军/.test(full)) return 90;
+  if (/天王/.test(full)) return 75;
+  if (/馆主/.test(full)) return 65;
+  return DEFAULT_START_COMMAND_LEVEL;
+}
+
+/** Expected rank when AI auto-generates an opening aura (standard starters strictly start at C-rank per Card 14.5) */
+export function getDefaultAiAuraRankByIdentity(identityKey: string, customIdentity?: string): 'C' | 'B' | 'A' | 'S' {
+  const full = `${identityKey || ''} ${customIdentity || ''}`.trim();
+  if (/冠军/.test(full)) return 'S';
+  if (/天王|馆主/.test(full)) return 'A';
+  return 'C';
+}
+
+/** Resolve unlocked aura list & currently active aura for a trainer (backwards-compatible with older saves) */
+export function resolveTrainerAuras(trainer: {
+  auraId?: string;
+  customAura?: AuraSpec | null;
+  auras?: AuraSpec[];
+  activeAuraId?: string;
+}): { list: AuraSpec[]; active: AuraSpec | null } {
+  const list: AuraSpec[] = [];
+  const seen = new Set<string>();
+  const pushUnique = (a: AuraSpec | null | undefined) => {
+    if (!a || !a.id) return;
+    if (seen.has(a.id)) return;
+    seen.add(a.id);
+    list.push(a);
+  };
+  if (Array.isArray(trainer.auras)) {
+    for (const a of trainer.auras) pushUnique(a);
+  }
+  if (trainer.customAura) pushUnique(trainer.customAura);
+  if (trainer.auraId) {
+    const builtin = BUILTIN_AURAS.find(a => a.id === trainer.auraId);
+    if (builtin) pushUnique(builtin);
+  }
+  const activeId = trainer.activeAuraId || trainer.customAura?.id || trainer.auraId || '';
+  const active = list.find(a => a.id === activeId) || list[0] || null;
+  return { list, active };
+}
+
+export const BOX_SLOTS_PER_PAGE = 30;
+
+export const DEFAULT_BOX_NAMES: string[] = [
+  '1号箱 · 宝可梦中心',
+  '2号箱 · 研究所后院',
+  '3号箱 · 生态保护区',
+  '4号箱 · 预备主力',
+  '5号箱 · 培育与蛋种',
+  '6号箱 · 收藏与闪光',
+  '7号箱',
+  '8号箱',
+];
+
+export interface BattleAiDifficultySpec {
+  id: BattleAiDifficulty;
+  tier: number;
+  label: string;
+  shortLabel: string;
+  color: string;
+  summary: string;
+}
+
+export const BATTLE_AI_DIFFICULTY_ORDER: BattleAiDifficulty[] = [
+  'wild',
+  'casual',
+  'tactical',
+  'gym',
+  'e4',
+  'champion',
+];
+
+export const BATTLE_AI_DIFFICULTY_META: Record<BattleAiDifficulty, BattleAiDifficultySpec> = {
+  wild: {
+    id: 'wild',
+    tier: 1,
+    label: 'Lv.1 野生本能',
+    shortLabel: 'Lv.1 野生',
+    color: '#22c55e',
+    summary: '凭直觉选招，偶有本能克制倾向；不主动换人、不开高级机制、不玩变化技套路。',
+  },
+  casual: {
+    id: 'casual',
+    tier: 2,
+    label: 'Lv.2 新手训练家',
+    shortLabel: 'Lv.2 新手',
+    color: '#38bdf8',
+    summary: '懂基础克制与输出，但易贪大威力、偶有失误；极少换人与强化，机制随缘触发。',
+  },
+  tactical: {
+    id: 'tactical',
+    tier: 3,
+    label: 'Lv.3 精英战术',
+    shortLabel: 'Lv.3 精英',
+    color: '#a855f7',
+    summary: '精确计算攻防真伤与特性免疫，会抓斩杀线、用异常/回复/强化，重度劣势会联防换人。',
+  },
+  gym: {
+    id: 'gym',
+    tier: 4,
+    label: 'Lv.4 道馆主',
+    shortLabel: 'Lv.4 馆主',
+    color: '#f59e0b',
+    summary: '真伤+速度线+联防评估，能针对性开启 Mega / 防守太晶 / 斩杀 Z 招式与极巨化，懂控场撒钉。',
+  },
+  e4: {
+    id: 'e4',
+    tier: 5,
+    label: 'Lv.5 四天王',
+    shortLabel: 'Lv.5 天王',
+    color: '#f97316',
+    summary: '启用 2 层 Expectiminimax 对抗推演：会预判我方最高伤反击，精准保核联防、反制强化与抢节奏。',
+  },
+  champion: {
+    id: 'champion',
+    tier: 6,
+    label: 'Lv.6 冠军 / 神兽大师',
+    shortLabel: 'Lv.6 冠军',
+    color: '#ef4444',
+    summary: '全深度 2 层博弈搜索 + 极低失误率 + 14.5 气场/护盾/多机制协同调度，全面计算斩杀与读换反制。',
+  },
+};
+
+export function resolveBattleAiDifficulty(
+  kind: BattleKind,
+  globalMode?: BattleAiMode | null,
+  explicit?: BattleAiDifficulty | null,
+): BattleAiDifficulty {
+  if (explicit && BATTLE_AI_DIFFICULTY_META[explicit]) return explicit;
+  if (globalMode && globalMode !== 'auto' && BATTLE_AI_DIFFICULTY_META[globalMode]) return globalMode;
+  switch (kind) {
+    case 'wild':
+      return 'wild';
+    case 'trainer':
+      return 'casual';
+    case 'gym':
+      return 'gym';
+    case 'e4':
+      return 'e4';
+    case 'champion':
+    case 'boss_legendary':
+      return 'champion';
+    default:
+      return 'tactical';
+  }
+}
+
+export const MOVE_TARGET_CN: Record<string, string> = {
+  normal: '单体目标',
+  any: '场上任意单体',
+  self: '自身',
+  adjacentAlly: '相邻队友',
+  adjacentAllyOrSelf: '自身或队友',
+  adjacentFoe: '相邻单体敌方',
+  allAdjacentFoes: '敌方全体',
+  allAdjacent: '周围全部宝可梦',
+  all: '全场全部',
+  allySide: '我方场地',
+  allyTeam: '我方全队',
+  foeSide: '敌方场地',
+  allies: '我方场上全体',
+  randomNormal: '随机敌方单体',
+  scripted: '反击攻击者',
+};
+
+export interface IvPotentialGrade {
+  vCount: number;
+  total: number;
+  maxTotal: number;
+  label: string;
+  shortLabel: string;
+  color: string;
+}
+
+/** Evaluate a Pokémon's rolled IV potential (0V~6V + total IVs) */
+export function evaluateIvPotential(ivs?: {
+  hp: number;
+  atk: number;
+  def: number;
+  spa: number;
+  spd: number;
+  spe: number;
+} | null): IvPotentialGrade {
+  const vals = ivs
+    ? [ivs.hp, ivs.atk, ivs.def, ivs.spa, ivs.spd, ivs.spe].map(v => Math.max(0, Math.round(Number(v) || 0)))
+    : [15, 15, 15, 15, 15, 15];
+  const vCount = vals.filter(v => v >= 31).length;
+  const total = vals.reduce((a, b) => a + b, 0);
+  if (vCount >= 6) {
+    return { vCount, total, maxTotal: 186, label: '6V · 满潜天选', shortLabel: '6V 满潜', color: '#f59e0b' };
+  }
+  if (vCount === 5) {
+    return { vCount, total, maxTotal: 186, label: '5V · 万里挑一', shortLabel: '5V 万里挑一', color: '#ec4899' };
+  }
+  if (vCount === 4) {
+    return { vCount, total, maxTotal: 186, label: '4V · 罕见天才', shortLabel: '4V 天才', color: '#a855f7' };
+  }
+  if (vCount === 3 || total >= 145) {
+    return { vCount, total, maxTotal: 186, label: `${vCount}V · 杰出潜力`, shortLabel: `${vCount}V 杰出`, color: '#38bdf8' };
+  }
+  if (vCount === 2 || total >= 115) {
+    return { vCount, total, maxTotal: 186, label: `${vCount}V · 优良潜力`, shortLabel: `${vCount}V 优良`, color: '#22c55e' };
+  }
+  if (vCount === 1 || total >= 85) {
+    return { vCount, total, maxTotal: 186, label: `${vCount}V · 崭露头角`, shortLabel: `${vCount}V 尚可`, color: '#84cc16' };
+  }
+  return { vCount, total, maxTotal: 186, label: '0V · 平凡潜力', shortLabel: '0V 平凡', color: '#94a3b8' };
+}

@@ -1,0 +1,29 @@
+# Dependencies & Build Outputs
+node_modules/
+/dist/
+/dist-arena/
+/dist-release/
+/release/
+/release-arena/
+*.tsbuildinfo
+
+# Personal Credentials, Saves & Local User Data (NEVER COMMIT)
+/data/config.json
+/data/saves/
+/data/user_personas.json
+/data/pokemon_home.json
+/data/arena_teams.json
+/data/diy/
+/data/pokedex/_csv_cache/
+/arena/
+.env
+.env.*
+
+# OS / IDE / Logs
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.vscode/
+.idea/

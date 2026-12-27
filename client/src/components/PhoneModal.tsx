@@ -1,0 +1,1542 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  X,
+  Home,
+  RefreshCw,
+  Send,
+  Pin,
+  ShoppingBag,
+  Sparkles,
+  CloudUpload,
+  CloudDownload,
+  Heart,
+  Plus,
+  Users,
+  Trees,
+  Sun,
+  Upload,
+  Download,
+  Lock,
+} from 'lucide-react';
+import type {
+  DevonShopItem,
+  DiyRegistryData,
+  GameSave,
+  HomeStoredPokemon,
+  PastureBiomeId,
+  PastureFacilityId,
+  PhoneAppPluginDescriptor,
+  PhoneAppSlotId,
+  PhoneForumBoardId,
+  PhoneForumType,
+  SavePhoneData,
+} from '@shared/types';
+import { api } from '../api';
+import { PokemonSprite } from './PokemonSprite';
+import { ItemIcon } from './ItemIcon';
+
+interface PhoneModalProps {
+  save: GameSave;
+  isPixel: boolean;
+  inBattle: boolean;
+  onClose: () => void;
+  onSaveUpdated: (save: GameSave) => void;
+  showToast: (msg: string) => void;
+}
+
+type ActiveApp = 'home_screen' | PhoneAppSlotId;
+
+interface PhoneMetaData {
+  plugins: PhoneAppPluginDescriptor[];
+  forumBoards: { id: PhoneForumBoardId; forumType: PhoneForumType; label: string; desc: string }[];
+  shopCatalog: DevonShopItem[];
+  pastureBiomes: { id: PastureBiomeId; name: string; icon: string; desc: string; rewards: string[] }[];
+  pastureFacilities: { id: PastureFacilityId; name: string; bonusDesc: string }[];
+  diyCounts: { species: number; moves: number; abilities: number; items: number };
+}
+
+const SHOP_CAT_LABELS: Record<string, string> = {
+  all: '全部商品',
+  ball: '精灵球',
+  medicine: '回复伤药',
+  status: '状态药',
+  stone: '进化之石',
+  held: '对战/培育道具',
+  berry: '树果',
+  tm: '技能机',
+};
+
+export const PhoneModal: React.FC<PhoneModalProps> = ({
+  save,
+  isPixel,
+  inBattle,
+  onClose,
+  onSaveUpdated,
+  showToast,
+}) => {
+  const [activeApp, setActiveApp] = useState<ActiveApp>('home_screen');
+  const [meta, setMeta] = useState<PhoneMetaData | null>(null);
+  const [phone, setPhone] = useState<SavePhoneData | null>(save.phone || null);
+  const [homeMons, setHomeMons] = useState<HomeStoredPokemon[]>([]);
+  const [diyData, setDiyData] = useState<DiyRegistryData | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Forum state
+  const [forumType, setForumType] = useState<PhoneForumType>('safe');
+  const [boardId, setBoardId] = useState<PhoneForumBoardId>('all');
+  const [openThreadId, setOpenThreadId] = useState<string | null>(null);
+  const [newPostOpen, setNewPostOpen] = useState(false);
+  const [postTitle, setPostTitle] = useState('');
+  const [postContent, setPostContent] = useState('');
+  const [replyDraft, setReplyDraft] = useState('');
+
+  // Contacts & Chat state
+  const [activeChatId, setActiveChatId] = useState<string | null>(null);
+  const [chatInput, setChatInput] = useState('');
+  const [addContactOpen, setAddContactOpen] = useState(false);
+  const [newCtName, setNewCtName] = useState('');
+  const [newCtRole, setNewCtRole] = useState('');
+  const [groupPickMode, setGroupPickMode] = useState(false);
+  const [groupSelectedIds, setGroupSelectedIds] = useState<string[]>([]);
+  const [groupTitle, setGroupTitle] = useState('');
+
+  // Shop state
+  const [shopTab, setShopTab] = useState<'buy' | 'sell'>('buy');
+  const [shopCat, setShopCat] = useState<string>('all');
+  const [shopQty, setShopQty] = useState<number>(1);
+
+  // Nursery state
+  const [parentAUid, setParentAUid] = useState('');
+  const [parentBUid, setParentBUid] = useState('');
+  const [useDestinyKnot, setUseDestinyKnot] = useState(false);
+  const [lockNatureFrom, setLockNatureFrom] = useState<'none' | 'A' | 'B'>('none');
+  const [compatResult, setCompatResult] = useState<{
+    compatible: boolean;
+    reason: string;
+    childNameCn?: string;
+    eggMovesCnPreview?: string[];
+  } | null>(null);
+
+  // Pasture state
+  const [pastureBiome, setPastureBiome] = useState<PastureBiomeId>('meadow');
+  const [pastureFacility, setPastureFacility] = useState<PastureFacilityId>('none');
+
+  // Home note state
+  const [homeNote, setHomeNote] = useState('');
+  const diyImportRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    Promise.all([api.getPhoneMeta(), api.getSavePhone(save.id)])
+      .then(([m, pRes]) => {
+        setMeta(m);
+        setPhone(pRes.phone);
+        setHomeMons(pRes.home || []);
+        onSaveUpdated(pRes.save);
+      })
+      .catch(err => showToast(`小手机加载失败：${err?.message || err}`));
+  }, [save.id]);
+
+  useEffect(() => {
+    if (activeApp === 'diy') {
+      api.getDiyRegistry().then(setDiyData).catch(() => {});
+    }
+  }, [activeApp]);
+
+  // Check breeding compatibility when parents change
+  useEffect(() => {
+    if (activeApp !== 'nursery' || !parentAUid || !parentBUid || parentAUid === parentBUid) {
+      setCompatResult(null);
+      return;
+    }
+    api
+      .phoneNurseryCheck(save.id, parentAUid, parentBUid)
+      .then(setCompatResult)
+      .catch(() => setCompatResult(null));
+  }, [activeApp, parentAUid, parentBUid, save.id]);
+
+  const applySave = (nextSave: GameSave) => {
+    onSaveUpdated(nextSave);
+    if (nextSave.phone) setPhone(nextSave.phone);
+  };
+
+  const allOwnedMons = [
+    ...save.state.party.map(m => ({ mon: m, source: 'party' as const })),
+    ...save.state.box.map(m => ({ mon: m, source: 'box' as const })),
+  ];
+
+  const curBoardList = (meta?.forumBoards || []).filter(b => b.forumType === forumType);
+  const visibleThreads = (phone?.forumThreads || []).filter(
+    t => t.forumType === forumType && (boardId === 'all' || boardId === 'm_all' || t.boardId === boardId),
+  );
+  const openedThread = (phone?.forumThreads || []).find(t => t.id === openThreadId) || null;
+  const activeChat = (phone?.chatThreads || []).find(c => c.id === activeChatId) || null;
+
+  const currentAppMeta = meta?.plugins.find(p => p.id === activeApp);
+
+  return (
+    <div className="modal-backdrop" style={{ zIndex: 1050 }} onClick={onClose}>
+      <div
+        className="modal-panel"
+        style={{
+          width: 'min(960px, 96vw)',
+          height: 'min(84vh, 760px)',
+          padding: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          overflow: 'hidden',
+        }}
+        onClick={e => e.stopPropagation()}
+      >
+        {/* Rotom Phone Top Status Bar */}
+        <div
+          style={{
+            padding: '10px 14px',
+            borderBottom: '1px solid var(--border-color)',
+            background: isPixel ? 'var(--bg-card)' : 'rgba(15, 23, 42, 0.92)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexShrink: 0,
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {activeApp !== 'home_screen' && (
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '4px 9px', fontSize: 12 }}
+                onClick={() => {
+                  setActiveApp('home_screen');
+                  setOpenThreadId(null);
+                }}
+              >
+                <Home size={13} /> 桌面
+              </button>
+            )}
+            <strong style={{ fontSize: 15, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span>{currentAppMeta ? currentAppMeta.icon : '📱'}</span>
+              <span>{currentAppMeta ? currentAppMeta.title : '洛托姆宝可梦小手机'}</span>
+            </strong>
+            <span className="tag-badge" style={{ fontSize: 11 }}>
+              📍 {save.state.environment.location} · {save.state.environment.time}
+            </span>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span className="tag-badge" style={{ color: 'var(--gold)', fontWeight: 800 }}>
+              💰 ₽{(save.state.trainer.money || 0).toLocaleString()}
+            </span>
+            <button type="button" className="btn" style={{ padding: '4px 8px' }} onClick={onClose}>
+              <X size={15} />
+            </button>
+          </div>
+        </div>
+
+        {/* Phone Screen Body */}
+        <div style={{ flex: 1, overflowY: 'auto', padding: 14 }}>
+          {!meta || !phone ? (
+            <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-secondary)' }}>
+              正在连接洛托姆小手机网络……
+            </div>
+          ) : activeApp === 'home_screen' ? (
+            /* ==================== HOME DESKTOP ==================== */
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {/* Welcome Header */}
+              <div
+                className="card"
+                style={{
+                  padding: '12px 16px',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  borderColor: 'var(--accent)',
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 900, fontSize: 15 }}>
+                    📱 你好，{save.state.trainer.name}！今天也和伙伴一起出发吧
+                  </div>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+                    同行 {save.state.party.length}/6 · 盒子 {save.state.box.length} 只 · 孵蛋 {phone.nurseryEggs.length} 枚 · 后院 {phone.pastureEntries.length} 只 · 云仓 HOME {homeMons.length} 只
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {(phone.forumThreads.filter(t => t.injectedToStory).length > 0 ||
+                    phone.chatThreads.filter(c => c.syncToStory).length > 0) && (
+                    <span className="tag-badge" style={{ color: 'var(--success)' }}>
+                      📌 已有手机动态挂载到下轮剧情
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Cloud HOME Banner */}
+              {meta.plugins
+                .filter(p => p.section === 'home_banner')
+                .map(p => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="card"
+                    onClick={() => setActiveApp(p.id as ActiveApp)}
+                    style={{
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      color: 'var(--text-primary)',
+                      padding: '12px 16px',
+                      borderColor: '#38bdf8',
+                      background: 'rgba(56, 189, 248, 0.1)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 12,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <span style={{ fontSize: 28 }}>{p.icon}</span>
+                      <div>
+                        <div style={{ fontWeight: 900, fontSize: 15 }}>{p.title}</div>
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>{p.subtitle}</div>
+                      </div>
+                    </div>
+                    <span className="tag-badge" style={{ fontSize: 12, fontWeight: 800 }}>
+                      跨档云仓 {homeMons.length} 只 ›
+                    </span>
+                  </button>
+                ))}
+
+              {/* Core 4 Local Apps Grid */}
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--text-secondary)', marginBottom: 8 }}>
+                  常用本地应用
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
+                  {meta.plugins
+                    .filter(p => p.section === 'local')
+                    .map(p => {
+                      const badge =
+                        p.id === 'nursery' && phone.nurseryEggs.length > 0
+                          ? `🥚 ${phone.nurseryEggs.length}枚`
+                          : p.id === 'contacts'
+                            ? `${phone.contacts.length}人`
+                            : p.id === 'forum'
+                              ? `${phone.forumThreads.length}帖`
+                              : '';
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className="card"
+                          onClick={() => setActiveApp(p.id as ActiveApp)}
+                          style={{
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            color: 'var(--text-primary)',
+                            padding: 14,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 6,
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <span style={{ fontSize: 26 }}>{p.icon}</span>
+                            {badge && <span className="tag-badge" style={{ fontSize: 10.5 }}>{badge}</span>}
+                          </div>
+                          <div style={{ fontWeight: 900, fontSize: 14.5 }}>{p.title}</div>
+                          <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.45 }}>{p.subtitle}</div>
+                        </button>
+                      );
+                    })}
+                </div>
+              </div>
+
+              {/* Pasture Banner */}
+              {meta.plugins
+                .filter(p => p.section === 'pasture_banner')
+                .map(p => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="card"
+                    onClick={() => setActiveApp(p.id as ActiveApp)}
+                    style={{
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      color: 'var(--text-primary)',
+                      padding: '12px 16px',
+                      borderColor: '#22c55e',
+                      background: 'rgba(34, 197, 94, 0.1)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 12,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <span style={{ fontSize: 26 }}>{p.icon}</span>
+                      <div>
+                        <div style={{ fontWeight: 900, fontSize: 14.5 }}>{p.title}</div>
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>{p.subtitle}</div>
+                      </div>
+                    </div>
+                    <span className="tag-badge" style={{ fontSize: 12, color: 'var(--success)' }}>
+                      放养中 {phone.pastureEntries.length} 只 ›
+                    </span>
+                  </button>
+                ))}
+
+              {/* Reserved Plugin Extension Slots */}
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--text-muted)', marginBottom: 8 }}>
+                  🔌 扩展插件与预留接口（DIY 创意工坊已打通本地注册表接口）
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: 8 }}>
+                  {meta.plugins
+                    .filter(p => p.section === 'reserved')
+                    .map(p => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        className="card"
+                        onClick={() => {
+                          if (p.id === 'diy') setActiveApp('diy');
+                          else showToast(`【${p.title}】已预留插件扩展槽，后续版本可直接挂载启用！`);
+                        }}
+                        style={{
+                          cursor: 'pointer',
+                          textAlign: 'left',
+                          color: 'var(--text-primary)',
+                          padding: 11,
+                          opacity: p.id === 'diy' ? 0.95 : 0.72,
+                          borderStyle: 'dashed',
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: 20 }}>{p.icon}</span>
+                          <span className="tag-badge" style={{ fontSize: 10 }}>
+                            {p.id === 'diy' ? 'API就绪' : '预留插槽'}
+                          </span>
+                        </div>
+                        <div style={{ fontWeight: 800, fontSize: 13, marginTop: 4 }}>{p.title}</div>
+                        <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>{p.subtitle}</div>
+                      </button>
+                    ))}
+                </div>
+              </div>
+            </div>
+          ) : activeApp === 'forum' ? (
+            /* ==================== 1. POKEMON FORUM (SAFE + 91) ==================== */
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className={`btn ${forumType === 'safe' ? 'btn-primary' : ''}`}
+                    onClick={() => {
+                      setForumType('safe');
+                      setBoardId('all');
+                      setOpenThreadId(null);
+                    }}
+                  >
+                    ⚡ 宝可萌大师论坛
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${forumType === 'mature91' ? 'btn-danger' : ''}`}
+                    onClick={() => {
+                      setForumType('mature91');
+                      setBoardId('m_all');
+                      setOpenThreadId(null);
+                    }}
+                  >
+                    🌙 91 暗面论坛
+                  </button>
+                </div>
+
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setNewPostOpen(v => !v)}
+                  >
+                    <Plus size={13} /> 发新帖
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const res = await api.phoneForumRefresh(save.id, forumType, boardId);
+                        applySave(res.save);
+                        showToast(`已刷出 ${res.added.length} 条新热帖！`);
+                      } catch (err: any) {
+                        showToast(err?.message || String(err));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    <RefreshCw size={13} /> {busy ? '刷新热帖中...' : 'AI 刷热帖'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Board Filter Strip */}
+              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                {curBoardList.map(b => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    className={`btn ${boardId === b.id ? 'btn-primary' : ''}`}
+                    style={{ padding: '3px 9px', fontSize: 11.5 }}
+                    onClick={() => {
+                      setBoardId(b.id);
+                      setOpenThreadId(null);
+                    }}
+                  >
+                    {b.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* New Thread Composer */}
+              {newPostOpen && (
+                <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8, borderColor: 'var(--accent)' }}>
+                  <input
+                    className="input"
+                    placeholder="输入帖子标题..."
+                    value={postTitle}
+                    onChange={e => setPostTitle(e.target.value)}
+                  />
+                  <textarea
+                    className="textarea"
+                    rows={3}
+                    placeholder="写下你的求助、战报炫耀、委托或吐槽..."
+                    value={postContent}
+                    onChange={e => setPostContent(e.target.value)}
+                  />
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                    <button type="button" className="btn" onClick={() => setNewPostOpen(false)}>取消</button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={async () => {
+                        if (!postTitle.trim() || !postContent.trim()) return;
+                        const res = await api.phoneForumPost(save.id, {
+                          forumType,
+                          boardId,
+                          title: postTitle,
+                          content: postContent,
+                        });
+                        applySave(res.save);
+                        setPostTitle('');
+                        setPostContent('');
+                        setNewPostOpen(false);
+                        setOpenThreadId(res.thread.id);
+                        showToast('发帖成功！点「刷NPC跟帖」即可让网友来讨论');
+                      }}
+                    >
+                      发布帖子
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Thread Detail View OR Thread List */}
+              {openedThread ? (
+                <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                    <button type="button" className="btn" style={{ padding: '3px 8px', fontSize: 12 }} onClick={() => setOpenThreadId(null)}>
+                      ← 返回帖子列表
+                    </button>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <button
+                        type="button"
+                        className={`btn ${openedThread.injectedToStory ? 'btn-gold' : ''}`}
+                        style={{ padding: '4px 10px', fontSize: 12 }}
+                        onClick={async () => {
+                          const res = await api.phoneForumToggleInject(save.id, openedThread.id, !openedThread.injectedToStory);
+                          applySave(res.save);
+                          showToast(res.thread.injectedToStory ? '已标记注入正文：下一轮剧情 AI 将联动此帖！' : '已取消正文注入');
+                        }}
+                      >
+                        <Pin size={12} /> {openedThread.injectedToStory ? '已注入正文（点取消）' : '注入正文联动剧情'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ padding: '4px 10px', fontSize: 12 }}
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            const res = await api.phoneForumAiReplies(save.id, openedThread.id);
+                            applySave(res.save);
+                            showToast('已刷新网友跟帖！');
+                          } catch (err: any) {
+                            showToast(err?.message || String(err));
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        <RefreshCw size={12} /> {busy ? '生成中...' : '刷 NPC 跟帖'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: 10 }}>
+                    <h3 style={{ margin: '4px 0 6px', fontSize: 16 }}>{openedThread.title}</h3>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8 }}>
+                      楼主：<strong>{openedThread.author}</strong> · 👍 {openedThread.likes}
+                    </div>
+                    <div style={{ fontSize: 13.5, lineHeight: 1.7, whiteSpace: 'pre-wrap' }}>{openedThread.content}</div>
+                  </div>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 7 }}>
+                    {openedThread.replies.map((r, idx) => (
+                      <div key={r.id} style={{ padding: '8px 10px', borderRadius: 'var(--radius-sm)', background: 'rgba(128,128,128,0.08)' }}>
+                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 3 }}>
+                          #{idx + 2} <strong style={{ color: r.isPlayer ? 'var(--accent)' : 'var(--text-primary)' }}>{r.author}</strong>
+                        </div>
+                        <div style={{ fontSize: 13, lineHeight: 1.55 }}>{r.content}</div>
+                      </div>
+                    ))}
+                  </div>
+
+                  <div style={{ display: 'flex', gap: 6, marginTop: 4 }}>
+                    <input
+                      className="input"
+                      placeholder="回一楼参与讨论..."
+                      value={replyDraft}
+                      onChange={e => setReplyDraft(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' && replyDraft.trim()) {
+                          api.phoneForumReply(save.id, openedThread.id, replyDraft).then(res => {
+                            applySave(res.save);
+                            setReplyDraft('');
+                          });
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={async () => {
+                        if (!replyDraft.trim()) return;
+                        const res = await api.phoneForumReply(save.id, openedThread.id, replyDraft);
+                        applySave(res.save);
+                        setReplyDraft('');
+                      }}
+                    >
+                      <Send size={13} /> 回复
+                    </button>
+                  </div>
+                </div>
+              ) : visibleThreads.length === 0 ? (
+                <div className="card" style={{ padding: 28, textAlign: 'center', color: 'var(--text-secondary)' }}>
+                  本板块暂时还没有帖子，点右上角 <strong>「AI 刷热帖」</strong> 或 <strong>「发新帖」</strong> 吧！
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {visibleThreads.map(th => (
+                    <div
+                      key={th.id}
+                      className="card"
+                      onClick={() => setOpenThreadId(th.id)}
+                      style={{
+                        cursor: 'pointer',
+                        padding: '10px 13px',
+                        borderColor: th.injectedToStory ? 'var(--gold)' : undefined,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <strong style={{ fontSize: 14 }}>{th.title}</strong>
+                        <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexShrink: 0 }}>
+                          {th.injectedToStory && <span className="tag-badge" style={{ color: 'var(--gold)', fontSize: 10.5 }}>📌 已注入正文</span>}
+                          <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>💬 {th.replies.length}</span>
+                        </div>
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4, lineHeight: 1.5 }}>
+                        {th.content.slice(0, 110)}{th.content.length > 110 ? '...' : ''}
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 5 }}>
+                        {th.author} · 👍 {th.likes}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : activeApp === 'contacts' ? (
+            /* ==================== 2. TRAINER CONTACTS & GROUP CHAT ==================== */
+            <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: 12, height: '100%' }}>
+              {/* Left Sidebar: Contacts & Threads */}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', gap: 5 }}>
+                  <button type="button" className="btn btn-primary" style={{ flex: 1, fontSize: 11.5, padding: '5px 6px' }} onClick={() => setAddContactOpen(v => !v)}>
+                    <Plus size={12} /> 加联系人
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${groupPickMode ? 'btn-gold' : ''}`}
+                    style={{ flex: 1, fontSize: 11.5, padding: '5px 6px' }}
+                    onClick={() => {
+                      setGroupPickMode(v => !v);
+                      setGroupSelectedIds([]);
+                    }}
+                  >
+                    <Users size={12} /> 建群聊
+                  </button>
+                </div>
+
+                {addContactOpen && (
+                  <div className="card" style={{ padding: 9, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <input className="input" style={{ fontSize: 12, padding: '4px 7px' }} placeholder="角色名（如 小光/竹兰/山梨博士）" value={newCtName} onChange={e => setNewCtName(e.target.value)} />
+                    <input className="input" style={{ fontSize: 12, padding: '4px 7px' }} placeholder="身份备注（可选）" value={newCtRole} onChange={e => setNewCtRole(e.target.value)} />
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ fontSize: 11.5, padding: '4px 8px' }}
+                      onClick={async () => {
+                        if (!newCtName.trim()) return;
+                        try {
+                          const res = await api.phoneAddContact(save.id, { name: newCtName, roleTitle: newCtRole });
+                          applySave(res.save);
+                          setNewCtName('');
+                          setNewCtRole('');
+                          setAddContactOpen(false);
+                          showToast(`已添加联系人「${res.contact.name}」`);
+                        } catch (err: any) {
+                          showToast(err?.message || String(err));
+                        }
+                      }}
+                    >
+                      确认添加
+                    </button>
+                  </div>
+                )}
+
+                {groupPickMode && (
+                  <div className="card" style={{ padding: 9, display: 'flex', flexDirection: 'column', gap: 6, borderColor: 'var(--gold)' }}>
+                    <input className="input" style={{ fontSize: 12, padding: '4px 7px' }} placeholder="群聊名称（留空自动命名）" value={groupTitle} onChange={e => setGroupTitle(e.target.value)} />
+                    <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>点击下方联系人勾选成员（已选 {groupSelectedIds.length} 人）</div>
+                    <button
+                      type="button"
+                      className="btn btn-gold"
+                      style={{ fontSize: 11.5, padding: '4px 8px' }}
+                      disabled={groupSelectedIds.length < 2}
+                      onClick={async () => {
+                        const res = await api.phoneCreateChat(save.id, { memberIds: groupSelectedIds, isGroup: true, title: groupTitle });
+                        applySave(res.save);
+                        setActiveChatId(res.thread.id);
+                        setGroupPickMode(false);
+                        setGroupTitle('');
+                        setGroupSelectedIds([]);
+                      }}
+                    >
+                      发起群聊
+                    </button>
+                  </div>
+                )}
+
+                {/* Existing Chat Threads */}
+                {phone.chatThreads.length > 0 && (
+                  <div className="card" style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-muted)' }}>最近会话</div>
+                    {phone.chatThreads.map(th => (
+                      <button
+                        key={th.id}
+                        type="button"
+                        className={`btn ${activeChatId === th.id ? 'btn-primary' : ''}`}
+                        style={{ justifyContent: 'space-between', padding: '6px 8px', fontSize: 12 }}
+                        onClick={() => setActiveChatId(th.id)}
+                      >
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {th.isGroup ? '👥 ' : '💬 '}
+                          {th.title}
+                        </span>
+                        {th.syncToStory && <span style={{ fontSize: 10 }}>📌</span>}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Contacts Roster */}
+                <div className="card" style={{ padding: 8, display: 'flex', flexDirection: 'column', gap: 5, flex: 1, overflowY: 'auto' }}>
+                  <div style={{ fontSize: 11, fontWeight: 800, color: 'var(--text-muted)' }}>
+                    通讯录 ({phone.contacts.length} 人 · 自动同步好感度)
+                  </div>
+                  {phone.contacts.length === 0 ? (
+                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', padding: 8 }}>
+                      暂无联系人，可在剧情中结识角色自动同步，或点上方「加联系人」手动添加！
+                    </div>
+                  ) : (
+                    phone.contacts.map(ct => {
+                      const picked = groupSelectedIds.includes(ct.id);
+                      return (
+                        <button
+                          key={ct.id}
+                          type="button"
+                          className={`btn ${picked ? 'btn-gold' : ''}`}
+                          style={{ justifyContent: 'space-between', padding: '6px 8px', fontSize: 12 }}
+                          onClick={async () => {
+                            if (groupPickMode) {
+                              setGroupSelectedIds(prev => (prev.includes(ct.id) ? prev.filter(x => x !== ct.id) : [...prev, ct.id]));
+                              return;
+                            }
+                            const res = await api.phoneCreateChat(save.id, { memberIds: [ct.id], isGroup: false });
+                            applySave(res.save);
+                            setActiveChatId(res.thread.id);
+                          }}
+                        >
+                          <div style={{ textAlign: 'left', overflow: 'hidden' }}>
+                            <div style={{ fontWeight: 800 }}>{ct.name}</div>
+                            <div style={{ fontSize: 10.5, opacity: 0.75 }}>{ct.roleTitle || '训练家'}</div>
+                          </div>
+                          {ct.lastSyncedAffinity !== undefined && (
+                            <span style={{ fontSize: 10.5, color: 'var(--danger)' }}>❤️{ct.lastSyncedAffinity}</span>
+                          )}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Right Chat Pane */}
+              <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10, minHeight: 460 }}>
+                {!activeChat ? (
+                  <div style={{ margin: 'auto', textAlign: 'center', color: 'var(--text-secondary)', fontSize: 13 }}>
+                    在左侧点击任意联系人开启私聊，或点「建群聊」拉多人聊天！
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-color)', paddingBottom: 8 }}>
+                      <strong>{activeChat.isGroup ? '👥 ' : '💬 '}{activeChat.title}</strong>
+                      <button
+                        type="button"
+                        className={`btn ${activeChat.syncToStory ? 'btn-gold' : ''}`}
+                        style={{ padding: '3px 9px', fontSize: 11.5 }}
+                        onClick={async () => {
+                          const res = await api.phoneChatToggleSync(save.id, activeChat.id, !activeChat.syncToStory);
+                          applySave(res.save);
+                          showToast(res.thread.syncToStory ? '已开启剧情同步：下轮主线 AI 会记得你们短信里的约定！' : '已关闭此会话剧情同步');
+                        }}
+                      >
+                        <Pin size={12} /> {activeChat.syncToStory ? '已同步主线' : '同步到主线剧情'}
+                      </button>
+                    </div>
+
+                    <div style={{ flex: 1, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                      {activeChat.messages.length === 0 ? (
+                        <div style={{ margin: 'auto', fontSize: 12, color: 'var(--text-muted)' }}>发条消息打个招呼吧~</div>
+                      ) : (
+                        activeChat.messages.map(m => (
+                          <div
+                            key={m.id}
+                            style={{
+                              alignSelf: m.isPlayer ? 'flex-end' : 'flex-start',
+                              maxWidth: '80%',
+                              padding: '8px 11px',
+                              borderRadius: 'var(--radius-md)',
+                              background: m.isPlayer ? 'var(--accent)' : 'rgba(128,128,128,0.14)',
+                              color: m.isPlayer ? 'var(--accent-text)' : 'var(--text-primary)',
+                            }}
+                          >
+                            <div style={{ fontSize: 10.5, opacity: 0.8, marginBottom: 2, fontWeight: 700 }}>{m.sender}</div>
+                            <div style={{ fontSize: 13, lineHeight: 1.5, whiteSpace: 'pre-wrap' }}>{m.content}</div>
+                          </div>
+                        ))
+                      )}
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        className="input"
+                        disabled={busy}
+                        placeholder={`给 ${activeChat.title} 发消息...`}
+                        value={chatInput}
+                        onChange={e => setChatInput(e.target.value)}
+                        onKeyDown={async e => {
+                          if (e.key === 'Enter' && chatInput.trim() && !busy) {
+                            setBusy(true);
+                            try {
+                              const res = await api.phoneSendChat(save.id, activeChat.id, chatInput);
+                              applySave(res.save);
+                              setChatInput('');
+                            } catch (err: any) {
+                              showToast(err?.message || String(err));
+                            } finally {
+                              setBusy(false);
+                            }
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={busy || !chatInput.trim()}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            const res = await api.phoneSendChat(save.id, activeChat.id, chatInput);
+                            applySave(res.save);
+                            setChatInput('');
+                          } catch (err: any) {
+                            showToast(err?.message || String(err));
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        <Send size={13} /> {busy ? '发送中...' : '发送'}
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            </div>
+          ) : activeApp === 'shop' ? (
+            /* ==================== 3. DEVON SHOP ==================== */
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <button type="button" className={`btn ${shopTab === 'buy' ? 'btn-primary' : ''}`} onClick={() => setShopTab('buy')}>
+                    <ShoppingBag size={13} /> 购买商品（快龙特快）
+                  </button>
+                  <button type="button" className={`btn ${shopTab === 'sell' ? 'btn-gold' : ''}`} onClick={() => setShopTab('sell')}>
+                    💰 出售背包物资
+                  </button>
+                </div>
+                {shopTab === 'buy' && (
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
+                    <span>单次购买数量：</span>
+                    {[1, 5, 10].map(q => (
+                      <button key={q} type="button" className={`btn ${shopQty === q ? 'btn-primary' : ''}`} style={{ padding: '2px 8px', fontSize: 11.5 }} onClick={() => setShopQty(q)}>
+                        ×{q}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {shopTab === 'buy' ? (
+                <>
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                    {Object.entries(SHOP_CAT_LABELS).map(([k, label]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        className={`btn ${shopCat === k ? 'btn-primary' : ''}`}
+                        style={{ padding: '3px 9px', fontSize: 11.5 }}
+                        onClick={() => setShopCat(k)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 8 }}>
+                    {meta.shopCatalog
+                      .filter(it => shopCat === 'all' || it.category === shopCat)
+                      .map(it => {
+                        const owned = save.state.bag[it.bagKey] || 0;
+                        const total = it.price * shopQty;
+                        const afford = (save.state.trainer.money || 0) >= total;
+                        return (
+                          <div key={it.id} className="card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <ItemIcon itemId={it.iconItemId || it.bagKey} size={26} />
+                              <div style={{ flex: 1 }}>
+                                <div style={{ fontWeight: 800, fontSize: 13 }}>{it.nameCn}</div>
+                                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>背包持有：{owned}</div>
+                              </div>
+                              <strong style={{ color: 'var(--gold)', fontSize: 13 }}>₽{it.price}</strong>
+                            </div>
+                            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', flex: 1 }}>{it.descCn}</div>
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              style={{ padding: '4px 8px', fontSize: 11.5 }}
+                              disabled={!afford}
+                              onClick={async () => {
+                                try {
+                                  const res = await api.phoneShopBuy(save.id, it.id, shopQty);
+                                  applySave(res.save);
+                                  showToast(`已购入 ${it.nameCn} ×${shopQty}（花费 ₽${res.totalCost}）！`);
+                                } catch (err: any) {
+                                  showToast(err?.message || String(err));
+                                }
+                              }}
+                            >
+                              {afford ? `下单 ×${shopQty} (₽${total})` : `余额不足 (需 ₽${total})`}
+                            </button>
+                          </div>
+                        );
+                      })}
+                  </div>
+                </>
+              ) : (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 8 }}>
+                  {Object.entries(save.state.bag)
+                    .filter(([k, v]) => v > 0 && !['phone', 'pokedex_device', 'megaring', 'zpowerring', 'dynamaxband', 'teraorb'].includes(k))
+                    .map(([k, count]) => {
+                      const found = meta.shopCatalog.find(i => i.bagKey === k || i.id === k);
+                      const unitSell = found?.sellPrice || 150;
+                      return (
+                        <div key={k} className="card" style={{ padding: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                            <ItemIcon itemId={k} size={24} />
+                            <div>
+                              <div style={{ fontWeight: 800, fontSize: 12.5 }}>{found?.nameCn || k}</div>
+                              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>持有 ×{count} · 回收价 ₽{unitSell}</div>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-gold"
+                            style={{ padding: '4px 8px', fontSize: 11.5 }}
+                            onClick={async () => {
+                              try {
+                                const res = await api.phoneShopSell(save.id, k, 1);
+                                applySave(res.save);
+                                showToast(`出售成功，获得 ₽${res.earned}！`);
+                              } catch (err: any) {
+                                showToast(err?.message || String(err));
+                              }
+                            }}
+                          >
+                            卖 1 个
+                          </button>
+                        </div>
+                      );
+                    })}
+                </div>
+              )}
+            </div>
+          ) : activeApp === 'nursery' ? (
+            /* ==================== 4. DEVON NURSERY ==================== */
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <strong style={{ fontSize: 14 }}>🥚 亲本配对与产蛋（支持百变怪万能配对、红线 5V 遗传、父母招式自动遗传）</strong>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>亲本 A</label>
+                    <select className="select" value={parentAUid} onChange={e => setParentAUid(e.target.value)}>
+                      <option value="">-- 选择队伍/盒子里的宝可梦 --</option>
+                      {allOwnedMons.map(({ mon, source }) => (
+                        <option key={mon.uid} value={mon.uid}>
+                          [{source === 'party' ? '队' : '盒'}] {mon.nickname || mon.nameCn} Lv.{mon.level} ({mon.gender}·{mon.nature})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>亲本 B</label>
+                    <select className="select" value={parentBUid} onChange={e => setParentBUid(e.target.value)}>
+                      <option value="">-- 选择另一只宝可梦 --</option>
+                      {allOwnedMons.map(({ mon, source }) => (
+                        <option key={mon.uid} value={mon.uid}>
+                          [{source === 'party' ? '队' : '盒'}] {mon.nickname || mon.nameCn} Lv.{mon.level} ({mon.gender}·{mon.nature})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', fontSize: 12 }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={useDestinyKnot} onChange={e => setUseDestinyKnot(e.target.checked)} />
+                    🧵 红线精育服务（遗传 5 项个体值，服务费 ₽1500；普通 ₽500）
+                  </label>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <span>🪨 不变之石锁性格：</span>
+                    <select className="select" style={{ width: 125, padding: '2px 6px', fontSize: 11.5 }} value={lockNatureFrom} onChange={e => setLockNatureFrom(e.target.value as any)}>
+                      <option value="none">随机性格</option>
+                      <option value="A">锁定亲本 A 性格</option>
+                      <option value="B">锁定亲本 B 性格</option>
+                    </select>
+                  </div>
+                </div>
+
+                {compatResult && (
+                  <div
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 'var(--radius-sm)',
+                      background: compatResult.compatible ? 'rgba(34,197,94,0.12)' : 'rgba(244,63,94,0.12)',
+                      fontSize: 12,
+                    }}
+                  >
+                    <strong>{compatResult.compatible ? '✅ ' : '❌ '}{compatResult.reason}</strong>
+                    {compatResult.eggMovesCnPreview && compatResult.eggMovesCnPreview.length > 0 && (
+                      <div style={{ marginTop: 3, color: 'var(--gold)' }}>
+                        ✨ 可直接继承父母遗传招式：{compatResult.eggMovesCnPreview.join('、')}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={!compatResult?.compatible}
+                    onClick={async () => {
+                      try {
+                        const res = await api.phoneNurseryBreed(save.id, {
+                          parentAUid,
+                          parentBUid,
+                          useDestinyKnot,
+                          lockNatureFrom,
+                        });
+                        applySave(res.save);
+                        showToast(`培育成功！获得了【${res.egg.nameCn}的精灵蛋】！`);
+                      } catch (err: any) {
+                        showToast(err?.message || String(err));
+                      }
+                    }}
+                  >
+                    <Sparkles size={13} /> 委托产蛋（₽{useDestinyKnot ? 1500 : 500}）
+                  </button>
+                </div>
+              </div>
+
+              {/* Active Eggs Incubator */}
+              <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <strong style={{ fontSize: 13.5 }}>🐣 孵蛋器 ({phone.nurseryEggs.length}/6 · 推进剧情自动计步)</strong>
+                {phone.nurseryEggs.length === 0 ? (
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>当前没有托管中的精灵蛋</div>
+                ) : (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 8 }}>
+                    {phone.nurseryEggs.map(egg => {
+                      const pct = Math.round(((egg.stepsTotal - egg.stepsRemaining) / Math.max(1, egg.stepsTotal)) * 100);
+                      return (
+                        <div key={egg.id} className="card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <strong>🥚 {egg.nameCn}的蛋 {egg.shiny ? '✨' : ''}</strong>
+                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                              {egg.stepsRemaining <= 0 ? '已就绪!' : `剩 ${egg.stepsRemaining} 步`}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                            双亲：{egg.parentAName} × {egg.parentBName} · 性格：{egg.inheritedNature}
+                          </div>
+                          <div className="hp-track">
+                            <div className="hp-fill hp-high" style={{ width: `${pct}%` }} />
+                          </div>
+                          <button
+                            type="button"
+                            className={`btn ${egg.stepsRemaining <= 0 ? 'btn-gold' : 'btn-primary'}`}
+                            style={{ padding: '4px 8px', fontSize: 11.5 }}
+                            disabled={inBattle}
+                            onClick={async () => {
+                              try {
+                                const res = await api.phoneNurseryHatch(save.id, egg.id, egg.stepsRemaining > 0);
+                                applySave(res.save);
+                                showToast(
+                                  `🎊 孵化成功！Lv.1 ${res.child.shiny ? '✨闪光' : ''}${res.child.nameCn} 已送入${res.destination === 'party' ? '同行队伍' : '电脑盒子'}！`,
+                                );
+                              } catch (err: any) {
+                                showToast(err?.message || String(err));
+                              }
+                            }}
+                          >
+                            {egg.stepsRemaining <= 0 ? '🐣 立即孵化！' : '🔥 培育屋恒温加速孵化'}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Pedigree Records */}
+              {phone.nurseryPedigree.length > 0 && (
+                <div className="card" style={{ padding: 12 }}>
+                  <strong style={{ fontSize: 13 }}>📜 培育家谱档案（最近 {phone.nurseryPedigree.length} 条）</strong>
+                  <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-secondary)' }}>
+                    {phone.nurseryPedigree.slice(0, 10).map(p => (
+                      <div key={p.id}>
+                        • <strong>{p.childNameCn}</strong>（双亲：{p.parentAName} × {p.parentBName}
+                        {p.inheritedEggMoves.length > 0 ? ` · 遗传招式：${p.inheritedEggMoves.join('、')}` : ''}）
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : activeApp === 'pasture' ? (
+            /* ==================== 5. POKEMON PASTURE ==================== */
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <strong style={{ fontSize: 14 }}>🌿 宝可梦后院生态区（当前放养 {phone.pastureEntries.length}/12）</strong>
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    disabled={phone.pastureEntries.length === 0}
+                    onClick={async () => {
+                      try {
+                        const res = await api.phonePastureSimulate(save.id);
+                        applySave(res.save);
+                        showToast(
+                          `巡视完毕！更新 ${res.newLogs} 条放养日记${res.rewards.length > 0 ? `，伙伴们捡回了：${res.rewards.join('、')}！` : '，伙伴亲密度上升！'}`,
+                        );
+                      } catch (err: any) {
+                        showToast(err?.message || String(err));
+                      }
+                    }}
+                  >
+                    <Sun size={13} /> 巡视后院 / 模拟放养一天
+                  </button>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>放养生态区</label>
+                    <select className="select" value={pastureBiome} onChange={e => setPastureBiome(e.target.value as PastureBiomeId)}>
+                      {meta.pastureBiomes.map(b => (
+                        <option key={b.id} value={b.id}>{b.icon} {b.name} — {b.desc}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>配套设施</label>
+                    <select className="select" value={pastureFacility} onChange={e => setPastureFacility(e.target.value as PastureFacilityId)}>
+                      {meta.pastureFacilities.map(f => (
+                        <option key={f.id} value={f.id}>{f.name}（{f.bonusDesc}）</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Quick Send From Party/Box */}
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>点选送入后院：</span>
+                  {allOwnedMons.slice(0, 12).map(({ mon, source }) => (
+                    <button
+                      key={mon.uid}
+                      type="button"
+                      className="btn"
+                      style={{ padding: '3px 8px', fontSize: 11.5 }}
+                      disabled={inBattle || (source === 'party' && save.state.party.length <= 1)}
+                      onClick={async () => {
+                        try {
+                          const res = await api.phonePastureSend(save.id, {
+                            source,
+                            uid: mon.uid,
+                            biomeId: pastureBiome,
+                            facilityId: pastureFacility,
+                          });
+                          applySave(res.save);
+                          showToast(`已将 ${mon.nickname || mon.nameCn} 送入后院放养！`);
+                        } catch (err: any) {
+                          showToast(err?.message || String(err));
+                        }
+                      }}
+                    >
+                      <Trees size={11} /> [{source === 'party' ? '队' : '盒'}] {mon.nickname || mon.nameCn}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Active Pasture Residents */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 8 }}>
+                {phone.pastureEntries.map(entry => {
+                  const biome = meta.pastureBiomes.find(b => b.id === entry.biomeId);
+                  return (
+                    <div key={entry.pokemon.uid} className="card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <PokemonSprite speciesId={entry.pokemon.speciesId} num={entry.pokemon.speciesNum} alt={entry.pokemon.nameCn} shiny={entry.pokemon.shiny} size={44} pixel={isPixel} />
+                        <div style={{ flex: 1 }}>
+                          <div style={{ fontWeight: 800, fontSize: 13 }}>
+                            {entry.pokemon.nickname || entry.pokemon.nameCn} Lv.{entry.pokemon.level}
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                            {biome?.icon} {biome?.name} · 心情：{entry.mood}
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--danger)' }}>
+                            <Heart size={10} /> 亲密 {entry.pokemon.happiness} · 已放养 {entry.daysStayed} 天
+                          </div>
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: 5 }}>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ flex: 1, padding: '4px 6px', fontSize: 11.5 }}
+                          disabled={inBattle}
+                          onClick={async () => {
+                            const res = await api.phonePastureRecall(save.id, entry.pokemon.uid, 'party');
+                            applySave(res.save);
+                            showToast(`已将伙伴召回至${res.destination === 'party' ? '同行队伍' : '电脑盒子'}！`);
+                          }}
+                        >
+                          召回队伍
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ flex: 1, padding: '4px 6px', fontSize: 11.5 }}
+                          disabled={inBattle}
+                          onClick={async () => {
+                            const res = await api.phonePastureRecall(save.id, entry.pokemon.uid, 'box');
+                            applySave(res.save);
+                            showToast('已将伙伴送回电脑盒子！');
+                          }}
+                        >
+                          送回盒子
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Pasture Logs */}
+              <div className="card" style={{ padding: 12 }}>
+                <strong style={{ fontSize: 13 }}>📓 后院生态日记</strong>
+                <div style={{ marginTop: 6, maxHeight: 170, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--text-secondary)' }}>
+                  {phone.pastureLogs.length === 0 ? (
+                    <div>暂无放养日记</div>
+                  ) : (
+                    phone.pastureLogs.slice(0, 20).map(log => (
+                      <div key={log.id}>• {log.text}</div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : activeApp === 'home' ? (
+            /* ==================== 6. CROSS-SAVE POKEMON HOME (得文云仓) ==================== */
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              {/* Left: Current Save -> Upload */}
+              <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <strong style={{ fontSize: 13.5, color: 'var(--accent)' }}>
+                  ⬆️ 当前存档「{save.name}」上传至宝可梦之家
+                </strong>
+                <input
+                  className="input"
+                  style={{ fontSize: 12, padding: '5px 8px' }}
+                  placeholder="可选寄放备注（如：神奥通关王牌留念）..."
+                  value={homeNote}
+                  onChange={e => setHomeNote(e.target.value)}
+                />
+                <div style={{ maxHeight: 460, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {allOwnedMons.map(({ mon, source }) => (
+                    <div
+                      key={mon.uid}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: '6px 8px',
+                        borderRadius: 'var(--radius-sm)',
+                        border: '1px solid var(--border-color)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <PokemonSprite speciesId={mon.speciesId} num={mon.speciesNum} alt={mon.nameCn} shiny={mon.shiny} size={36} pixel={isPixel} />
+                        <div>
+                          <div style={{ fontWeight: 800, fontSize: 12.5 }}>
+                            [{source === 'party' ? '队' : '盒'}] {mon.nickname || mon.nameCn} {mon.shiny ? '✨' : ''}
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>Lv.{mon.level} · {mon.abilityCn}</div>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ padding: '4px 8px', fontSize: 11.5 }}
+                        disabled={inBattle || (source === 'party' && save.state.party.length <= 1)}
+                        onClick={async () => {
+                          try {
+                            const res = await api.phoneHomeUpload(save.id, { source, uid: mon.uid, note: homeNote });
+                            applySave(res.save);
+                            setHomeMons(res.home);
+                            setHomeNote('');
+                            showToast(`已将 ${mon.nickname || mon.nameCn} 上传至跨存档宝可梦之家！`);
+                          } catch (err: any) {
+                            showToast(err?.message || String(err));
+                          }
+                        }}
+                      >
+                        <CloudUpload size={12} /> 上传
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Right: Global Cross-Save HOME -> Withdraw */}
+              <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8, borderColor: '#38bdf8' }}>
+                <strong style={{ fontSize: 13.5, color: '#38bdf8' }}>
+                  ☁️ 跨存档宝可梦之家 ({homeMons.length} 只 · 全部存档通用)
+                </strong>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                  存在本地独立文件 <code>pokemon_home.json</code>，切换任意新旧存档都可以直接取回使用！
+                </div>
+                <div style={{ maxHeight: 460, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {homeMons.length === 0 ? (
+                    <div style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12.5 }}>
+                      云仓暂时空空的，从左侧上传一只爱宠即可跨存档传递！
+                    </div>
+                  ) : (
+                    homeMons.map(item => (
+                      <div
+                        key={item.homeId}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 8,
+                          padding: '7px 9px',
+                          borderRadius: 'var(--radius-sm)',
+                          border: '1px solid var(--border-color)',
+                          background: 'rgba(56,189,248,0.06)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <PokemonSprite speciesId={item.pokemon.speciesId} num={item.pokemon.speciesNum} alt={item.pokemon.nameCn} shiny={item.pokemon.shiny} size={38} pixel={isPixel} />
+                          <div>
+                            <div style={{ fontWeight: 800, fontSize: 12.5 }}>
+                              {item.pokemon.nickname || item.pokemon.nameCn} Lv.{item.pokemon.level} {item.pokemon.shiny ? '✨' : ''}
+                            </div>
+                            <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                              来自：{item.sourceSaveName}（{item.sourceTrainerName}）{item.note ? ` · ${item.note}` : ''}
+                            </div>
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          <button
+                            type="button"
+                            className="btn btn-gold"
+                            style={{ padding: '4px 7px', fontSize: 11 }}
+                            disabled={inBattle}
+                            onClick={async () => {
+                              try {
+                                const res = await api.phoneHomeWithdraw(save.id, item.homeId, 'party');
+                                applySave(res.save);
+                                setHomeMons(res.home);
+                                showToast(`已取回 ${res.pokemon.nameCn} 至${res.destination === 'party' ? '同行队伍' : '电脑盒子'}！`);
+                              } catch (err: any) {
+                                showToast(err?.message || String(err));
+                              }
+                            }}
+                          >
+                            <CloudDownload size={11} /> 入队
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ padding: '4px 7px', fontSize: 11 }}
+                            disabled={inBattle}
+                            onClick={async () => {
+                              try {
+                                const res = await api.phoneHomeWithdraw(save.id, item.homeId, 'box');
+                                applySave(res.save);
+                                setHomeMons(res.home);
+                                showToast(`已取回 ${res.pokemon.nameCn} 至电脑盒子！`);
+                              } catch (err: any) {
+                                showToast(err?.message || String(err));
+                              }
+                            }}
+                          >
+                            入盒
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          ) : activeApp === 'diy' ? (
+            /* ==================== RESERVED DIY REGISTRY INTERFACE ==================== */
+            <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div>
+                  <strong style={{ fontSize: 15 }}>🧩 DIY 创意工坊（本地注册表预留接口）</strong>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+                    后端已预留完备的 <code>/api/diy/registry</code>、<code>/api/diy/import</code>、<code>/api/diy/export</code> 数据契约与本地存储 <code>data/diy/registry.json</code>，后续可直接接入可视化 DIY 编辑器。
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    ref={diyImportRef}
+                    type="file"
+                    accept=".json"
+                    style={{ display: 'none' }}
+                    onChange={async e => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        const parsed = JSON.parse(await file.text());
+                        const res = await api.importDiyBundle(parsed);
+                        setDiyData(res.registry);
+                        showToast(
+                          `DIY 包导入成功（新增 宝可梦${res.added.species} / 招式${res.added.moves} / 特性${res.added.abilities} / 道具${res.added.items}）`,
+                        );
+                      } catch (err: any) {
+                        showToast(`DIY 导入失败：${err?.message || err}`);
+                      } finally {
+                        e.target.value = '';
+                      }
+                    }}
+                  />
+                  <button type="button" className="btn btn-primary" style={{ fontSize: 12 }} onClick={() => diyImportRef.current?.click()}>
+                    <Upload size={13} /> 导入 DIY JSON
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ fontSize: 12 }}
+                    onClick={() => {
+                      const blob = new Blob([JSON.stringify(diyData || { schemaVersion: 1, species: [], moves: [], abilities: [], items: [] }, null, 2)], {
+                        type: 'application/json',
+                      });
+                      const a = document.createElement('a');
+                      a.href = URL.createObjectURL(blob);
+                      a.download = 'pokemon_diy_bundle.json';
+                      a.click();
+                    }}
+                  >
+                    <Download size={13} /> 导出注册表
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 8 }}>
+                {[
+                  ['自创宝可梦', diyData?.species.length ?? meta.diyCounts.species],
+                  ['自创招式', diyData?.moves.length ?? meta.diyCounts.moves],
+                  ['自创特性', diyData?.abilities.length ?? meta.diyCounts.abilities],
+                  ['自创道具', diyData?.items.length ?? meta.diyCounts.items],
+                ].map(([label, cnt]) => (
+                  <div key={String(label)} className="card" style={{ padding: 12, textAlign: 'center' }}>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{label}</div>
+                    <div style={{ fontSize: 22, fontWeight: 900, marginTop: 4 }}>{cnt}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : (
+            <div className="card" style={{ padding: 28, textAlign: 'center', color: 'var(--text-secondary)' }}>
+              <Lock size={24} style={{ marginBottom: 8, opacity: 0.6 }} />
+              <div>该模块为预留插件插槽，后续版本可直接注册接入！</div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

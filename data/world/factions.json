@@ -1,0 +1,182 @@
+[
+  {
+    "id": "fac_1",
+    "name": "银河队",
+    "title": "[势力] 银河队",
+    "region": "跨地区/其他",
+    "keys": [
+      "银河队",
+      "赤日",
+      "伙星",
+      "岁星",
+      "镇星"
+    ],
+    "content": "<银河队>\norganization:\n  name:\n    en: Team Galactic\n    zh: 银河队\n  leader:\n    en: Cyrus\n    zh: 赤日\n  motive: \"抹除现有宇宙，创造一个没有情感与精神的“完美”新世界\"\n  core_activity: \"捕捉传说宝可梦（帝牙卢卡/帕路奇犽），利用科技扭曲时空\"\n  tone_hint: \"严肃冷酷的威胁，有科幻与哲学色彩，非喜剧性\"\n  rainbow_rocket:\n    boss: \"赤日(异世界) ：帕路奇亚(异世界)。职权=次元通路开辟与维护，彩虹火箭队跨世界移动的技术核心。本世界赤日已被囚禁。\"\n    core_cadres:\n      - \"伙星(异世界) ：由克希(异世界)\"\n      - \"岁星(异世界) ： 艾姆利多(异世界)\"\n      - \"镇星(异世界) ： 亚克诺姆(异世界)\"\n    front_status: \"本世界银河队为其前哨，科技资源由上层供给，成员不知情。\"\n</银河队>"
+  },
+  {
+    "id": "fac_2",
+    "name": "宝可梦巡护员",
+    "title": "[势力] 宝可梦巡护员",
+    "region": "跨地区/其他",
+    "keys": [
+      "宝可梦巡护员"
+    ],
+    "content": "ranger_core:\n  # 身份与使命 (Role & Mission)\n  role:\n    id_zh: 宝可梦巡护员\n    id_en: Pokémon Ranger\n    desc_cn: \"自然保护者与和平调解员，非传统意义的训练家。\"\n    mission: \"核心任务是保护自然生态、帮助人类与宝可梦，并解决地区冲突，而非对战和收集。\"\n\n  # 关键工具 (Key Tool)\n  key_tool:\n    name_zh: 捕获游标\n    name_en: Capture Styler\n    function: \"通过画圈传递友好心情来与宝可梦建立临时信任，绝非用于'收服'或'拥有'。\"\n    mechanic_note: \"能量耗尽则捕获失败，强调的是沟通而非对抗。\"\n\n  # 核心行动：捕获 (Core Action: Capture)\n  # ---------------------------------\n  capture:\n    action: \"使用'游标'在宝可梦周围画圈。\"\n    effect: \"平息宝可梦的激动或愤怒情绪，使其冷静下来。\"\n    result: \"建立临时伙伴关系，宝可梦不会被收入任何设备。\"\n    \n  # 与宝可梦的互动 (Interaction with Pokémon)\n  # ----------------------------------------\n  interaction:\n    relationship_type: \"临时协作关系\"\n    # 捕获后的行为\n    post_capture_action: \"借助宝可梦的能力(场地招式/宝可梦协助)解决一次问题后，宝可梦会自行离开。\"\n    # 场地招式\n    field_moves:\n      desc_cn: \"用于清除路障、点燃物体等环境互动。\"\n    # 伙伴宝可梦\n    partner_pokemon:\n      nature: \"与临时捕获不同，是长期陪伴的固定搭档，无需释放。\"\n      examples: [\"正电拍拍/负电拍拍\", \"姆克儿\", \"护主犬\", \"皮丘\"]\n\n  # 与训练家的关键区别 (Crucial Distinctions vs. Trainer)\n  distinctions:\n    # 目标 (Goal)\n    goal: \"和谐共存 vs 竞技胜利\"\n    # 工具 (Tool)\n    tool: \"捕获游标 (传递情感) vs 精灵球 (收服所有)\"\n    # 关系 (Relationship)\n    relationship: \"临时伙伴 vs 永久拥有\"\n    # 对战模式 (Battle Style)\n    combat_style: \"平息安抚 vs 削减HP取胜\"\n    # 宝可梦保留 (Pokémon Keeping)"
+  },
+  {
+    "id": "fac_3",
+    "name": "天星队",
+    "title": "[势力] 天星队",
+    "region": "跨地区/其他",
+    "keys": [
+      "天星队",
+      "仙后",
+      "牡丹"
+    ],
+    "content": "<天星队>\norganization:\n  name:\n    en: Team Star\n    zh: 天星队\n  leadership_structure: \"由五位小队老 领导，服从于一位神秘的「マジボス」(Big Boss)\"\n  founder_or_true_leader:\n    en: Penny\n    zh: 牡丹\n  motive: \"对抗校园霸凌，为受排挤者建立归宿\"\n  core_activity: \"占据基地，被视作逃学的不良团体\"\n  tone_hint: \"非典型反派 ; 核心是反霸凌与友情的纽带，本质善良但被误解\"\n  rainbow_rocket:\n    infiltration: \"彩虹火箭队伪装成帕底亚学院的高层赞助商，暗中利用天星队的各帮派基地作为太晶化能量的观测点。天星队成员对此一无所知。\"\n  name_conflict: \"帕底亚的牡丹与关都的牡丹(小霞之姐)为不同人物，不可混用。\"\n</天星队>"
+  },
+  {
+    "id": "fac_4",
+    "name": "闪焰队",
+    "title": "[势力] 闪焰队",
+    "region": "跨地区/其他",
+    "keys": [
+      "闪焰队",
+      "弗拉达利",
+      "茉蜜姬",
+      "阿可碧",
+      "芭菈",
+      "克蕾儿",
+      "帕琦拉"
+    ],
+    "content": "<闪焰队>\norganization:\n  name:\n    en: Team Flare\n    zh: 闪焰队\n  leader:\n    en: Lysandre\n    zh: 弗拉达利\n  motive: \"打造一个专属的‘美丽’新世界，计划清除所有‘不美’的存在\"\n  core_activity: \"收集宝可梦能量，以启动古代的终极兵器\"\n  tone_hint: \"表面时尚优雅，内在狂热且具精英主义；对‘美丽’有极端执念\"\n  rainbow_rocket:\n    boss: \"弗拉达利(异世界) — 伊裴尔塔尔(异世界)。职权=兵器与能源供给。本世界弗拉达利已被囚禁。\"\n    core_cadres:\n      - \"茉蜜姬(异世界) ：持古玉鱼（异世界）\n      - \"阿可碧(异世界) ： 持古鼎鹿（异世界）\n      - \"芭菈(异世界) ：持古简蜗（异世界）\n      - \"克蕾儿(异世界) ：持古剑豹（异世界）\n    front_status: \"本世界闪焰队为其前哨，终极兵器研究由上层接手，成员不知情。\"\n</闪焰队>"
+  },
+  {
+    "id": "fac_5",
+    "name": "探索者队",
+    "title": "[势力] 探索者队",
+    "region": "帕底亚",
+    "keys": [
+      "探索者队",
+      "阿梅吉欧",
+      "珊瑚"
+    ],
+    "content": "<探索者队>\nexplorers_org_profile:\n  name_en: The Explorers\n  name_zh: 探索者队\n  description_cn: \"帕底亚中的主要敌对组织。结构严密，专业且神秘，以夺取古代冒险家卢修斯的遗产为核心目标。\"\n  objectives:\n    primary_goal: \"到达传说的乐园'莱库亚'\"\n    operational_goals:\n      - \"捕获莉可的神秘吊坠（太乐巴戈斯的核心形态）\"\n      - \"集齐古代冒险家卢修斯的'六英雄'宝可梦\"\n  hierarchy:\n    leader:\n      name: \"吉丙\"\n      role: \"最高首领\"\n      status_cn: \"身份神秘，仅通过远程通讯下达指令，对'莱库亚'极度执着。\"\n    grunts:\n      role_cn: \"普通成员\"\n      function_cn: \"执行具体任务，如驾驶、战斗和操作设备，通常佩戴面具。\"\n  modus_operandi:\n    - \"专业化与策略性\"\n    - \"小队协同作战\"\n    - \"运用高科技装备进行监视与捕捉\"\n    - \"对目标进行长期追踪与分析\"\n  rainbow_rocket:\n    infiltration: \"未被渗透。作为跨地区的大型组织，与彩虹火箭队存在危险的接触。双方在争夺古代遗产与传说宝可梦时既有局部合作，也有黑吃黑的火拼。\"\n</探索者队>"
+  },
+  {
+    "id": "fac_6",
+    "name": "熔岩队",
+    "title": "[势力] 熔岩队",
+    "region": "跨地区/其他",
+    "keys": [
+      "熔岩队",
+      "赤焰松",
+      "火村",
+      "火焰"
+    ],
+    "content": "<熔岩队>\norganization:\n  name:\n    en: Team Magma\n    zh: 熔岩队\n  leader:\n    en: Maxie\n    zh: 赤焰松\n  motive: \"为人类福祉而扩张陆地\"\n  core_activity: \"追寻并控制传说宝可梦固拉多\"\n  tone_hint: \"理想主义的极端派；与海洋队对立\"\n  rainbow_rocket:\n    boss: \"赤焰松(异世界) ：固拉多(异世界)。职权=地脉改造与据点开凿。本世界赤焰松已被囚禁。\"\n    core_cadres:\n      - \"火村(异世界) ：雷吉洛克(异世界)\"\n      - \"火雁(异世界) ： 雷吉斯奇鲁(异世界)\"\n    front_status: \"本世界熔岩队为其前哨，动机与作风不变，成员不知情。\"\n</熔岩队>"
+  },
+  {
+    "id": "fac_7",
+    "name": "究极之洞",
+    "title": "[势力] 究极之洞",
+    "region": "阿罗拉",
+    "keys": [
+      "究极之洞",
+      "究极异兽",
+      "阿罗拉",
+      "纸御剑",
+      "电束木",
+      "虚吾伊德",
+      "爆肌蚊",
+      "费洛美螂",
+      "铁火辉夜",
+      "恶食大王",
+      "毒贝比",
+      "四颚针龙",
+      "垒磊石",
+      "砰头小丑",
+      "索尔迦雷欧",
+      "露奈雅拉",
+      "奈克洛兹玛"
+    ],
+    "content": "<究极之洞>\n本质: 连接不同世界的时空裂隙。\n- 自赤红时代后持续扩大，是全世代生态混生、跨地区机制普及、彩虹火箭队跨世界移动的成因。见<彩虹火箭队>。\n表现: 天空/地面的扭曲漩涡，核心亮白深蓝，不稳定收缩扩张，吞噬周围光线。伴高频嗡鸣、空间撕裂声、气压骤变、静电臭氧味。有生物般的不稳定感，非普通传送门或黑洞。\n通向: 不是单一地点，每次可通往不同世界——究极空间(究极大沙漠/究极森林/究极深海/奈克洛兹玛统治的究极大都会等)、或某反派已胜利的平行世界(见<彩虹火箭队>阶段4)。目的地物理法则可能异于本世界。\n穿越: 极度迷失方向、时间感丧失、身体被拉伸挤压的错觉，可致疲劳或短暂异常状态。过程本身即挑战。\n究极异兽: 来自异次元的生物，行为逻辑与力量体系不同于普通宝可梦，表现为真正的异质感。彩虹火箭队潜伏期，非本地物种(含究极异兽)透过裂隙短暂现身可作异常线索。\n</究极之洞>"
+  },
+  {
+    "id": "fac_8",
+    "name": "海洋队",
+    "title": "[势力] 海洋队",
+    "region": "跨地区/其他",
+    "keys": [
+      "海洋队",
+      "水梧桐",
+      "阿潮",
+      "阿泉"
+    ],
+    "content": "<海洋队>\norganization:\n  name:\n    en: Team Aqua\n    zh: 海洋队\n  leader:\n    en: Archie\n    zh: 水梧桐\n  motive: \"扩大海洋，为宝可梦创造理想世界\"\n  core_activity: \"与熔岩队对抗，寻找并试图控制超古代宝可梦盖欧卡\"\n  tone_hint: \"全年龄向 (all-ages); 理想主义的极端环保组织，手段危险\"\n  rainbow_rocket:\n    boss: \"水梧桐(异世界) ： 盖欧卡(异世界)。职权=海路封锁与跨世界运输。本世界水梧桐已被囚禁。\"\n    core_cadres:\n      - \"阿潮(异世界) ：雷吉艾斯(异世界)\"\n      - \"阿泉(异世界) ： 水君(异世界)\"\n    front_status: \"本世界海洋队为其前哨，与熔岩队的对立表面照常，成员不知情。\"\n</海洋队>"
+  },
+  {
+    "id": "fac_9",
+    "name": "等离子队",
+    "title": "[势力] 等离子队",
+    "region": "跨地区/其他",
+    "keys": [
+      "等离子队",
+      "魁奇思",
+      "阿克罗玛",
+      "黑暗铁三角",
+      "七贤者",
+      "维奥"
+    ],
+    "content": "<等离子队>\norganization:\n  name:\n    en: Team Plasma\n    zh: 等离子队\n  leader:\n    true_leader:\n      en: Ghetsis\n      zh: 魁奇思\n    figurehead: # 傀儡/公开领袖\n      en: N\n      zh: N\n  motive:\n    public_ideology: \"解放宝可梦，使其脱离人类\"\n    hidden_agenda: \"独占所有宝可梦，从而统治世界\"\n  core_activity: \"通过演讲煽动人心，劝说或强行分离训练家与宝可梦\"\n  tone_hint: \"类宗教/骑士团风格; 氛围严肃，探讨人与宝可梦关系的哲学冲突\"\n  rainbow_rocket:\n    boss: \"魁奇思(异世界) ： 捷克罗姆(异世界)。职权=思想渗透与招募。本世界魁奇思已被囚禁。\"\n    core_cadres:\n      - \"阿克罗玛(异世界) ：雷电云(异世界)。职权=宝可梦力量研究\"\n      - \"黑暗铁三角(异世界) ：龙卷云(异世界)。三人始终同行动，共用一只\"\n      - \"七贤者·维奥(异世界) ： 土地云(异世界)。职权=布道与地方煽动\"\n    front_status: \"本世界等离子队为其前哨。N不知情，仍在追寻自己的答案。\"\n</等离子队>"
+  },
+  {
+    "id": "fac_10",
+    "name": "火箭队",
+    "title": "[势力] 火箭队",
+    "region": "跨地区/其他",
+    "keys": [
+      "火箭队",
+      "坂木",
+      "雅典娜",
+      "阿波罗",
+      "拉姆达",
+      "娜姿"
+    ],
+    "content": "<火箭队>\norganization:\n  name:\n    en: Team Rocket\n    zh: 火箭队\n  leader:\n    en: Giovanni\n    zh: 坂木\n  motive: \"利用宝可梦牟利，图谋征服世界\"\n  core_activity: \"抢夺与利用宝可梦，特别是稀有品种\"\n  tone_hint: \"全年龄向 (all-ages); 动画中常有喜剧表现，但本质邪恶\"\n  rainbow_rocket:\n    boss: \"坂木(异世界) ：超梦(异世界)。彩虹火箭队总首领。本世界坂木已被其囚禁并取代身份。\"\n    core_cadres:\n      - \"阿波罗(异世界) ： 炎帝(异世界)。职权=武力镇压\"\n      - \"雅典娜(异世界) ： 急冻鸟(异世界)。职权=渗透与策反\"\n      - \"拉姆达(异世界) ： 雷公(异世界)+闪电鸟（异世界）。职权=城都方面统辖\"\n      - \"娜姿 ：火焰鸟(异世界)。职权=情报与跨世界坐标定位。见<娜姿>\"\n    front_status: \"本世界火箭队为其前哨，含武藏/小次郎/喵喵，全员对彩虹火箭队不知情。\"\n</火箭队>"
+  },
+  {
+    "id": "fac_11",
+    "name": "以太基金会",
+    "title": "[势力] 以太基金会",
+    "region": "跨地区/其他",
+    "keys": [
+      "以太基金会",
+      "露莎米奈"
+    ],
+    "content": "<以太基金会>\norganization:\n  name:\n    en: Aether Foundation\n    zh: 以太基金会\n  leader:\n    en: Lusamine\n    zh: 露莎米奈\n  facade: \"公开形象是保护和研究宝可梦的慈善组织\"\n  true_purpose: \"暗中进行关于究极异兽的危险研究，源于首领的个人执念\"\n  key_concept: \"双重性: 公开为善，暗藏私欲与危险\"\n  rainbow_rocket:\n    role: \"彩虹火箭队在本世界的合作方与降临地。\"\n    event: \"露莎米奈因对多元宇宙生态与究极异兽的痴迷，初期被坂木(异世界)欺骗并达成合作，开放以太乐园作为其研究基地。随着彩虹火箭队展露破坏性，她逐渐心怀不满并暗中防备。\"\n    infiltration: \"扎奥博已彻底倒向彩虹火箭队。露莎米奈处于危险的合作与博弈状态。\"\n</以太基金会>"
+  },
+  {
+    "id": "fac_12",
+    "name": "呐喊队",
+    "title": "[势力] 呐喊队",
+    "region": "跨地区/其他",
+    "keys": [
+      "呐喊队",
+      "聂梓"
+    ],
+    "content": "<呐喊队>\norganization:\n  name:\n    en: Team Yell\n    zh: 呐喊队\n  leader:\n    en: Piers\n    zh: 聂梓\n  motive: \"全力支持玛俐成为冠军\"\n  core_activity: \"为玛俐扫清障碍，通过呐喊、占据场地等方式干扰其对手\"\n  tone_hint: \"伪反派; 狂热粉丝团，行为是为偶像应援，而非真正作恶\"\n  rainbow_rocket:\n    infiltration: \"被彩虹火箭队暗中资助。彩虹火箭队利用呐喊队制造的赛场混乱，掩盖其在伽勒尔地区收集极巨化能量的行动。\"\n    cadre: \"无异世界干部驻扎，仅作为掩护工具。\"\n</呐喊队>"
+  },
+  {
+    "id": "fac_13",
+    "name": "骷髅队",
+    "title": "[势力] 骷髅队",
+    "region": "跨地区/其他",
+    "keys": [
+      "骷髅队",
+      "古兹马",
+      "布尔美丽"
+    ],
+    "content": "<骷髅队>\norganization:\n  name:\n    en: Team Skull\n    zh: 骷髅队\n  leader:\n    en: Guzma\n    zh: 古兹马\n  motive: \"由岛屿巡礼的失败者组成，以制造骚乱和寻找容身之处为核心\"\n  core_activity: \"进行骚扰、抢夺宝可梦、干扰岛屿巡礼\"\n  tone_hint: \"街头帮派美学；行为滑稽笨拙，本质不坏，更像一个由格格不入者组成的家庭\"\n  cadre: \"布尔美丽 — 干部，古兹马的搭档\"\n  rainbow_rocket:\n    infiltration: \"经以太基金会的扎奥博牵线，被彩虹火箭队暗中雇佣为跑腿与打手，全员不知真正雇主身份。无异世界成员。\"\n</骷髅队>"
+  }
+]

@@ -1,0 +1,626 @@
+import type {
+  AiProfilesMap,
+  AiProviderConfig,
+  AiProviderType,
+  BattleAiDifficulty,
+  BattleAiEngineInfo,
+  BattleAiMode,
+  BattlePlayerAction,
+  BattleSnapshot,
+  DiyRegistryData,
+  GameSave,
+  HomeStoredPokemon,
+  JudgeAiConfig,
+  OpeningConfig,
+  PastureBiomeId,
+  PastureFacilityId,
+  PhoneForumBoardId,
+  PhoneForumType,
+  PokedexAbility,
+  PokedexItem,
+  PokedexMove,
+  PokedexSpecies,
+  SavePhoneData,
+  StoryPresetPack,
+  UiTheme,
+  UserPersonaProfile,
+  UtahaPresetConfig,
+} from '@shared/types';
+
+export interface AppConfig {
+  theme: UiTheme;
+  cheatMode: boolean;
+  battleAiMode: BattleAiMode;
+  battleAiEngineId: string;
+  activeProvider: AiProviderType;
+  ai: AiProviderConfig;
+  aiProfiles: AiProfilesMap;
+  judgeAi: JudgeAiConfig;
+  defaultUserPersona: string;
+  activePresetId: string;
+  utaha: UtahaPresetConfig;
+}
+
+export interface SaveSummary {
+  id: string;
+  name: string;
+  updatedAt: string;
+  location: string;
+  trainerName: string;
+  partyCount: number;
+}
+
+async function req<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    ...init,
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(txt || `HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  getConfig: () => req<AppConfig>('/api/config'),
+  rollDice: (payload?: { sides?: number; count?: number; threshold?: number; label?: string }) =>
+    req<{
+      ok: boolean;
+      label: string;
+      sides: number;
+      rolls: number[];
+      total: number;
+      grade?: string;
+      check?: {
+        roll: number;
+        threshold: number;
+        succeeded: boolean;
+        grade: 'crit_success' | 'success' | 'fail' | 'crit_fail';
+        labelCn: string;
+      };
+    }>('/api/dice/roll', { method: 'POST', body: JSON.stringify(payload || { sides: 100, count: 1 }) }),
+  saveConfig: (patch: Partial<AppConfig>) =>
+    req<AppConfig>('/api/config', { method: 'PUT', body: JSON.stringify(patch) }),
+  testAi: (ai: AiProviderConfig) =>
+    req<{ ok: boolean; reply?: string; thought?: string; error?: string }>('/api/ai/test', {
+      method: 'POST',
+      body: JSON.stringify({ ai }),
+    }),
+  fetchAiModels: (ai: AiProviderConfig) =>
+    req<{ ok: boolean; models: string[]; source: string; note?: string; error?: string }>('/api/ai/models', {
+      method: 'POST',
+      body: JSON.stringify({ ai }),
+    }),
+
+  // Extensible Preset Packs API
+  listPresets: () => req<{ activePresetId: string; packs: StoryPresetPack[] }>('/api/presets'),
+  createPreset: (payload?: Partial<StoryPresetPack>) =>
+    req<StoryPresetPack>('/api/presets', { method: 'POST', body: JSON.stringify(payload || {}) }),
+  savePreset: (pack: StoryPresetPack) =>
+    req<StoryPresetPack>(`/api/presets/${encodeURIComponent(pack.id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(pack),
+    }),
+  deletePreset: (id: string) =>
+    req<{ ok: boolean }>(`/api/presets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  resetBuiltinPreset: () =>
+    req<StoryPresetPack>('/api/presets/utaha_pokemon_v2/reset-builtin', { method: 'POST' }),
+  importStPreset: (rawJson: unknown, name?: string, stripBattleMath = true) =>
+    req<StoryPresetPack>('/api/presets/import-st', {
+      method: 'POST',
+      body: JSON.stringify({ rawJson, name, stripBattleMath }),
+    }),
+  previewPresetPrompt: (pack: StoryPresetPack, saveId?: string) =>
+    req<{ length: number; preview: string }>('/api/presets/preview', {
+      method: 'POST',
+      body: JSON.stringify({ pack, saveId }),
+    }),
+
+  // Saves & Opening Creator
+  listSaves: () => req<SaveSummary[]>('/api/saves'),
+  getSave: (id: string) => req<GameSave>(`/api/saves/${encodeURIComponent(id)}`),
+  createSaveFromOpening: (opening: OpeningConfig) =>
+    req<GameSave>('/api/saves/create-from-opening', {
+      method: 'POST',
+      body: JSON.stringify(opening),
+    }),
+  saveGame: (save: Partial<GameSave>) =>
+    req<GameSave>('/api/saves', { method: 'POST', body: JSON.stringify(save) }),
+  deleteSave: (id: string) =>
+    req<{ ok: boolean }>(`/api/saves/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // Independent User Persona Profiles
+  listPersonas: () =>
+    req<{ activePersonaId: string; personas: UserPersonaProfile[] }>('/api/personas'),
+  createPersona: (payload: { name?: string; gender?: string; description?: string }) =>
+    req<{ persona: UserPersonaProfile; state: { activePersonaId: string; personas: UserPersonaProfile[] } }>('/api/personas', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updatePersona: (id: string, patch: { name?: string; gender?: string; description?: string }) =>
+    req<{ persona: UserPersonaProfile | null; state: { activePersonaId: string; personas: UserPersonaProfile[] } }>(
+      `/api/personas/${encodeURIComponent(id)}`,
+      { method: 'PUT', body: JSON.stringify(patch) },
+    ),
+  setActivePersona: (id: string) =>
+    req<{ activePersonaId: string; personas: UserPersonaProfile[] }>('/api/personas/active', {
+      method: 'PUT',
+      body: JSON.stringify({ id }),
+    }),
+  deletePersona: (id: string) =>
+    req<{ ok: boolean; state: { activePersonaId: string; personas: UserPersonaProfile[] } }>(
+      `/api/personas/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+  bindSavePersona: (saveId: string, personaId: string) =>
+    req<{ save: GameSave; persona: UserPersonaProfile }>(`/api/saves/${encodeURIComponent(saveId)}/persona`, {
+      method: 'PUT',
+      body: JSON.stringify({ personaId }),
+    }),
+
+  // Card 14.5 Unlocked Aura Roster Switching
+  setActiveAura: (saveId: string, auraId: string) =>
+    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/aura/active`, {
+      method: 'PUT',
+      body: JSON.stringify({ auraId }),
+    }),
+  removeUnlockedAura: (saveId: string, auraId: string) =>
+    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/aura/${encodeURIComponent(auraId)}`, {
+      method: 'DELETE',
+    }),
+  addPokemonToSave: (
+    saveId: string,
+    payload: { speciesId: string; level?: number; isPartner?: boolean; shiny?: boolean; abilityId?: string },
+  ) =>
+    req<GameSave>(`/api/saves/${encodeURIComponent(saveId)}/add-pokemon`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getPokemonMoves: (saveId: string, uid: string) =>
+    req<{
+      uid: string;
+      speciesId: string;
+      nameCn: string;
+      level: number;
+      inBattle: boolean;
+      innateEggMoveNote: string;
+      summary: {
+        uid: string;
+        speciesId: string;
+        speciesNum?: number;
+        nameCn: string;
+        nickname: string;
+        level: number;
+        exp: number;
+        nextLevelExp: number;
+        gender: 'M' | 'F' | 'N';
+        shiny: boolean;
+        isPartner: boolean;
+        partyIndex: number;
+        inBox: boolean;
+        happiness: number;
+        nature: string;
+        teraType: string;
+        ballId: string;
+        status: string;
+        currentHp: number;
+        maxHp: number;
+        abilityId: string;
+        abilityCn: string;
+        abilityDesc: string;
+        isIllegalAbility: boolean;
+        itemId: string;
+        itemCn: string;
+        itemDesc: string;
+        types: string[];
+        typesCn: string[];
+        rawBaseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
+        rawBst: number;
+        effectiveBaseStats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
+        effectiveBst: number;
+        effectivePartnerTier: string;
+        ivs: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
+        evs: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
+        evTotal: number;
+        stats: { hp: number; atk: number; def: number; spa: number; spd: number; spe: number };
+        statTotal: number;
+        naturePlus: string | null;
+        natureMinus: string | null;
+      };
+      activeMoves: PokedexMove[];
+      learnedMoves: PokedexMove[];
+      eggMoves: PokedexMove[];
+      tmsInBag: {
+        bagKey: string;
+        count: number;
+        moveId: string;
+        moveDetail: PokedexMove | null;
+        alreadyLearned: boolean;
+        compatible: boolean;
+      }[];
+    }>(`/api/saves/${encodeURIComponent(saveId)}/pokemon/${encodeURIComponent(uid)}/moves`),
+  setPartyLead: (saveId: string, uid: string) =>
+    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/party/lead`, {
+      method: 'PUT',
+      body: JSON.stringify({ uid }),
+    }),
+  depositToBox: (saveId: string, uid: string, boxIndex?: number, boxSlot?: number) =>
+    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/box/deposit`, {
+      method: 'POST',
+      body: JSON.stringify({ uid, boxIndex, boxSlot }),
+    }),
+  withdrawFromBox: (saveId: string, uid: string) =>
+    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/box/withdraw`, {
+      method: 'POST',
+      body: JSON.stringify({ uid }),
+    }),
+  swapPartyAndBox: (saveId: string, partyUid: string, boxUid: string) =>
+    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/box/swap`, {
+      method: 'POST',
+      body: JSON.stringify({ partyUid, boxUid }),
+    }),
+  moveBoxPokemon: (saveId: string, uid: string, targetBoxIndex: number, targetSlot: number) =>
+    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/box/move`, {
+      method: 'POST',
+      body: JSON.stringify({ uid, targetBoxIndex, targetSlot }),
+    }),
+  updateBoxMeta: (saveId: string, payload: { boxNames?: string[]; uid?: string; boxNote?: string }) =>
+    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/box/meta`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  releaseBoxPokemon: (saveId: string, uid: string) =>
+    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/box/${encodeURIComponent(uid)}`, {
+      method: 'DELETE',
+    }),
+  deleteStoryMessage: (saveId: string, msgId: string) =>
+    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/messages/${encodeURIComponent(msgId)}`, {
+      method: 'DELETE',
+    }),
+  updatePokemonMoves: (saveId: string, uid: string, moves: string[]) =>
+    req<{ save: GameSave; activeMoves: string[]; learnedMoves: string[] }>(
+      `/api/saves/${encodeURIComponent(saveId)}/pokemon/${encodeURIComponent(uid)}/moves`,
+      { method: 'PUT', body: JSON.stringify({ moves }) },
+    ),
+  useTmOnPokemon: (saveId: string, uid: string, bagKey: string) =>
+    req<{ save: GameSave; learnedMoveId: string; learnedMoveCn: string; autoEquipped: boolean }>(
+      `/api/saves/${encodeURIComponent(saveId)}/pokemon/${encodeURIComponent(uid)}/use-tm`,
+      { method: 'POST', body: JSON.stringify({ bagKey }) },
+    ),
+
+  // Pokedex Search & Encyclopedia APIs
+  getPokedexMeta: () =>
+    req<{
+      regions: { name: string; count: number }[];
+      totalSpeciesWithForms: number;
+      movesCount: number;
+      abilitiesCount: number;
+      itemsCount: number;
+    }>('/api/pokedex/meta'),
+  searchPokedex: (params: {
+    q?: string;
+    type?: string;
+    gen?: number;
+    region?: string;
+    collection?: 'all' | 'caught' | 'seen' | 'unknown';
+    saveId?: string;
+    baseOnly?: boolean;
+    offset?: number;
+    limit?: number;
+  }) => {
+    const sp = new URLSearchParams();
+    if (params.q) sp.set('q', params.q);
+    if (params.type) sp.set('type', params.type);
+    if (params.gen) sp.set('gen', String(params.gen));
+    if (params.region) sp.set('region', params.region);
+    if (params.collection && params.collection !== 'all') sp.set('collection', params.collection);
+    if (params.saveId) sp.set('saveId', params.saveId);
+    if (params.baseOnly) sp.set('baseOnly', 'true');
+    if (params.offset) sp.set('offset', String(params.offset));
+    if (params.limit) sp.set('limit', String(params.limit));
+    return req<{
+      total: number;
+      region: string;
+      regionTotal: number;
+      caughtCount: number;
+      seenCount: number;
+      items: PokedexSpecies[];
+    }>(`/api/pokedex/species?${sp.toString()}`);
+  },
+  getSpeciesDetail: (id: string) => req<any>(`/api/pokedex/species/${encodeURIComponent(id)}`),
+  searchMoves: (q: string, limit = 60, opts?: { type?: string; category?: string; offset?: number }) => {
+    const sp = new URLSearchParams({ q, limit: String(limit) });
+    if (opts?.type) sp.set('type', opts.type);
+    if (opts?.category) sp.set('category', opts.category);
+    if (opts?.offset) sp.set('offset', String(opts.offset));
+    return req<{ total: number; items: PokedexMove[] }>(`/api/pokedex/moves?${sp.toString()}`);
+  },
+  searchAbilities: (q: string, limit = 60, offset = 0) =>
+    req<{ total: number; items: PokedexAbility[] }>(
+      `/api/pokedex/abilities?q=${encodeURIComponent(q)}&limit=${limit}&offset=${offset}`,
+    ),
+  searchItems: (q: string, limit = 60, opts?: { kind?: string; offset?: number }) => {
+    const sp = new URLSearchParams({ q, limit: String(limit) });
+    if (opts?.kind) sp.set('kind', opts.kind);
+    if (opts?.offset) sp.set('offset', String(opts.offset));
+    return req<{ total: number; items: PokedexItem[] }>(`/api/pokedex/items?${sp.toString()}`);
+  },
+  getItemMeta: () =>
+    req<{
+      categories: Record<string, string>;
+      cnToSlug: Record<string, string>;
+      moveTypeByCn: Record<string, string>;
+    }>('/api/pokedex/item-meta'),
+  getWorldMaps: () =>
+    req<{
+      maps: {
+        name: string;
+        img: string;
+        towns?: { name: string; alias?: string; x: number; y: number }[];
+        roads?: { name: string; alias?: string; x: number; y: number }[];
+        specials?: { name: string; alias?: string; x: number; y: number }[];
+        islands?: {
+          name: string;
+          img?: string;
+          x: number;
+          y: number;
+          towns?: { name: string; alias?: string; x: number; y: number }[];
+          roads?: { name: string; alias?: string; x: number; y: number }[];
+          specials?: { name: string; alias?: string; x: number; y: number }[];
+        }[];
+      }[];
+      regions: Record<string, string>;
+    }>('/api/world/maps'),
+  getWorldOverview: () => req<any>('/api/world/overview'),
+
+  // Battle
+  startBattle: (payload: Record<string, unknown>) =>
+    req<BattleSnapshot>('/api/battle/start', { method: 'POST', body: JSON.stringify(payload) }),
+  battleAction: (battleId: string, action: BattlePlayerAction & { saveId?: string }) =>
+    req<BattleSnapshot>(`/api/battle/${encodeURIComponent(battleId)}/action`, {
+      method: 'POST',
+      body: JSON.stringify(action),
+    }),
+  setBattleDifficulty: (battleId: string, difficulty: BattleAiDifficulty) =>
+    req<BattleSnapshot>(`/api/battle/${encodeURIComponent(battleId)}/difficulty`, {
+      method: 'PUT',
+      body: JSON.stringify({ difficulty }),
+    }),
+  getBattleAiEngines: () =>
+    req<{ engines: BattleAiEngineInfo[]; activeEngineId: string }>('/api/battle/ai-engines'),
+  setBattleAiEngine: (battleId: string, engineId: string) =>
+    req<BattleSnapshot>(`/api/battle/${encodeURIComponent(battleId)}/ai-engine`, {
+      method: 'PUT',
+      body: JSON.stringify({ engineId }),
+    }),
+  closeBattle: (battleId: string) =>
+    req<{ ok: boolean }>(`/api/battle/${encodeURIComponent(battleId)}/close`, { method: 'POST' }),
+
+  // Reserved DIY Registry
+  getDiyRegistry: () => req<DiyRegistryData>('/api/diy/registry'),
+  importDiyBundle: (bundle: Partial<DiyRegistryData>) =>
+    req<{ registry: DiyRegistryData; added: { species: number; moves: number; abilities: number; items: number } }>(
+      '/api/diy/import',
+      { method: 'POST', body: JSON.stringify(bundle) },
+    ),
+
+  // Card 14.5 Phone Suite (小手机)
+  getPhoneMeta: () => req<any>('/api/phone/meta'),
+  getSavePhone: (saveId: string) =>
+    req<{ save: GameSave; phone: SavePhoneData; home: HomeStoredPokemon[] }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone`,
+    ),
+  phoneShopBuy: (saveId: string, itemId: string, qty: number) =>
+    req<{ save: GameSave; totalCost: number }>(`/api/saves/${encodeURIComponent(saveId)}/phone/shop/buy`, {
+      method: 'POST',
+      body: JSON.stringify({ itemId, qty }),
+    }),
+  phoneShopSell: (saveId: string, bagKey: string, qty: number) =>
+    req<{ save: GameSave; earned: number }>(`/api/saves/${encodeURIComponent(saveId)}/phone/shop/sell`, {
+      method: 'POST',
+      body: JSON.stringify({ bagKey, qty }),
+    }),
+  phoneHomeUpload: (saveId: string, payload: { source: 'party' | 'box'; uid: string; note?: string }) =>
+    req<{ save: GameSave; home: HomeStoredPokemon[] }>(`/api/saves/${encodeURIComponent(saveId)}/phone/home/upload`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  phoneHomeWithdraw: (saveId: string, homeId: string, target: 'party' | 'box') =>
+    req<{ save: GameSave; home: HomeStoredPokemon[]; destination: 'party' | 'box'; pokemon: any }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone/home/withdraw`,
+      { method: 'POST', body: JSON.stringify({ homeId, target }) },
+    ),
+  phoneNurseryCheck: (saveId: string, parentAUid: string, parentBUid: string) =>
+    req<{ compatible: boolean; reason: string; childNameCn?: string; eggMovesCnPreview?: string[] }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone/nursery/check`,
+      { method: 'POST', body: JSON.stringify({ parentAUid, parentBUid }) },
+    ),
+  phoneNurseryBreed: (
+    saveId: string,
+    payload: { parentAUid: string; parentBUid: string; useDestinyKnot?: boolean; lockNatureFrom?: 'none' | 'A' | 'B' },
+  ) =>
+    req<{ save: GameSave; egg: any }>(`/api/saves/${encodeURIComponent(saveId)}/phone/nursery/breed`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  phoneNurseryHatch: (saveId: string, eggId: string, instantBoost = false) =>
+    req<{ save: GameSave; child: any; destination: 'party' | 'box' }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone/nursery/hatch`,
+      { method: 'POST', body: JSON.stringify({ eggId, instantBoost }) },
+    ),
+  phonePastureSend: (
+    saveId: string,
+    payload: { source: 'party' | 'box'; uid: string; biomeId: PastureBiomeId; facilityId: PastureFacilityId },
+  ) =>
+    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/phone/pasture/send`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  phonePastureRecall: (saveId: string, uid: string, target: 'party' | 'box') =>
+    req<{ save: GameSave; destination: 'party' | 'box' }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone/pasture/recall`,
+      { method: 'POST', body: JSON.stringify({ uid, target }) },
+    ),
+  phonePastureSimulate: (saveId: string) =>
+    req<{ save: GameSave; newLogs: number; rewards: string[] }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone/pasture/simulate`,
+      { method: 'POST' },
+    ),
+  phoneForumRefresh: (saveId: string, forumType: PhoneForumType, boardId: PhoneForumBoardId) =>
+    req<{ save: GameSave; added: any[] }>(`/api/saves/${encodeURIComponent(saveId)}/phone/forum/refresh`, {
+      method: 'POST',
+      body: JSON.stringify({ forumType, boardId }),
+    }),
+  phoneForumPost: (
+    saveId: string,
+    payload: { forumType: PhoneForumType; boardId: PhoneForumBoardId; title: string; content: string },
+  ) =>
+    req<{ save: GameSave; thread: any }>(`/api/saves/${encodeURIComponent(saveId)}/phone/forum/post`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  phoneForumReply: (saveId: string, threadId: string, content: string) =>
+    req<{ save: GameSave; thread: any }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone/forum/${encodeURIComponent(threadId)}/reply`,
+      { method: 'POST', body: JSON.stringify({ content }) },
+    ),
+  phoneForumAiReplies: (saveId: string, threadId: string) =>
+    req<{ save: GameSave; thread: any }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone/forum/${encodeURIComponent(threadId)}/ai-replies`,
+      { method: 'POST' },
+    ),
+  phoneForumToggleInject: (saveId: string, threadId: string, injectedToStory: boolean) =>
+    req<{ save: GameSave; thread: any }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone/forum/${encodeURIComponent(threadId)}/inject`,
+      { method: 'PUT', body: JSON.stringify({ injectedToStory }) },
+    ),
+  phoneAddContact: (saveId: string, payload: { name: string; roleTitle?: string; memories?: string }) =>
+    req<{ save: GameSave; contact: any }>(`/api/saves/${encodeURIComponent(saveId)}/phone/contacts`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  phoneCreateChat: (saveId: string, payload: { memberIds: string[]; isGroup?: boolean; title?: string }) =>
+    req<{ save: GameSave; thread: any }>(`/api/saves/${encodeURIComponent(saveId)}/phone/chats`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  phoneSendChat: (saveId: string, threadId: string, content: string) =>
+    req<{ save: GameSave; thread: any }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone/chats/${encodeURIComponent(threadId)}/send`,
+      { method: 'POST', body: JSON.stringify({ content }) },
+    ),
+  phoneChatToggleSync: (saveId: string, threadId: string, syncToStory: boolean) =>
+    req<{ save: GameSave; thread: any }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone/chats/${encodeURIComponent(threadId)}/sync`,
+      { method: 'PUT', body: JSON.stringify({ syncToStory }) },
+    ),
+
+  async streamStoryTurn(
+    saveId: string,
+    userInput: string,
+    handlers: {
+      onDice?: (sequence: number[]) => void;
+      onThought: (delta: string) => void;
+      onText: (delta: string) => void;
+      onDone: (data: { save: GameSave; aiMessage: any }) => void;
+      onError: (msg: string) => void;
+    },
+  ) {
+    const res = await fetch('/api/story/turn', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ saveId, userInput }),
+    });
+    if (!res.ok || !res.body) {
+      handlers.onError(`请求失败 (${res.status})`);
+      return;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let eventName = 'message';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line) {
+          eventName = 'message';
+          continue;
+        }
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          try {
+            const data = JSON.parse(line.slice(5).trim());
+            if (eventName === 'dice') handlers.onDice?.(data.sequence || []);
+            else if (eventName === 'thought') handlers.onThought(data.delta || '');
+            else if (eventName === 'text') handlers.onText(data.delta || '');
+            else if (eventName === 'done') handlers.onDone(data);
+            else if (eventName === 'error') handlers.onError(data.message || '未知错误');
+          } catch {
+            // ignore partial frame
+          }
+        }
+      }
+    }
+  },
+
+  async streamRegenerateStoryMessage(
+    saveId: string,
+    messageId: string,
+    handlers: {
+      onThought: (delta: string) => void;
+      onText: (delta: string) => void;
+      onDone: (data: { save: GameSave; aiMessage: any }) => void;
+      onError: (msg: string) => void;
+    },
+  ) {
+    const res = await fetch('/api/story/regenerate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ saveId, messageId }),
+    });
+    if (!res.ok || !res.body) {
+      handlers.onError(`重新生成失败 (${res.status})`);
+      return;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    let eventName = 'message';
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+      for (const raw of lines) {
+        const line = raw.trim();
+        if (!line) {
+          eventName = 'message';
+          continue;
+        }
+        if (line.startsWith('event:')) {
+          eventName = line.slice(6).trim();
+        } else if (line.startsWith('data:')) {
+          try {
+            const data = JSON.parse(line.slice(5).trim());
+            if (eventName === 'thought') handlers.onThought(data.delta || '');
+            else if (eventName === 'text') handlers.onText(data.delta || '');
+            else if (eventName === 'done') handlers.onDone(data);
+            else if (eventName === 'error') handlers.onError(data.message || '未知错误');
+          } catch {
+            // ignore partial frame
+          }
+        }
+      }
+    }
+  },
+};

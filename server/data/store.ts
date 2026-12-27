@@ -1,0 +1,513 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import type {
+  AiProfilesMap,
+  AiProviderConfig,
+  AiProviderType,
+  BattleAiMode,
+  GameSave,
+  JudgeAiConfig,
+  PokedexAbility,
+  PokedexItem,
+  PokedexMove,
+  PokedexSpecies,
+  UiTheme,
+  UserPersonaProfile,
+  UtahaPresetConfig,
+} from '../../shared/types';
+import { DEFAULT_AI_CONFIG, DEFAULT_AI_PROFILES, DEFAULT_JUDGE_AI_CONFIG, DEFAULT_UTAHA_PRESET, isAiProviderConfigured } from '../../shared/constants';
+
+export const ROOT_DIR = process.env.POKEMON_RPG_ROOT
+  ? path.resolve(process.env.POKEMON_RPG_ROOT)
+  : path.resolve(process.cwd());
+export const DATA_DIR = process.env.POKEMON_RPG_DATA_DIR
+  ? path.resolve(process.env.POKEMON_RPG_DATA_DIR)
+  : path.join(ROOT_DIR, 'data');
+export const SAVES_DIR = path.join(DATA_DIR, 'saves');
+export const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
+export const USER_PERSONAS_PATH = path.join(DATA_DIR, 'user_personas.json');
+
+fs.mkdirSync(SAVES_DIR, { recursive: true });
+
+export interface WorldRegion {
+  id: string;
+  name: string;
+  title: string;
+  keys: string[];
+  summary: string;
+  content: string;
+}
+
+export interface WorldLocation {
+  id: string;
+  name: string;
+  title: string;
+  region: string;
+  keys: string[];
+  content: string;
+}
+
+export interface WorldCharacter {
+  id: string;
+  name: string;
+  subtitle: string;
+  title: string;
+  region: string;
+  tier: string;
+  keys: string[];
+  content: string;
+}
+
+export interface WorldFaction {
+  id: string;
+  name: string;
+  title: string;
+  region: string;
+  keys: string[];
+  content: string;
+}
+
+export interface WorldbookEntry {
+  id: string;
+  comment: string;
+  keys: string[];
+  enabled: boolean;
+  constant: boolean;
+  order: number;
+  hasEjs: boolean;
+  content: string;
+}
+
+export interface AppConfig {
+  theme: UiTheme;
+  cheatMode: boolean;
+  battleAiMode: BattleAiMode;
+  battleAiEngineId: string;
+  activeProvider: AiProviderType;
+  ai: AiProviderConfig;
+  aiProfiles: AiProfilesMap;
+  judgeAi: JudgeAiConfig;
+  defaultUserPersona: string;
+  activePresetId: string;
+  utaha: UtahaPresetConfig;
+}
+
+export interface UtahaCuratedFile {
+  source: string;
+  defaultParams: Record<string, unknown>;
+  modules: Record<string, string>;
+}
+
+function readJson<T>(filePath: string, fallback: T): T {
+  try {
+    if (!fs.existsSync(filePath)) return fallback;
+    return JSON.parse(fs.readFileSync(filePath, 'utf-8')) as T;
+  } catch (err) {
+    console.error(`[store] Failed to read ${filePath}:`, err);
+    return fallback;
+  }
+}
+
+class DataStore {
+  speciesList: PokedexSpecies[] = [];
+  speciesById = new Map<string, PokedexSpecies>();
+  speciesByCn = new Map<string, PokedexSpecies>();
+  speciesByNum = new Map<number, PokedexSpecies>();
+  speciesFormsByNum = new Map<number, PokedexSpecies[]>();
+  movesById: Record<string, PokedexMove> = {};
+  abilitiesById: Record<string, PokedexAbility> = {};
+  itemsById: Record<string, PokedexItem> = {};
+  regionalDex: Record<string, { id: string; ndex: string; name: string }[]> = {};
+  evoChainByNum = new Map<
+    number,
+    { from: number; to: number; cond: string; fromImg?: string; toImg?: string; fromEn?: string; toEn?: string }[]
+  >();
+  formCryMap: Record<string, number> = {};
+  itemCategories: Record<string, string> = {};
+  itemCnToSlug: Record<string, string> = {};
+  mapLocations: { maps: any[]; regions: Record<string, string> } = { maps: [], regions: {} };
+
+  regions: WorldRegion[] = [];
+  specialLocations: WorldLocation[] = [];
+  characters: WorldCharacter[] = [];
+  factions: WorldFaction[] = [];
+  worldbookEntries: WorldbookEntry[] = [];
+  cardDescription = '';
+  utahaCurated: UtahaCuratedFile = { source: '', defaultParams: {}, modules: {} };
+
+  loaded = false;
+
+  load() {
+    if (this.loaded) return;
+    const pokeDir = path.join(DATA_DIR, 'pokedex');
+    const worldDir = path.join(DATA_DIR, 'world');
+    const presetDir = path.join(DATA_DIR, 'presets');
+
+    this.speciesList = readJson<PokedexSpecies[]>(path.join(pokeDir, 'species.json'), []);
+    for (const sp of this.speciesList) {
+      this.speciesById.set(sp.id, sp);
+      if (!this.speciesByCn.has(sp.nameCn)) this.speciesByCn.set(sp.nameCn, sp);
+      if (!sp.forme && !this.speciesByNum.has(sp.num)) this.speciesByNum.set(sp.num, sp);
+      const arr = this.speciesFormsByNum.get(sp.num);
+      if (arr) arr.push(sp);
+      else this.speciesFormsByNum.set(sp.num, [sp]);
+    }
+
+    this.movesById = readJson<Record<string, PokedexMove>>(path.join(pokeDir, 'moves.json'), {});
+    this.abilitiesById = readJson<Record<string, PokedexAbility>>(path.join(pokeDir, 'abilities.json'), {});
+    this.itemsById = readJson<Record<string, PokedexItem>>(path.join(pokeDir, 'items.json'), {});
+    this.regionalDex = readJson<Record<string, { id: string; ndex: string; name: string }[]>>(
+      path.join(pokeDir, 'regional-dex.json'),
+      {},
+    );
+    const evoFile = readJson<{
+      data?: {
+        id: number;
+        chain: { from: number; to: number; cond: string; fromImg?: string; toImg?: string; fromEn?: string; toEn?: string }[];
+      }[];
+    }>(path.join(pokeDir, 'evolution.json'), {});
+    for (const item of evoFile.data || []) {
+      const nums = new Set<number>();
+      for (const step of item.chain || []) {
+        if (step.from) nums.add(Number(step.from));
+        if (step.to) nums.add(Number(step.to));
+      }
+      for (const n of nums) {
+        if (!this.evoChainByNum.has(n)) this.evoChainByNum.set(n, item.chain);
+      }
+    }
+    this.formCryMap = readJson<Record<string, number>>(path.join(pokeDir, 'form-cry-map.json'), {});
+    const itemCatRaw = readJson<any>(path.join(pokeDir, 'item-categories.json'), {});
+    this.itemCategories = (itemCatRaw && typeof itemCatRaw.data === 'object' ? itemCatRaw.data : itemCatRaw) || {};
+    this.itemCnToSlug = {};
+    for (const it of Object.values(this.itemsById)) {
+      if (it.nameCn) this.itemCnToSlug[it.nameCn] = it.id;
+    }
+    this.mapLocations = readJson<{ maps: any[]; regions: Record<string, string> }>(
+      path.join(worldDir, 'map-locations.json'),
+      { maps: [], regions: {} },
+    );
+
+    const regData = readJson<{ regions: WorldRegion[]; specialLocations: WorldLocation[] }>(
+      path.join(worldDir, 'regions.json'),
+      { regions: [], specialLocations: [] },
+    );
+    this.regions = regData.regions;
+    this.specialLocations = regData.specialLocations;
+    this.characters = readJson<WorldCharacter[]>(path.join(worldDir, 'characters.json'), []);
+    this.factions = readJson<WorldFaction[]>(path.join(worldDir, 'factions.json'), []);
+
+    const wb = readJson<{ description: string; entries: WorldbookEntry[] }>(
+      path.join(worldDir, 'clean_worldbook.json'),
+      { description: '', entries: [] },
+    );
+    this.cardDescription = wb.description;
+    this.worldbookEntries = wb.entries;
+
+    this.utahaCurated = readJson<UtahaCuratedFile>(
+      path.join(presetDir, 'utaha_1029_curated.json'),
+      { source: '', defaultParams: {}, modules: {} },
+    );
+
+    this.loaded = true;
+    console.log(
+      `[DataStore] Loaded ${this.speciesList.length} species, ${Object.keys(this.movesById).length} moves, ${this.regions.length} regions, ${this.characters.length} characters, ${this.worldbookEntries.length} worldbook entries.`,
+    );
+  }
+
+  findSpecies(query: string): PokedexSpecies | undefined {
+    const q = query.trim();
+    if (!q) return undefined;
+    const id = q.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return (
+      this.speciesById.get(id) ||
+      this.speciesByCn.get(q) ||
+      this.speciesList.find(s => s.name.toLowerCase() === q.toLowerCase() || s.nameCn === q) ||
+      this.speciesList.find(s => s.nameCn.includes(q) || s.id.includes(id))
+    );
+  }
+
+  getMoveCn(moveId: string): string {
+    const id = moveId.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return this.movesById[id]?.nameCn || moveId;
+  }
+
+  getAbilityCn(abilityId: string): string {
+    const id = abilityId.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return this.abilitiesById[id]?.nameCn || abilityId;
+  }
+
+  getItemCn(itemId: string): string {
+    const id = itemId.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return this.itemsById[id]?.nameCn || itemId;
+  }
+
+  getConfig(): AppConfig {
+    const raw = readJson<Partial<AppConfig>>(CONFIG_PATH, {});
+    const legacyAi: Partial<AiProviderConfig> = raw.ai || {};
+    const activeProvider: AiProviderType =
+      raw.activeProvider || legacyAi.provider || 'openai';
+
+    // Deep-merge per-provider profiles & seamlessly migrate any previously saved Vertex/OpenAI keys
+    const profiles: AiProfilesMap = {
+      openai: { ...DEFAULT_AI_PROFILES.openai, ...(raw.aiProfiles?.openai || {}) },
+      google: { ...DEFAULT_AI_PROFILES.google, ...(raw.aiProfiles?.google || {}) },
+      vertex: { ...DEFAULT_AI_PROFILES.vertex, ...(raw.aiProfiles?.vertex || {}) },
+      claude: { ...DEFAULT_AI_PROFILES.claude, ...(raw.aiProfiles?.claude || {}) },
+    };
+
+    if (!raw.aiProfiles && legacyAi.provider) {
+      profiles[legacyAi.provider] = {
+        ...profiles[legacyAi.provider],
+        ...legacyAi,
+        provider: legacyAi.provider,
+      };
+      // Also preserve Vertex Service Account JSON if it was stored on legacyAi while provider was switched
+      if (legacyAi.vertexServiceAccountJson && !profiles.vertex.vertexServiceAccountJson) {
+        profiles.vertex.vertexServiceAccountJson = legacyAi.vertexServiceAccountJson;
+        profiles.vertex.vertexAuthMode = legacyAi.vertexAuthMode || 'serviceAccountJson';
+        profiles.vertex.vertexProjectId = legacyAi.vertexProjectId || '';
+        profiles.vertex.vertexLocation = legacyAi.vertexLocation || 'global';
+      }
+    }
+
+    const activeAi = { ...profiles[activeProvider], provider: activeProvider };
+    const rawJudge: Partial<JudgeAiConfig> = raw.judgeAi || {};
+    const resolvedJudgeMode: JudgeAiConfig['mode'] =
+      rawJudge.mode === 'disabled' || rawJudge.mode === 'follow_main' || rawJudge.mode === 'separate'
+        ? rawJudge.mode
+        : rawJudge.useSeparateModel
+          ? 'separate'
+          : 'disabled';
+    return {
+      theme: raw.theme === 'pixel' ? 'pixel' : 'modern',
+      cheatMode: Boolean(raw.cheatMode),
+      battleAiMode: (raw.battleAiMode as BattleAiMode) || 'auto',
+      battleAiEngineId: String(raw.battleAiEngineId || 'builtin_tactical_v2'),
+      activeProvider,
+      ai: activeAi,
+      aiProfiles: profiles,
+      judgeAi: {
+        ...DEFAULT_JUDGE_AI_CONFIG,
+        ...rawJudge,
+        mode: resolvedJudgeMode,
+        useSeparateModel: resolvedJudgeMode === 'separate',
+      },
+      defaultUserPersona: raw.defaultUserPersona || '',
+      activePresetId: raw.activePresetId || 'utaha_pokemon_v2',
+      utaha: { ...DEFAULT_UTAHA_PRESET, ...(raw.utaha || {}) },
+    };
+  }
+
+  saveConfig(next: Partial<AppConfig>): AppConfig {
+    const cur = this.getConfig();
+    const profiles: AiProfilesMap = {
+      openai: { ...cur.aiProfiles.openai, ...(next.aiProfiles?.openai || {}) },
+      google: { ...cur.aiProfiles.google, ...(next.aiProfiles?.google || {}) },
+      vertex: { ...cur.aiProfiles.vertex, ...(next.aiProfiles?.vertex || {}) },
+      claude: { ...cur.aiProfiles.claude, ...(next.aiProfiles?.claude || {}) },
+    };
+
+    let activeProvider = next.activeProvider || next.ai?.provider || cur.activeProvider;
+    if (next.ai) {
+      const targetProv = next.ai.provider || activeProvider;
+      profiles[targetProv] = { ...profiles[targetProv], ...next.ai, provider: targetProv };
+      activeProvider = targetProv;
+    }
+
+    const nextJudgeRaw = { ...cur.judgeAi, ...(next.judgeAi || {}) };
+    const nextJudgeMode: JudgeAiConfig['mode'] =
+      next.judgeAi?.mode === 'disabled' || next.judgeAi?.mode === 'follow_main' || next.judgeAi?.mode === 'separate'
+        ? next.judgeAi.mode
+        : next.judgeAi?.useSeparateModel !== undefined
+          ? next.judgeAi.useSeparateModel
+            ? 'separate'
+            : 'disabled'
+          : cur.judgeAi.mode || 'disabled';
+    const merged: AppConfig = {
+      theme: next.theme ?? cur.theme,
+      cheatMode: next.cheatMode ?? cur.cheatMode,
+      battleAiMode: next.battleAiMode ?? cur.battleAiMode ?? 'auto',
+      battleAiEngineId: next.battleAiEngineId || cur.battleAiEngineId || 'builtin_tactical_v2',
+      activeProvider,
+      ai: { ...profiles[activeProvider], provider: activeProvider },
+      aiProfiles: profiles,
+      judgeAi: {
+        ...nextJudgeRaw,
+        mode: nextJudgeMode,
+        useSeparateModel: nextJudgeMode === 'separate',
+      },
+      defaultUserPersona: next.defaultUserPersona ?? cur.defaultUserPersona,
+      activePresetId: next.activePresetId || cur.activePresetId || 'utaha_pokemon_v2',
+      utaha: { ...cur.utaha, ...(next.utaha || {}) },
+    };
+    fs.writeFileSync(CONFIG_PATH, JSON.stringify(merged, null, 2), 'utf-8');
+    return merged;
+  }
+
+  /**
+   * Resolve effective AiProviderConfig for the Battle Judge & Pre-Battle Enemy Tactics AI.
+   * Returns null when judgeAi.mode === 'disabled' (default: 0 Token local mode).
+   */
+  getEffectiveJudgeAiConfig(): AiProviderConfig | null {
+    const cfg = this.getConfig();
+    const mode = cfg.judgeAi?.mode || 'disabled';
+    if (mode === 'disabled') return null;
+    if (mode === 'follow_main') {
+      return isAiProviderConfigured(cfg.ai) ? cfg.ai : null;
+    }
+    const baseProfile = cfg.aiProfiles[cfg.judgeAi.provider] || cfg.ai;
+    const resolved: AiProviderConfig = {
+      ...baseProfile,
+      provider: cfg.judgeAi.provider,
+      model: cfg.judgeAi.model?.trim() || baseProfile.model,
+    };
+    return isAiProviderConfigured(resolved) ? resolved : null;
+  }
+
+  listSaves(): { id: string; name: string; updatedAt: string; location: string; trainerName: string; partyCount: number }[] {
+    if (!fs.existsSync(SAVES_DIR)) return [];
+    const files = fs.readdirSync(SAVES_DIR).filter(f => f.endsWith('.json'));
+    const list = [];
+    for (const file of files) {
+      const save = readJson<GameSave | null>(path.join(SAVES_DIR, file), null);
+      if (save && save.id) {
+        list.push({
+          id: save.id,
+          name: save.name,
+          updatedAt: save.updatedAt,
+          location: `${save.state.environment.region} · ${save.state.environment.location}`,
+          trainerName: save.state.trainer.name,
+          partyCount: save.state.party.length,
+        });
+      }
+    }
+    return list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  getSave(id: string): GameSave | null {
+    const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '');
+    return readJson<GameSave | null>(path.join(SAVES_DIR, `${safeId}.json`), null);
+  }
+
+  writeSave(save: GameSave): GameSave {
+    const safeId = save.id.replace(/[^a-zA-Z0-9_-]/g, '') || `save_${Date.now()}`;
+    const updated: GameSave = { ...save, id: safeId, updatedAt: new Date().toISOString() };
+    fs.writeFileSync(path.join(SAVES_DIR, `${safeId}.json`), JSON.stringify(updated, null, 2), 'utf-8');
+    return updated;
+  }
+
+  deleteSave(id: string): boolean {
+    const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '');
+    const fp = path.join(SAVES_DIR, `${safeId}.json`);
+    if (fs.existsSync(fp)) {
+      fs.unlinkSync(fp);
+      return true;
+    }
+    return false;
+  }
+
+  // ---------- Independent User Persona Profiles (Decoupled from Game Saves) ----------
+  getPersonasState(): { activePersonaId: string; personas: UserPersonaProfile[] } {
+    const raw = readJson<{ activePersonaId?: string; personas?: UserPersonaProfile[] } | null>(USER_PERSONAS_PATH, null);
+    if (raw && Array.isArray(raw.personas) && raw.personas.length > 0) {
+      const activeId = raw.personas.some(p => p.id === raw.activePersonaId)
+        ? String(raw.activePersonaId)
+        : raw.personas[0].id;
+      return { activePersonaId: activeId, personas: raw.personas };
+    }
+
+    // One-time seamless seed from existing save/config so existing users never lose their persona
+    const cfg = this.getConfig();
+    const existingSaves = this.listSaves();
+    const latestSave = existingSaves.length > 0 ? this.getSave(existingSaves[0].id) : null;
+    const seedName = latestSave?.state.trainer.name?.trim() || '旅人';
+    const seedGender = latestSave?.openingConfig?.playerGender || '男';
+    const seedDesc =
+      latestSave?.state.trainer.persona?.trim() ||
+      cfg.defaultUserPersona?.trim() ||
+      '';
+    const seeded: UserPersonaProfile = {
+      id: 'persona_default',
+      name: seedName,
+      gender: seedGender,
+      description: seedDesc,
+      updatedAt: new Date().toISOString(),
+    };
+    const state = { activePersonaId: seeded.id, personas: [seeded] };
+    fs.writeFileSync(USER_PERSONAS_PATH, JSON.stringify(state, null, 2), 'utf-8');
+    return state;
+  }
+
+  private writePersonasState(state: { activePersonaId: string; personas: UserPersonaProfile[] }) {
+    fs.writeFileSync(USER_PERSONAS_PATH, JSON.stringify(state, null, 2), 'utf-8');
+    return state;
+  }
+
+  createPersona(input: { name?: string; gender?: string; description?: string }): {
+    persona: UserPersonaProfile;
+    state: { activePersonaId: string; personas: UserPersonaProfile[] };
+  } {
+    const cur = this.getPersonasState();
+    const persona: UserPersonaProfile = {
+      id: `persona_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      name: (input.name || '').trim() || `玩家档案 ${cur.personas.length + 1}`,
+      gender: (input.gender || '男').trim(),
+      description: (input.description || '').trim(),
+      updatedAt: new Date().toISOString(),
+    };
+    const next = this.writePersonasState({
+      activePersonaId: persona.id,
+      personas: [...cur.personas, persona],
+    });
+    return { persona, state: next };
+  }
+
+  updatePersona(
+    id: string,
+    patch: { name?: string; gender?: string; description?: string },
+  ): { persona: UserPersonaProfile | null; state: { activePersonaId: string; personas: UserPersonaProfile[] } } {
+    const cur = this.getPersonasState();
+    let updated: UserPersonaProfile | null = null;
+    const personas = cur.personas.map(p => {
+      if (p.id !== id) return p;
+      updated = {
+        ...p,
+        name: patch.name !== undefined ? patch.name.trim() || p.name : p.name,
+        gender: patch.gender !== undefined ? patch.gender.trim() || p.gender : p.gender,
+        description: patch.description !== undefined ? patch.description : p.description,
+        updatedAt: new Date().toISOString(),
+      };
+      return updated;
+    });
+    const next = this.writePersonasState({ activePersonaId: cur.activePersonaId, personas });
+    return { persona: updated, state: next };
+  }
+
+  setActivePersona(id: string): { activePersonaId: string; personas: UserPersonaProfile[] } {
+    const cur = this.getPersonasState();
+    if (!cur.personas.some(p => p.id === id)) return cur;
+    return this.writePersonasState({ activePersonaId: id, personas: cur.personas });
+  }
+
+  deletePersona(id: string): { ok: boolean; state: { activePersonaId: string; personas: UserPersonaProfile[] } } {
+    const cur = this.getPersonasState();
+    if (cur.personas.length <= 1) return { ok: false, state: cur };
+    const remaining = cur.personas.filter(p => p.id !== id);
+    if (remaining.length === cur.personas.length) return { ok: false, state: cur };
+    const nextActive = cur.activePersonaId === id ? remaining[0].id : cur.activePersonaId;
+    const next = this.writePersonasState({ activePersonaId: nextActive, personas: remaining });
+    return { ok: true, state: next };
+  }
+
+  resolvePersonaForSave(save: GameSave | null): UserPersonaProfile | null {
+    const { activePersonaId, personas } = this.getPersonasState();
+    if (save?.personaId) {
+      const bound = personas.find(p => p.id === save.personaId);
+      if (bound) return bound;
+    }
+    return personas.find(p => p.id === activePersonaId) || personas[0] || null;
+  }
+}
+
+export const store = new DataStore();

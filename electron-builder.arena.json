@@ -1,0 +1,35 @@
+{
+  "appId": "com.pokemonrpg.arena-test",
+  "productName": "宝可梦全图鉴对战测试版",
+  "directories": {
+    "output": "release-arena"
+  },
+  "extraMetadata": {
+    "main": "electron/main-arena.cjs"
+  },
+  "files": [
+    "electron/main-arena.cjs",
+    "package.json"
+  ],
+  "extraResources": [
+    {
+      "from": "dist-arena/client",
+      "to": "dist-arena/client"
+    },
+    {
+      "from": "dist-arena/server",
+      "to": "dist-arena/server"
+    },
+    {
+      "from": "data/pokedex",
+      "to": "data/pokedex",
+      "filter": [
+        "**/*",
+        "!_csv_cache/**"
+      ]
+    }
+  ],
+  "win": {
+    "target": "dir"
+  }
+}

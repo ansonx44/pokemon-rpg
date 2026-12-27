@@ -1,0 +1,1355 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Cpu,
+  Sliders,
+  Save,
+  CheckCircle2,
+  Trash2,
+  PlusCircle,
+  Sparkles,
+  RefreshCw,
+  Upload,
+  Eye,
+  Plus,
+  RotateCcw,
+  ArrowUp,
+  ArrowDown,
+  Plug,
+  X,
+} from 'lucide-react';
+import type {
+  AiProfilesMap,
+  AiProviderConfig,
+  AiProviderType,
+  BattleAiEngineInfo,
+  BattleAiMode,
+  JudgeAiConfig,
+  JudgeAiMode,
+  PresetPromptBlock,
+  StoryPresetPack,
+} from '@shared/types';
+import { BATTLE_AI_DIFFICULTY_META, BATTLE_AI_DIFFICULTY_ORDER, DEFAULT_JUDGE_AI_CONFIG } from '@shared/constants';
+import { api } from '../api';
+import { useAppStore } from '../store';
+
+const PROVIDER_META: Record<AiProviderType, { label: string; hint: string; defaultBase: string }> = {
+  openai: {
+    label: 'OpenAI 兼容接口',
+    defaultBase: 'https://api.openai.com/v1',
+    hint: '支持 OpenAI 官方、DeepSeek、OpenRouter、NewAPI / OneAPI 等任意 OpenAI 兼容反代；修改任何字段自动保存。',
+  },
+  google: {
+    label: 'Google 原生 (Gemini API)',
+    defaultBase: 'https://generativelanguage.googleapis.com',
+    hint: '直连 Google AI Studio 原生 v1beta 接口，支持原生 Thinking Budget 与全安全阈值关闭。',
+  },
+  vertex: {
+    label: 'Vertex AI 原生 (GCP)',
+    defaultBase: '',
+    hint: '支持 Vertex Gemini 与 Vertex Claude 双模型族；Service Account JSON 会自动读取 project_id（无需手填）。',
+  },
+  claude: {
+    label: 'Claude 原生 (Anthropic)',
+    defaultBase: 'https://api.anthropic.com',
+    hint: '直连 Anthropic Messages API，支持 Prompt Caching 省缓存与 Extended Thinking。',
+  },
+};
+
+export const SettingsView: React.FC = () => {
+  const {
+    config,
+    updateConfig,
+    presetPacks,
+    refreshPresets,
+    personas,
+    activePersonaId,
+    refreshPersonas,
+    saves,
+    currentSave,
+    loadSave,
+    refreshSaves,
+    setCurrentSave,
+    setTab,
+    showToast,
+  } = useAppStore();
+
+  const [activeProvider, setActiveProvider] = useState<AiProviderType>(config.activeProvider || config.ai.provider);
+  const [profiles, setProfiles] = useState<AiProfilesMap>(config.aiProfiles);
+  const [judgeAi, setJudgeAi] = useState<JudgeAiConfig>(config.judgeAi || DEFAULT_JUDGE_AI_CONFIG);
+  const [selectedPersonaId, setSelectedPersonaId] = useState<string>(activePersonaId || personas[0]?.id || '');
+  const [saveIndicator, setSaveIndicator] = useState<'saved' | 'saving'>('saved');
+
+  useEffect(() => {
+    if ((!selectedPersonaId || !personas.some(p => p.id === selectedPersonaId)) && personas.length > 0) {
+      setSelectedPersonaId(activePersonaId || personas[0].id);
+    }
+  }, [personas, activePersonaId, selectedPersonaId]);
+
+  // Fetched models cache per provider
+  const [fetchedModels, setFetchedModels] = useState<Record<string, string[]>>({});
+  const [fetchingModels, setFetchingModels] = useState(false);
+  const [modelFetchNote, setModelFetchNote] = useState<string | null>(null);
+  const [aiEngines, setAiEngines] = useState<BattleAiEngineInfo[]>([]);
+
+  useEffect(() => {
+    api.getBattleAiEngines().then(res => setAiEngines(res.engines || [])).catch(() => {});
+  }, []);
+
+  const [testing, setTesting] = useState(false);
+  const [testOutput, setTestOutput] = useState<string | null>(null);
+  const [subTab, setSubTab] = useState<'ai' | 'presets' | 'saves'>('ai');
+
+  // Extensible Preset Pack editing state
+  const activePackFromStore =
+    presetPacks.find(p => p.id === config.activePresetId) || presetPacks[0] || null;
+  const [editingPack, setEditingPack] = useState<StoryPresetPack | null>(activePackFromStore);
+  const [editingBlockId, setEditingBlockId] = useState<string | null>(null);
+  const [blockSearch, setBlockSearch] = useState('');
+  const [blockFilter, setBlockFilter] = useState<'all' | 'enabled' | 'disabled' | 'before' | 'after' | 'style'>('enabled');
+  const [previewText, setPreviewText] = useState<string | null>(null);
+  const [stripOnImport, setStripOnImport] = useState(true);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const autoSaveTimer = useRef<number | null>(null);
+  const latestStateRef = useRef({ activeProvider, profiles, judgeAi });
+  latestStateRef.current = { activeProvider, profiles, judgeAi };
+
+  // Keep editingPack synced when preset list / activePresetId updates
+  useEffect(() => {
+    const found = presetPacks.find(p => p.id === config.activePresetId) || presetPacks[0] || null;
+    if (found && (!editingPack || editingPack.id !== found.id)) {
+      setEditingPack(found);
+    }
+  }, [presetPacks, config.activePresetId]);
+
+  // Flush any pending auto-save immediately on unmount so switching tabs NEVER loses edits!
+  useEffect(() => {
+    return () => {
+      if (autoSaveTimer.current) {
+        window.clearTimeout(autoSaveTimer.current);
+        const { activeProvider: ap, profiles: pf, judgeAi: ja } = latestStateRef.current;
+        updateConfig({ activeProvider: ap, aiProfiles: pf, ai: pf[ap], judgeAi: ja }).catch(() => {});
+      }
+    };
+  }, []);
+
+  const currentAi: AiProviderConfig = profiles[activeProvider];
+
+  const scheduleAutoSave = (nextProvider: AiProviderType, nextProfiles: AiProfilesMap, nextJudge: JudgeAiConfig = judgeAi) => {
+    setSaveIndicator('saving');
+    if (autoSaveTimer.current) window.clearTimeout(autoSaveTimer.current);
+    autoSaveTimer.current = window.setTimeout(async () => {
+      autoSaveTimer.current = null;
+      try {
+        await updateConfig({
+          activeProvider: nextProvider,
+          aiProfiles: nextProfiles,
+          ai: nextProfiles[nextProvider],
+          judgeAi: nextJudge,
+        });
+        setSaveIndicator('saved');
+      } catch (err: any) {
+        showToast(`自动保存失败：${err?.message || err}`);
+      }
+    }, 350);
+  };
+
+  const patchJudgeAi = (patch: Partial<JudgeAiConfig>) => {
+    const nextJudge = { ...judgeAi, ...patch };
+    setJudgeAi(nextJudge);
+    scheduleAutoSave(activeProvider, profiles, nextJudge);
+  };
+
+  const patchCurrentAi = (patch: Partial<AiProviderConfig>) => {
+    const updatedProfile: AiProviderConfig = { ...currentAi, ...patch, provider: activeProvider };
+    const nextProfiles: AiProfilesMap = { ...profiles, [activeProvider]: updatedProfile };
+    setProfiles(nextProfiles);
+    scheduleAutoSave(activeProvider, nextProfiles);
+  };
+
+  const handleProviderSwitch = (provider: AiProviderType) => {
+    setActiveProvider(provider);
+    setTestOutput(null);
+    setModelFetchNote(null);
+    scheduleAutoSave(provider, profiles);
+  };
+
+  const handleManualSaveNow = async () => {
+    if (autoSaveTimer.current) {
+      window.clearTimeout(autoSaveTimer.current);
+      autoSaveTimer.current = null;
+    }
+    await updateConfig({
+      activeProvider,
+      aiProfiles: profiles,
+      ai: profiles[activeProvider],
+      judgeAi,
+    });
+    setSaveIndicator('saved');
+    showToast('全部 4 套 AI 接口配置已保存到本地！');
+  };
+
+  const handleFetchModels = async () => {
+    setFetchingModels(true);
+    setModelFetchNote(null);
+    try {
+      await handleManualSaveNow();
+      const res = await api.fetchAiModels(currentAi);
+      if (res.ok) {
+        setFetchedModels(prev => ({ ...prev, [activeProvider]: res.models }));
+        setModelFetchNote(`✅ ${res.note || `已获取 ${res.models.length} 个模型`}`);
+      } else {
+        setModelFetchNote(`❌ ${res.error || '拉取失败'}`);
+      }
+    } catch (err: any) {
+      setModelFetchNote(`❌ ${err?.message || err}`);
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
+  const handleTestAi = async () => {
+    setTesting(true);
+    setTestOutput(null);
+    try {
+      await handleManualSaveNow();
+      const res = await api.testAi(currentAi);
+      if (res.ok) {
+        setTestOutput(`✅ 连通成功！模型回复：${res.reply}`);
+      } else {
+        setTestOutput(`❌ 连接失败：${res.error}`);
+      }
+    } catch (err: any) {
+      setTestOutput(`❌ 连接异常：${err?.message || err}`);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  // ---------- Preset Pack Actions ----------
+  const persistPack = async (nextPack: StoryPresetPack) => {
+    setEditingPack(nextPack);
+    await api.savePreset(nextPack);
+    await refreshPresets();
+  };
+
+  const handleSwitchPreset = async (id: string) => {
+    await updateConfig({ activePresetId: id });
+    const found = presetPacks.find(p => p.id === id);
+    if (found) setEditingPack(found);
+    showToast(`已切换预设：${found?.name || id}`);
+  };
+
+  const handleCreatePreset = async () => {
+    const created = await api.createPreset({ name: `我的自定义预设 ${presetPacks.length + 1}` });
+    await updateConfig({ activePresetId: created.id });
+    await refreshPresets();
+    setEditingPack(created);
+    showToast(`已新建预设包：${created.name}`);
+  };
+
+  const handleImportStFile = async (file: File) => {
+    try {
+      const text = await file.text();
+      const json = JSON.parse(text);
+      const imported = await api.importStPreset(json, file.name.replace(/\.json$/i, ''), stripOnImport);
+      await refreshPresets();
+      setEditingPack(imported);
+      showToast(`已导入酒馆预设「${imported.name}」（共 ${imported.blocks.length} 模块）！`);
+    } catch (err: any) {
+      showToast(`导入预设失败：${err?.message || err}`);
+    }
+  };
+
+  const handlePreviewPrompt = async () => {
+    if (!editingPack) return;
+    const res = await api.previewPresetPrompt(editingPack, currentSave?.id);
+    setPreviewText(`（当前实际发送给 AI 的系统提示词总长度：${res.length} 字符）\n\n${res.preview}`);
+  };
+
+  const moveBlock = (index: number, delta: -1 | 1) => {
+    if (!editingPack) return;
+    const target = index + delta;
+    if (target < 0 || target >= editingPack.blocks.length) return;
+    const blocks = [...editingPack.blocks];
+    const [item] = blocks.splice(index, 1);
+    blocks.splice(target, 0, item);
+    persistPack({ ...editingPack, blocks });
+  };
+
+  const addCustomBlock = () => {
+    if (!editingPack) return;
+    const newBlk: PresetPromptBlock = {
+      id: `custom_${Date.now()}`,
+      name: '新自定义提示词模块',
+      category: 'custom',
+      role: 'system',
+      placement: 'before_history',
+      enabled: true,
+      content: '在此编写你想追加给 AI 导演的规则、文风或剧情偏好...',
+    };
+    persistPack({ ...editingPack, blocks: [...editingPack.blocks, newBlk] });
+    setEditingBlockId(newBlk.id);
+  };
+
+  const handleDeleteSave = async (id: string) => {
+    await api.deleteSave(id);
+    await refreshSaves();
+    if (currentSave?.id === id) {
+      const remaining = saves.filter(s => s.id !== id);
+      if (remaining.length > 0) await loadSave(remaining[0].id);
+      else {
+        setCurrentSave(null);
+        setTab('opening');
+      }
+    }
+    showToast('已删除存档');
+  };
+
+  const providerModels = fetchedModels[activeProvider] || [];
+
+  return (
+    <div className="page-scroll">
+      <div style={{ maxWidth: 1080, margin: '0 auto' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <h2 style={{ margin: 0 }}>⚙️ AI 接口 · 可扩展预设中枢 · 本地存档</h2>
+            <span className="tag-badge" style={{ color: saveIndicator === 'saved' ? 'var(--success)' : 'var(--gold)' }}>
+              {saveIndicator === 'saved' ? '✓ 已自动保存' : '⏳ 正在保存...'}
+            </span>
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button className={`btn ${subTab === 'ai' ? 'btn-primary' : ''}`} onClick={() => setSubTab('ai')}>
+              <Cpu size={14} /> AI 接口配置
+            </button>
+            <button className={`btn ${subTab === 'presets' ? 'btn-primary' : ''}`} onClick={() => setSubTab('presets')}>
+              <Sliders size={14} /> 预设包管理 ({presetPacks.length})
+            </button>
+            <button className={`btn ${subTab === 'saves' ? 'btn-primary' : ''}`} onClick={() => setSubTab('saves')}>
+              <Save size={14} /> 存档与档案
+            </button>
+          </div>
+        </div>
+
+        {/* ==================== 1. AI PROVIDERS (AUTO-SAVED PER PROVIDER + FETCH MODELS) ==================== */}
+        {subTab === 'ai' && (
+          <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+              {(Object.keys(PROVIDER_META) as AiProviderType[]).map(p => (
+                <button
+                  key={p}
+                  className={`btn ${activeProvider === p ? 'btn-primary' : ''}`}
+                  style={{ padding: '10px 12px', flexDirection: 'column', gap: 2 }}
+                  onClick={() => handleProviderSwitch(p)}
+                >
+                  <span>{PROVIDER_META[p].label}</span>
+                  <small style={{ fontSize: 10.5, opacity: 0.78 }}>
+                    {profiles[p]?.model || '未填模型'}
+                  </small>
+                </button>
+              ))}
+            </div>
+
+            <div style={{ fontSize: 12.5, color: 'var(--accent)' }}>
+              💡 {PROVIDER_META[activeProvider].hint}
+            </div>
+
+            {/* Model input + Active Fetch Models button + Dropdown picker */}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <label style={{ fontSize: 12, fontWeight: 700 }}>模型名称 (Model · 可主动获取或手填)</label>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '2px 8px', fontSize: 11.5 }}
+                    disabled={fetchingModels}
+                    onClick={handleFetchModels}
+                  >
+                    <RefreshCw size={12} /> {fetchingModels ? '获取中...' : '主动获取模型列表'}
+                  </button>
+                </div>
+                <input
+                  className="input"
+                  value={currentAi.model}
+                  onChange={e => patchCurrentAi({ model: e.target.value })}
+                  placeholder="直接输入模型名，或点击右侧「主动获取模型列表」"
+                />
+                {providerModels.length > 0 && (
+                  <select
+                    className="select"
+                    style={{ marginTop: 6 }}
+                    value={providerModels.includes(currentAi.model) ? currentAi.model : ''}
+                    onChange={e => {
+                      if (e.target.value) patchCurrentAi({ model: e.target.value });
+                    }}
+                  >
+                    <option value="">—— 从已获取的 {providerModels.length} 个模型中点选 ——</option>
+                    {providerModels.map(m => (
+                      <option key={m} value={m}>{m}</option>
+                    ))}
+                  </select>
+                )}
+                {modelFetchNote && (
+                  <div style={{ fontSize: 11.5, marginTop: 4, color: modelFetchNote.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }}>
+                    {modelFetchNote}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
+                  Base URL {activeProvider === 'vertex' ? '（留空按区域自动走 GCP 官方节点，填反代则覆盖）' : ''}
+                </label>
+                <input
+                  className="input"
+                  value={currentAi.baseUrl}
+                  onChange={e => patchCurrentAi({ baseUrl: e.target.value })}
+                  placeholder={PROVIDER_META[activeProvider].defaultBase || '留空自动使用官方节点'}
+                />
+              </div>
+
+              {!(activeProvider === 'vertex' && currentAi.vertexAuthMode === 'serviceAccountJson') && (
+                <div style={{ gridColumn: '1 / -1' }}>
+                  <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
+                    {activeProvider === 'vertex' && currentAi.vertexAuthMode === 'accessToken' ? 'GCP Access Token (Bearer)' : 'API Key'}
+                  </label>
+                  <input
+                    className="input"
+                    type="password"
+                    value={currentAi.apiKey}
+                    onChange={e => patchCurrentAi({ apiKey: e.target.value })}
+                    placeholder="自动保存在本机 E:\\pokemonRPG\\data\\config.json，各接口独立记忆互不覆盖"
+                  />
+                </div>
+              )}
+            </div>
+
+            {activeProvider === 'vertex' && (
+              <div className="card" style={{ padding: 14, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>Vertex 模型家族</label>
+                  <select className="select" value={currentAi.vertexModelFamily} onChange={e => patchCurrentAi({ vertexModelFamily: e.target.value as any })}>
+                    <option value="gemini">Google Gemini on Vertex</option>
+                    <option value="claude">Anthropic Claude on Vertex</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>鉴权模式</label>
+                  <select className="select" value={currentAi.vertexAuthMode} onChange={e => patchCurrentAi({ vertexAuthMode: e.target.value as any })}>
+                    <option value="serviceAccountJson">Service Account JSON (自动提取 project_id)</option>
+                    <option value="apiKey">Vertex Express API Key</option>
+                    <option value="accessToken">OAuth2 Access Token (gcloud)</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>GCP Project ID（Service Account 模式可留空自动读取）</label>
+                  <input className="input" value={currentAi.vertexProjectId} onChange={e => patchCurrentAi({ vertexProjectId: e.target.value })} placeholder="留空自动读取 JSON 里的 project_id" />
+                </div>
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>Region / Location</label>
+                  <input className="input" value={currentAi.vertexLocation} onChange={e => patchCurrentAi({ vertexLocation: e.target.value })} placeholder="global / us-central1 / us-east5" />
+                </div>
+                {currentAi.vertexAuthMode === 'serviceAccountJson' && (
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>Service Account JSON 原文</label>
+                    <textarea
+                      className="textarea"
+                      rows={4}
+                      value={currentAi.vertexServiceAccountJson}
+                      onChange={e => patchCurrentAi({ vertexServiceAccountJson: e.target.value })}
+                      placeholder='{"type":"service_account","project_id":"...","private_key":"-----BEGIN PRIVATE KEY-----\n...","client_email":"..."}'
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(155px, 1fr))', gap: 10 }}>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>Temperature</label>
+                <input className="input" type="number" step="0.05" min={0} max={2} value={currentAi.temperature} onChange={e => patchCurrentAi({ temperature: Number(e.target.value) })} />
+              </div>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>Top P</label>
+                <input className="input" type="number" step="0.05" min={0} max={1} value={currentAi.topP} onChange={e => patchCurrentAi({ topP: Number(e.target.value) })} />
+              </div>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>最大输出 Token</label>
+                <input className="input" type="number" step={512} min={512} max={65536} value={currentAi.maxTokens} onChange={e => patchCurrentAi({ maxTokens: Number(e.target.value) })} />
+              </div>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>思考强度</label>
+                <select className="select" value={currentAi.reasoningEffort} onChange={e => patchCurrentAi({ reasoningEffort: e.target.value as any })}>
+                  <option value="none">关闭思考</option>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                </select>
+              </div>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>Thinking Budget</label>
+                <input className="input" type="number" step={512} min={0} max={32768} value={currentAi.thinkingBudget} onChange={e => patchCurrentAi({ thinkingBudget: Number(e.target.value) })} />
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap', fontSize: 13 }}>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <input type="checkbox" checked={currentAi.stream} onChange={e => patchCurrentAi({ stream: e.target.checked })} /> 流式 SSE 逐字输出
+              </label>
+              {(activeProvider === 'google' || activeProvider === 'vertex') && (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <input type="checkbox" checked={currentAi.disableSafetyFilters} onChange={e => patchCurrentAi({ disableSafetyFilters: e.target.checked })} /> Gemini 全安全过滤设为 OFF
+                </label>
+              )}
+              {(activeProvider === 'claude' || (activeProvider === 'vertex' && currentAi.vertexModelFamily === 'claude')) && (
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <input type="checkbox" checked={currentAi.enablePromptCache} onChange={e => patchCurrentAi({ enablePromptCache: e.target.checked })} /> 启用 Anthropic Prompt Cache
+                </label>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button className="btn btn-primary" onClick={handleManualSaveNow}>
+                <CheckCircle2 size={15} /> 立即保存（平时已自动保存）
+              </button>
+              <button className="btn" disabled={testing} onClick={handleTestAi}>
+                <Sparkles size={15} /> {testing ? '测试中...' : '测试接口连通性'}
+              </button>
+            </div>
+
+            {testOutput && (
+              <div className="card" style={{ padding: 10, fontSize: 13, borderColor: testOutput.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }}>
+                {testOutput}
+              </div>
+            )}
+
+            {/* 3-State Battle Small AI Card (Disabled by default / Follow Main AI / Separate Fast Model) */}
+            <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'var(--purple)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div>
+                  <strong style={{ fontSize: 13.5, color: 'var(--purple)' }}>⚖️ 对战用小 AI 设置（自由口糊裁决 · 战前对手套路生成）</strong>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                    默认「不设置」（0 Token 纯本地兜底，支持能力阶升降与重复看穿衰减，绝不破免疫/不改属性）；按需可设为随主 AI 或单独高速小模型。
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {(
+                    [
+                      ['disabled', '🚫 不设置（默认）'],
+                      ['follow_main', '🔗 随主 AI'],
+                      ['separate', '⚡ 单独小 AI'],
+                    ] as [JudgeAiMode, string][]
+                  ).map(([modeVal, label]) => {
+                    const curMode: JudgeAiMode = judgeAi.mode || (judgeAi.useSeparateModel ? 'separate' : 'disabled');
+                    const active = curMode === modeVal;
+                    return (
+                      <button
+                        key={modeVal}
+                        type="button"
+                        className={`btn ${active ? 'btn-primary' : ''}`}
+                        style={{ padding: '4px 10px', fontSize: 12 }}
+                        onClick={() => patchJudgeAi({ mode: modeVal, useSeparateModel: modeVal === 'separate' })}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {(judgeAi.mode || (judgeAi.useSeparateModel ? 'separate' : 'disabled')) === 'separate' && (
+                <div style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>小 AI 接口（自动复用该接口已存凭证）</label>
+                    <select
+                      className="select"
+                      value={judgeAi.provider}
+                      onChange={e => patchJudgeAi({ provider: e.target.value as AiProviderType })}
+                    >
+                      {(Object.keys(PROVIDER_META) as AiProviderType[]).map(p => (
+                        <option key={p} value={p}>{PROVIDER_META[p].label}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>小 AI 模型名（推荐 Flash / Mini 等高速低延迟模型）</label>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input
+                        className="input"
+                        value={judgeAi.model}
+                        onChange={e => patchJudgeAi({ model: e.target.value })}
+                        placeholder="如 gemini-3-flash-preview / gpt-4.1-mini / claude-haiku-4-5"
+                      />
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ fontSize: 11.5, padding: '4px 9px', flexShrink: 0 }}
+                        onClick={() => patchJudgeAi({ model: 'gemini-3-flash-preview' })}
+                      >
+                        填 Flash
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
+                <input
+                  type="checkbox"
+                  checked={judgeAi.enableEnemyPhysics}
+                  onChange={e => patchJudgeAi({ enableEnemyPhysics: e.target.checked })}
+                />
+                默认开启「敌方战前招牌套路」（进战前按角色强度生成 1~4 条贴合人设的战术套路，数量与上限随强弱浮动）
+              </label>
+            </div>
+
+            {/* Local Tactical Battle AI Difficulty Tier Selector */}
+            <div style={{ borderTop: '1px dashed var(--border-color)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div>
+                  <strong style={{ fontSize: 13.5, color: 'var(--accent)' }}>🧠 本地对战 AI 战术强度档位（纯离线 0 Token）</strong>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                    默认「自动按对手身份分档」还原原版体验；也可手动锁定任意 1~6 级强度（精确伤害 + 变化技/联防 + 2 层 Expectiminimax 博弈）进行试炼对比。
+                  </div>
+                </div>
+                <select
+                  className="select"
+                  style={{ width: 240, fontWeight: 700 }}
+                  value={config.battleAiMode || 'auto'}
+                  onChange={async e => {
+                    const nextMode = e.target.value as BattleAiMode;
+                    await updateConfig({ battleAiMode: nextMode });
+                    const label =
+                      nextMode === 'auto'
+                        ? '自动按对手身份分档'
+                        : BATTLE_AI_DIFFICULTY_META[nextMode]?.label || nextMode;
+                    showToast(`全局对战 AI 强度已设为：${label}`);
+                  }}
+                >
+                  <option value="auto">✨ 自动按对手身份分档（推荐）</option>
+                  {BATTLE_AI_DIFFICULTY_ORDER.map(id => (
+                    <option key={id} value={id}>
+                      锁定：{BATTLE_AI_DIFFICULTY_META[id].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
+                {BATTLE_AI_DIFFICULTY_ORDER.map(id => {
+                  const spec = BATTLE_AI_DIFFICULTY_META[id];
+                  const active = config.battleAiMode === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className="card"
+                      onClick={async () => {
+                        await updateConfig({ battleAiMode: active ? 'auto' : id });
+                        showToast(active ? '已切回：自动按对手身份分档' : `已锁定对战 AI 强度：${spec.label}`);
+                      }}
+                      style={{
+                        textAlign: 'left',
+                        padding: '8px 10px',
+                        cursor: 'pointer',
+                        borderColor: active ? spec.color : undefined,
+                        background: active ? `${spec.color}18` : undefined,
+                      }}
+                    >
+                      <div style={{ fontWeight: 800, fontSize: 12, color: spec.color }}>{spec.label}</div>
+                      <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 3, lineHeight: 1.45 }}>
+                        {spec.summary}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Pluggable Battle AI Engine Registry Selector */}
+              <div
+                style={{
+                  marginTop: 6,
+                  paddingTop: 12,
+                  borderTop: '1px dashed var(--border-color)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <div>
+                    <strong style={{ fontSize: 13, color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                      <Plug size={13} /> 对战 AI 引擎插件（可拔插注册表）
+                    </strong>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                      已解耦为统一 <code>BattleAiEngine</code> 接口（<code>server/battle/ai-registry.ts</code>），后续训练好神经网络 / ONNX 或外部模型可直接热插拔接入，无需改动对战引擎。
+                    </div>
+                  </div>
+                  <select
+                    className="select"
+                    style={{ width: 250, fontWeight: 700 }}
+                    value={config.battleAiEngineId || 'builtin_tactical_v2'}
+                    onChange={async e => {
+                      const nextId = e.target.value;
+                      await updateConfig({ battleAiEngineId: nextId });
+                      const found = aiEngines.find(x => x.id === nextId);
+                      showToast(`已切换对战 AI 引擎：${found?.name || nextId}`);
+                    }}
+                  >
+                    {aiEngines.length === 0 ? (
+                      <option value="builtin_tactical_v2">内置 6 档公平暗牌战术引擎 (v2.0)</option>
+                    ) : (
+                      aiEngines.map(eng => (
+                        <option key={eng.id} value={eng.id} disabled={!eng.isAvailable}>
+                          {eng.name} (v{eng.version}){!eng.isAvailable ? ' [预留接口]' : ''}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </div>
+
+                {aiEngines.length > 0 && (
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 8 }}>
+                    {aiEngines.map(eng => {
+                      const isSelected = (config.battleAiEngineId || 'builtin_tactical_v2') === eng.id;
+                      const isReady = eng.isAvailable;
+                      return (
+                        <div
+                          key={eng.id}
+                          className="card"
+                          style={{
+                            padding: '9px 11px',
+                            borderColor: isSelected ? 'var(--accent)' : undefined,
+                            background: isSelected ? 'rgba(56,189,248,0.1)' : undefined,
+                            opacity: isReady ? 1 : 0.72,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 4,
+                          }}
+                        >
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                            <strong style={{ fontSize: 12.5 }}>{eng.name}</strong>
+                            <span
+                              className="tag-badge"
+                              style={{
+                                fontSize: 10,
+                                background: isSelected ? 'var(--accent)' : isReady ? 'rgba(34,197,94,0.18)' : 'rgba(148,163,184,0.2)',
+                                color: isSelected ? '#fff' : isReady ? '#22c55e' : 'var(--text-muted)',
+                              }}
+                            >
+                              {isSelected ? '当前生效' : isReady ? '可用' : '预留槽位'}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                            {eng.description}
+                          </div>
+                          <div style={{ fontSize: 10.5, color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', gap: 6 }}>
+                            <span>ID: <code>{eng.id}</code></span>
+                            <span>v{eng.version} · {eng.supportsDifficulties.length} 档强度</span>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 2. EXTENSIBLE PRESET PACKS MANAGER ==================== */}
+        {subTab === 'presets' && editingPack && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {/* Top Preset Selector & Import Bar */}
+            <div className="card" style={{ padding: 14, display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <strong style={{ fontSize: 13 }}>当前预设包：</strong>
+                <select
+                  className="select"
+                  style={{ width: 290 }}
+                  value={editingPack.id}
+                  onChange={e => handleSwitchPreset(e.target.value)}
+                >
+                  {presetPacks.map(p => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} (v{p.version})
+                    </option>
+                  ))}
+                </select>
+                <button className="btn" style={{ padding: '6px 10px', fontSize: 12 }} onClick={handleCreatePreset}>
+                  <PlusCircle size={13} /> 新建
+                </button>
+                <button className="btn" style={{ padding: '6px 10px', fontSize: 12 }} onClick={() => fileInputRef.current?.click()}>
+                  <Upload size={13} /> 导入酒馆预设 JSON
+                </button>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json"
+                  style={{ display: 'none' }}
+                  onChange={e => {
+                    const f = e.target.files?.[0];
+                    if (f) handleImportStFile(f);
+                    e.target.value = '';
+                  }}
+                />
+                <label style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                  <input type="checkbox" checked={stripOnImport} onChange={e => setStripOnImport(e.target.checked)} /> 导入时自动剥离旧战斗计算
+                </label>
+              </div>
+
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button className="btn btn-primary" style={{ padding: '6px 10px', fontSize: 12 }} onClick={handlePreviewPrompt}>
+                  <Eye size={13} /> 预览实际发送给 AI 的提示词
+                </button>
+                {editingPack.isBuiltin ? (
+                  <button
+                    className="btn"
+                    style={{ padding: '6px 10px', fontSize: 12 }}
+                    onClick={async () => {
+                      const fresh = await api.resetBuiltinPreset();
+                      await refreshPresets();
+                      setEditingPack(fresh);
+                      showToast('已重置内置完整原版 Utaha 1029 预设 (v3.0)！');
+                    }}
+                  >
+                    <RotateCcw size={13} /> 重置内置版
+                  </button>
+                ) : (
+                  <button
+                    className="btn"
+                    style={{ padding: '6px 10px', fontSize: 12 }}
+                    onClick={async () => {
+                      await api.deletePreset(editingPack.id);
+                      await updateConfig({ activePresetId: 'utaha_pokemon_v2' });
+                      await refreshPresets();
+                      showToast('已删除自定义预设包');
+                    }}
+                  >
+                    <Trash2 size={13} /> 删除
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Pack Features */}
+            <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
+                <strong>{editingPack.name}</strong> — {editingPack.description}
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 10 }}>
+                <div>
+                  <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 3 }}>叙事人称（同步联动预设人称块）</label>
+                  <select
+                    className="select"
+                    value={editingPack.features.perspective}
+                    onChange={e => {
+                      const persp = e.target.value as 'second' | 'third' | 'first_user';
+                      const nextBlocks = editingPack.blocks.map(b => {
+                        if (b.name.includes('人称-第二人称')) return { ...b, enabled: persp === 'second' };
+                        if (b.name.includes('人称-第三人称')) return { ...b, enabled: persp === 'third' };
+                        if (b.name.includes('人称-User第一人称')) return { ...b, enabled: persp === 'first_user' };
+                        if (b.name.includes('人称-Char第一人称') || b.name.includes('人称-上帝全知视角')) return { ...b, enabled: false };
+                        return b;
+                      });
+                      persistPack({ ...editingPack, features: { ...editingPack.features, perspective: persp }, blocks: nextBlocks });
+                    }}
+                  >
+                    <option value="second">第二人称（你）</option>
+                    <option value="third">第三人称（训练家全名）</option>
+                    <option value="first_user">第一人称（我）</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 3 }}>单轮目标字数</label>
+                  <input
+                    className="input"
+                    type="number"
+                    step={200}
+                    min={400}
+                    max={4000}
+                    value={editingPack.features.minWords}
+                    onChange={e => persistPack({ ...editingPack, features: { ...editingPack.features, minWords: Number(e.target.value) || 1200 } })}
+                  />
+                </div>
+                <div>
+                  <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 3 }}>历史摘要压缩窗口（轮）</label>
+                  <input
+                    className="input"
+                    type="number"
+                    min={4}
+                    max={40}
+                    value={editingPack.features.summaryWindowTurns}
+                    onChange={e => persistPack({ ...editingPack, features: { ...editingPack.features, summaryWindowTurns: Number(e.target.value) || 10 } })}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, fontSize: 12.5 }}>
+                {(
+                  [
+                    ['stripLegacyBattleRules', '🧹 严格剥离旧战斗计算/骰子/MVU残留（强烈建议开启）'],
+                    ['injectCleanWorldbook', '🌍 动态注入清洗后的 14.5 地区/人物世界书'],
+                    ['enableNewSummary', '🏷 启用 10 轮外自动压缩为场记摘要（联动「新摘要」块）'],
+                    ['enableSpecialStatusFemale', '👾 启用在场女性 NPC 专属状态栏（联动「特殊状态栏」块）'],
+                    ['autoApplyTlPatch', '🛠️ 自动静默应用 <tl_patch> 文字自校与精修'],
+                    ['enableBgmTag', '🎵 启用 <bgm> 宝可梦原曲点歌（联动「BGM点歌」块）'],
+                  ] as const
+                ).map(([k, label]) => (
+                  <label key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(editingPack.features[k])}
+                      onChange={e => {
+                        const checked = e.target.checked;
+                        const nextBlocks = editingPack.blocks.map(b => {
+                          if (k === 'enableNewSummary' && b.name.trim() === '🏷新摘要') return { ...b, enabled: checked };
+                          if (k === 'enableSpecialStatusFemale' && (b.name.includes('特殊状态栏-女性') || b.name.includes('特殊状态栏-前置'))) {
+                            return { ...b, enabled: checked };
+                          }
+                          if (k === 'enableBgmTag' && b.name.includes('剧情BGM自动点歌')) return { ...b, enabled: checked };
+                          return b;
+                        });
+                        persistPack({ ...editingPack, features: { ...editingPack.features, [k]: checked }, blocks: nextBlocks });
+                      }}
+                    />
+                    {label}
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* Editable Prompt Blocks List with Search & Filter for Full 100%-Fidelity ST Presets */}
+            <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <strong style={{ fontSize: 13.5 }}>
+                  🧩 完整预设模块列表（共 {editingPack.blocks.length} 项 · 已启用 {editingPack.blocks.filter(b => b.enabled).length} 项 · 原生支持 setvar/getvar 与历史前后定位）
+                </strong>
+                <button className="btn btn-primary" style={{ padding: '5px 10px', fontSize: 12 }} onClick={addCustomBlock}>
+                  <Plus size={13} /> 新增模块
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                <input
+                  className="input"
+                  style={{ width: 230, padding: '4px 8px', fontSize: 12 }}
+                  placeholder="搜索模块名或关键词（如 文风/人称/宝可梦/破甲）..."
+                  value={blockSearch}
+                  onChange={e => setBlockSearch(e.target.value)}
+                />
+                {(
+                  [
+                    ['enabled', `已开启 (${editingPack.blocks.filter(b => b.enabled).length})`],
+                    ['all', `全部 (${editingPack.blocks.length})`],
+                    ['disabled', `未开启 (${editingPack.blocks.filter(b => !b.enabled).length})`],
+                    ['before', '历史前'],
+                    ['after', '历史后(思维链/破甲)'],
+                    ['style', '文风与人称'],
+                  ] as const
+                ).map(([fk, label]) => (
+                  <button
+                    key={fk}
+                    type="button"
+                    className={`btn ${blockFilter === fk ? 'btn-primary' : ''}`}
+                    style={{ padding: '3px 9px', fontSize: 11.5 }}
+                    onClick={() => setBlockFilter(fk)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {editingPack.blocks
+                .map((blk, idx) => ({ blk, idx }))
+                .filter(({ blk }) => {
+                  if (blockFilter === 'enabled' && !blk.enabled) return false;
+                  if (blockFilter === 'disabled' && blk.enabled) return false;
+                  if (blockFilter === 'before' && blk.placement === 'after_history') return false;
+                  if (blockFilter === 'after' && blk.placement !== 'after_history') return false;
+                  if (blockFilter === 'style' && blk.category !== 'style' && !/文风|人称|宝可梦/.test(blk.name)) return false;
+                  const q = blockSearch.trim().toLowerCase();
+                  if (q && !blk.name.toLowerCase().includes(q) && !blk.content.toLowerCase().includes(q)) return false;
+                  return true;
+                })
+                .map(({ blk, idx }) => {
+                const isEditing = editingBlockId === blk.id;
+                return (
+                  <div key={blk.id} className="card" style={{ padding: 10, opacity: blk.enabled ? 1 : 0.65 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', flex: 1, minWidth: 0 }}>
+                        <input
+                          type="checkbox"
+                          checked={blk.enabled}
+                          onChange={e => {
+                            const nextBlocks = editingPack.blocks.map(b =>
+                              b.id === blk.id ? { ...b, enabled: e.target.checked } : b,
+                            );
+                            persistPack({ ...editingPack, blocks: nextBlocks });
+                          }}
+                        />
+                        <strong style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{blk.name}</strong>
+                        <span className="tag-badge" style={{ fontSize: 10, flexShrink: 0 }}>
+                          {blk.placement === 'after_history' ? '历史后' : '历史前'} · {blk.role} · {blk.content.length}字
+                        </span>
+                      </label>
+                      <div style={{ display: 'flex', gap: 4 }}>
+                        <button className="btn" style={{ padding: '3px 6px' }} disabled={idx === 0} onClick={() => moveBlock(idx, -1)}>
+                          <ArrowUp size={12} />
+                        </button>
+                        <button className="btn" style={{ padding: '3px 6px' }} disabled={idx === editingPack.blocks.length - 1} onClick={() => moveBlock(idx, 1)}>
+                          <ArrowDown size={12} />
+                        </button>
+                        <button
+                          className="btn"
+                          style={{ padding: '3px 8px', fontSize: 11.5 }}
+                          onClick={() => setEditingBlockId(isEditing ? null : blk.id)}
+                        >
+                          {isEditing ? '收起' : '编辑'}
+                        </button>
+                        {blk.id !== 'engine_core_division' && (
+                          <button
+                            className="btn"
+                            style={{ padding: '3px 6px' }}
+                            onClick={() =>
+                              persistPack({
+                                ...editingPack,
+                                blocks: editingPack.blocks.filter(b => b.id !== blk.id),
+                              })
+                            }
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isEditing && (
+                      <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px 130px', gap: 8 }}>
+                          <input
+                            className="input"
+                            value={blk.name}
+                            onChange={e => {
+                              const nextBlocks = editingPack.blocks.map(b =>
+                                b.id === blk.id ? { ...b, name: e.target.value } : b,
+                              );
+                              setEditingPack({ ...editingPack, blocks: nextBlocks });
+                            }}
+                            onBlur={() => persistPack(editingPack)}
+                          />
+                          <select
+                            className="select"
+                            value={blk.placement === 'after_history' ? 'after_history' : 'before_history'}
+                            onChange={e => {
+                              const nextBlocks = editingPack.blocks.map(b =>
+                                b.id === blk.id ? { ...b, placement: e.target.value as any } : b,
+                              );
+                              persistPack({ ...editingPack, blocks: nextBlocks });
+                            }}
+                          >
+                            <option value="before_history">历史前</option>
+                            <option value="after_history">历史后(思维链)</option>
+                          </select>
+                          <select
+                            className="select"
+                            value={blk.role}
+                            onChange={e => {
+                              const nextBlocks = editingPack.blocks.map(b =>
+                                b.id === blk.id ? { ...b, role: e.target.value as any } : b,
+                              );
+                              persistPack({ ...editingPack, blocks: nextBlocks });
+                            }}
+                          >
+                            <option value="system">system</option>
+                            <option value="user">user</option>
+                            <option value="assistant">assistant</option>
+                          </select>
+                        </div>
+                        <textarea
+                          className="textarea"
+                          rows={7}
+                          value={blk.content}
+                          onChange={e => {
+                            const nextBlocks = editingPack.blocks.map(b =>
+                              b.id === blk.id ? { ...b, content: e.target.value } : b,
+                            );
+                            setEditingPack({ ...editingPack, blocks: nextBlocks });
+                          }}
+                          onBlur={() => persistPack(editingPack)}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ==================== 3. SAVES & INDEPENDENT USER PERSONAS ==================== */}
+        {subTab === 'saves' && (() => {
+          const editingPersona = personas.find(p => p.id === selectedPersonaId) || personas[0] || null;
+          const boundPersonaId = currentSave?.personaId || activePersonaId;
+          return (
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
+            {/* LEFT: Independent Game Saves */}
+            <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                <strong>💾 本地游戏存档 (E:\pokemonRPG\data\saves)</strong>
+                <button className="btn btn-primary" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => setTab('opening')}>
+                  <PlusCircle size={13} /> 自定义开局建新档
+                </button>
+              </div>
+              {saves.length === 0 && (
+                <div style={{ fontSize: 12.5, color: 'var(--text-muted)', padding: 12 }}>
+                  暂无存档，请点击右上角「自定义开局」创建你的专属旅途！
+                </div>
+              )}
+              {saves.map(s => (
+                <div
+                  key={s.id}
+                  className="card"
+                  style={{
+                    padding: 10,
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    borderColor: currentSave?.id === s.id ? 'var(--accent)' : undefined,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 800, fontSize: 13.5 }}>
+                      {s.name} {currentSave?.id === s.id ? '（当前）' : ''}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                      {s.trainerName} · {s.location} · 队伍 {s.partyCount} 只
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    {currentSave?.id !== s.id && (
+                      <button className="btn" style={{ padding: '4px 9px', fontSize: 12 }} onClick={() => loadSave(s.id)}>
+                        切换
+                      </button>
+                    )}
+                    <button className="btn" style={{ padding: '4px 7px' }} onClick={() => handleDeleteSave(s.id)}>
+                      <Trash2 size={13} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* RIGHT: Independent User Persona Profiles (Decoupled from Saves; No Identity/Aura Cheat Editing!) */}
+            <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 11 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div>
+                  <strong>👤 独立 User 档案库（User Persona）</strong>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                    与游戏存档完全独立，可新建多份角色人设并随时切换，每轮自动注入 <code>&lt;user_persona&gt;</code>。
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ padding: '5px 10px', fontSize: 12 }}
+                  onClick={async () => {
+                    const created = await api.createPersona({
+                      name: `玩家档案 ${personas.length + 1}`,
+                      gender: '男',
+                      description: '',
+                    });
+                    await refreshPersonas();
+                    setSelectedPersonaId(created.persona.id);
+                    showToast(`已新建独立 User 档「${created.persona.name}」！`);
+                  }}
+                >
+                  <Plus size={13} /> 新建 User 档
+                </button>
+              </div>
+
+              {/* Persona Switcher Chips */}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {personas.map(p => {
+                  const isEditing = editingPersona?.id === p.id;
+                  const isGlobalActive = activePersonaId === p.id;
+                  const isCurrentSaveBound = Boolean(currentSave && boundPersonaId === p.id);
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`btn ${isEditing ? 'btn-primary' : ''}`}
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={() => setSelectedPersonaId(p.id)}
+                    >
+                      {p.name}
+                      {isGlobalActive && <span style={{ marginLeft: 4, fontSize: 10, opacity: 0.85 }}>★默认</span>}
+                      {isCurrentSaveBound && <span style={{ marginLeft: 4, fontSize: 10, opacity: 0.85 }}>●当前档</span>}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {editingPersona && (
+                <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 9 }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 8 }}>
+                    <div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 3 }}>User 档名称 / 主角名</label>
+                      <input
+                        className="input"
+                        key={editingPersona.id + '_name'}
+                        defaultValue={editingPersona.name}
+                        onBlur={async e => {
+                          const val = e.target.value.trim();
+                          if (!val || val === editingPersona.name) return;
+                          await api.updatePersona(editingPersona.id, { name: val });
+                          await refreshPersonas();
+                          showToast('User 档名称已保存');
+                        }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 3 }}>性别</label>
+                      <select
+                        className="select"
+                        key={editingPersona.id + '_gender'}
+                        defaultValue={editingPersona.gender || '男'}
+                        onChange={async e => {
+                          await api.updatePersona(editingPersona.id, { gender: e.target.value });
+                          await refreshPersonas();
+                          showToast('User 档性别已更新');
+                        }}
+                      >
+                        <option value="男">男</option>
+                        <option value="女">女</option>
+                        <option value="其他">其他</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 3 }}>
+                      玩家详细信息（外貌 / 性格 / 背景 / 服装 / 口癖，失焦自动保存）
+                    </label>
+                    <textarea
+                      className="textarea"
+                      rows={6}
+                      key={editingPersona.id + '_desc'}
+                      defaultValue={editingPersona.description || ''}
+                      onBlur={async e => {
+                        if (e.target.value === (editingPersona.description || '')) return;
+                        await api.updatePersona(editingPersona.id, { description: e.target.value });
+                        await refreshPersonas();
+                        showToast(`User 档「${editingPersona.name}」已保存！`);
+                      }}
+                      placeholder="自由描述你的主角外貌、性格、身世、口癖、随身习惯……"
+                    />
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {activePersonaId !== editingPersona.id && (
+                        <button
+                          type="button"
+                          className="btn btn-gold"
+                          style={{ padding: '4px 10px', fontSize: 11.5 }}
+                          onClick={async () => {
+                            await api.setActivePersona(editingPersona.id);
+                            await refreshPersonas();
+                            showToast(`已将「${editingPersona.name}」设为全局默认 User 档！`);
+                          }}
+                        >
+                          ★ 设为全局默认
+                        </button>
+                      )}
+                      {currentSave && boundPersonaId !== editingPersona.id && (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ padding: '4px 10px', fontSize: 11.5 }}
+                          onClick={async () => {
+                            const res = await api.bindSavePersona(currentSave.id, editingPersona.id);
+                            setCurrentSave(res.save);
+                            showToast(`已将当前存档切换使用 User 档「${editingPersona.name}」！`);
+                          }}
+                        >
+                          切换到当前存档使用
+                        </button>
+                      )}
+                    </div>
+                    {personas.length > 1 && (
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '4px 8px', fontSize: 11.5, color: 'var(--danger)' }}
+                        onClick={async () => {
+                          await api.deletePersona(editingPersona.id);
+                          await refreshPersonas();
+                          showToast(`已删除 User 档「${editingPersona.name}」`);
+                        }}
+                      >
+                        <Trash2 size={12} /> 删除此档
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Hidden / Collapsible Developer & Cheat Mode Drawer at bottom of Saves tab */}
+            <details style={{ gridColumn: '1 / -1', marginTop: 4, opacity: 0.85 }}>
+              <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--text-muted)', userSelect: 'none' }}>
+                🔧 高级调试选项（作弊模式：{config.cheatMode ? '已开启' : '关闭'}）
+              </summary>
+              <div className="card" style={{ marginTop: 8, padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  <strong style={{ color: 'var(--gold)' }}>作弊 / 自由试炼模式</strong>：开启后将解锁「图鉴直接将任意宝可梦编入队伍（含搭档/非法特性）」、「剧情与战斗页快捷挑战小霞/竹兰/帝牙卢卡/野外遭遇」以及「地图一键瞬移」。默认关闭以保持原汁原味冒险体验。
+                </div>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 800, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(config.cheatMode)}
+                    onChange={async e => {
+                      await updateConfig({ cheatMode: e.target.checked });
+                      showToast(e.target.checked ? '已开启作弊模式（图鉴加队 & 快捷试炼已解锁）' : '已关闭作弊模式，恢复正常冒险体验');
+                    }}
+                  />
+                  启用作弊模式
+                </label>
+              </div>
+            </details>
+          </div>
+          );
+        })()}
+      </div>
+
+      {/* Full Prompt Preview Modal */}
+      {previewText !== null && (
+        <div className="modal-backdrop" onClick={() => setPreviewText(null)}>
+          <div className="modal-panel" style={{ width: 'min(900px, 94vw)' }} onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <strong>👁️ 实际发送给 AI 的完整 System Prompt 预览（已剥离旧战斗计算）</strong>
+              <button className="btn" style={{ padding: 5 }} onClick={() => setPreviewText(null)}>
+                <X size={15} />
+              </button>
+            </div>
+            <pre
+              style={{
+                margin: 0,
+                fontFamily: 'var(--font-mono)',
+                fontSize: 11.5,
+                whiteSpace: 'pre-wrap',
+                lineHeight: 1.65,
+                maxHeight: '72vh',
+                overflowY: 'auto',
+              }}
+            >
+              {previewText}
+            </pre>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,847 @@
+import type {
+  AuraHookType,
+  AuraRank,
+  AuraSpec,
+  BattleStatKey,
+  BattleSummary,
+  GameSave,
+  ParsedStoryMessage,
+  PendingBattleTrigger,
+  PokemonInstance,
+  StoryPresetPack,
+  TrainerStateSnapshot,
+} from '../../shared/types';
+import crypto from 'node:crypto';
+import {
+  BUILTIN_AURAS,
+  DEFAULT_BOX_NAMES,
+  DEFAULT_START_COMMAND_LEVEL,
+  applyCard145Approvals,
+  applyCard145DeedBonus,
+  applyCard145LeagueBonus,
+  getDefaultAiAuraRankByIdentity,
+  getPartnerTierByCommandLevel,
+  getPartnerTierLabelCn,
+  getRainbowRocketPhaseByCmd,
+  resolveTrainerAuras,
+} from '../../shared/constants';
+import { store } from '../data/store';
+import type { ChatMessage } from '../ai/providers';
+import { sanitizePromptForStandalone } from './preset-manager';
+import { StMacroContext } from './macro-eval';
+import { buildPhoneStoryContextBlock } from '../phone/phone-service';
+import { ensureLearnedMoves, normalizeMoveId, rollInnateEggMoves, sanitizeActiveMoves } from '../battle/move-pool';
+import { formatDiceSequenceForPrompt, generateTurnDiceSequence, rollPokemonPotentialIvs, rollRandomNature } from '../dice';
+
+function applyUserMacros(text: string, userName: string): string {
+  return (text || '')
+    .replace(/\{\{user\}\}/gi, userName)
+    .replace(/<user>/gi, userName)
+    .trim();
+}
+
+/** Remove legacy battle math / MVU rules from worldbook entries when stripped for standalone engine */
+function cleanWorldbookBody(comment: string, content: string, stripLegacyBattle: boolean, userName: string): string {
+  let body = content;
+  // Strip raw EJS tags cleanly
+  if (body.includes('<%')) {
+    body = body.replace(/<%[\s\S]*?%>/g, '');
+  }
+  if (stripLegacyBattle) {
+    if (comment.includes('非战斗判定')) {
+      body = body
+        .replace(/<Dice_Sequence>/gi, '<builtin_dice_sequence>')
+        .replace(/六维实战值照<Pokemon_Interactive_Battle_System>[^\n]*/g, '所有检定骰子必须严格按序取自本回合 <builtin_dice_sequence> 内置真随机骰子序列。');
+    } else {
+      body = sanitizePromptForStandalone(body);
+    }
+    if (comment.includes('失败协议')) {
+      body = body
+        .replace(/绝对不能为了戏剧性篡改任何骰子在和计算。[^\n]*/g, '所有宝可梦对战均由独立回合制引擎严格结算，剧情绝对尊重战报胜负、秒杀与战败结果，绝不强行篡改战果。')
+        .replace(/不许在stepE算完伤害后再给予任何修正。/g, '');
+    }
+    if (comment.includes('个人系统')) {
+      body = body
+        .replace(/按<特殊战斗>规则的战斗/g, '按本地规则的决胜战斗')
+        .replace(/参照<Pokemon_Interactive_Battle_System>/g, '交由回合制战斗引擎执行');
+    }
+  }
+  return applyUserMacros(body, userName);
+}
+
+const LEGACY_BATTLE_WORLDBOOK_BLACKLIST = new Set([
+  '[mvu_update]变量规则',
+  '[mvu_plot] [核心] 战斗引擎',
+  '[核心] COT思维链',
+  '[MVU] InitVar宝可梦初始设定（别开）',
+  '变量列表',
+  '[机制] 属性克制表（必开，战斗引擎引用）',
+  '[mvu_plot] 仅设置了额外变量模型打开（防止重复生成变量）',
+  '[mvu_plot] [机制]骰子序列',
+  '[机制] 搭档与机制',
+  '[机制] 气场',
+  '[机制] 物理交互',
+  '[mvu_plot] [机制]特殊战斗',
+  '[机制] mega进化',
+  '[机制] z招式',
+  '[机制] 极巨化',
+  '[机制] 太晶化',
+  '文风（二改预设已经缝了，别的预设最好也弄进预设）',
+]);
+
+function selectDynamicWorldbook(save: GameSave, userInput: string, stripLegacyBattle: boolean): string[] {
+  const corpus = [
+    save.state.environment.region,
+    save.state.environment.location,
+    save.state.trainer.identity,
+    save.state.quests.main,
+    ...save.state.quests.side,
+    ...save.state.quests.legend,
+    userInput,
+    ...save.messages.slice(-3).map(m => m.prose),
+  ].join('\n');
+
+  const blocks: string[] = [];
+  const alwaysInclude = new Set([
+    '[核心] 世界规则（通用）',
+    '[核心] {{user}}失败协议',
+    '[核心] 世界局势（彩虹火箭队）',
+    '[核心] 个人系统',
+    '[mvu_plot] [核心]非战斗判定',
+    '[核心] 地区交通',
+    '[mvu_plot] [随机] 随机城市/npc事件遭遇',
+    '[mvu_plot] [随机] 随机野外/宝可梦遭遇',
+  ]);
+
+  let dynamicCount = 0;
+  for (const entry of store.worldbookEntries) {
+    if (!entry.enabled) continue;
+    if (stripLegacyBattle && LEGACY_BATTLE_WORLDBOOK_BLACKLIST.has(entry.comment)) continue;
+
+    const isCore = alwaysInclude.has(entry.comment);
+    const matched = !isCore && entry.keys.some(k => k.length >= 2 && corpus.includes(k));
+    if (!isCore && !matched) continue;
+    if (!isCore && dynamicCount >= 12) continue;
+    if (!isCore) dynamicCount++;
+
+    const cleaned = cleanWorldbookBody(entry.comment, entry.content, stripLegacyBattle, save.state.trainer.name);
+    if (cleaned) {
+      blocks.push(`### ${entry.comment}\n${cleaned}`);
+    }
+  }
+  return blocks;
+}
+
+function formatTrainerStateForPrompt(save: GameSave, lastBattle?: BattleSummary | null): string {
+  const state = save.state;
+  const { list: auraList, active: activeAura } = resolveTrainerAuras(state.trainer);
+  const expectedAiRank = getDefaultAiAuraRankByIdentity(state.trainer.identity);
+  const auraDesc =
+    auraList.length > 0
+      ? auraList
+          .map(
+            (a, idx) =>
+              `${idx + 1}.[${a.rank}级]${a.title}${activeAura && a.id === activeAura.id ? '(当前启用)' : ''}：${a.description}`,
+          )
+          .join(' ‖ ')
+      : `暂未觉醒（开局留空请结合主角人设、身份与契机自然觉醒 1 个【${expectedAiRank}级】初始气场${expectedAiRank === 'C' ? '（严格限定为 C 级且仅含①单一招牌效果，无②能力加成）' : ''}，觉醒后通过 <state_patch> 的 customAura 写回）`;
+
+  const partyLines = state.party.length > 0
+    ? state.party.map((p, i) => {
+        const activeIds = p.moves || [];
+        const poolIds = ensureLearnedMoves(p);
+        const reserveIds = poolIds.filter(m => !activeIds.includes(m));
+        const reserveText = reserveIds.length > 0
+          ? ` | 其余已掌握招式库:${reserveIds.slice(0, 12).map(m => store.getMoveCn(m)).join('/')}${reserveIds.length > 12 ? '…' : ''}`
+          : '';
+        return `  ${i + 1}. ${p.isPartner ? '搭档' : ''}${p.nameCn}${p.nickname ? `(${p.nickname})` : ''} Lv.${p.level} [${p.abilityCn || p.abilityId}] HP:${p.currentHp ?? p.maxHp ?? '?'}/${p.maxHp ?? '?'} 亲密:${p.happiness} 出战招式(限4):${activeIds.map(m => store.getMoveCn(m)).join('/')}${reserveText}`;
+      })
+    : [
+        save.openingConfig?.partyMode === 'auto'
+          ? '  （当前尚未携带宝可梦；开局设定为【由AI合理生成初始宝可梦】，请结合主角出身与地区自然安排初始伙伴并在获得时用 <state_patch> 的 partyAdd 写回）'
+          : '  （当前尚未携带宝可梦）',
+      ];
+
+  const relLines = Object.entries(state.relationships).map(
+    ([k, v]) => `${k}(好感${v.affinity}${v.note ? '·' + v.note : ''})`,
+  );
+  const bagLines = Object.entries(state.bag)
+    .filter(([, c]) => c > 0)
+    .map(([k, c]) => `${k}×${c}`);
+
+  const boundPersona = store.resolvePersonaForSave(save);
+  const personaText = (boundPersona?.description || state.trainer.persona || '').trim();
+  const personaHeader = boundPersona?.name ? `玩家档案「${boundPersona.name}（${boundPersona.gender || '未指定'}）」：` : '';
+
+  const cmdLv = Math.max(0, Math.min(100, Math.floor(state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL)));
+  const partnerTierLabel = getPartnerTierLabelCn(getPartnerTierByCommandLevel(cmdLv));
+  const rrPhase = getRainbowRocketPhaseByCmd(cmdLv);
+  const npcItemRule = cmdLv > 30 ? '全员必带携带道具' : '仅王牌带携带道具';
+
+  const boxNames = state.boxNames && state.boxNames.length > 0 ? state.boxNames : DEFAULT_BOX_NAMES;
+  const boxSummaryLine =
+    state.box.length > 0
+      ? `盒子寄放(${state.box.length}只·非战斗随时可通过手机/图鉴换回): ${state.box
+          .slice(0, 18)
+          .map(p => {
+            const bIdx = typeof p.boxIndex === 'number' && p.boxIndex >= 0 ? p.boxIndex : 0;
+            const bLabel = boxNames[bIdx] || `${bIdx + 1}号箱`;
+            const noteStr = p.boxNote?.trim() ? `·${p.boxNote.trim()}` : '';
+            return `${p.isPartner ? '★' : ''}${p.nickname || p.nameCn} Lv.${p.level}[${bLabel}${noteStr}]`;
+          })
+          .join(' / ')}${state.box.length > 18 ? ` …等共${state.box.length}只` : ''}`
+      : '';
+
+  return [
+    personaText ? `<user_persona>\n以下是玩家自由填写的独立主角人设 / 档案信息（必须严格尊重并融入叙事与 NPC 交互）：\n${personaHeader}${personaText}\n</user_persona>` : '',
+    '<current_game_state>',
+    `训练家：${state.trainer.name} | 身份：${state.trainer.identity || '训练家'} | 出身：${state.trainer.origin || ''} | 活力：${state.trainer.vitality}/${state.trainer.maxVitality} | 金钱：₽${state.trainer.money} | 声望：${state.trainer.reputation} (${state.trainer.reputationTitle})`,
+    `可命令等级：${cmdLv}/100（原卡14.5成长标尺 → 搭档自动定档:${partnerTierLabel}｜彩虹火箭队:${rrPhase}｜NPC道具:${npcItemRule}｜Lv>${cmdLv}且亲密<120不服从）`,
+    `气场：${auraDesc} | 认可/徽章：${state.trainer.badges.join('、') || '无'} | 服装：${state.trainer.outfit || '旅行常服'}`,
+    `当前位置：${state.environment.region} · ${state.environment.location} | 日期时间：${state.environment.date} ${state.environment.time} | 天气：${state.environment.weather}`,
+    `同行队伍：\n${partyLines.join('\n')}`,
+    boxSummaryLine,
+    `背包：${bagLines.join('、') || '空'}`,
+    `人际关系：${relLines.join('；') || '暂无'}`,
+    `任务：主线[${state.quests.main || '暂无'}] | 支线[${state.quests.side.join('；') || '暂无'}] | 传说[${state.quests.legend.join('；') || '暂无'}]`,
+    `世界事件：附近[${state.worldEvents.nearby || '平静'}] | 地区新闻[${state.worldEvents.regionNews || '无'}] | 区域动态[${state.worldEvents.areaEvents || '无'}]`,
+    lastBattle ? `\n<recent_battle_report>\n${lastBattle.narrativeBrief}\n</recent_battle_report>` : '',
+    '</current_game_state>',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function pushEvaluatedBlocks(
+  target: ChatMessage[],
+  blocks: StoryPresetPack['blocks'],
+  macro: StMacroContext,
+  stripLegacyBattle: boolean,
+) {
+  for (const blk of blocks) {
+    if (!blk.enabled) continue;
+    const raw = stripLegacyBattle && blk.id !== 'engine_core_division'
+      ? sanitizePromptForStandalone(blk.content)
+      : blk.content;
+    const evaluated = macro.evalText(raw).trim();
+    if (!evaluated) continue;
+
+    // Coalesce consecutive system blocks to keep prompt clean while preserving exact user/assistant turns!
+    const prev = target[target.length - 1];
+    if (blk.role === 'system' && prev && prev.role === 'system') {
+      prev.content = `${prev.content}\n\n${evaluated}`;
+    } else {
+      target.push({ role: blk.role, content: evaluated });
+    }
+  }
+}
+
+export function buildStoryPromptMessages(
+  save: GameSave,
+  userInput: string,
+  pack: StoryPresetPack,
+  lastBattle?: BattleSummary | null,
+  turnDiceSequence?: number[],
+): ChatMessage[] {
+  store.load();
+  const userName = save.state.trainer.name || '训练家';
+  const feat = pack.features;
+  const macro = new StMacroContext(userName);
+  const messages: ChatMessage[] = [];
+
+  const beforeBlocks = pack.blocks.filter(b => (b.placement || 'before_history') === 'before_history');
+  const afterBlocks = pack.blocks.filter(b => b.placement === 'after_history');
+
+  // 1. Evaluate all enabled before_history blocks in exact preset order (with native setvar/addvar/getvar!)
+  pushEvaluatedBlocks(messages, beforeBlocks, macro, feat.stripLegacyBattleRules);
+
+  // Only inject fallback perspective/wordcount if the preset doesn't already provide its own native modules
+  const hasNativeStyleOrPacing = pack.blocks.some(b => b.enabled && (b.name.includes('人称-') || b.name.includes('自定义（字数）')));
+  if (!hasNativeStyleOrPacing) {
+    const perspText =
+      feat.perspective === 'second'
+        ? `【叙事视角】：采用第二人称「你」叙事（指代 ${userName}）。`
+        : feat.perspective === 'third'
+          ? `【叙事视角】：采用第三人称叙事（称呼主角全名 ${userName}）。`
+          : `【叙事视角】：采用第一人称「我」叙事。`;
+    const fallbackSys = `${perspText}\n【篇幅与节奏】：故事正文目标约 ${feat.minWords}~${Math.round(feat.minWords * 1.5)} 字，末尾定格在自然动作上，严禁以问句结尾。`;
+    const prev = messages[messages.length - 1];
+    if (prev && prev.role === 'system') prev.content += `\n\n${fallbackSys}`;
+    else messages.push({ role: 'system', content: fallbackSys });
+  }
+
+  // 2. Clean Worldbook + <user_persona> + <current_game_state> + <builtin_dice_sequence>
+  const dynamicChunks: string[] = [];
+  if (feat.injectCleanWorldbook) {
+    const wbBlocks = selectDynamicWorldbook(save, userInput, feat.stripLegacyBattleRules);
+    if (wbBlocks.length > 0) {
+      dynamicChunks.push('=== 宝可梦世界观与在场设定 ===\n' + wbBlocks.join('\n\n'));
+    }
+  }
+  dynamicChunks.push(formatTrainerStateForPrompt(save, lastBattle));
+  const phoneLinksBlock = buildPhoneStoryContextBlock(save);
+  if (phoneLinksBlock) dynamicChunks.push(phoneLinksBlock);
+  const diceRolls = turnDiceSequence && turnDiceSequence.length > 0 ? turnDiceSequence : generateTurnDiceSequence(24);
+  dynamicChunks.push(formatDiceSequenceForPrompt(diceRolls));
+
+  const dynamicContext = dynamicChunks.join('\n\n');
+  const prevBeforeHist = messages[messages.length - 1];
+  if (prevBeforeHist && prevBeforeHist.role === 'system') {
+    prevBeforeHist.content = `${prevBeforeHist.content}\n\n${dynamicContext}`;
+  } else {
+    messages.push({ role: 'system', content: dynamicContext });
+  }
+
+  // 3. History compression (Utaha 10-turn sliding window: older turns use <progress> summary)
+  const windowSize = Math.max(4, feat.summaryWindowTurns || 10) * 2;
+  const hist = save.messages;
+  const splitIdx = feat.enableNewSummary && hist.length > windowSize ? hist.length - windowSize : 0;
+
+  if (splitIdx > 0) {
+    const olderSummaries = hist
+      .slice(0, splitIdx)
+      .filter(m => m.role === 'assistant')
+      .map((m, i) => m.progressSummary || `[第${i + 1}幕简记] ${m.prose.slice(0, 160)}...`)
+      .join('\n');
+    if (olderSummaries) {
+      messages.push({
+        role: 'system',
+        content: `<earlier_story_summaries>\n以下为较早轮次的客观场记摘要（超出 ${feat.summaryWindowTurns} 轮自动压缩）：\n${olderSummaries}\n</earlier_story_summaries>`,
+      });
+    }
+  }
+
+  for (const m of hist.slice(splitIdx)) {
+    if (m.role === 'user') {
+      messages.push({ role: 'user', content: m.rawText });
+    } else if (m.role === 'assistant') {
+      messages.push({ role: 'assistant', content: m.prose });
+    }
+  }
+
+  // 4. Current user turn
+  messages.push({ role: 'user', content: userInput });
+
+  // 5. Evaluate all enabled after_history blocks in exact SillyTavern post-history order (CoT / Status Format / Utaha Salon / Flash Tail!)
+  pushEvaluatedBlocks(messages, afterBlocks, macro, feat.stripLegacyBattleRules);
+
+  return messages;
+}
+
+export function previewSystemPrompt(save: GameSave | null, pack: StoryPresetPack): string {
+  const dummySave: GameSave = save || {
+    id: 'preview',
+    name: '预览',
+    updatedAt: '',
+    messages: [],
+    state: {
+      trainer: {
+        name: '训练家',
+        origin: '真新镇',
+        identity: '训练家',
+        persona: store.getConfig().defaultUserPersona || '',
+        vitality: 3,
+        maxVitality: 3,
+        money: 3000,
+        badges: [],
+        commandLevel: DEFAULT_START_COMMAND_LEVEL,
+        reputation: 0,
+        reputationTitle: '旅人',
+        auraMode: 'ai_auto',
+        auraId: '',
+        customAura: null,
+        outfit: '旅行常服',
+      },
+      environment: {
+        region: '关都地区',
+        location: '真新镇',
+        date: '旅途第 1 天',
+        time: '09:00',
+        weather: '晴朗',
+        fieldId: 'standard',
+      },
+      party: [],
+      box: [],
+      bag: {},
+      relationships: {},
+      quests: { main: '', side: [], legend: [] },
+      worldEvents: { nearby: '', regionNews: '', areaEvents: '' },
+    },
+  };
+  const msgs = buildStoryPromptMessages(dummySave, '（预览用户输入）', pack, null);
+  return msgs
+    .map((m, idx) => `========== [${idx + 1}] ROLE: ${m.role.toUpperCase()} (${m.content.length} 字) ==========\n${m.content}`)
+    .join('\n\n');
+}
+
+function extractTag(text: string, tag: string): { content?: string; rest: string } {
+  const re = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, 'gi');
+  const matches: string[] = [];
+  const rest = text.replace(re, (_, inner: string) => {
+    matches.push(inner.trim());
+    return '';
+  });
+  return {
+    content: matches.length > 0 ? matches.join('\n\n') : undefined,
+    rest,
+  };
+}
+
+export interface StatePatchPayload {
+  region?: string;
+  location?: string;
+  date?: string;
+  time?: string;
+  weather?: string;
+  moneyDelta?: number;
+  vitalityDelta?: number;
+  reputationDelta?: number;
+  badgesAdd?: string[];
+  approvalsAdd?: number; // 非道馆职业获得认可（缎带/学徽/育成章/奖章/勋章/徽记/护符）
+  leagueRank?: 'top8' | 'top4' | 'champion';
+  deedUpgrade?: 'A' | 'S' | 'AS_swap';
+  commandLevelDelta?: number;
+  itemsDelta?: Record<string, number>;
+  relationships?: Record<string, { affinityDelta?: number; affinity?: number; note?: string }>;
+  questMain?: string;
+  questSideAdd?: string;
+  questLegendAdd?: string;
+  worldNearby?: string;
+  worldNews?: string;
+  worldArea?: string;
+  customAura?: {
+    rank?: AuraRank;
+    title: string;
+    description: string;
+    statBoost?: Partial<Record<BattleStatKey, number>>;
+    hookType?: AuraHookType;
+  };
+  partyAdd?: {
+    speciesId: string;
+    nameCn?: string;
+    level?: number;
+    gender?: 'M' | 'F' | 'N';
+    shiny?: boolean;
+    isPartner?: boolean;
+    awakenedPartner?: boolean;
+    fromEgg?: boolean;
+    nature?: string;
+    moves?: string[];
+  }[];
+  partnerAwaken?: string[]; // 旅途中亲密度≥200触发羁绊事件后正式觉醒为搭档的宝可梦（uid/物种/中文名/昵称）
+  learnMoves?: {
+    target: string; // uid / speciesId / 中文名 / 昵称
+    moves: string[]; // 通过教学狂 / 导师教学 / 技能机 / 特训领悟的新招式
+  }[];
+}
+
+export function parseAiStoryOutput(
+  rawText: string,
+  externalThought = '',
+  autoApplyTlPatch = true,
+): {
+  parsed: Omit<ParsedStoryMessage, 'id' | 'role' | 'timestamp'>;
+  statePatch?: StatePatchPayload;
+} {
+  let working = rawText || '';
+
+  // 1. Safely extract <utaha_drafting~> ONLY if it doesn't accidentally swallow the whole story prose!
+  let inlineDrafting: string | undefined;
+  const draftRes = extractTag(working, 'utaha_drafting~');
+  if (draftRes.content) {
+    const strippedRest = draftRes.rest
+      .replace(/<(?:state_patch|current_event|progress|special_status|tl_patch|battle_trigger|bgm|utaha_whisper|lore_search)>[\s\S]*?<\/(?:state_patch|current_event|progress|special_status|tl_patch|battle_trigger|bgm|utaha_whisper|lore_search)>/gi, '')
+      .trim();
+    if (strippedRest.length >= 40) {
+      inlineDrafting = draftRes.content;
+      working = draftRes.rest;
+    } else {
+      // Model forgot to close <utaha_drafting~> before prose; strip wrapper tags and keep inner content!
+      working = working.replace(/<\/?utaha_drafting~?\s*>/gi, '');
+    }
+  } else {
+    // Strip any dangling lone </utaha_drafting~> or <utaha_drafting~>
+    working = working.replace(/<\/?utaha_drafting~?\s*>/gi, '');
+  }
+
+  // 2. Extract structured tags cleanly
+  const whisperRes = extractTag(working, 'utaha_whisper');
+  working = whisperRes.rest;
+  const loreRes = extractTag(working, 'lore_search');
+  working = loreRes.rest;
+  const specialRes = extractTag(working, 'special_status');
+  working = specialRes.rest;
+  const curEventRes = extractTag(working, 'current_event');
+  working = curEventRes.rest;
+  const progressRes = extractTag(working, 'progress');
+  working = progressRes.rest;
+  const bgmRes = extractTag(working, 'bgm');
+  working = bgmRes.rest;
+  const tlPatchRes = extractTag(working, 'tl_patch');
+  working = tlPatchRes.rest;
+  const battleTrigRes = extractTag(working, 'battle_trigger');
+  working = battleTrigRes.rest;
+  const statePatchRes = extractTag(working, 'state_patch');
+  working = statePatchRes.rest;
+
+  // 2b. Fallback extraction for bare 【在场女性NPC专属状态栏】 blocks without <special_status> wrapper
+  let specialStatus = specialRes.content;
+  const bareSpecialRe = /(?:^|\n)[ \t]*【在场女性NPC专属状态栏】[\s\S]*?(?=\n[ \t]*(?:【文字自校】|【正文自审】|<\/?utaha_drafting|<(?:state_patch|current_event|progress|tl_patch|battle_trigger))|$)/i;
+  const bareSpecialMatch = working.match(bareSpecialRe);
+  if (bareSpecialMatch) {
+    const cleanedSpecial = bareSpecialMatch[0].trim();
+    specialStatus = [specialStatus, cleanedSpecial].filter(Boolean).join('\n\n');
+    working = working.replace(bareSpecialMatch[0], '');
+  }
+
+  // 2c. Fallback extraction for bare 【文字自校】 / 【正文自审】 / 【勘误补丁】 blocks without <tl_patch> wrapper
+  let proofreadReport = tlPatchRes.content;
+  const bareProofRe = /(?:^|\n)[ \t]*【(?:文字自校|正文自审)】[\s\S]*$/i;
+  const bareProofMatch = working.match(bareProofRe);
+  if (bareProofMatch) {
+    const cleanedProof = bareProofMatch[0].trim();
+    proofreadReport = [proofreadReport, cleanedProof].filter(Boolean).join('\n\n');
+    working = working.replace(bareProofMatch[0], '');
+  }
+
+  // 2d. Remove leftover Utaha/ST boilerplate artifacts from prose
+  working = working
+    .replace(/<\/?utaha_drafting~?\s*>/gi, '')
+    .replace(/<(?:disclaimer|guifan|danmu|options|htmlcontent|UtahaEdit|done)>[\s\S]*?<\/(?:disclaimer|guifan|danmu|options|htmlcontent|UtahaEdit|done)>/gi, '')
+    .replace(/<done>|```start|```end/gi, '')
+    .replace(/\n{3,}/g, '\n\n');
+
+  let prose = working.trim();
+
+  const appliedPatches: { old: string; next: string }[] = [];
+  if (autoApplyTlPatch && proofreadReport) {
+    const lines = proofreadReport.split(/\r?\n/);
+    let pendingOld: string | null = null;
+    for (const ln of lines) {
+      const t = ln.trim();
+      if (t.startsWith('OLD:')) {
+        pendingOld = t.slice(4).trim();
+      } else if (t.startsWith('NEW:') && pendingOld) {
+        const nextStr = t.slice(4).trim();
+        if (pendingOld && nextStr && prose.includes(pendingOld)) {
+          prose = prose.replace(pendingOld, nextStr);
+          appliedPatches.push({ old: pendingOld, next: nextStr });
+        }
+        pendingOld = null;
+      }
+    }
+  }
+
+  let battleTrigger: PendingBattleTrigger | undefined;
+  const btSource = battleTrigRes.content || extractTag(rawText || '', 'battle_trigger').content;
+  if (btSource) {
+    try {
+      const cleaned = btSource.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+      battleTrigger = JSON.parse(cleaned) as PendingBattleTrigger;
+    } catch {
+      // ignore malformed trigger json
+    }
+  }
+
+  let statePatch: StatePatchPayload | undefined;
+  const spSource = statePatchRes.content || extractTag(rawText || '', 'state_patch').content;
+  if (spSource) {
+    try {
+      const cleaned = spSource.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
+      statePatch = JSON.parse(cleaned) as StatePatchPayload;
+    } catch {
+      // ignore malformed state patch json
+    }
+  }
+
+  const combinedDrafting = [externalThought.trim(), inlineDrafting].filter(Boolean).join('\n\n---\n\n') || undefined;
+
+  return {
+    parsed: {
+      rawText,
+      prose: prose || '（正文内容为空，请查看上方折叠区块）',
+      drafting: combinedDrafting,
+      whisper: whisperRes.content,
+      loreSearch: loreRes.content,
+      specialStatus,
+      currentEvent: curEventRes.content,
+      progressSummary: progressRes.content,
+      proofreadReport,
+      bgm: bgmRes.content,
+      appliedPatches: appliedPatches.length > 0 ? appliedPatches : undefined,
+      battleTrigger,
+    },
+    statePatch,
+  };
+}
+
+/** Auto-repair any saved historical AI message that leaked raw Utaha/state tags into prose */
+export function repairSaveMessagesIfNeeded(save: GameSave): { save: GameSave; changed: boolean } {
+  let changed = false;
+  const nextMessages = save.messages.map(m => {
+    if (m.role !== 'assistant' || !m.rawText) return m;
+    const hasLeak =
+      /<(?:state_patch|current_event|progress|special_status|tl_patch|\/utaha_drafting~)>/i.test(m.prose) ||
+      /【在场女性NPC专属状态栏】|【文字自校】|<\/utaha_drafting~>/i.test(m.prose);
+    if (!hasLeak) return m;
+    const { parsed } = parseAiStoryOutput(m.rawText, '', true);
+    changed = true;
+    return {
+      ...m,
+      ...parsed,
+      drafting: parsed.drafting || m.drafting,
+    };
+  });
+  return {
+    save: changed ? { ...save, messages: nextMessages } : save,
+    changed,
+  };
+}
+
+export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchPayload): TrainerStateSnapshot {
+  if (!patch) return state;
+  const next: TrainerStateSnapshot = JSON.parse(JSON.stringify(state));
+
+  if (patch.region) next.environment.region = patch.region;
+  if (patch.location) next.environment.location = patch.location;
+  if (patch.date) next.environment.date = patch.date;
+  if (patch.time) next.environment.time = patch.time;
+  if (patch.weather) next.environment.weather = patch.weather;
+  if (typeof patch.moneyDelta === 'number') {
+    next.trainer.money = Math.max(0, next.trainer.money + Math.round(patch.moneyDelta));
+  }
+  if (typeof patch.vitalityDelta === 'number') {
+    next.trainer.vitality = Math.max(0, Math.min(next.trainer.maxVitality, next.trainer.vitality + Math.round(patch.vitalityDelta)));
+  }
+  if (typeof patch.reputationDelta === 'number') {
+    next.trainer.reputation = Math.max(0, next.trainer.reputation + Math.round(patch.reputationDelta));
+    const rep = next.trainer.reputation;
+    next.trainer.reputationTitle =
+      rep >= 4500 ? '世界焦点' : rep >= 3000 ? '冠军之材' : rep >= 1500 ? '地区名人' : rep >= 500 ? '小有名气' : '旅人';
+  }
+  let earnedApprovals = 0;
+  if (Array.isArray(patch.badgesAdd)) {
+    for (const b of patch.badgesAdd) {
+      if (b && !next.trainer.badges.includes(b)) {
+        next.trainer.badges.push(b);
+        earnedApprovals++;
+      }
+    }
+  }
+  if (typeof patch.approvalsAdd === 'number' && patch.approvalsAdd > 0) {
+    earnedApprovals += Math.floor(patch.approvalsAdd);
+  }
+  if (earnedApprovals > 0) {
+    next.trainer.commandLevel = applyCard145Approvals(next.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL, earnedApprovals);
+  }
+  if (patch.leagueRank === 'top8' || patch.leagueRank === 'top4' || patch.leagueRank === 'champion') {
+    next.trainer.commandLevel = applyCard145LeagueBonus(next.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL, patch.leagueRank);
+  }
+  if (patch.deedUpgrade === 'A' || patch.deedUpgrade === 'S' || patch.deedUpgrade === 'AS_swap') {
+    next.trainer.commandLevel = applyCard145DeedBonus(next.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL, patch.deedUpgrade);
+  }
+  if (typeof patch.commandLevelDelta === 'number' && patch.commandLevelDelta !== 0) {
+    next.trainer.commandLevel = Math.max(0, Math.min(100, Math.round((next.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL) + patch.commandLevelDelta)));
+  }
+  if (patch.itemsDelta) {
+    for (const [k, delta] of Object.entries(patch.itemsDelta)) {
+      const cur = next.bag[k] || 0;
+      const updated = cur + Math.round(delta);
+      if (updated <= 0) delete next.bag[k];
+      else next.bag[k] = updated;
+    }
+  }
+  if (patch.relationships) {
+    for (const [npc, info] of Object.entries(patch.relationships)) {
+      const cur = next.relationships[npc] || { affinity: 30 };
+      const aff = typeof info.affinity === 'number' ? info.affinity : cur.affinity + (info.affinityDelta || 0);
+      next.relationships[npc] = {
+        affinity: Math.max(0, Math.min(101, Math.round(aff))),
+        note: info.note || cur.note,
+      };
+    }
+  }
+  if (patch.questMain) next.quests.main = patch.questMain;
+  if (patch.questSideAdd && !next.quests.side.includes(patch.questSideAdd)) {
+    next.quests.side = [...next.quests.side.slice(-2), patch.questSideAdd];
+  }
+  if (patch.questLegendAdd && !next.quests.legend.includes(patch.questLegendAdd)) {
+    next.quests.legend = [...next.quests.legend.slice(-2), patch.questLegendAdd];
+  }
+  if (patch.worldNearby) next.worldEvents.nearby = patch.worldNearby;
+  if (patch.worldNews) next.worldEvents.regionNews = patch.worldNews;
+  if (patch.worldArea) next.worldEvents.areaEvents = patch.worldArea;
+
+  if (patch.customAura && patch.customAura.title?.trim()) {
+    const ca = patch.customAura;
+    const { list: existingAuras } = resolveTrainerAuras(next.trainer);
+    let rank: AuraRank = ca.rank === 'C' || ca.rank === 'B' || ca.rank === 'A' || ca.rank === 'S' ? ca.rank : 'C';
+
+    // Guardrail per Card 14.5: if a regular rookie starter (0 badges, cmd<=20, not Gym/E4/Champion)
+    // awakens their very first opening aura via AI, cap it cleanly at C-rank!
+    const isStarterOpeningAura =
+      existingAuras.length === 0 &&
+      next.trainer.badges.length === 0 &&
+      (next.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL) <= 20 &&
+      !/馆主|天王|冠军/.test(next.trainer.identity || '');
+    if (isStarterOpeningAura) {
+      rank = 'C';
+    }
+
+    const prevTopHasRank = existingAuras.some(a => a.rank === rank);
+    if (!patch.deedUpgrade && !isStarterOpeningAura && (rank === 'A' || rank === 'S')) {
+      if (prevTopHasRank) {
+        next.trainer.commandLevel = applyCard145DeedBonus(next.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL, 'AS_swap');
+      } else {
+        next.trainer.commandLevel = applyCard145DeedBonus(next.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL, rank);
+      }
+    }
+
+    const newAura: AuraSpec = {
+      id: `aura_custom_${Date.now()}`,
+      ownerName: next.trainer.name,
+      rank,
+      title: ca.title.trim(),
+      description: ca.description?.trim() || '由旅途与羁绊自然觉醒的专属气场',
+      statMultipliers: isStarterOpeningAura ? {} : ca.statBoost || {},
+      hooks: ca.hookType ? [{ type: ca.hookType, label: ca.title.trim(), value: ca.hookType === 'damage_multiplier_all' ? 1.1 : undefined }] : [],
+    };
+
+    const nextAuras = [...existingAuras];
+    const dupIdx = nextAuras.findIndex(a => a.title.trim() === newAura.title);
+    if (dupIdx >= 0) {
+      newAura.id = nextAuras[dupIdx].id;
+      nextAuras[dupIdx] = newAura;
+    } else {
+      nextAuras.push(newAura);
+    }
+
+    next.trainer.auras = nextAuras;
+    next.trainer.activeAuraId = newAura.id;
+    next.trainer.auraMode = 'custom';
+    next.trainer.auraId = '';
+    next.trainer.customAura = newAura;
+  }
+
+  if (Array.isArray(patch.partyAdd) && patch.partyAdd.length > 0) {
+    store.load();
+    const isHighRankIdentity = /馆主|天王|冠军/.test(next.trainer.identity || '') || (next.trainer.commandLevel ?? 15) >= 40;
+    for (const entry of patch.partyAdd) {
+      if (!entry?.speciesId && !entry?.nameCn) continue;
+      const sp = store.findSpecies(entry.speciesId || entry.nameCn || '');
+      if (!sp) continue;
+      const lv = Math.max(1, Math.min(100, Number(entry.level) || 5));
+      const alreadyHas = next.party.some(p => p.speciesId === sp.id && p.level === lv);
+      if (alreadyHas) continue;
+      const learned = Array.from(new Set((sp.levelUpMoves || []).filter(([l]) => l <= lv).map(([, m]) => m))).slice(-4);
+      const fallbackPool = learned.length > 0 ? learned : ['tackle', 'quickattack'];
+      const moves = sanitizeActiveMoves(entry.moves, fallbackPool);
+      const abId = (sp.abilities[0] || 'pressure').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const baseLearned = Array.from(new Set([...moves, ...(sp.levelUpMoves || []).filter(([l]) => l <= lv).map(([, m]) => m)]));
+
+      // Starter / newly acquired Pokémon are NOT automatically Partners for rookie trainers;
+      // Partner status must be earned through bonding (happiness >= 200) or high-rank starter backstory.
+      const allowPartner = Boolean(entry.awakenedPartner) || (Boolean(entry.isPartner) && isHighRankIdentity);
+
+      // Built-in true 1d100 potential roll for IVs (Partners auto-6V; non-partners roll real potential!)
+      const rolledPotential = rollPokemonPotentialIvs({
+        isPartner: allowPartner,
+        shiny: Boolean(entry.shiny),
+      });
+
+      // Run built-in true 1d100 check for innate Egg Move(s) when acquiring a new Pokémon!
+      const eggCheck = rollInnateEggMoves(sp.id, {
+        shiny: Boolean(entry.shiny),
+        isPartner: allowPartner,
+        fromEgg: Boolean(entry.fromEgg),
+        existingMoves: baseLearned,
+      });
+      const finalLearned = Array.from(new Set([...baseLearned, ...eggCheck.grantedMoves]));
+      const activeMoves = sanitizeActiveMoves([...moves, ...eggCheck.grantedMoves], fallbackPool);
+
+      const mon: PokemonInstance = {
+        uid: `mon_${crypto.randomBytes(4).toString('hex')}`,
+        speciesId: sp.id,
+        speciesNum: sp.num,
+        nameCn: entry.nameCn?.trim() || sp.nameCn,
+        level: lv,
+        exp: 0,
+        nextLevelExp: Math.round(16 * lv + 0.6 * lv * lv),
+        gender: entry.gender || (Math.random() < 0.5 ? 'M' : 'F'),
+        shiny: Boolean(entry.shiny),
+        abilityId: abId,
+        abilityCn: store.getAbilityCn(abId),
+        nature: entry.nature && entry.nature.trim() ? entry.nature.trim() : rollRandomNature(),
+        ivs: rolledPotential.ivs,
+        evs: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+        moves: activeMoves,
+        learnedMoves: finalLearned,
+        innateEggMoveNote: eggCheck.note,
+        itemId: '',
+        itemCn: '',
+        ballId: 'pokeball',
+        happiness: allowPartner ? 160 : 70,
+        teraType: sp.types[0] || 'Normal',
+        isPartner: allowPartner,
+        partnerTier: allowPartner ? 'elite' : 'none',
+        partnerFocus: [],
+        bossKind: 'none',
+      };
+      if (next.party.length < 6) {
+        next.party.push(mon);
+      } else {
+        mon.status = '';
+        next.box.push(mon);
+      }
+    }
+  }
+
+  // Partner awakening via story bonding milestone (happiness >= 200 or explicit narrative bond)
+  if (Array.isArray(patch.partnerAwaken) && patch.partnerAwaken.length > 0) {
+    for (const rawTarget of patch.partnerAwaken) {
+      const needle = String(rawTarget || '').trim().toLowerCase();
+      if (!needle) continue;
+      const targetMon = [...next.party, ...next.box].find(
+        p =>
+          p.uid.toLowerCase() === needle ||
+          p.speciesId.toLowerCase() === needle ||
+          p.nameCn.toLowerCase() === needle ||
+          (p.nickname && p.nickname.toLowerCase() === needle),
+      );
+      if (!targetMon) continue;
+      targetMon.isPartner = true;
+      targetMon.partnerTier = getPartnerTierByCommandLevel(next.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL);
+      targetMon.happiness = Math.max(targetMon.happiness ?? 0, 200);
+      targetMon.ivs = { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 };
+    }
+  }
+
+  // Record moves learned via Move Tutor / Training / Story events into permanent learnedMoves pool
+  if (Array.isArray(patch.learnMoves) && patch.learnMoves.length > 0) {
+    store.load();
+    for (const item of patch.learnMoves) {
+      if (!item?.target || !Array.isArray(item.moves) || item.moves.length === 0) continue;
+      const needle = item.target.trim().toLowerCase();
+      const targetMon = [...next.party, ...next.box].find(
+        p =>
+          p.uid.toLowerCase() === needle ||
+          p.speciesId.toLowerCase() === needle ||
+          p.nameCn.toLowerCase() === needle ||
+          (p.nickname && p.nickname.toLowerCase() === needle),
+      );
+      if (!targetMon) continue;
+      const pool = new Set(ensureLearnedMoves(targetMon));
+      for (const rawMv of item.moves) {
+        const mvId = normalizeMoveId(rawMv);
+        if (!mvId) continue;
+        pool.add(mvId);
+        if (targetMon.moves.length < 4 && !targetMon.moves.includes(mvId)) {
+          targetMon.moves.push(mvId);
+        }
+      }
+      targetMon.learnedMoves = Array.from(pool);
+    }
+  }
+
+  return next;
+}

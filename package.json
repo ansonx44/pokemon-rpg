@@ -1,0 +1,105 @@
+{
+  "name": "pokemon-rpg",
+  "version": "1.0.0",
+  "description": "Standalone Windows Pokémon RPG & Modded Battle Engine (Card 14.5)",
+  "author": "ansonx44",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ansonx44/pokemon-rpg.git"
+  },
+  "private": true,
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "concurrently -k -n SERVER,CLIENT -c cyan,magenta \"pnpm dev:server\" \"pnpm dev:client\"",
+    "dev:server": "tsx watch server/index.ts",
+    "dev:client": "vite --config client/vite.config.ts",
+    "build:client": "vite build --config client/vite.config.ts",
+    "build:server": "node scripts/build-server.mjs",
+    "build:app": "pnpm build:client && pnpm build:server",
+    "desktop": "pnpm build:app && electron .",
+    "build:exe": "pnpm build:app && electron-builder --win dir",
+    "build:arena:client": "vite build --config client/vite.arena.config.ts",
+    "build:arena:server": "node scripts/build-arena.mjs",
+    "build:arena": "pnpm build:arena:client && pnpm build:arena:server",
+    "build:arena-exe": "pnpm build:arena && electron-builder --config electron-builder.arena.json --win dir",
+    "build:data": "python scripts/import-card-145.py && node scripts/build-pokedex.mjs",
+    "test:battle": "tsx server/battle/test-battle.ts",
+    "release": "node scripts/release-version.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "build": {
+    "appId": "com.pokemonrpg.standalone",
+    "productName": "宝可梦战斗爽14.5",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "dist/client",
+        "to": "dist/client"
+      },
+      {
+        "from": "dist/server",
+        "to": "dist/server"
+      },
+      {
+        "from": "data/pokedex",
+        "to": "data/pokedex",
+        "filter": [
+          "**/*",
+          "!_csv_cache/**"
+        ]
+      },
+      {
+        "from": "data/world",
+        "to": "data/world"
+      },
+      {
+        "from": "data/presets",
+        "to": "data/presets"
+      }
+    ],
+    "win": {
+      "target": "dir"
+    }
+  },
+  "dependencies": {
+    "@pkmn/dex": "^0.11.0",
+    "@pkmn/sim": "^0.11.0",
+    "cors": "^2.8.5",
+    "express": "^5.1.0",
+    "fast-json-patch": "^3.1.1",
+    "google-auth-library": "^9.15.1",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^3.25.0",
+    "zustand": "^5.0.5"
+  },
+  "devDependencies": {
+    "@types/cors": "^2.8.17",
+    "@types/express": "^5.0.1",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.5.0",
+    "concurrently": "^9.1.2",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "electron"
+    ]
+  }
+}
