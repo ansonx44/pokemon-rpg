@@ -18,6 +18,7 @@ node_modules/
 /data/worldbook_overrides.json
 /data/bgm/
 /data/diy/
+/data/illustrations/
 /data/pokedex/_csv_cache/
 /arena/
 .env

@@ -267,6 +267,9 @@ export const BattleView: React.FC = () => {
         saveId: currentSave?.id,
       });
       setBattle(next);
+      if (next.newlyUnlockedMedals && next.newlyUnlockedMedals.length > 0) {
+        showToast(`🏆 达成里程碑解锁奖章：${next.newlyUnlockedMedals.map(m => m.nameCn).join('、')}！`);
+      }
       setSelectedMechanic('none');
       setSelectedBond(undefined);
       setPhysicsPreset('none');
@@ -488,6 +491,11 @@ export const BattleView: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
             <span className="tag-badge">第 {battle.turn} 回合</span>
             <span className="tag-badge">场地：{battle.field.nameCn}</span>
+            {battle.opponentStyleLabel && (
+              <span className="tag-badge" title={battle.opponentTactic || battle.opponentStyleLabel}>
+                风格：{battle.opponentStyleLabel}
+              </span>
+            )}
             <span className="tag-badge">我方机制：{battle.playerMechanicsLimit - battle.playerMechanicsUsed}/{battle.playerMechanicsLimit}</span>
             <span className="tag-badge">敌方机制：{battle.opponentMechanicsLimit - battle.opponentMechanicsUsed}/{battle.opponentMechanicsLimit}</span>
             <label

@@ -46,6 +46,7 @@ import {
   evaluatePokeballCatchRule,
   normalizePokeballId,
 } from './pokeball-rules';
+import { findAnyBadgeOrMedalById } from '../../shared/badges';
 
 interface MonMeta {
   uid: string;
@@ -243,8 +244,13 @@ export function calculatePokemonStatsSummary(mon: PokemonInstance, commandLevel 
 
   const natMod = NATURE_MODS[mon.nature] || {};
   const level = Math.max(1, Math.min(100, mon.level || 1));
+  let computedHp = calcStat(effectiveBase.hp, effectiveIvs.hp, evs.hp, level, true, 1);
+  // Card 14.5 Boss / Alpha / Totem / Legendary HP x2 (consistent with battle engine)
+  if (mon.bossKind && mon.bossKind !== 'none') {
+    computedHp *= 2;
+  }
   const stats: StatsBlock = {
-    hp: calcStat(effectiveBase.hp, effectiveIvs.hp, evs.hp, level, true, 1),
+    hp: computedHp,
     atk: calcStat(effectiveBase.atk, effectiveIvs.atk, evs.atk, level, false, natMod.plus === 'atk' ? 1.1 : natMod.minus === 'atk' ? 0.9 : 1),
     def: calcStat(effectiveBase.def, effectiveIvs.def, evs.def, level, false, natMod.plus === 'def' ? 1.1 : natMod.minus === 'def' ? 0.9 : 1),
     spa: calcStat(effectiveBase.spa, effectiveIvs.spa, evs.spa, level, false, natMod.plus === 'spa' ? 1.1 : natMod.minus === 'spa' ? 0.9 : 1),
@@ -2286,6 +2292,7 @@ export class ModdedPokemonBattle {
       battle: this.battle,
       field: this.field,
       difficulty: this.config.aiDifficulty,
+      opponentStyle: this.config.opponentStyle,
       playerAuras: this.getSideAuras(this.battle.p1),
       opponentAuras: this.getSideAuras(this.battle.p2),
       opponentMechanicsUsed: this.opponentMechanicsUsed,
@@ -2926,9 +2933,17 @@ export class ModdedPokemonBattle {
 
     this.pushLog('result', `【战斗结束】${outcomeLabel}！${prizeMoney > 0 ? `获得奖金 ₽${prizeMoney}。` : ''}`);
 
+    const rewardHint = (() => {
+      if (winner !== 'player' || !this.config.rewardBadgeId) return '';
+      const found = findAnyBadgeOrMedalById(this.config.rewardBadgeId);
+      if (!found) return '';
+      return `对应规范徽章/荣誉：「${found.label}」（若属正式道馆/联盟/开拓试炼胜利且玩家尚未持有，请于 <state_patch> badgesAdd 写明该规范名）。`;
+    })();
+
     const briefLines = [
-      `[真实引擎战报] 对手：${this.config.opponentTitle ? this.config.opponentTitle + ' ' : ''}${this.config.opponentName}（${this.config.kind}，场地：${this.field.nameCn}）`,
+      `[真实引擎战报] 对手：${this.config.opponentTitle ? this.config.opponentTitle + ' ' : ''}${this.config.opponentName}（${this.config.kind}${this.config.opponentStyleLabel ? ` · ${this.config.opponentStyleLabel}` : ''}，场地：${this.field.nameCn}）`,
       `结果：${outcomeLabel}，历时 ${Math.max(1, this.battle.turn)} 回合${prizeMoney > 0 ? `，奖金 ₽${prizeMoney}` : ''}。`,
+      rewardHint,
       this.caughtPokemon ? `收服：Lv.${this.caughtPokemon.level} ${this.caughtPokemon.shiny ? '闪光' : ''}${this.caughtPokemon.nameCn}。` : '',
       `我方状态：${playerSurvivors.map(s => `${s.nameCn}(Lv.${s.level} ${s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`})`).join('、')}。`,
       this.pendingExpGains.filter(g => g.newLevel > g.oldLevel).length > 0
@@ -3063,6 +3078,8 @@ export class ModdedPokemonBattle {
       opponentName: this.config.opponentName,
       opponentTitle: this.config.opponentTitle,
       opponentTactic: this.config.opponentTactic,
+      opponentStyle: this.config.opponentStyle,
+      opponentStyleLabel: this.config.opponentStyleLabel,
       aiDifficulty: this.config.aiDifficulty,
       aiDifficultyLabel: BATTLE_AI_DIFFICULTY_META[this.config.aiDifficulty]?.label || this.config.aiDifficulty,
       aiEngineId: battleAiRegistry.resolve(this.config.aiEngineId).id,

@@ -14,6 +14,7 @@ import type {
   PokedexMove,
   PokedexSpecies,
   PokemonSpriteStyle,
+  StoryIllustrationConfig,
   UiTheme,
   UiThemeMode,
   UserPersonaProfile,
@@ -23,7 +24,18 @@ import {
   normalizeUiAppearance,
 } from '../../shared/ui-themes';
 import { diyRegistry } from './diy-registry';
-import { DEFAULT_AI_CONFIG, DEFAULT_AI_PROFILES, DEFAULT_JUDGE_AI_CONFIG, DEFAULT_UTAHA_PRESET, isAiProviderConfigured } from '../../shared/constants';
+import {
+  BUILTIN_CHATU8_CONTEXT_PRESETS,
+  BUILTIN_NAI_STYLE_PRESETS,
+  DEFAULT_AI_CONFIG,
+  DEFAULT_AI_PROFILES,
+  DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG,
+  DEFAULT_CHATU8_TOOL_CALL_CONFIG,
+  DEFAULT_ILLUSTRATION_CONFIG,
+  DEFAULT_JUDGE_AI_CONFIG,
+  DEFAULT_UTAHA_PRESET,
+  isAiProviderConfigured,
+} from '../../shared/constants';
 
 export const ROOT_DIR = process.env.POKEMON_RPG_ROOT
   ? path.resolve(process.env.POKEMON_RPG_ROOT)
@@ -32,6 +44,7 @@ export const DATA_DIR = process.env.POKEMON_RPG_DATA_DIR
   ? path.resolve(process.env.POKEMON_RPG_DATA_DIR)
   : path.join(ROOT_DIR, 'data');
 export const SAVES_DIR = path.join(DATA_DIR, 'saves');
+export const ILLUSTRATIONS_DIR = path.join(DATA_DIR, 'illustrations');
 export const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 export const USER_PERSONAS_PATH = path.join(DATA_DIR, 'user_personas.json');
 export const WORLDBOOK_OVERRIDES_PATH = path.join(DATA_DIR, 'worldbook_overrides.json');
@@ -50,6 +63,7 @@ export interface WorldbookOverridesState {
 }
 
 fs.mkdirSync(SAVES_DIR, { recursive: true });
+fs.mkdirSync(ILLUSTRATIONS_DIR, { recursive: true });
 
 export interface WorldRegion {
   id: string;
@@ -113,6 +127,7 @@ export interface AppConfig {
   ai: AiProviderConfig;
   aiProfiles: AiProfilesMap;
   judgeAi: JudgeAiConfig;
+  illustration: StoryIllustrationConfig;
   defaultUserPersona: string;
   activePresetId: string;
   utaha: UtahaPresetConfig;
@@ -311,6 +326,47 @@ class DataStore {
       themeMode: raw.themeMode,
       spriteStyle: raw.spriteStyle,
     });
+    const rawIll: Partial<StoryIllustrationConfig> = raw.illustration || {};
+    const mergedStyles =
+      Array.isArray(rawIll.styles) && rawIll.styles.length > 0
+        ? rawIll.styles
+        : BUILTIN_NAI_STYLE_PRESETS.map(s => ({ ...s }));
+    const mergedContextPresets =
+      Array.isArray(rawIll.contextPresets) && rawIll.contextPresets.length > 0
+        ? rawIll.contextPresets
+        : BUILTIN_CHATU8_CONTEXT_PRESETS.map(p => ({ ...p, entries: p.entries.map(e => ({ ...e })) }));
+    const mergedToolCallConfig = {
+      ...DEFAULT_CHATU8_TOOL_CALL_CONFIG,
+      ...(rawIll.toolCallConfig || {}),
+      fields:
+        Array.isArray(rawIll.toolCallConfig?.fields) && rawIll.toolCallConfig.fields.length > 0
+          ? rawIll.toolCallConfig.fields
+          : DEFAULT_CHATU8_TOOL_CALL_CONFIG.fields.map(f => ({ ...f })),
+    };
+    const mergedTailMessagesConfig = {
+      ...DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG,
+      ...(rawIll.tailMessagesConfig || {}),
+      messages:
+        Array.isArray(rawIll.tailMessagesConfig?.messages) && rawIll.tailMessagesConfig.messages.length > 0
+          ? rawIll.tailMessagesConfig.messages
+          : DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG.messages.map(m => ({ ...m })),
+    };
+    const illustration: StoryIllustrationConfig = {
+      ...DEFAULT_ILLUSTRATION_CONFIG,
+      ...rawIll,
+      toolCallConfig: mergedToolCallConfig,
+      tailMessagesConfig: mergedTailMessagesConfig,
+      styles: mergedStyles,
+      activeStyleId:
+        rawIll.activeStyleId && mergedStyles.some(s => s.id === rawIll.activeStyleId)
+          ? rawIll.activeStyleId
+          : mergedStyles[0]?.id || DEFAULT_ILLUSTRATION_CONFIG.activeStyleId,
+      contextPresets: mergedContextPresets,
+      activeContextPresetId:
+        rawIll.activeContextPresetId && mergedContextPresets.some(p => p.id === rawIll.activeContextPresetId)
+          ? rawIll.activeContextPresetId
+          : mergedContextPresets[0]?.id || DEFAULT_ILLUSTRATION_CONFIG.activeContextPresetId,
+    };
     return {
       theme: appearance.theme,
       themeMode: appearance.themeMode,
@@ -329,6 +385,7 @@ class DataStore {
         mode: resolvedJudgeMode,
         useSeparateModel: resolvedJudgeMode === 'separate',
       },
+      illustration,
       defaultUserPersona: raw.defaultUserPersona || '',
       activePresetId: raw.activePresetId || 'utaha_pokemon_v2',
       utaha: { ...DEFAULT_UTAHA_PRESET, ...(raw.utaha || {}) },
@@ -365,6 +422,37 @@ class DataStore {
       themeMode: next.themeMode ?? cur.themeMode,
       spriteStyle: next.spriteStyle ?? cur.spriteStyle,
     });
+    const nextIllRaw: StoryIllustrationConfig = {
+      ...cur.illustration,
+      ...(next.illustration || {}),
+      toolCallConfig: next.illustration?.toolCallConfig
+        ? {
+            ...cur.illustration.toolCallConfig,
+            ...next.illustration.toolCallConfig,
+            fields:
+              Array.isArray(next.illustration.toolCallConfig.fields) && next.illustration.toolCallConfig.fields.length > 0
+                ? next.illustration.toolCallConfig.fields
+                : cur.illustration.toolCallConfig.fields,
+          }
+        : cur.illustration.toolCallConfig,
+      tailMessagesConfig: next.illustration?.tailMessagesConfig
+        ? {
+            ...cur.illustration.tailMessagesConfig,
+            ...next.illustration.tailMessagesConfig,
+            messages: Array.isArray(next.illustration.tailMessagesConfig.messages)
+              ? next.illustration.tailMessagesConfig.messages
+              : cur.illustration.tailMessagesConfig.messages,
+          }
+        : cur.illustration.tailMessagesConfig,
+      styles:
+        Array.isArray(next.illustration?.styles) && next.illustration.styles.length > 0
+          ? next.illustration.styles
+          : cur.illustration.styles,
+      contextPresets:
+        Array.isArray(next.illustration?.contextPresets) && next.illustration.contextPresets.length > 0
+          ? next.illustration.contextPresets
+          : cur.illustration.contextPresets,
+    };
     const merged: AppConfig = {
       theme: appearance.theme,
       themeMode: appearance.themeMode,
@@ -382,6 +470,7 @@ class DataStore {
         mode: nextJudgeMode,
         useSeparateModel: nextJudgeMode === 'separate',
       },
+      illustration: nextIllRaw,
       defaultUserPersona: next.defaultUserPersona ?? cur.defaultUserPersona,
       activePresetId: next.activePresetId || cur.activePresetId || 'utaha_pokemon_v2',
       utaha: { ...cur.utaha, ...(next.utaha || {}) },

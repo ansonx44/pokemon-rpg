@@ -12,6 +12,8 @@ export type HonorMedalShape =
 
 export type CareerSubGroupId = 'academic' | 'care' | 'craft' | 'order' | 'org' | 'wild';
 
+export type MedalUnlockMode = 'auto' | 'battle' | 'story';
+
 export interface HonorMedalDef {
   id: string;
   category: Exclude<BadgeGalleryCategoryId, 'gym'>;
@@ -22,6 +24,8 @@ export interface HonorMedalDef {
   originCn: string;
   giverCn: string;
   descCn: string;
+  unlockMode?: MedalUnlockMode;
+  conditionCn?: string;
   shape: HonorMedalShape;
   primaryColor: string;
   secondaryColor: string;
@@ -803,7 +807,7 @@ export const ALL_HONOR_MEDALS: HonorMedalDef[] = [
     primaryColor: '#0ea5e9',
     secondaryColor: '#bae6fd',
     glyph: '🔬',
-    aliases: ['学徽', '生态学徽', '研究员学徽', '观察家学徽'],
+    aliases: ['生态学徽', '单族生态学徽', '研究员初阶学徽'],
   },
   {
     id: 'career_acad_2',
@@ -885,7 +889,7 @@ export const ALL_HONOR_MEDALS: HonorMedalDef[] = [
     primaryColor: '#22c55e',
     secondaryColor: '#bbf7d0',
     glyph: '🥚',
-    aliases: ['育成章', '培育家育成章', '初孵育成章'],
+    aliases: ['培育家育成章', '初孵育成章', '幼卵育成章'],
   },
   {
     id: 'career_care_2',
@@ -1033,7 +1037,7 @@ export const ALL_HONOR_MEDALS: HonorMedalDef[] = [
     primaryColor: '#2563eb',
     secondaryColor: '#bfdbfe',
     glyph: '🚓',
-    aliases: ['警务勋章', '君莎勋章', '秩序勋章', '巡警勋章', '勋章'],
+    aliases: ['警务初阶勋章', '君莎巡警勋章', '巡警勋章'],
   },
   {
     id: 'career_order_2',
@@ -1099,7 +1103,7 @@ export const ALL_HONOR_MEDALS: HonorMedalDef[] = [
     primaryColor: '#dc2626',
     secondaryColor: '#fca5a5',
     glyph: '🏴',
-    aliases: ['徽记', '组织徽记', '火箭队徽记', '银河队徽记', '海洋队徽记', '熔岩队徽记', '等离子队徽记', '闪焰队徽记', '天星队徽记', '探索者队徽记', '巡护员徽记', '下层徽记'],
+    aliases: ['下层成员徽记', '下层徽记', '入队徽记'],
   },
   {
     id: 'career_org_2',
@@ -1165,7 +1169,7 @@ export const ALL_HONOR_MEDALS: HonorMedalDef[] = [
     primaryColor: '#10b981',
     secondaryColor: '#a7f3d0',
     glyph: '🪶',
-    aliases: ['护符', '野生护符', '族群护符', '羽护符', '秘林护符'],
+    aliases: ['羽护符', '秘林护符', '密林护符'],
   },
   {
     id: 'career_wild_2',
@@ -1414,6 +1418,74 @@ export const ALL_HONOR_MEDALS: HonorMedalDef[] = [
     secondaryColor: '#67e8f9',
     glyph: '🧳',
     aliases: ['旅人纪念章', '跨区纪念章', '冒险纪念章'],
+  },
+  {
+    id: 'mem_alto_mare',
+    category: 'memorial',
+    subGroup: '剧场版与外传特别纪念',
+    nameCn: '水都心之水滴纪念章',
+    nameEn: 'Alto Mare Soul Dew Memorial',
+    originCn: '水都奥多马雷 · 运河竞速优胜或守护心之水滴',
+    giverCn: '水都奥多马雷市长 / 卡侬',
+    descCn: '在水上之都奥多马雷的水上竞速夺冠，或与拉帝亚斯、拉帝欧斯并肩守护心之水滴后获赠的琉璃水滴章。',
+    unlockMode: 'story',
+    conditionCn: '前往水都奥多马雷：在水上竞速赛夺冠，或完成「守护心之水滴」剧场版支线剧情。',
+    shape: 'charm',
+    primaryColor: '#0284c7',
+    secondaryColor: '#f43f5e',
+    glyph: '💧',
+    aliases: ['水都纪念章', '奥多马雷纪念章', '心之水滴纪念章', '水都竞速奖章'],
+  },
+  {
+    id: 'mem_orudoran',
+    category: 'memorial',
+    subGroup: '剧场版与外传特别纪念',
+    nameCn: '波导勇者纪念章',
+    nameEn: 'Aura Guardian Memorial',
+    originCn: '关都 · 欧鲁德朗城庆典优胜或守护世界初始之树',
+    giverCn: '欧鲁德朗城艾琳女王',
+    descCn: '在欧鲁德朗城古装庆典对战中夺魁，或随梦幻与路卡利欧深入世界初始之树平息危机获封的波导纹章。',
+    unlockMode: 'story',
+    conditionCn: '前往欧鲁德朗城：在波导庆典优胜，或完成「世界初始之树」剧场版支线剧情。',
+    shape: 'crest',
+    primaryColor: '#2563eb',
+    secondaryColor: '#38bdf8',
+    glyph: '💠',
+    aliases: ['波导勇者章', '欧鲁德朗纪念章', '世界初始之树纪念章', '波导之勇者'],
+  },
+  {
+    id: 'mem_fula_wind',
+    category: 'memorial',
+    subGroup: '剧场版与外传特别纪念',
+    nameCn: '风来城永火之风纪念章',
+    nameEn: 'Fula City Eternal Wind Memorial',
+    originCn: '风来城 · 风节捉宝大会优胜或守护圣火',
+    giverCn: '风来城风节委员会',
+    descCn: '在风来城一年一度的风节大会拔得头筹，或与捷拉奥拉、洛奇亚共同守护永燃圣火获颁的翠风徽记。',
+    unlockMode: 'story',
+    conditionCn: '前往风来城：在风节捉宝大会夺冠，或完成「守护风来城圣火」剧场版支线剧情。',
+    shape: 'star',
+    primaryColor: '#10b981',
+    secondaryColor: '#f59e0b',
+    glyph: '🍃',
+    aliases: ['风来城纪念章', '风节纪念章', '永火之风纪念章', '风来城奖章'],
+  },
+  {
+    id: 'mem_orre_purify',
+    category: 'memorial',
+    subGroup: '剧场版与外传特别纪念',
+    nameCn: '欧雷净化者纪念章',
+    nameEn: 'Orre Shadow Purifier Medal',
+    originCn: '欧雷地区 · 击溃暗影兵团并净化暗影宝可梦',
+    giverCn: '阿盖特村圣石祭坛 / 欧雷治安联盟',
+    descCn: '在黄沙漫天的欧雷地区挺身而出，夺回并唤醒暗影宝可梦闭锁之心的洁白净化勋章。',
+    unlockMode: 'battle',
+    conditionCn: '前往欧雷地区：击败密码团暗影训练家并在圣石祭坛/净化厅成功净化暗影宝可梦。',
+    shape: 'shield',
+    primaryColor: '#7c3aed',
+    secondaryColor: '#e0f2fe',
+    glyph: '🔮',
+    aliases: ['欧雷纪念章', '净化者纪念章', '暗影净化奖章', '欧雷净化勋章'],
   },
 ];
 

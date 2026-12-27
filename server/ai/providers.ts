@@ -15,6 +15,143 @@ export interface AiCompletionResult {
   text: string;
   thought: string;
   finishReason?: string;
+  usedToolCall?: boolean;
+}
+
+export interface AiToolDefinition {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface AiToolCallFieldHint {
+  name: string;
+  wrapTag?: string;
+}
+
+export interface AiCompletionOptions {
+  tools?: AiToolDefinition[];
+  toolChoice?: 'auto' | 'any' | 'none';
+  expectedToolName?: string;
+  toolFields?: AiToolCallFieldHint[];
+}
+
+/**
+ * Decode synthetic ToolCall arguments (aligned with SillyTavern st-chatu8 toolCallDecoder.js).
+ * Supports parsed object (Gemini functionCall.args / Claude tool_use.input) and raw/truncated JSON strings (OpenAI).
+ */
+export function extractToolCallArguments(
+  rawArgs: unknown,
+  fields: AiToolCallFieldHint[] = [],
+): string {
+  const effectiveFields: AiToolCallFieldHint[] =
+    Array.isArray(fields) && fields.length > 0
+      ? fields
+      : [
+          { name: 'thought_and_context', wrapTag: '' },
+          { name: 'display_stream', wrapTag: '' },
+          { name: 'thought', wrapTag: 'thinking' },
+          { name: 'content', wrapTag: '' },
+        ];
+
+  const assembleFromObj = (parsed: Record<string, any>): string => {
+    if (parsed.display_stream !== undefined && parsed.display_stream !== null) {
+      const streamVal = String(parsed.display_stream);
+      const thoughtVal = parsed.thought || parsed.reasoning || '';
+      if (thoughtVal) {
+        const strThought = String(thoughtVal).trim();
+        const wrapped = strThought.startsWith('<think') ? strThought : `<thinking>${strThought}</thinking>`;
+        return `${wrapped}\n\n${streamVal}`;
+      }
+      return streamVal;
+    }
+
+    let assembled = '';
+    let matchedAny = false;
+    for (const f of effectiveFields) {
+      const val = parsed[f.name];
+      if (val !== undefined && val !== null) {
+        matchedAny = true;
+        const strVal = typeof val === 'string' ? val : JSON.stringify(val);
+        const tag = f.wrapTag ? f.wrapTag.trim() : '';
+        if (tag) {
+          const tv = strVal.trim();
+          if (tv.startsWith(`<${tag}>`) || (tag === 'thinking' && tv.startsWith('<think'))) {
+            assembled += (assembled ? '\n\n' : '') + strVal;
+          } else {
+            assembled += `<${tag}>${strVal}</${tag}>\n\n`;
+          }
+        } else {
+          assembled += (assembled ? '\n\n' : '') + strVal;
+        }
+      }
+    }
+    if (matchedAny && assembled.trim()) return assembled.trim();
+
+    const fallbackVal = parsed.display_stream || parsed.content || parsed.reply || parsed.text || parsed.answer || '';
+    const thoughtVal = parsed.thought || parsed.reasoning || '';
+    if (thoughtVal && fallbackVal) {
+      const strThought = String(thoughtVal).trim();
+      const wrapped = strThought.startsWith('<think') ? strThought : `<thinking>${strThought}</thinking>`;
+      return `${wrapped}\n\n${String(fallbackVal)}`;
+    }
+    if (fallbackVal) return String(fallbackVal);
+    if (thoughtVal) return String(thoughtVal);
+    // Last resort: join all string values
+    const strValues = Object.values(parsed).filter((v): v is string => typeof v === 'string' && v.trim().length > 0);
+    return strValues.join('\n\n').trim();
+  };
+
+  if (rawArgs && typeof rawArgs === 'object' && !Array.isArray(rawArgs)) {
+    return assembleFromObj(rawArgs as Record<string, any>);
+  }
+  if (typeof rawArgs !== 'string') return '';
+  const trimmed = rawArgs.trim();
+  if (!trimmed) return '';
+
+  try {
+    const parsed = JSON.parse(trimmed);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return assembleFromObj(parsed);
+    }
+  } catch {
+    // Fallback regex extraction for truncated JSON tool_call arguments
+  }
+
+  const candidateFields = [...effectiveFields];
+  if (!candidateFields.some(f => f.name === 'display_stream')) candidateFields.push({ name: 'display_stream', wrapTag: '' });
+  if (!candidateFields.some(f => f.name === 'content')) candidateFields.push({ name: 'content', wrapTag: '' });
+
+  let salvaged = '';
+  for (const f of candidateFields) {
+    const closedRe = new RegExp(`"${f.name}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)"`);
+    const unclosedRe = new RegExp(`"${f.name}"\\s*:\\s*"((?:[^"\\\\]|\\\\.)*)$`);
+    const m = trimmed.match(closedRe) || trimmed.match(unclosedRe);
+    if (m) {
+      let val = m[1];
+      try {
+        val = JSON.parse(`"${m[1]}"`);
+      } catch {
+        val = m[1].replace(/\\n/g, '\n').replace(/\\"/g, '"');
+      }
+      const tag = f.wrapTag ? f.wrapTag.trim() : '';
+      salvaged += tag ? `<${tag}>${val}</${tag}>\n\n` : `${salvaged ? '\n\n' : ''}${val}`;
+    }
+  }
+  if (salvaged.trim()) return salvaged.trim();
+  return trimmed.startsWith('{') ? '' : trimmed;
+}
+
+function isMatchingSyntheticTool(name: string | undefined, expectedToolName?: string, totalCalls = 1): boolean {
+  if (!name) return false;
+  if (!expectedToolName) return true;
+  return (
+    name === expectedToolName ||
+    totalCalls === 1 ||
+    name.startsWith('emit_scene_') ||
+    name.startsWith('agw_emit_') ||
+    name.startsWith('dispatch_stream_payload')
+  );
 }
 
 function parseCustomHeaders(jsonStr: string): Record<string, string> {
@@ -109,6 +246,7 @@ async function callOpenAI(
   config: AiProviderConfig,
   messages: ChatMessage[],
   cb?: StreamCallbacks,
+  options?: AiCompletionOptions,
 ): Promise<AiCompletionResult> {
   const base = (config.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
   const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
@@ -129,6 +267,21 @@ async function callOpenAI(
   if (config.reasoningEffort && config.reasoningEffort !== 'none') {
     body.reasoning_effort = config.reasoningEffort;
   }
+  if (options?.tools && options.tools.length > 0) {
+    body.tools = options.tools.map(t => ({
+      type: 'function',
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: t.parameters,
+      },
+    }));
+    if (options.toolChoice === 'any' && options.tools.length === 1) {
+      body.tool_choice = { type: 'function', function: { name: options.tools[0].name } };
+    } else {
+      body.tool_choice = options.toolChoice === 'any' ? 'required' : options.toolChoice || 'auto';
+    }
+  }
 
   const res = await fetch(url, {
     method: 'POST',
@@ -143,7 +296,9 @@ async function callOpenAI(
   let text = '';
   let thought = '';
   let finishReason: string | undefined;
+  let usedToolCall = false;
   if (config.stream && cb) {
+    const toolArgBufs: Record<number, { name: string; args: string }> = {};
     await consumeSse(res, payload => {
       try {
         const json = JSON.parse(payload);
@@ -160,10 +315,33 @@ async function callOpenAI(
           text += delta.content;
           cb.onText(delta.content);
         }
+        if (Array.isArray(delta.tool_calls)) {
+          for (const tc of delta.tool_calls) {
+            const idx = Number(tc.index ?? 0);
+            if (!toolArgBufs[idx]) toolArgBufs[idx] = { name: '', args: '' };
+            if (tc.function?.name) toolArgBufs[idx].name += tc.function.name;
+            if (tc.function?.arguments) toolArgBufs[idx].args += tc.function.arguments;
+          }
+        }
       } catch {
         // ignore partial keepalive json
       }
     });
+    const collected = Object.values(toolArgBufs);
+    if (collected.length > 0) {
+      const parts: string[] = [];
+      for (const tc of collected) {
+        if (isMatchingSyntheticTool(tc.name, options?.expectedToolName, collected.length)) {
+          const decoded = extractToolCallArguments(tc.args, options?.toolFields);
+          if (decoded) parts.push(decoded);
+        }
+      }
+      if (parts.length > 0) {
+        usedToolCall = true;
+        text = parts.join('\n\n');
+        cb.onText(text);
+      }
+    }
   } else {
     const json = (await res.json()) as any;
     const choice = json.choices?.[0];
@@ -171,13 +349,28 @@ async function callOpenAI(
     const msg = choice?.message;
     thought = msg?.reasoning_content || msg?.reasoning || '';
     text = msg?.content || '';
+    const toolCalls = Array.isArray(msg?.tool_calls) ? msg.tool_calls : [];
+    if (toolCalls.length > 0) {
+      const parts: string[] = [];
+      for (const tc of toolCalls) {
+        const fn = tc?.function;
+        if (fn && isMatchingSyntheticTool(fn.name, options?.expectedToolName, toolCalls.length)) {
+          const decoded = extractToolCallArguments(fn.arguments, options?.toolFields);
+          if (decoded) parts.push(decoded);
+        }
+      }
+      if (parts.length > 0) {
+        usedToolCall = true;
+        text = parts.join('\n\n');
+      }
+    }
     if (thought && cb?.onThought) cb.onThought(thought);
     if (text && cb) cb.onText(text);
   }
-  return { text, thought, finishReason };
+  return { text, thought, finishReason, usedToolCall };
 }
 
-function buildGeminiBody(config: AiProviderConfig, messages: ChatMessage[]) {
+function buildGeminiBody(config: AiProviderConfig, messages: ChatMessage[], options?: AiCompletionOptions) {
   const { systemText, turns } = splitAndNormalize(messages);
   const contents = turns.map(t => ({
     role: t.role === 'assistant' ? 'model' : 'user',
@@ -210,6 +403,25 @@ function buildGeminiBody(config: AiProviderConfig, messages: ChatMessage[]) {
   if (systemText) {
     body.systemInstruction = { parts: [{ text: systemText }] };
   }
+  if (options?.tools && options.tools.length > 0) {
+    body.tools = [
+      {
+        functionDeclarations: options.tools.map(t => ({
+          name: t.name,
+          description: t.description,
+          parameters: t.parameters,
+        })),
+      },
+    ];
+    if (options.toolChoice === 'any') {
+      body.toolConfig = {
+        functionCallingConfig: {
+          mode: 'ANY',
+          allowedFunctionNames: options.tools.map(t => t.name),
+        },
+      };
+    }
+  }
   if (config.disableSafetyFilters) {
     body.safetySettings = [
       { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'OFF' },
@@ -226,14 +438,27 @@ async function consumeGeminiResponse(
   res: Response,
   stream: boolean,
   cb?: StreamCallbacks,
+  options?: AiCompletionOptions,
 ): Promise<AiCompletionResult> {
   let text = '';
   let thought = '';
   let finishReason: string | undefined;
+  const toolParts: string[] = [];
 
   const handleParts = (parts: any[] | undefined) => {
     if (!Array.isArray(parts)) return;
     for (const part of parts) {
+      if (part?.functionCall) {
+        const fnName = String(part.functionCall.name || '');
+        if (isMatchingSyntheticTool(fnName, options?.expectedToolName, 1)) {
+          const decoded = extractToolCallArguments(part.functionCall.args || {}, options?.toolFields);
+          if (decoded) {
+            toolParts.push(decoded);
+            cb?.onText(decoded);
+          }
+        }
+        continue;
+      }
       if (typeof part?.text !== 'string' || !part.text) continue;
       if (part.thought) {
         thought += part.text;
@@ -268,13 +493,16 @@ async function consumeGeminiResponse(
     inspectMeta(json);
     handleParts(json.candidates?.[0]?.content?.parts);
   }
-  return { text, thought, finishReason };
+  const usedToolCall = toolParts.length > 0;
+  const finalText = usedToolCall ? toolParts.join('\n\n') : text;
+  return { text: finalText, thought, finishReason, usedToolCall };
 }
 
 async function callGoogleNative(
   config: AiProviderConfig,
   messages: ChatMessage[],
   cb?: StreamCallbacks,
+  options?: AiCompletionOptions,
 ): Promise<AiCompletionResult> {
   const base = (config.baseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
   const stream = Boolean(config.stream && cb);
@@ -291,13 +519,13 @@ async function callGoogleNative(
   const res = await fetch(url, {
     method: 'POST',
     headers,
-    body: JSON.stringify(buildGeminiBody(config, messages)),
+    body: JSON.stringify(buildGeminiBody(config, messages, options)),
   });
   if (!res.ok) {
     const errTxt = await res.text().catch(() => '');
     throw new Error(`Google 原生接口错误 (${res.status}): ${errTxt.slice(0, 500)}`);
   }
-  return consumeGeminiResponse(res, stream, cb);
+  return consumeGeminiResponse(res, stream, cb, options);
 }
 
 async function getVertexAuthHeaders(config: AiProviderConfig): Promise<{
@@ -355,6 +583,7 @@ async function callVertexNative(
   config: AiProviderConfig,
   messages: ChatMessage[],
   cb?: StreamCallbacks,
+  options?: AiCompletionOptions,
 ): Promise<AiCompletionResult> {
   const loc = (config.vertexLocation || 'global').trim() || 'global';
   const stream = Boolean(config.stream && cb);
@@ -376,7 +605,7 @@ async function callVertexNative(
       ? `${baseHost}/v1/projects/${encodeURIComponent(project)}/locations/${encodeURIComponent(loc)}/publishers/anthropic/models/${encodeURIComponent(cleanModel)}:${action}`
       : `${baseHost}/v1/publishers/anthropic/models/${encodeURIComponent(cleanModel)}:${action}`;
 
-    const body = buildClaudeBody(config, messages, stream);
+    const body = buildClaudeBody(config, messages, stream, options);
     body.anthropic_version = 'vertex-2023-10-16';
     delete body.model;
 
@@ -385,7 +614,7 @@ async function callVertexNative(
       const errTxt = await res.text().catch(() => '');
       throw new Error(`Vertex Claude 接口错误 (${res.status}) [${url}]: ${errTxt.slice(0, 500)}`);
     }
-    return consumeClaudeResponse(res, stream, cb);
+    return consumeClaudeResponse(res, stream, cb, options);
   }
 
   // Vertex Gemini
@@ -401,17 +630,22 @@ async function callVertexNative(
   const res = await fetch(url, {
     method: 'POST',
     headers,
-    body: JSON.stringify(buildGeminiBody(config, messages)),
+    body: JSON.stringify(buildGeminiBody(config, messages, options)),
   });
   if (!res.ok) {
     const errTxt = await res.text().catch(() => '');
     const safeUrl = url.replace(/key=[^&]+/, 'key=***');
     throw new Error(`Vertex Gemini 接口错误 (${res.status}) [${safeUrl}]: ${errTxt.slice(0, 500)}`);
   }
-  return consumeGeminiResponse(res, stream, cb);
+  return consumeGeminiResponse(res, stream, cb, options);
 }
 
-function buildClaudeBody(config: AiProviderConfig, messages: ChatMessage[], stream: boolean) {
+function buildClaudeBody(
+  config: AiProviderConfig,
+  messages: ChatMessage[],
+  stream: boolean,
+  options?: AiCompletionOptions,
+) {
   const { systemText, turns } = splitAndNormalize(messages);
   const useThinking = config.reasoningEffort !== 'none' && config.thinkingBudget >= 1024;
 
@@ -428,6 +662,20 @@ function buildClaudeBody(config: AiProviderConfig, messages: ChatMessage[], stre
       : systemText;
   }
 
+  if (options?.tools && options.tools.length > 0) {
+    body.tools = options.tools.map(t => ({
+      name: t.name,
+      description: t.description,
+      input_schema: t.parameters,
+    }));
+    if (options.toolChoice === 'any' && !useThinking) {
+      body.tool_choice =
+        options.tools.length === 1
+          ? { type: 'tool', name: options.tools[0].name }
+          : { type: 'any' };
+    }
+  }
+
   if (useThinking) {
     body.thinking = { type: 'enabled', budget_tokens: config.thinkingBudget };
     body.temperature = 1;
@@ -441,17 +689,25 @@ async function consumeClaudeResponse(
   res: Response,
   stream: boolean,
   cb?: StreamCallbacks,
+  options?: AiCompletionOptions,
 ): Promise<AiCompletionResult> {
   let text = '';
   let thought = '';
   let finishReason: string | undefined;
+  const toolParts: string[] = [];
 
   if (stream && cb) {
+    let activeToolName = '';
+    let activeToolJson = '';
     await consumeSse(res, payload => {
       try {
         const json = JSON.parse(payload);
         if (json.type === 'message_delta' && json.delta?.stop_reason) {
           finishReason = String(json.delta.stop_reason);
+        }
+        if (json.type === 'content_block_start' && json.content_block?.type === 'tool_use') {
+          activeToolName = String(json.content_block.name || '');
+          activeToolJson = '';
         }
         if (json.type === 'content_block_delta') {
           if (json.delta?.type === 'thinking_delta' && json.delta.thinking) {
@@ -460,7 +716,20 @@ async function consumeClaudeResponse(
           } else if (json.delta?.type === 'text_delta' && json.delta.text) {
             text += json.delta.text;
             cb.onText(json.delta.text);
+          } else if (json.delta?.type === 'input_json_delta' && json.delta.partial_json) {
+            activeToolJson += json.delta.partial_json;
           }
+        }
+        if (json.type === 'content_block_stop' && activeToolName) {
+          if (isMatchingSyntheticTool(activeToolName, options?.expectedToolName, 1)) {
+            const decoded = extractToolCallArguments(activeToolJson, options?.toolFields);
+            if (decoded) {
+              toolParts.push(decoded);
+              cb.onText(decoded);
+            }
+          }
+          activeToolName = '';
+          activeToolJson = '';
         }
       } catch {
         // ignore ping
@@ -469,23 +738,35 @@ async function consumeClaudeResponse(
   } else {
     const json = (await res.json()) as any;
     if (json.stop_reason) finishReason = String(json.stop_reason);
-    for (const blk of json.content || []) {
+    const blocks = Array.isArray(json.content) ? json.content : [];
+    const toolUseBlocks = blocks.filter((b: any) => b?.type === 'tool_use');
+    for (const blk of blocks) {
       if (blk.type === 'thinking' && blk.thinking) {
         thought += blk.thinking;
         cb?.onThought?.(blk.thinking);
       } else if (blk.type === 'text' && blk.text) {
         text += blk.text;
         cb?.onText(blk.text);
+      } else if (blk.type === 'tool_use') {
+        if (isMatchingSyntheticTool(blk.name, options?.expectedToolName, toolUseBlocks.length)) {
+          const decoded = extractToolCallArguments(blk.input || {}, options?.toolFields);
+          if (decoded) {
+            toolParts.push(decoded);
+            cb?.onText(decoded);
+          }
+        }
       }
     }
   }
-  return { text, thought, finishReason };
+  const usedToolCall = toolParts.length > 0;
+  return { text: usedToolCall ? toolParts.join('\n\n') : text, thought, finishReason, usedToolCall };
 }
 
 async function callClaudeNative(
   config: AiProviderConfig,
   messages: ChatMessage[],
   cb?: StreamCallbacks,
+  options?: AiCompletionOptions,
 ): Promise<AiCompletionResult> {
   const base = (config.baseUrl || 'https://api.anthropic.com').replace(/\/+$/, '');
   const url = base.endsWith('/v1/messages') ? base : `${base}/v1/messages`;
@@ -504,32 +785,33 @@ async function callClaudeNative(
   const res = await fetch(url, {
     method: 'POST',
     headers,
-    body: JSON.stringify(buildClaudeBody(config, messages, stream)),
+    body: JSON.stringify(buildClaudeBody(config, messages, stream, options)),
   });
   if (!res.ok) {
     const errTxt = await res.text().catch(() => '');
     throw new Error(`Claude 原生接口错误 (${res.status}): ${errTxt.slice(0, 500)}`);
   }
-  return consumeClaudeResponse(res, stream, cb);
+  return consumeClaudeResponse(res, stream, cb, options);
 }
 
 export async function generateWithAi(
   config: AiProviderConfig,
   messages: ChatMessage[],
   cb?: StreamCallbacks,
+  options?: AiCompletionOptions,
 ): Promise<AiCompletionResult> {
   if (!config.model?.trim()) {
     throw new Error('请先在 AI 设置中填写模型名称（Model）。');
   }
   switch (config.provider) {
     case 'openai':
-      return callOpenAI(config, messages, cb);
+      return callOpenAI(config, messages, cb, options);
     case 'google':
-      return callGoogleNative(config, messages, cb);
+      return callGoogleNative(config, messages, cb, options);
     case 'vertex':
-      return callVertexNative(config, messages, cb);
+      return callVertexNative(config, messages, cb, options);
     case 'claude':
-      return callClaudeNative(config, messages, cb);
+      return callClaudeNative(config, messages, cb, options);
     default:
       throw new Error(`不支持的 AI 接口类型: ${String(config.provider)}`);
   }

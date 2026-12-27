@@ -26,12 +26,14 @@ import {
   BookMarked,
   Edit3,
   Save,
+  Image as ImageIcon,
   X,
 } from 'lucide-react';
 import {
   AURA_HOOK_CATALOG,
   AURA_RANK_SPECS,
   BAG_ITEM_CATALOG,
+  BUILTIN_NAI_STYLE_PRESETS,
   MOVE_TARGET_CN,
   NATURES_CN,
   TYPE_CN,
@@ -42,7 +44,7 @@ import {
   getPartnerTierLabelCn,
   resolveTrainerAuras,
 } from '@shared/constants';
-import type { AuraHookType, AuraRank, BattleStatKey, ParsedStoryMessage, PokedexMove, PokemonInstance, StatKey } from '@shared/types';
+import type { AuraHookType, AuraRank, BattleStatKey, GameSave, ParsedStoryMessage, PokedexMove, PokemonInstance, StatKey, StoryIllustrationItem } from '@shared/types';
 import { api } from '../api';
 import { useAppStore } from '../store';
 import { PokemonSprite } from './PokemonSprite';
@@ -61,6 +63,129 @@ import { PhoneModal } from './PhoneModal';
 import { BadgeCaseModal, BadgeIcon, HonorMedalIcon } from './BadgeCaseModal';
 import { ItemIcon, ensureItemMeta, getItemCategoryCn } from './ItemIcon';
 import { RegionMapViewer } from './RegionMapViewer';
+import { StoryIllustrationCard } from './StoryIllustrationCard';
+
+function normalizeAnchorForMatch(text: string): string {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/[\s「」『』“”"'`【】\[\]()（）《》<>.,，。！？!?;；:：…—\-~·、]/g, '');
+}
+
+/** Split story prose into clean display paragraphs (falls back to single newlines if LLM emitted few double-newlines) */
+function splitProseParagraphs(prose: string): string[] {
+  const raw = String(prose || '').trim();
+  if (!raw) return [];
+  const doubleSplit = raw.split(/\n{2,}/).map(s => s.trim()).filter(Boolean);
+  if (doubleSplit.length >= 3) return doubleSplit;
+  const singleSplit = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  return singleSplit.length > doubleSplit.length ? singleSplit : doubleSplit;
+}
+
+/**
+ * Chatu8-compatible inline illustration placement engine:
+ * Maps each illustration's `<regex>` anchorText onto the best matching prose paragraph
+ * (exact substring -> normalized substring -> clause/window fuzzy score -> balanced fallback distribution).
+ */
+function mapIllustrationsToParagraphs(
+  paragraphs: string[],
+  items: StoryIllustrationItem[],
+  placementMode: 'inline' | 'bottom',
+): { byPara: Map<number, StoryIllustrationItem[]>; trailing: StoryIllustrationItem[] } {
+  const byPara = new Map<number, StoryIllustrationItem[]>();
+  const trailing: StoryIllustrationItem[] = [];
+  if (!items || items.length === 0) return { byPara, trailing };
+  if (placementMode === 'bottom' || paragraphs.length <= 1) {
+    return { byPara, trailing: items };
+  }
+
+  const normParas = paragraphs.map(normalizeAnchorForMatch);
+
+  const findBestPara = (anchor?: string): number => {
+    const rawAnchor = String(anchor || '').trim();
+    if (!rawAnchor) return -1;
+
+    // 1. Direct exact substring match
+    for (let i = 0; i < paragraphs.length; i++) {
+      if (paragraphs[i].includes(rawAnchor)) return i;
+    }
+
+    // 2. Normalized punctuation-free substring match
+    const normAnchor = normalizeAnchorForMatch(rawAnchor);
+    if (normAnchor.length >= 4) {
+      for (let i = 0; i < normParas.length; i++) {
+        if (normParas[i].includes(normAnchor)) return i;
+      }
+    }
+
+    // 3. Clause & sliding-window fuzzy match (handles minor LLM paraphrase/truncation)
+    const clauses = rawAnchor
+      .split(/[。！？!?;；，,\n…—]+/)
+      .map(normalizeAnchorForMatch)
+      .filter(c => c.length >= 4);
+    const probes = new Set<string>(clauses);
+    if (normAnchor.length >= 6) {
+      probes.add(normAnchor.slice(0, 10));
+      probes.add(normAnchor.slice(-10));
+      if (normAnchor.length >= 16) {
+        const mid = Math.floor(normAnchor.length / 2);
+        probes.add(normAnchor.slice(mid - 5, mid + 5));
+      }
+    }
+
+    let bestIdx = -1;
+    let bestScore = 0;
+    for (let i = 0; i < normParas.length; i++) {
+      const pNorm = normParas[i];
+      if (!pNorm) continue;
+      let score = 0;
+      for (const probe of probes) {
+        if (probe.length >= 4 && pNorm.includes(probe)) {
+          score += probe.length;
+        }
+      }
+      // Sliding 4-gram overlap fallback
+      if (score === 0 && normAnchor.length >= 6) {
+        let hits = 0;
+        const step = Math.max(1, Math.floor(normAnchor.length / 12));
+        let total = 0;
+        for (let k = 0; k <= normAnchor.length - 4; k += step) {
+          total++;
+          if (pNorm.includes(normAnchor.slice(k, k + 4))) hits++;
+        }
+        if (total > 0 && hits / total >= 0.4) {
+          score = hits * 3;
+        }
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    return bestScore >= 4 ? bestIdx : -1;
+  };
+
+  for (let idx = 0; idx < items.length; idx++) {
+    const item = items[idx];
+    let targetIdx = findBestPara(item.anchorText);
+    if (targetIdx < 0) {
+      if (items.length > 1) {
+        // Distribute evenly across prose paragraphs like Chatu8 when anchor is missing
+        targetIdx = Math.min(
+          paragraphs.length - 1,
+          Math.max(0, Math.floor(((idx + 1) * paragraphs.length) / (items.length + 1))),
+        );
+      } else {
+        trailing.push(item);
+        continue;
+      }
+    }
+    const bucket = byPara.get(targetIdx) || [];
+    bucket.push(item);
+    byPara.set(targetIdx, bucket);
+  }
+
+  return { byPara, trailing };
+}
 
 const STAT_META: { key: StatKey; label: string; short: string; color: string }[] = [
   { key: 'hp', label: 'HP', short: 'HP', color: '#22c55e' },
@@ -133,6 +258,7 @@ export const StoryView: React.FC = () => {
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [badgeModalOpen, setBadgeModalOpen] = useState(false);
   const [hudBadgeView, setHudBadgeView] = useState<string | null>(null);
+  const [illLoadingByMsg, setIllLoadingByMsg] = useState<Record<string, string>>({});
   const [bagCategoryFilter, setBagCategoryFilter] = useState('全部');
   const [activeBagTmKey, setActiveBagTmKey] = useState<string | null>(null);
   const [itemMetaReady, setItemMetaReady] = useState(false);
@@ -370,6 +496,102 @@ export const StoryView: React.FC = () => {
   const toggleBlock = (key: string) =>
     setExpandedBlocks(prev => ({ ...prev, [key]: !prev[key] }));
 
+  const runIllustrationForMessage = async (
+    saveId: string,
+    messageId: string,
+    opts?: {
+      illustrationId?: string;
+      mode?: 'auto' | 'reroll_image' | 'reroll_prompt_and_image';
+      customPrompt?: string;
+      styleId?: string;
+      statusText?: string;
+      silentError?: boolean;
+    },
+  ) => {
+    const illCfg = useAppStore.getState().config.illustration;
+    if (!illCfg?.naiApiKey?.trim()) {
+      if (!opts?.silentError) {
+        showToast('请先在【AI与预设 → 剧情插图 (NAI)】填入 NovelAI API Token！');
+      }
+      return;
+    }
+    const mode = opts?.mode || 'auto';
+    const plannedCount = Math.max(1, Math.min(6, Math.round(illCfg.maxImagesPerTurn || 1)));
+    const statusLabel =
+      opts?.statusText ||
+      (mode === 'reroll_prompt_and_image'
+        ? opts?.illustrationId
+          ? '正在由独立 LLM 重新构思该张画面并送 NovelAI 重绘……'
+          : `正在由独立 LLM 为本楼规划 ${plannedCount} 张剧情插图与挂载点，并依次送 NovelAI 绘制……`
+        : '正在通过 NovelAI 绘制剧情插画，请稍候……');
+    setIllLoadingByMsg(prev => ({ ...prev, [messageId]: statusLabel }));
+    try {
+      const res = await api.generateStoryIllustration({
+        saveId,
+        messageId,
+        illustrationId: opts?.illustrationId,
+        mode,
+        customPrompt: opts?.customPrompt,
+        styleId: opts?.styleId,
+      });
+      setCurrentSave(res.save);
+      if (!opts?.silentError) {
+        const cnt = res.illustrations?.length || 1;
+        showToast(
+          cnt > 1
+            ? `已生成 ${cnt} 张剧情插图！（${res.illustration.styleName || 'NovelAI'}）`
+            : `剧情插图已生成！（${res.illustration.styleName || 'NovelAI'}）`,
+        );
+      }
+    } catch (err: any) {
+      showToast(`剧情插图失败：${err?.message || err}`);
+    } finally {
+      setIllLoadingByMsg(prev => {
+        const next = { ...prev };
+        delete next[messageId];
+        return next;
+      });
+    }
+  };
+
+  const maybeAutoTriggerIllustration = (updatedSave: GameSave, aiMsg?: ParsedStoryMessage | null) => {
+    const illCfg = useAppStore.getState().config.illustration;
+    if (!illCfg?.enabled || !illCfg.autoGenerate || !illCfg.naiApiKey?.trim() || !aiMsg?.id) return;
+
+    if (illCfg.promptMode === 'main_llm') {
+      const pendingItems = (aiMsg.illustrations || []).filter(i => i.status === 'pending' && i.scenePrompt);
+      if (pendingItems.length === 0) return;
+      void (async () => {
+        for (let i = 0; i < pendingItems.length; i++) {
+          const item = pendingItems[i];
+          await runIllustrationForMessage(updatedSave.id, aiMsg.id, {
+            illustrationId: item.id,
+            mode: 'auto',
+            statusText: `⚡ 正在用主 LLM 场景提示词绘制插图 (${i + 1}/${pendingItems.length})……`,
+            silentError: true,
+          });
+        }
+      })();
+    } else {
+      void runIllustrationForMessage(updatedSave.id, aiMsg.id, {
+        mode: 'reroll_prompt_and_image',
+        statusText: '🧠 独立 LLM 正在挑选本层画面并生成 NovelAI 插画……',
+        silentError: true,
+      });
+    }
+  };
+
+  const handleDeleteIllustration = async (messageId: string, illId: string) => {
+    if (!currentSave) return;
+    try {
+      const res = await api.deleteStoryIllustration(currentSave.id, messageId, illId);
+      setCurrentSave(res.save);
+      showToast('已删除该张插图');
+    } catch (err: any) {
+      showToast(`删除插图失败：${err?.message || err}`);
+    }
+  };
+
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim();
     if (!text || streaming) return;
@@ -387,11 +609,15 @@ export const StoryView: React.FC = () => {
     await api.streamStoryTurn(currentSave.id, text, {
       onThought: delta => setStreamThought(prev => prev + delta),
       onText: delta => setStreamText(prev => prev + delta),
-      onDone: ({ save }) => {
+      onDone: ({ save, aiMessage, newlyUnlockedMedals }) => {
         setCurrentSave(save);
         setStreaming(false);
         setStreamThought('');
         setStreamText('');
+        if (newlyUnlockedMedals && newlyUnlockedMedals.length > 0) {
+          showToast(`🏆 达成里程碑解锁奖章：${newlyUnlockedMedals.map(m => m.nameCn).join('、')}！`);
+        }
+        maybeAutoTriggerIllustration(save, aiMessage);
       },
       onError: msg => {
         showToast(`AI 生成失败：${msg}`);
@@ -438,12 +664,17 @@ export const StoryView: React.FC = () => {
     await api.streamRegenerateStoryMessage(currentSave.id, m.id, {
       onThought: delta => setStreamThought(prev => prev + delta),
       onText: delta => setStreamText(prev => prev + delta),
-      onDone: ({ save }) => {
+      onDone: ({ save, aiMessage, newlyUnlockedMedals }) => {
         setCurrentSave(save);
         setStreaming(false);
         setStreamThought('');
         setStreamText('');
-        showToast('已重新生成该楼剧情！');
+        if (newlyUnlockedMedals && newlyUnlockedMedals.length > 0) {
+          showToast(`🏆 已重新生成，并解锁奖章：${newlyUnlockedMedals.map(m => m.nameCn).join('、')}！`);
+        } else {
+          showToast('已重新生成该楼剧情！');
+        }
+        maybeAutoTriggerIllustration(save, aiMessage);
       },
       onError: msg => {
         showToast(`重新生成失败：${msg}`);
@@ -535,6 +766,21 @@ export const StoryView: React.FC = () => {
             </button>
           )}
           <div className="floor-actions">
+            {config.illustration?.enabled && (
+              <button
+                type="button"
+                className="btn floor-action-btn"
+                disabled={streaming || Boolean(illLoadingByMsg[m.id])}
+                title="使用 NovelAI 为本楼层生成/补画一张剧情插图（Chatu8 模式）"
+                onClick={() =>
+                  void runIllustrationForMessage(currentSave.id, m.id, {
+                    mode: m.illustrations?.some(i => i.scenePrompt && !i.imageUrl) ? 'auto' : 'reroll_prompt_and_image',
+                  })
+                }
+              >
+                <ImageIcon size={11} /> {illLoadingByMsg[m.id] ? '绘图中...' : '插图'}
+              </button>
+            )}
             <button
               type="button"
               className={`btn floor-action-btn ${regenConfirming ? 'btn-gold' : ''}`}
@@ -595,11 +841,73 @@ export const StoryView: React.FC = () => {
           </div>
         )}
 
-        <div className="msg-prose">
-          {m.prose.split(/\n{2,}/).map((para, idx) => (
-            <p key={idx}>{para}</p>
-          ))}
-        </div>
+        {(() => {
+          const paragraphs = splitProseParagraphs(m.prose);
+          const placementMode = config.illustration?.placementMode || 'inline';
+          const { byPara, trailing } = mapIllustrationsToParagraphs(
+            paragraphs,
+            m.illustrations || [],
+            placementMode,
+          );
+          const illStyles = config.illustration?.styles || BUILTIN_NAI_STYLE_PRESETS;
+          const illActiveStyleId = config.illustration?.activeStyleId || 'pokemon_anime_modern';
+          const handleRerollImg = (msgId: string, item: StoryIllustrationItem, custom?: { prompt?: string; styleId?: string }) => {
+            void runIllustrationForMessage(currentSave.id, msgId, {
+              illustrationId: item.id,
+              mode: 'reroll_image',
+              customPrompt: custom?.prompt,
+              styleId: custom?.styleId,
+            });
+          };
+          const handleRerollBoth = (msgId: string, item?: StoryIllustrationItem) => {
+            void runIllustrationForMessage(currentSave.id, msgId, {
+              illustrationId: item?.id,
+              mode: 'reroll_prompt_and_image',
+            });
+          };
+          const handleDelIll = (msgId: string, illId: string) => {
+            void handleDeleteIllustration(msgId, illId);
+          };
+
+          return (
+            <>
+              <div className="msg-prose">
+                {paragraphs.map((para, pIdx) => {
+                  const inlineItems = byPara.get(pIdx);
+                  return (
+                    <React.Fragment key={pIdx}>
+                      <p>{para}</p>
+                      {inlineItems && inlineItems.length > 0 && (
+                        <StoryIllustrationCard
+                          messageId={m.id}
+                          items={inlineItems}
+                          inline
+                          styles={illStyles}
+                          activeStyleId={illActiveStyleId}
+                          onRerollImage={handleRerollImg}
+                          onRerollPromptAndImage={handleRerollBoth}
+                          onDelete={handleDelIll}
+                        />
+                      )}
+                    </React.Fragment>
+                  );
+                })}
+              </div>
+
+              {/* Trailing / bottom-mode illustrations + floor-level loading status */}
+              <StoryIllustrationCard
+                messageId={m.id}
+                items={trailing}
+                loadingStatus={illLoadingByMsg[m.id]}
+                styles={illStyles}
+                activeStyleId={illActiveStyleId}
+                onRerollImage={handleRerollImg}
+                onRerollPromptAndImage={handleRerollBoth}
+                onDelete={handleDelIll}
+              />
+            </>
+          );
+        })()}
 
         {m.finishReason && (
           <div className="story-truncation-warn">
@@ -1177,6 +1485,15 @@ export const StoryView: React.FC = () => {
                         {mon.isPartner ? '★' : ''}
                         {mon.nickname || mon.nameCn}
                         {mon.shiny ? '✨' : ''}
+                        {mon.bossKind === 'totem' && (
+                          <span
+                            className="self-mon-pill"
+                            style={{ borderColor: '#f59e0b', background: 'rgba(245, 158, 11, 0.16)', color: 'var(--text-primary)' }}
+                            title="原卡 14.5 荒野霸主加成：实战 HP×2"
+                          >
+                            👑 霸主
+                          </span>
+                        )}
                         {pIdx === 0 && idProfile.isPokemonSelf ? (
                           <span
                             className="self-mon-pill"

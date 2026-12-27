@@ -42,6 +42,9 @@ import {
   findAnyBadgeOrMedalById,
   resolveBadgeCase,
 } from '../shared/badges';
+import { applyAutoMedalUnlocks } from '../shared/medal-evaluator';
+import { findOfficialTrainerProfile } from '../shared/trainers-roster';
+import { buildOfficialTrainerBattleSetup, computeTrimmedPartyLevel } from './battle/trainer-builder';
 import { store } from './data/store';
 import { diyRegistry, parseSillyTavernWorldbookEntries } from './data/diy-registry';
 import { ModdedPokemonBattle, activeBattles, calculatePokemonStatsSummary } from './battle/modded-engine';
@@ -80,6 +83,17 @@ import { evaluateD100Check, generateTurnDiceSequence, rollDice, rollPokemonPoten
 import { getPokeballNameCn, normalizePokeballId } from './battle/pokeball-rules';
 import { checkGithubUpdate, getUpdateProgress, startInPlaceUpdate } from './update-checker';
 import {
+  deleteIllustrationFileByUrl,
+  generateIllustrationPromptWithSeparateLlm,
+  generateImageWithNovelAI,
+  importChatu8ContextPresets,
+  importChatu8ToolConfig,
+  resolveSafeIllustrationFilePath,
+  saveIllustrationPng,
+  testNovelAiConnection,
+  type GeneratedScenePrompt,
+} from './illustration/nai-service';
+import {
   CURATED_POKEMON_TRACKS,
   LOCAL_BGM_DIR,
   isAllowedAudioProxyUrl,
@@ -97,6 +111,7 @@ import {
   parseAiStoryOutput,
   previewSystemPrompt,
   repairSaveMessagesIfNeeded,
+  syncWildTotemBossStatus,
 } from './prompt/utaha-assembler';
 import {
   buildBuiltinPresetById,
@@ -936,7 +951,8 @@ app.get('/api/saves/:id', (req, res) => {
   const save = store.getSave(req.params.id);
   if (!save) return res.status(404).json({ error: 'Save not found' });
   const { save: repaired, changed } = repairSaveMessagesIfNeeded(save);
-  if (changed) store.writeSave(repaired);
+  const totemChanged = syncWildTotemBossStatus(repaired.state);
+  if (changed || totemChanged) store.writeSave(repaired);
   res.json(repaired);
 });
 
@@ -1600,6 +1616,7 @@ app.put('/api/saves/:id/badges/toggle', (req, res) => {
     save.state.trainer.badges = [...remaining, ...resolved.extraCustomBadges];
   }
 
+  syncWildTotemBossStatus(save.state);
   const updated = store.writeSave(save);
   res.json({ save: updated });
 });
@@ -1679,10 +1696,14 @@ app.post('/api/story/turn', async (req, res) => {
       messages: [...save.messages, userMsg, aiMsg],
       lastBattleSummary: null,
     };
+    const autoMedals = applyAutoMedalUnlocks(nextSaveObj);
+    if (autoMedals.newlyUnlocked.length > 0) {
+      aiMsg.stateSnapshot = JSON.parse(JSON.stringify(nextSaveObj.state));
+    }
     advanceNurseryEggs(nextSaveObj, 600);
     const updatedSave = store.writeSave(nextSaveObj);
 
-    sendSse('done', { save: updatedSave, aiMessage: aiMsg });
+    sendSse('done', { save: updatedSave, aiMessage: aiMsg, newlyUnlockedMedals: autoMedals.newlyUnlocked });
     res.end();
   } catch (err: any) {
     sendSse('error', { message: err?.message || String(err) });
@@ -1824,14 +1845,19 @@ app.post('/api/story/regenerate', async (req, res) => {
       ? [...prefixMessages, preservedUserMsg, aiMsg]
       : [...prefixMessages, aiMsg];
 
-    const updatedSave = store.writeSave({
+    const nextSaveObj: GameSave = {
       ...save,
       state: updatedState,
       messages: nextMessages,
       lastBattleSummary: null,
-    });
+    };
+    const autoMedals = applyAutoMedalUnlocks(nextSaveObj);
+    if (autoMedals.newlyUnlocked.length > 0) {
+      aiMsg.stateSnapshot = JSON.parse(JSON.stringify(nextSaveObj.state));
+    }
+    const updatedSave = store.writeSave(nextSaveObj);
 
-    sendSse('done', { save: updatedSave, aiMessage: aiMsg });
+    sendSse('done', { save: updatedSave, aiMessage: aiMsg, newlyUnlockedMedals: autoMedals.newlyUnlocked });
     res.end();
   } catch (err: any) {
     sendSse('error', { message: err?.message || String(err) });
@@ -1844,6 +1870,9 @@ app.post('/api/battle/start', async (req, res) => {
   try {
     const { saveId, presetBattle, customConfig } = req.body || {};
     const save = saveId ? store.getSave(saveId) : null;
+    if (save && syncWildTotemBossStatus(save.state)) {
+      store.writeSave(save);
+    }
 
     let config: BattleConfig;
     if (customConfig) {
@@ -1884,7 +1913,11 @@ app.post('/api/battle/start', async (req, res) => {
           playerTeam: playerTeam.map(p => ({ ...p, level: Math.max(p.level, 65), isPartner: true, partnerTier: 'champion' })),
           opponentName: '竹兰',
           opponentTitle: '神奥冠军',
-          opponentTactic: '全能压制与反强化',
+          opponentTactic: '📈 强化推队 · 全能压制与烈咬陆鲨剑舞反杀',
+          opponentStyle: 'setup_sweep',
+          opponentStyleLabel: '📈 强化推队',
+          opponentTrainerId: 'champ_sinnoh_cynthia',
+          rewardBadgeId: 'champ_sinnoh',
           opponentAura: BUILTIN_AURAS.find(a => a.id === 'aura_cynthia'),
           opponentMechanicsLimit: 3,
           opponentTeam: [
@@ -2010,6 +2043,61 @@ app.post('/api/battle/start', async (req, res) => {
             bagItems: save?.state.bag || { superpotion: 3, fullrestore: 2 },
           };
         } else {
+        // Match canonical 9-Region Gym Leaders / E4 / Champions / Orange League / Frontier Brains roster
+        const matchedOfficial =
+          req.body?.kind !== 'wild'
+            ? findOfficialTrainerProfile(
+                req.body?.opponentName,
+                req.body?.opponentTitle,
+                req.body?.locationName || save?.state.environment?.location,
+              )
+            : undefined;
+
+        if (matchedOfficial) {
+          const built = buildOfficialTrainerBattleSetup(matchedOfficial, {
+            playerCommandLevel: savedCommandLevel ?? DEFAULT_START_COMMAND_LEVEL,
+            playerBaseLevel: baseLv,
+            playerParty: playerTeam,
+            playerPartyLevel: computeTrimmedPartyLevel(playerTeam),
+            requestedKind: req.body?.kind,
+            overrideSpeciesIds: Array.isArray(req.body?.speciesIds) ? req.body.speciesIds : undefined,
+            overrideLevels: Array.isArray(req.body?.levels) ? req.body.levels : undefined,
+            overrideFieldId: req.body?.fieldId,
+            overrideTitle: req.body?.opponentTitle,
+            overrideTactic: req.body?.opponentTactic,
+            overrideAuraId: req.body?.auraId,
+          });
+          config = {
+            kind: built.kind,
+            format: 'singles',
+            allowNoPP: true,
+            allowMultiMechanics: true,
+            playerName: save?.state.trainer.name || '训练家',
+            playerCommandLevel: savedCommandLevel ?? DEFAULT_START_COMMAND_LEVEL,
+            playerVitality: save?.state.trainer.vitality ?? 3,
+            playerMaxVitality: save?.state.trainer.maxVitality ?? 3,
+            playerAura,
+            playerMechanicsLimit: built.kind === 'champion' || built.kind === 'e4' ? 3 : 2,
+            playerTeam,
+            opponentName: built.opponentName,
+            opponentTitle: built.opponentTitle,
+            opponentTactic: built.opponentTactic,
+            opponentStyle: built.opponentStyle,
+            opponentStyleLabel: built.opponentStyleLabel,
+            opponentTrainerId: built.opponentTrainerId,
+            rewardBadgeId: built.rewardBadgeId,
+            opponentAura: built.opponentAura,
+            opponentBossAura: built.opponentBossAura,
+            opponentMechanicsLimit: built.opponentMechanicsLimit,
+            opponentTeam: built.opponentTeam,
+            fieldId: built.fieldId,
+            canCatch: false,
+            canRun: false,
+            aiDifficulty: resolveBattleAiDifficulty(built.kind, globalAiMode, explicitDiff),
+            enableEnemyPhysics,
+            bagItems: save?.state.bag || { superpotion: 3, fullrestore: 2 },
+          };
+        } else {
         const customSpecies: string[] =
           Array.isArray(req.body?.speciesIds) && req.body.speciesIds.length > 0
             ? req.body.speciesIds
@@ -2058,6 +2146,7 @@ app.post('/api/battle/start', async (req, res) => {
           enableEnemyPhysics,
           bagItems: save?.state.bag || { superpotion: 3, fullrestore: 2 },
         };
+        }
         }
       }
     }
@@ -2245,12 +2334,23 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
         if (opp?.speciesNum && opp.speciesNum > 0) seenSet.add(opp.speciesNum);
       }
 
-      store.writeSave({
+      const nextWins =
+        (save.battleWins || 0) +
+        (snap.summary.winner === 'player' || snap.summary.winner === 'caught' ? 1 : 0);
+      const nextSaveDraft: GameSave = {
         ...save,
         state: nextState,
         lastBattleSummary: snap.summary,
         seenSpecies: Array.from(seenSet),
-      });
+        battleWins: nextWins,
+      };
+      const autoMedals = applyAutoMedalUnlocks(nextSaveDraft);
+      if (autoMedals.newlyUnlocked.length > 0) {
+        snap.newlyUnlockedMedals = autoMedals.newlyUnlocked;
+        snap.summary.narrativeBrief += `\n🏆 自动达成荣誉奖章：${autoMedals.newlyUnlocked.map(m => `${m.nameCn}(${m.reason})`).join('、')}。`;
+      }
+
+      store.writeSave(nextSaveDraft);
     }
   }
 
@@ -2781,6 +2881,336 @@ app.get('/api/bgm/stream', async (req, res) => {
   } catch (err: any) {
     if (!res.headersSent) res.status(502).json({ error: err?.message || '音频流代理失败' });
   }
+});
+
+// ---------- Chatu8-style Story Illustration (Main LLM / Separate LLM + NovelAI API) ----------
+app.get('/api/illustrations/:saveId/:fileName', (req, res) => {
+  const fullPath = resolveSafeIllustrationFilePath(req.params.saveId, req.params.fileName);
+  if (!fullPath || !fs.existsSync(fullPath)) {
+    return res.status(404).json({ error: '插图文件不存在' });
+  }
+  res.setHeader('Cache-Control', 'public, max-age=86400');
+  res.sendFile(fullPath);
+});
+
+app.post('/api/illustration/test-nai', async (req, res) => {
+  try {
+    const cfg = store.getConfig().illustration;
+    const apiKey = typeof req.body?.naiApiKey === 'string' ? req.body.naiApiKey : cfg.naiApiKey;
+    const baseUrl = typeof req.body?.naiBaseUrl === 'string' ? req.body.naiBaseUrl : cfg.naiBaseUrl;
+    const result = await testNovelAiConnection(apiKey, baseUrl);
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ ok: false, message: err?.message || String(err) });
+  }
+});
+
+app.post('/api/illustration/test-sample', async (req, res) => {
+  try {
+    const appCfg = store.getConfig();
+    const overrideCfg = req.body?.illustration
+      ? { ...appCfg.illustration, ...req.body.illustration }
+      : appCfg.illustration;
+    const samplePrompt =
+      String(req.body?.prompt || '').trim() ||
+      '1girl, pikachu, pokemon (creature), sunlit green meadow, floating clouds, cheerful smile, waving hand, wind blowing hair, adventure backpack, scenic landscape';
+    const result = await generateImageWithNovelAI(overrideCfg, {
+      scenePrompt: samplePrompt,
+      styleId: req.body?.styleId || overrideCfg.activeStyleId,
+      width: req.body?.width || overrideCfg.width,
+      height: req.body?.height || overrideCfg.height,
+    });
+    res.json({
+      ok: true,
+      dataUrl: `data:image/png;base64,${result.pngBuffer.toString('base64')}`,
+      seed: result.seed,
+      width: result.width,
+      height: result.height,
+      model: result.model,
+      styleName: result.styleName,
+      finalPositivePrompt: result.finalPositivePrompt,
+      finalNegativePrompt: result.finalNegativePrompt,
+    });
+  } catch (err: any) {
+    res.status(500).json({ ok: false, error: err?.message || String(err) });
+  }
+});
+
+app.post('/api/illustration/import-chatu8-preset', (req, res) => {
+  try {
+    const rawJson = req.body?.json;
+    const fallbackName = typeof req.body?.name === 'string' && req.body.name.trim() ? req.body.name.trim() : '导入的 Chatu8 预设';
+    const presets = importChatu8ContextPresets(rawJson, fallbackName);
+    if (presets.length === 0) {
+      return res.status(400).json({ ok: false, error: '未在 JSON 中识别出有效的 Chatu8 上下文预设（应包含 entries 数组）' });
+    }
+    res.json({ ok: true, presets });
+  } catch (err: any) {
+    res.status(400).json({ ok: false, error: err?.message || String(err) });
+  }
+});
+
+app.post('/api/illustration/import-tool-config', (req, res) => {
+  try {
+    const parsed = importChatu8ToolConfig(req.body?.json);
+    if (!parsed.toolCallConfig && !parsed.tailMessagesConfig) {
+      return res.status(400).json({
+        ok: false,
+        error: '未在 JSON 中识别出有效的 ToolCall 或 TailMessages 配置（需含 tool_call_config / tail_messages_config）',
+      });
+    }
+    res.json({ ok: true, ...parsed });
+  } catch (err: any) {
+    res.status(400).json({ ok: false, error: err?.message || String(err) });
+  }
+});
+
+app.post('/api/illustration/generate-for-message', async (req, res) => {
+  try {
+    const {
+      saveId,
+      messageId,
+      illustrationId,
+      mode = 'auto',
+      customPrompt,
+      customNegative,
+      captionOverride,
+      userExtraRequest,
+      styleId,
+      width,
+      height,
+      seed,
+    } = (req.body || {}) as {
+      saveId: string;
+      messageId: string;
+      illustrationId?: string;
+      mode?: 'auto' | 'reroll_image' | 'reroll_prompt_and_image';
+      customPrompt?: string;
+      customNegative?: string;
+      captionOverride?: string;
+      userExtraRequest?: string;
+      styleId?: string;
+      width?: number;
+      height?: number;
+      seed?: number;
+    };
+
+    const save = store.getSave(saveId);
+    if (!save) return res.status(404).json({ error: '存档不存在' });
+    const msg = save.messages.find(m => m.id === messageId);
+    if (!msg) return res.status(404).json({ error: '对应楼层消息不存在' });
+
+    const appCfg = store.getConfig();
+    const illCfg = appCfg.illustration;
+
+    if (!Array.isArray(msg.illustrations)) msg.illustrations = [];
+    const targetItem = illustrationId
+      ? msg.illustrations.find(i => i.id === illustrationId)
+      : msg.illustrations[0];
+
+    const manualPrompt = String(customPrompt ?? '').trim();
+    const fallbackCaption = String(captionOverride ?? '').trim() || targetItem?.caption || '剧情插图';
+
+    type PlannedScene = {
+      existing?: (typeof msg.illustrations)[number];
+      scene: GeneratedScenePrompt;
+      source: 'main_llm' | 'separate_llm' | 'manual';
+    };
+
+    const planned: PlannedScene[] = [];
+    let replaceWholeFloor = false;
+
+    if (manualPrompt) {
+      planned.push({
+        existing: targetItem,
+        source: 'manual',
+        scene: {
+          caption: fallbackCaption,
+          anchorText: targetItem?.anchorText,
+          tagThink: targetItem?.tagThink,
+          prompt: manualPrompt,
+          characters: targetItem?.characters,
+          recommendedWidth: targetItem?.width,
+          recommendedHeight: targetItem?.height,
+          orientation: targetItem?.orientation,
+        },
+      });
+    } else if ((mode === 'reroll_image' || mode === 'auto') && targetItem?.scenePrompt) {
+      planned.push({
+        existing: targetItem,
+        source: targetItem.source || 'separate_llm',
+        scene: {
+          caption: fallbackCaption,
+          anchorText: targetItem.anchorText,
+          tagThink: targetItem.tagThink,
+          prompt: targetItem.scenePrompt,
+          characters: targetItem.characters,
+          recommendedWidth: targetItem.width,
+          recommendedHeight: targetItem.height,
+          orientation: targetItem.orientation,
+        },
+      });
+    } else {
+      const generatedList = await generateIllustrationPromptWithSeparateLlm(
+        save,
+        msg,
+        appCfg,
+        String(userExtraRequest || ''),
+      );
+      if (illustrationId && targetItem) {
+        planned.push({
+          existing: targetItem,
+          source: 'separate_llm',
+          scene: {
+            ...generatedList[0],
+            anchorText: generatedList[0].anchorText || targetItem.anchorText,
+          },
+        });
+      } else {
+        replaceWholeFloor = true;
+        for (let i = 0; i < generatedList.length; i++) {
+          planned.push({
+            existing: undefined,
+            source: 'separate_llm',
+            scene: generatedList[i],
+          });
+        }
+      }
+    }
+
+    if (replaceWholeFloor && msg.illustrations.length > 0) {
+      for (const old of msg.illustrations) {
+        if (old?.imageUrl) deleteIllustrationFileByUrl(old.imageUrl);
+      }
+      msg.illustrations = [];
+    }
+
+    const createdItems: NonNullable<typeof msg.illustrations> = [];
+    let firstImageError: string | null = null;
+
+    for (const plan of planned) {
+      const { existing, scene, source } = plan;
+      let targetW = width || illCfg.width || 1216;
+      let targetH = height || illCfg.height || 832;
+
+      if (!width && !height) {
+        if (illCfg.useRecommendedSize !== false && scene.recommendedWidth && scene.recommendedHeight) {
+          targetW = scene.recommendedWidth;
+          targetH = scene.recommendedHeight;
+        } else if (scene.orientation) {
+          const longSide = Math.max(targetW, targetH);
+          const shortSide = Math.min(targetW, targetH);
+          if (scene.orientation === 'portrait') {
+            targetW = shortSide;
+            targetH = longSide;
+          } else if (scene.orientation === 'landscape') {
+            targetW = longSide;
+            targetH = shortSide;
+          } else if (scene.orientation === 'square') {
+            targetW = 1024;
+            targetH = 1024;
+          }
+        }
+      }
+
+      try {
+        const genRes = await generateImageWithNovelAI(illCfg, {
+          scenePrompt: scene.prompt,
+          characters: scene.characters,
+          styleId: styleId || illCfg.activeStyleId,
+          customNegative,
+          width: targetW,
+          height: targetH,
+          seed,
+          userName: save.state.trainer.name,
+        });
+
+        if (existing?.imageUrl) {
+          deleteIllustrationFileByUrl(existing.imageUrl);
+        }
+
+        const savedImg = saveIllustrationPng(save.id, genRes.pngBuffer);
+        const updatedItem = {
+          id: existing?.id || `ill_${crypto.randomBytes(5).toString('hex')}`,
+          source,
+          status: 'done' as const,
+          caption: String(captionOverride ?? '').trim() || scene.caption || existing?.caption || '剧情插图',
+          anchorText: scene.anchorText || existing?.anchorText,
+          tagThink: scene.tagThink,
+          scenePrompt: scene.prompt,
+          characters: genRes.characters,
+          finalPositivePrompt: genRes.finalPositivePrompt,
+          finalNegativePrompt: genRes.finalNegativePrompt,
+          styleId: genRes.styleId,
+          styleName: genRes.styleName,
+          model: genRes.model,
+          width: genRes.width,
+          height: genRes.height,
+          seed: genRes.seed,
+          orientation: scene.orientation,
+          imageUrl: savedImg.imageUrl,
+          error: undefined,
+          createdAt: new Date().toISOString(),
+        };
+
+        if (existing) {
+          Object.assign(existing, updatedItem);
+        } else {
+          msg.illustrations.push(updatedItem);
+        }
+        createdItems.push(updatedItem);
+      } catch (imgErr: any) {
+        const errMsg = imgErr?.message || String(imgErr);
+        if (!firstImageError) firstImageError = errMsg;
+        if (planned.length === 1) throw imgErr;
+        // For multi-image turns, preserve generated prompt slot as retryable error card instead of discarding prior successes!
+        const failedItem = {
+          id: existing?.id || `ill_${crypto.randomBytes(5).toString('hex')}`,
+          source,
+          status: 'error' as const,
+          caption: scene.caption || '剧情插图',
+          anchorText: scene.anchorText,
+          tagThink: scene.tagThink,
+          scenePrompt: scene.prompt,
+          characters: scene.characters,
+          width: targetW,
+          height: targetH,
+          orientation: scene.orientation,
+          error: errMsg,
+          createdAt: new Date().toISOString(),
+        };
+        msg.illustrations.push(failedItem);
+        createdItems.push(failedItem);
+      }
+    }
+
+    if (createdItems.every(it => it.status === 'error') && firstImageError) {
+      throw new Error(firstImageError);
+    }
+
+    const updatedSave = store.writeSave(save);
+    res.json({
+      ok: true,
+      save: updatedSave,
+      illustration: createdItems[0],
+      illustrations: createdItems,
+    });
+  } catch (err: any) {
+    res.status(500).json({ ok: false, error: err?.message || String(err) });
+  }
+});
+
+app.delete('/api/illustration/:saveId/:messageId/:illId', (req, res) => {
+  const save = store.getSave(req.params.saveId);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const msg = save.messages.find(m => m.id === req.params.messageId);
+  if (!msg || !Array.isArray(msg.illustrations)) return res.status(404).json({ error: '插图不存在' });
+  const idx = msg.illustrations.findIndex(i => i.id === req.params.illId);
+  if (idx < 0) return res.status(404).json({ error: '插图不存在' });
+  const [removed] = msg.illustrations.splice(idx, 1);
+  deleteIllustrationFileByUrl(removed?.imageUrl);
+  const updated = store.writeSave(save);
+  res.json({ ok: true, save: updated });
 });
 
 // ---------- Serve Built Client Static Files for Standalone Desktop App ----------

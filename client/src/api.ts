@@ -7,6 +7,9 @@ import type {
   BattleAiMode,
   BattlePlayerAction,
   BattleSnapshot,
+  Chatu8ContextPreset,
+  Chatu8TailMessagesConfig,
+  Chatu8ToolCallConfig,
   CustomUiConfig,
   CustomUiSavedSlot,
   DiyCharacterEntry,
@@ -26,6 +29,8 @@ import type {
   PokedexSpecies,
   PokemonSpriteStyle,
   SavePhoneData,
+  StoryIllustrationConfig,
+  StoryIllustrationItem,
   StoryPresetPack,
   UiTheme,
   UiThemeMode,
@@ -47,6 +52,7 @@ export interface AppConfig {
   ai: AiProviderConfig;
   aiProfiles: AiProfilesMap;
   judgeAi: JudgeAiConfig;
+  illustration: StoryIllustrationConfig;
   defaultUserPersona: string;
   activePresetId: string;
   utaha: UtahaPresetConfig;
@@ -667,7 +673,7 @@ export const api = {
       onDice?: (sequence: number[]) => void;
       onThought: (delta: string) => void;
       onText: (delta: string) => void;
-      onDone: (data: { save: GameSave; aiMessage: any }) => void;
+      onDone: (data: { save: GameSave; aiMessage: any; newlyUnlockedMedals?: { id: string; nameCn: string; reason: string }[] }) => void;
       onError: (msg: string) => void;
     },
   ) {
@@ -721,7 +727,7 @@ export const api = {
     handlers: {
       onThought: (delta: string) => void;
       onText: (delta: string) => void;
-      onDone: (data: { save: GameSave; aiMessage: any }) => void;
+      onDone: (data: { save: GameSave; aiMessage: any; newlyUnlockedMedals?: { id: string; nameCn: string; reason: string }[] }) => void;
       onError: (msg: string) => void;
     },
   ) {
@@ -774,4 +780,72 @@ export const api = {
     req<BgmSearchResponse>(`/api/bgm/search?q=${encodeURIComponent(q)}&pokemonOnly=${pokemonOnly ? '1' : '0'}`),
   resolveBgm: (payload: BgmResolvePayload) =>
     req<BgmResolveResponse>('/api/bgm/resolve', { method: 'POST', body: JSON.stringify(payload) }),
+
+  // Chatu8-style Story Illustration (NovelAI)
+  testNaiConnection: (naiApiKey: string, naiBaseUrl?: string) =>
+    req<{ ok: boolean; tierLabel?: string; anlas?: number; message: string }>('/api/illustration/test-nai', {
+      method: 'POST',
+      body: JSON.stringify({ naiApiKey, naiBaseUrl }),
+    }),
+  testNaiSample: (payload: {
+    illustration?: Partial<StoryIllustrationConfig>;
+    prompt?: string;
+    styleId?: string;
+    width?: number;
+    height?: number;
+  }) =>
+    req<{
+      ok: boolean;
+      dataUrl: string;
+      seed: number;
+      width: number;
+      height: number;
+      model: string;
+      styleName: string;
+      finalPositivePrompt: string;
+      finalNegativePrompt: string;
+    }>('/api/illustration/test-sample', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  importChatu8Preset: (json: unknown, name?: string) =>
+    req<{ ok: boolean; presets: Chatu8ContextPreset[] }>('/api/illustration/import-chatu8-preset', {
+      method: 'POST',
+      body: JSON.stringify({ json, name }),
+    }),
+  importChatu8ToolConfig: (json: unknown) =>
+    req<{
+      ok: boolean;
+      toolCallConfig?: Chatu8ToolCallConfig;
+      tailMessagesConfig?: Chatu8TailMessagesConfig;
+    }>('/api/illustration/import-tool-config', {
+      method: 'POST',
+      body: JSON.stringify({ json }),
+    }),
+  generateStoryIllustration: (payload: {
+    saveId: string;
+    messageId: string;
+    illustrationId?: string;
+    mode?: 'auto' | 'reroll_image' | 'reroll_prompt_and_image';
+    customPrompt?: string;
+    customNegative?: string;
+    captionOverride?: string;
+    userExtraRequest?: string;
+    styleId?: string;
+    width?: number;
+    height?: number;
+    seed?: number;
+  }) =>
+    req<{ ok: boolean; save: GameSave; illustration: StoryIllustrationItem; illustrations?: StoryIllustrationItem[] }>(
+      '/api/illustration/generate-for-message',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+  deleteStoryIllustration: (saveId: string, messageId: string, illId: string) =>
+    req<{ ok: boolean; save: GameSave }>(
+      `/api/illustration/${encodeURIComponent(saveId)}/${encodeURIComponent(messageId)}/${encodeURIComponent(illId)}`,
+      { method: 'DELETE' },
+    ),
 };

@@ -4,6 +4,7 @@ import type {
   BattleAiDifficulty,
   DynamicFieldSpec,
   PokemonInstance,
+  TrainerBattleStyleId,
 } from '../../shared/types';
 import { getTypeEffectiveness } from '../../shared/constants';
 import { store } from '../data/store';
@@ -31,6 +32,7 @@ export interface BattleAiContext {
   battle: Battle;
   field: DynamicFieldSpec;
   difficulty: BattleAiDifficulty;
+  opponentStyle?: TrainerBattleStyleId;
   playerAuras: AuraSpec[];
   opponentAuras: AuraSpec[];
   opponentMechanicsUsed: number;
@@ -287,6 +289,19 @@ const PIVOT_MOVES = new Set([
 const HAZARD_MOVES = new Set(['stealthrock', 'spikes', 'toxicspikes', 'stickyweb', 'stoneaxe', 'ceaselessedge']);
 
 const SCREEN_MOVES = new Set(['reflect', 'lightscreen', 'auroraveil']);
+const WEATHER_SET_MOVES: Record<string, string> = {
+  raindance: 'raindance',
+  sunnyday: 'sunnyday',
+  sandstorm: 'sandstorm',
+  snowscape: 'snow',
+  hail: 'hail',
+};
+const TERRAIN_SET_MOVES: Record<string, string> = {
+  electricterrain: 'electricterrain',
+  grassyterrain: 'grassyterrain',
+  psychicterrain: 'psychicterrain',
+  mistyterrain: 'mistyterrain',
+};
 
 const DYNAMIC_FIELD_TYPE_MULT: Record<string, Record<string, number>> = {
   wind_valley: { Flying: 1.2 },
@@ -947,6 +962,30 @@ function scoreStatusMove(
     return { score: p2Faster ? 36 : 74, reason: '开启顺风抢占全队速度线' };
   }
 
+  // 6.5 Weather / Terrain / Trick Room
+  if (WEATHER_SET_MOVES[mv.id]) {
+    const curW = (ctx.battle.field.weather || '').toLowerCase();
+    const targetW = WEATHER_SET_MOVES[mv.id];
+    const alreadyActive =
+      curW === targetW ||
+      ((targetW === 'snow' || targetW === 'hail') && (curW === 'snow' || curW === 'hail'));
+    if (alreadyActive) return { score: -50, reason: '相同天气已在场' };
+    return { score: ctx.opponentStyle === 'weather_terrain' ? 84 : 58, reason: `开启${store.getMoveCn(mv.id)}掌控天气` };
+  }
+  if (TERRAIN_SET_MOVES[mv.id]) {
+    const curT = (ctx.battle.field.terrain || '').toLowerCase();
+    if (curT === TERRAIN_SET_MOVES[mv.id]) return { score: -50, reason: '相同场地已在场' };
+    return { score: ctx.opponentStyle === 'weather_terrain' ? 82 : 56, reason: `展开${store.getMoveCn(mv.id)}增益场地` };
+  }
+  if (mv.id === 'trickroom') {
+    const trActive = Boolean(ctx.battle.field.pseudoWeather?.['trickroom']);
+    if (trActive) return { score: -60, reason: '戏法空间已生效无需撤销' };
+    return {
+      score: p2Faster ? -28 : (ctx.opponentStyle === 'trick_bulky' ? 86 : 64),
+      reason: '开启戏法空间逆转速度线',
+    };
+  }
+
   // 7. Haze / Clear Smog / Encore / Taunt / Trick Room / Yawn
   if (mv.id === 'haze') {
     const p1PosBoosts = Object.values(p1Act.boosts).reduce((a, b) => a + Math.max(0, b || 0), 0);
@@ -1284,6 +1323,71 @@ function scoreStayMoveCandidate(
     }
   }
 
+  // ---------- Trainer Tactical Style Bias (Gym Leaders / E4 / Champions) ----------
+  const style = ctx.opponentStyle;
+  if (style && profile.lookaheadDepth >= 1) {
+    const mvId = mv.id;
+    const isSelfBoost = Boolean(mv.category === 'Status' && mv.boosts && (mv.target === 'self' || mv.target === 'adjacentAllyOrSelf'));
+    const hasPosBoost = (p2Act.boosts.atk || 0) >= 1 || (p2Act.boosts.spa || 0) >= 1 || (p2Act.boosts.spe || 0) >= 1;
+    if (style === 'hyper_offense') {
+      if (mv.category !== 'Status' && est.effectiveness >= 1) {
+        score += 12 + (est.effectiveness >= 2 ? 6 : 0) + (est.effectivePriority > 0 ? 8 : 0);
+      } else if (mv.category === 'Status' && !isSelfBoost && mvId !== 'tailwind') {
+        score -= 14;
+      }
+    } else if (style === 'weather_terrain') {
+      if (WEATHER_SET_MOVES[mvId] || TERRAIN_SET_MOVES[mvId]) {
+        if (score > 0) score += 26;
+      } else if (mvId === 'auroraveil' || mvId === 'tailwind') {
+        if (score > 0) score += 12;
+      } else if (mv.category !== 'Status') {
+        const curW = (ctx.battle.field.weather || '').toLowerCase();
+        const curT = (ctx.battle.field.terrain || '').toLowerCase();
+        const weatherSynergy =
+          (curW === 'raindance' && (mv.type === 'Water' || mvId === 'thunder' || mvId === 'hurricane')) ||
+          (curW === 'sunnyday' && (mv.type === 'Fire' || mvId === 'solarbeam' || mvId === 'solarblade')) ||
+          ((curW === 'snow' || curW === 'hail') && (mv.type === 'Ice' || mvId === 'blizzard')) ||
+          (curW === 'sandstorm' && (mv.type === 'Rock' || mv.type === 'Ground')) ||
+          (curT === 'electricterrain' && mv.type === 'Electric') ||
+          (curT === 'grassyterrain' && mv.type === 'Grass') ||
+          (curT === 'psychicterrain' && mv.type === 'Psychic');
+        if (weatherSynergy && est.effectiveness >= 1) score += 14;
+      }
+    } else if (style === 'setup_sweep') {
+      if (isSelfBoost && score > 0) {
+        score += 22;
+      } else if (hasPosBoost && mv.category !== 'Status' && est.effectiveness >= 1) {
+        score += 12;
+      }
+    } else if (style === 'status_stall') {
+      if (
+        (mv.status || HAZARD_MOVES.has(mvId) || PROTECT_MOVES.has(mvId) || RECOVERY_MOVES.has(mvId) || mvId === 'yawn' || mvId === 'leechseed') &&
+        score > 0
+      ) {
+        score += 18;
+      } else if (mv.drain && score > 0) {
+        score += 12;
+      }
+    } else if (style === 'pivot_balance') {
+      if (PIVOT_MOVES.has(mvId) && score > 0) {
+        score += 22;
+      } else if ((SCREEN_MOVES.has(mvId) || mvId === 'defog' || mvId === 'rapidspin') && score > 0) {
+        score += 10;
+      }
+    } else if (style === 'trick_bulky') {
+      if (mvId === 'trickroom' && score > 0) {
+        score += 28;
+      } else if (
+        (mvId === 'counter' || mvId === 'mirrorcoat' || mvId === 'bodypress' || mvId === 'irondefense' || RECOVERY_MOVES.has(mvId) || SCREEN_MOVES.has(mvId)) &&
+        score > 0
+      ) {
+        score += 16;
+      } else if (trickRoom && mv.category !== 'Status' && est.effectiveness >= 1) {
+        score += 14;
+      }
+    }
+  }
+
   return { score, reason };
 }
 
@@ -1332,6 +1436,20 @@ function scoreVoluntarySwitchCandidate(
   // Strong reward if cand resists/laughs at player's best attack (< 28% chip) and threatens hard back!
   if (incomingPct <= 28 && matchup.myBest && matchup.myBest.expectedCurrentHpPct >= 55) {
     score += 34;
+  }
+
+  // Style-specific voluntary switch preference
+  if (ctx.opponentStyle === 'pivot_balance') {
+    score += 12;
+  } else if (ctx.opponentStyle === 'status_stall') {
+    score += 7;
+  } else if (ctx.opponentStyle === 'hyper_offense') {
+    score -= 10;
+  } else if (ctx.opponentStyle === 'setup_sweep') {
+    const activeP2 = ctx.battle.p2.active[0];
+    if (activeP2 && ((activeP2.boosts.atk || 0) >= 1 || (activeP2.boosts.spa || 0) >= 1 || (activeP2.boosts.spe || 0) >= 1)) {
+      score -= 26;
+    }
   }
 
   // Anti-loop penalty so AI never ping-pongs switches endlessly

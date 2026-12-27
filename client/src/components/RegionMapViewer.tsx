@@ -123,6 +123,93 @@ function findMatchingSpot(spots: MapSpot[], loc: string): MapSpot | null {
   return null;
 }
 
+interface SpecialStageShortcut {
+  id: string;
+  icon: string;
+  label: string;
+  regionName?: string;
+  islandName?: string;
+  spotName?: string;
+  travelRegion: string;
+  travelLocation: string;
+  desc: string;
+  awardHint: string;
+}
+
+const SPECIAL_STAGE_SHORTCUTS: SpecialStageShortcut[] = [
+  {
+    id: 'alto_mare',
+    icon: '💧',
+    label: '水都奥多马雷',
+    regionName: '城都',
+    spotName: '奥多马雷',
+    travelRegion: '城都地区',
+    travelLocation: '水都奥多马雷',
+    desc: '水上迷宫运河之城，可参加运河水上竞速赛、邂逅拉帝亚斯/拉帝欧斯并探访秘密花园与心之水滴。',
+    awardHint: '水都心之水滴纪念章',
+  },
+  {
+    id: 'orudoran',
+    icon: '💠',
+    label: '欧鲁德朗城 & 初始之树',
+    regionName: '关都',
+    spotName: '欧鲁德朗城',
+    travelRegion: '关都地区',
+    travelLocation: '欧鲁德朗城',
+    desc: '波导勇者亚朗传说的古堡，每年举办古装波导庆典；城外矗立着由梦幻与雷吉三神柱守护的世界初始之树。',
+    awardHint: '波导勇者纪念章',
+  },
+  {
+    id: 'orange_islands',
+    icon: '🌴',
+    label: '橘子群岛',
+    regionName: '关都',
+    islandName: '橘子群岛',
+    travelRegion: '橘子群岛',
+    travelLocation: '柑橘岛',
+    desc: '热带群岛南十字星四道馆（小茜/丹帝/阿义/琉璃）与橘子联盟首席训练家勇次的专属舞台。',
+    awardHint: '橘子群岛南十字星奖杯',
+  },
+  {
+    id: 'battle_frontier',
+    icon: '🗼',
+    label: '对战开拓区',
+    regionName: '城都',
+    spotName: '对战开拓区',
+    travelRegion: '城都地区',
+    travelLocation: '对战开拓区',
+    desc: '汇聚对战塔、工厂、金字塔等顶尖设施的高阶竞技圣地，可挑战达拉、莉拉、神代、桄榔等开拓首脑。',
+    awardHint: '开拓象征 / 开拓印花',
+  },
+  {
+    id: 'fula_city',
+    icon: '🍃',
+    label: '风来城（风节）',
+    travelRegion: '风来城',
+    travelLocation: '风来城 · 圣火广场',
+    desc: '依赖风力与洛奇亚之风运转的滨海小城，举办热闹的风节捉宝大会，隐藏着幻之宝可梦捷拉奥拉与永燃圣火事件。',
+    awardHint: '风来城永火之风纪念章',
+  },
+  {
+    id: 'orre_region',
+    icon: '🔮',
+    label: '欧雷地区（暗影）',
+    travelRegion: '欧雷地区',
+    travelLocation: '法纳克市',
+    desc: '黄沙漫天、几乎无野生宝可梦的外传沙漠大区，暗影兵团密码团出没，可在阿盖特村圣石祭坛净化暗影宝可梦。',
+    awardHint: '欧雷净化者纪念章',
+  },
+  {
+    id: 'ranger_regions',
+    icon: '🧭',
+    label: '巡护员地区',
+    travelRegion: '菲欧雷地区',
+    travelLocation: '秋风镇 · 巡护员联盟',
+    desc: '菲欧雷 / 阿尔米亚 / 奥卜利比亚三大巡护员舞台，以捕猎游标与自然协作守护生态、协助传说宝可梦。',
+    awardHint: '自然保护 / 巡护员特别功勋',
+  },
+];
+
 interface RegionMapViewerProps {
   compact?: boolean;
   onCloseModal?: () => void;
@@ -138,6 +225,8 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
   const [catFilter, setCatFilter] = useState({ town: true, road: false, special: false });
   const [labelSize, setLabelSize] = useState(11);
   const [selectedSpot, setSelectedSpot] = useState<MapSpot | null>(null);
+  const [selectedSpecialStage, setSelectedSpecialStage] = useState<SpecialStageShortcut | null>(null);
+  const pendingSpotJumpRef = useRef<MapSpot | null>(null);
   const [imgFallback, setImgFallback] = useState(false);
 
   // Pan & zoom transform state
@@ -196,7 +285,12 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
     setTx(0);
     setTy(0);
     setImgFallback(false);
-    setSelectedSpot(null);
+    if (pendingSpotJumpRef.current) {
+      setSelectedSpot(pendingSpotJumpRef.current);
+      pendingSpotJumpRef.current = null;
+    } else {
+      setSelectedSpot(null);
+    }
   }, [activeRegion, subIslandIdx]);
 
   // Determine if current player location matches a spot in the current map view
@@ -288,6 +382,65 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
     setTab('story');
   };
 
+  const handleJumpSpecialStage = (stage: SpecialStageShortcut) => {
+    setSelectedSpecialStage(stage);
+    if (stage.regionName) {
+      const targetMap = maps.find(m => m.name === stage.regionName);
+      if (targetMap) {
+        if (stage.islandName && targetMap.islands) {
+          const idx = targetMap.islands.findIndex(is => is.name.includes(stage.islandName!));
+          setActiveRegion(targetMap.name);
+          setSubIslandIdx(idx >= 0 ? idx : -1);
+          setSelectedSpot(null);
+          return;
+        }
+        const spots = collectSpots(targetMap);
+        const hit = stage.spotName ? spots.find(sp => sp.name === stage.spotName || sp.name.includes(stage.spotName!)) : null;
+        setShowSpots(true);
+        if (hit && hit.cat === 'special') {
+          setCatFilter(f => ({ ...f, special: true }));
+        }
+        if (targetMap.name === activeRegion && subIslandIdx === -1) {
+          setSelectedSpot(hit || null);
+        } else {
+          pendingSpotJumpRef.current = hit || null;
+          setActiveRegion(targetMap.name);
+          setSubIslandIdx(-1);
+        }
+        return;
+      }
+    }
+    setSelectedSpot(null);
+  };
+
+  const handlePlanSpecialTravel = (stage: SpecialStageShortcut) => {
+    setPendingStoryDraft(`我决定跨越航线/旅途，启程前往剧场版与特别舞台【${stage.travelRegion} · ${stage.travelLocation}】！`);
+    showToast(`已将前往「${stage.label}」的意向填入行动框（将自动唤醒对应世界书设定）！`);
+    setSelectedSpecialStage(null);
+    if (onCloseModal) onCloseModal();
+    setTab('story');
+  };
+
+  const handleCheatSpecialTeleport = async (stage: SpecialStageShortcut) => {
+    if (!currentSave) return;
+    const updated = await api.saveGame({
+      ...currentSave,
+      state: {
+        ...currentSave.state,
+        environment: {
+          ...currentSave.state.environment,
+          region: stage.travelRegion,
+          location: stage.travelLocation,
+        },
+      },
+    });
+    setCurrentSave(updated);
+    showToast(`[作弊瞬移] 已抵达【${stage.travelRegion} · ${stage.travelLocation}】！`);
+    setSelectedSpecialStage(null);
+    if (onCloseModal) onCloseModal();
+    setTab('story');
+  };
+
   if (maps.length === 0) {
     return (
       <div className="card" style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>
@@ -336,6 +489,92 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
             </button>
           )}
         </div>
+
+        {/* Movie & Spin-off Special Stage Quick Bar */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 5,
+            flexWrap: 'wrap',
+            paddingTop: 6,
+            borderTop: '1px dashed var(--border-color)',
+          }}
+        >
+          <span style={{ fontSize: 11.5, fontWeight: 800, color: 'var(--accent)', marginRight: 2 }}>
+            🎬 剧场版与特殊舞台速达：
+          </span>
+          {SPECIAL_STAGE_SHORTCUTS.map(st => (
+            <button
+              key={st.id}
+              type="button"
+              className={`btn ${selectedSpecialStage?.id === st.id ? 'btn-gold' : ''}`}
+              style={{ padding: '2px 8px', fontSize: 11 }}
+              title={st.desc}
+              onClick={() => handleJumpSpecialStage(st)}
+            >
+              {st.icon} {st.label}
+            </button>
+          ))}
+        </div>
+
+        {selectedSpecialStage && (
+          <div
+            style={{
+              padding: '8px 10px',
+              borderRadius: 8,
+              background: 'var(--bg-subtle)',
+              border: '1px solid var(--accent)',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: 10,
+              flexWrap: 'wrap',
+              fontSize: 12,
+            }}
+          >
+            <div style={{ flex: 1, minWidth: 240 }}>
+              <div style={{ fontWeight: 800, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span>{selectedSpecialStage.icon} {selectedSpecialStage.label}</span>
+                <span className="tag-badge" style={{ fontSize: 10.5 }}>🏅 限定荣誉：{selectedSpecialStage.awardHint}</span>
+                {!selectedSpecialStage.regionName && (
+                  <span className="tag-badge" style={{ fontSize: 10.5 }}>📖 独立剧情舞台（无独立贴图）</span>
+                )}
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 3, lineHeight: 1.45 }}>
+                {selectedSpecialStage.desc}
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ padding: '4px 10px', fontSize: 11.5 }}
+                onClick={() => handlePlanSpecialTravel(selectedSpecialStage)}
+              >
+                <Navigation size={12} /> 填入前往行动
+              </button>
+              {config.cheatMode && currentSave && (
+                <button
+                  type="button"
+                  className="btn btn-gold"
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  onClick={() => handleCheatSpecialTeleport(selectedSpecialStage)}
+                >
+                  ✈️ [作弊] 瞬移到此舞台
+                </button>
+              )}
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '3px 6px' }}
+                onClick={() => setSelectedSpecialStage(null)}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Map Filter & Zoom Controls */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: 12 }}>

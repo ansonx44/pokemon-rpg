@@ -8,6 +8,7 @@ import {
   type HonorGalleryMeta,
   type HonorMedalDef,
   type HonorMedalShape,
+  type MedalUnlockMode,
 } from './honor-medals';
 import type { BadgeGalleryCategoryId } from './identity-ui';
 
@@ -19,6 +20,7 @@ export {
   type HonorGalleryMeta,
   type HonorMedalDef,
   type HonorMedalShape,
+  type MedalUnlockMode,
 };
 
 export interface OfficialBadgeDef {
@@ -2027,7 +2029,7 @@ export interface ResolvedBadgeCase {
 }
 
 const NON_GYM_HONOR_HINT_RE =
-  /缎带|华丽|冠军|大会|奖杯|奖章|象征|印花|打印|对战塔|对战树|对战地铁|对战屋|开拓区|学徽|育成|监察官|勋章|徽记|护符|公主钥匙|橘子群岛|南十字星|珊瑚眼|海宝|刺壳|琉璃|纪念|搭档|羁绊|努力|足迹|闪光|名人堂|殿堂|洗翠|八大师|好莱坞|演艺|银幕|霸主|彩虹火箭队|图鉴|证书|表彰状/;
+  /缎带|华丽|冠军|大会|奖杯|奖章|象征|印花|打印|对战塔|对战树|对战地铁|对战屋|开拓区|学徽|育成|监察官|勋章|徽记|护符|公主钥匙|橘子群岛|南十字星|珊瑚眼|海宝|刺壳|琉璃|纪念|搭档|羁绊|努力|足迹|闪光|名人堂|殿堂|洗翠|八大师|好莱坞|演艺|银幕|霸主|彩虹火箭队|图鉴|证书|表彰状|水都|奥多马雷|心之水滴|波导勇者|欧鲁德朗|风来城|风节|永火之风|欧雷|净化者/;
 
 function matchHonorMedal(rawTok: string): HonorMedalDef | undefined {
   const nFull = normBadgeToken(rawTok);
@@ -2040,7 +2042,7 @@ function matchHonorMedal(rawTok: string): HonorMedalDef | undefined {
   });
   if (exact) return exact;
   // Loose containment match on distinctive names/aliases (>=3 chars)
-  const nCompact = nFull.replace(/(荣誉|纪念|优胜|特别|正式|官方)/g, '');
+  const nCompact = nFull.replace(/(荣誉|纪念|优胜|特别|正式|官方|联盟)/g, '');
   return ALL_HONOR_MEDALS.find(m => {
     const nm = normBadgeToken(m.nameCn);
     if (nm.length >= 3 && (nFull.includes(nm) || nCompact.includes(nm))) return true;
@@ -2055,6 +2057,51 @@ function matchHonorMedal(rawTok: string): HonorMedalDef | undefined {
       );
     });
   });
+}
+
+function pickNextUnownedRouteHonor(rawTok: string, ownedHonorIds: Set<string>): HonorMedalDef | undefined {
+  const s = String(rawTok || '').trim();
+  let pool: HonorMedalDef[] = [];
+  if (/护符/.test(s)) {
+    pool = ALL_HONOR_MEDALS.filter(m => m.careerSubGroup === 'wild');
+  } else if (/徽记/.test(s)) {
+    pool = ALL_HONOR_MEDALS.filter(m => m.careerSubGroup === 'org');
+  } else if (/学徽/.test(s)) {
+    pool = ALL_HONOR_MEDALS.filter(m => m.careerSubGroup === 'academic');
+  } else if (/育成章/.test(s)) {
+    pool = ALL_HONOR_MEDALS.filter(m => m.careerSubGroup === 'care');
+  } else if (/警务|君莎|搜查|秩序|巡警|专案/.test(s) && /勋章/.test(s)) {
+    pool = ALL_HONOR_MEDALS.filter(m => m.careerSubGroup === 'order');
+  } else if (/缎带/.test(s) && !/冠军|努力|足迹|挚友|经典|许愿|纪念/.test(s)) {
+    pool = ALL_HONOR_MEDALS.filter(m => m.category === 'contest');
+  }
+  return pool.find(m => !ownedHonorIds.has(m.id));
+}
+
+function assignHonorWithRouteFallback(
+  rawTok: string,
+  rawStr: string,
+  ownedHonorIds: Set<string>,
+  matchedRawByBadgeId: Record<string, string>,
+): HonorMedalDef | undefined {
+  const hit = matchHonorMedal(rawTok);
+  if (hit && !ownedHonorIds.has(hit.id)) {
+    ownedHonorIds.add(hit.id);
+    matchedRawByBadgeId[hit.id] = rawStr;
+    return hit;
+  }
+  if (hit && ownedHonorIds.has(hit.id) && matchedRawByBadgeId[hit.id] === rawStr) {
+    return hit;
+  }
+  // Free-form route award from story LLM (e.g. "森林叶影护符", "火箭队据点徽记", "华蓝华丽缎带")
+  // -> automatically fill next unowned slot in that route's gallery while preserving original title!
+  const nextSlot = pickNextUnownedRouteHonor(rawTok, ownedHonorIds);
+  if (nextSlot) {
+    ownedHonorIds.add(nextSlot.id);
+    matchedRawByBadgeId[nextSlot.id] = rawStr;
+    return nextSlot;
+  }
+  return hit;
 }
 
 /**
@@ -2110,10 +2157,8 @@ export function resolveBadgeCase(rawBadges: string[] | undefined | null, current
 
       // First check if the entire segment directly matches an Honor Medal (prevents e.g. "神奥冠军奖章" from being stripped into "冠军奖章")
       if (NON_GYM_HONOR_HINT_RE.test(seg) && !/[,，、]/.test(seg)) {
-        const directHonor = matchHonorMedal(seg);
+        const directHonor = assignHonorWithRouteFallback(seg, rawStr, ownedHonorIds, matchedRawByBadgeId);
         if (directHonor) {
-          ownedHonorIds.add(directHonor.id);
-          matchedRawByBadgeId[directHonor.id] = rawStr;
           continue;
         }
       }
@@ -2153,11 +2198,8 @@ export function resolveBadgeCase(rawBadges: string[] | undefined | null, current
 
         // Try Honor Medal first when token looks like a non-gym ribbon/medal/symbol/charm
         if (NON_GYM_HONOR_HINT_RE.test(tok)) {
-          const honorHit = matchHonorMedal(tok);
-          if (honorHit) {
-            ownedHonorIds.add(honorHit.id);
-            matchedRawByBadgeId[honorHit.id] = rawStr;
-          } else if (!extraCustomBadges.includes(rawStr)) {
+          const honorHit = assignHonorWithRouteFallback(tok, rawStr, ownedHonorIds, matchedRawByBadgeId);
+          if (!honorHit && !extraCustomBadges.includes(rawStr)) {
             // Never fall through to fuzzy Gym Badge matching (e.g. prevent "彩虹火箭队纪念章" from matching 关都·彩虹徽章)
             extraCustomBadges.push(rawStr);
           }

@@ -12,8 +12,10 @@ import {
   type HonorMedalDef,
   type OfficialBadgeDef,
 } from '@shared/badges';
-import { TYPE_COLORS } from '@shared/constants';
+import { DYNAMIC_FIELDS, TYPE_COLORS } from '@shared/constants';
 import { resolveIdentityUiProfile, type BadgeGalleryCategoryId } from '@shared/identity-ui';
+import { evaluateMedalProgress, getMedalUnlockInfo } from '@shared/medal-evaluator';
+import { findOfficialTrainerByBadgeId, TRAINER_BATTLE_STYLES } from '@shared/trainers-roster';
 import type { GameSave } from '@shared/types';
 import { api } from '../api';
 
@@ -580,6 +582,7 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
                       const isSelected = selected?.kind === 'honor' && selected.def.id === medal.id;
                       const isPolished = polishedId === medal.id;
                       const accentOverride = medal.careerSubGroup === 'org' && idProfile.orgMeta ? idProfile.orgMeta.accentColor : undefined;
+                      const autoProg = !isOwned ? evaluateMedalProgress(save, medal.id) : null;
                       return (
                         <button
                           key={medal.id}
@@ -603,8 +606,8 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
                               ? medal.nameCn.replace(/^组织/, idProfile.orgMeta.name)
                               : medal.nameCn}
                           </div>
-                          <div style={{ fontSize: 10, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
-                            {medal.originCn.split('·')[0].trim()}
+                          <div style={{ fontSize: 10, color: autoProg ? 'var(--accent)' : 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
+                            {autoProg ? `⚙️ ${autoProg.current}/${autoProg.target}` : medal.originCn.split('·')[0].trim()}
                           </div>
                         </button>
                       );
@@ -621,6 +624,19 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
           const b = selected.def;
           const isOwned = resolved.ownedBadgeIds.has(b.id);
           const primaryTypeEn = TYPE_CN_TO_EN[b.typeCn.split('/')[0]] || 'Normal';
+          const leader = findOfficialTrainerByBadgeId(b.id);
+          const styleMeta = leader ? TRAINER_BATTLE_STYLES[leader.style] : null;
+          const fieldMeta = leader ? DYNAMIC_FIELDS[leader.fieldId] : null;
+          const mechLabel =
+            leader?.mechanic === 'mega'
+              ? 'Mega进化'
+              : leader?.mechanic === 'zmove'
+                ? 'Z招式'
+                : leader?.mechanic === 'dynamax'
+                  ? '极巨化'
+                  : leader?.mechanic === 'tera'
+                    ? `太晶化(${leader.teraType || b.typeCn})`
+                    : '';
           return (
             <div className="card" style={{ padding: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 13, flex: 1, minWidth: 260 }}>
@@ -646,6 +662,7 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
                     <span className="type-pill" style={{ background: TYPE_COLORS[primaryTypeEn] || '#64748b', fontSize: 10.5 }}>
                       {b.typeCn}
                     </span>
+                    <span className="tag-badge" style={{ fontSize: 10.5 }}>⚔️ 实战道馆挑战</span>
                     <span className="tag-badge" style={{ fontSize: 10.5, color: isOwned ? 'var(--success)' : 'var(--text-muted)', borderColor: isOwned ? 'var(--success)' : undefined }}>
                       {isOwned ? '✓ 已点亮收藏' : '未获得'}
                     </span>
@@ -656,7 +673,18 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
                   <div style={{ fontSize: 12, color: 'var(--text-secondary)', display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                     <span>🏛️ 地点：<strong>{b.locationDetailCn}</strong></span>
                     <span>👤 颁发者：<strong>{b.giverCn || '道馆馆主'}</strong></span>
+                    {styleMeta && (
+                      <span>🎯 战术风格：<strong>{styleMeta.icon} {styleMeta.labelCn}</strong></span>
+                    )}
+                    {fieldMeta && (
+                      <span>🏟️ 招牌场地：<strong>{fieldMeta.nameCn}</strong></span>
+                    )}
                   </div>
+                  {leader && (
+                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                      ⚔️ 预设配置（按当前队伍去最高/最低平均等级动态缩放 {leader.team.length} 只阵容{mechLabel ? ` · 招牌机制：${mechLabel}` : ''}）：{leader.tacticCn}
+                    </div>
+                  )}
                 </div>
               </div>
               {cheatMode && (
@@ -682,6 +710,8 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
               ? m.nameCn.replace(/^组织/, idProfile.orgMeta.name)
               : m.nameCn;
           const accentOverride = m.careerSubGroup === 'org' && idProfile.orgMeta ? idProfile.orgMeta.accentColor : undefined;
+          const unlockInfo = getMedalUnlockInfo(m);
+          const progress = evaluateMedalProgress(save, m.id);
           return (
             <div className="card" style={{ padding: 13, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 13, flex: 1, minWidth: 260 }}>
@@ -700,10 +730,19 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
                 >
                   <HonorMedalIcon medal={m} owned={isOwned} size={52} accentOverride={accentOverride} />
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, flex: 1 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                     <strong style={{ fontSize: 15 }}>{displayName}</strong>
                     <span className="tag-badge" style={{ fontSize: 10.5 }}>{m.subGroup}</span>
+                    <span
+                      className="tag-badge"
+                      style={{
+                        fontSize: 10.5,
+                        color: unlockInfo.unlockMode === 'auto' ? 'var(--accent)' : unlockInfo.unlockMode === 'battle' ? 'var(--danger)' : 'var(--gold)',
+                      }}
+                    >
+                      {unlockInfo.modeIcon} {unlockInfo.modeLabelCn}
+                    </span>
                     <span className="tag-badge" style={{ fontSize: 10.5, color: isOwned ? 'var(--success)' : 'var(--text-muted)', borderColor: isOwned ? 'var(--success)' : undefined }}>
                       {isOwned ? '✓ 已点亮收藏' : '未获得'}
                     </span>
@@ -711,7 +750,30 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
                   <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                     {m.nameEn} · 出处：{m.originCn} · 颁发：{m.giverCn}
                   </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>{m.descCn}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.45 }}>{m.descCn}</div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-primary)', background: 'var(--bg-subtle)', padding: '5px 8px', borderRadius: 6, border: '1px solid var(--border-color)' }}>
+                    <strong>🎯 获得条件：</strong>{unlockInfo.conditionCn}
+                  </div>
+                  {progress && (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: 3, marginTop: 2 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: 'var(--text-secondary)', gap: 8, flexWrap: 'wrap' }}>
+                        <span>
+                          当前进度：<strong>{progress.current} / {progress.target} {progress.unit}</strong> ({progress.percent}%)
+                        </span>
+                        {progress.detailCn && <span style={{ color: 'var(--text-muted)' }}>{progress.detailCn}</span>}
+                      </div>
+                      <div style={{ height: 6, borderRadius: 99, background: 'var(--bg-subtle)', overflow: 'hidden', border: '1px solid var(--border-color)' }}>
+                        <div
+                          style={{
+                            width: `${Math.max(progress.current > 0 ? 4 : 0, progress.percent)}%`,
+                            height: '100%',
+                            background: isOwned || progress.met ? 'var(--success)' : 'linear-gradient(90deg, var(--accent), var(--gold))',
+                            transition: 'width 0.3s ease',
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
               {cheatMode && (

@@ -4154,3 +4154,101 @@ body {
   line-height: 1.5;
   flex-shrink: 0;
 }
+
+/* ==================== CHATU8-STYLE STORY ILLUSTRATION GALLERY ==================== */
+.story-ill-gallery {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.story-ill-gallery.inline-embedded {
+  margin: 14px auto 18px;
+  max-width: 760px;
+}
+
+.story-ill-gallery.inline-embedded .story-ill-img-wrap img {
+  max-height: 560px;
+}
+
+.story-ill-loading {
+  padding: 10px 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--bg-subtle);
+}
+
+.story-ill-card {
+  overflow: hidden;
+  border-color: var(--border-strong);
+}
+
+.story-ill-head {
+  padding: 8px 11px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-color);
+}
+
+.story-ill-img-wrap {
+  position: relative;
+  cursor: zoom-in;
+  background: #0b1120;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  overflow: hidden;
+}
+
+.story-ill-img-wrap img {
+  display: block;
+  width: 100%;
+  max-height: 520px;
+  object-fit: contain;
+  transition: transform 0.2s ease;
+}
+
+.story-ill-img-wrap:hover img {
+  transform: scale(1.01);
+}
+
+.story-ill-zoom-hint {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.78);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 700;
+  opacity: 0;
+  transition: opacity 0.16s ease;
+  pointer-events: none;
+}
+
+.story-ill-img-wrap:hover .story-ill-zoom-hint {
+  opacity: 1;
+}
+
+.story-ill-editor {
+  padding: 10px 12px;
+  border-top: 1px dashed var(--border-color);
+  background: var(--bg-panel);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

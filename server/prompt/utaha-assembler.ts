@@ -15,6 +15,7 @@ import type {
   WorldbookInspectResponse,
 } from '../../shared/types';
 import crypto from 'node:crypto';
+import vm from 'node:vm';
 import {
   BUILTIN_AURAS,
   DEFAULT_BOX_NAMES,
@@ -29,12 +30,17 @@ import {
   normalizeAuraSpec,
   resolveTrainerAuras,
 } from '../../shared/constants';
+import { resolveBadgeCase } from '../../shared/badges';
+import { buildAwardReferencePromptBlock } from '../../shared/medal-evaluator';
+import { resolveIdentityUiProfile } from '../../shared/identity-ui';
 import { store } from '../data/store';
 import { diyRegistry } from '../data/diy-registry';
 import type { ChatMessage } from '../ai/providers';
 import { sanitizePromptForStandalone } from './preset-manager';
 import { StMacroContext } from './macro-eval';
 import { buildPhoneStoryContextBlock } from '../phone/phone-service';
+import { buildMainLlmIllustrationInstruction, extractMainLlmImagePrompts } from '../illustration/nai-service';
+import { calculatePokemonStatsSummary } from '../battle/modded-engine';
 import { ensureLearnedMoves, normalizeMoveId, normalizeTmBagKey, parseTmBagKey, rollInnateEggMoves, sanitizeActiveMoves } from '../battle/move-pool';
 import { formatDiceSequenceForPrompt, generateTurnDiceSequence, rollPokemonPotentialIvs, rollRandomNature } from '../dice';
 
@@ -45,18 +51,202 @@ function applyUserMacros(text: string, userName: string): string {
     .trim();
 }
 
+/**
+ * Safely evaluate SillyTavern Card 14.5 EJS conditional blocks (<%_ ... _%> / <% ... %>)
+ * against the active GameSave state so multi-route entries (<身份主线>, <彩虹火箭队>, <联盟大会>,
+ * <坂木>, <小智>) inject ONLY the branch matching the player's current identity & progression!
+ */
+export function evaluateWorldbookEjs(
+  template: string,
+  save?: GameSave | null,
+  comment = '',
+): string {
+  if (!template || !template.includes('<%')) return template || '';
+
+  const state = save?.state;
+  const rawIdentity = String(state?.trainer?.identity || '训练家').trim();
+  const idProfile = resolveIdentityUiProfile(rawIdentity, state?.trainer?.origin);
+
+  // Enhance Card 14.5 <身份主线> org check so custom orgs & 宝可梦巡护员 also activate the [{组织名}] branch
+  let prepared = template;
+  if (comment.includes('身份主线')) {
+    prepared = prepared.replace(
+      /\/火箭队\|海洋队\|熔岩队\|银河队\|等离子队\|闪焰队\|骷髅队\|以太\|天星队\|探索者队\|抢夺队\|呐喊团\/\.test\(zsId\)/g,
+      '(/火箭队|海洋队|熔岩队|银河队|等离子队|闪焰队|骷髅队|以太|天星队|探索者队|抢夺队|呐喊团|巡护员|组织成员|帮派|军团/.test(zsId))',
+    );
+  }
+
+  // Build read-only getvar('stat_data.xxx', { defaults }) bridge mapped from standalone GameSave
+  const rawScheduleBlob = [
+    state?.quests?.main || '',
+    ...(state?.quests?.legend || []),
+    state?.worldEvents?.regionNews || '',
+    state?.worldEvents?.nearby || '',
+  ]
+    .filter(Boolean)
+    .join('｜');
+  const scheduleSignals = /大会|登记|选手村|开幕|预选|抽签|十六强|16强|八强|8强|四强|半决赛|准决赛|决赛|宣战|降临|反攻|追击|决战|巡回|落幕/.test(
+    rawScheduleBlob,
+  )
+    ? rawScheduleBlob
+    : '';
+  const legendText = (state?.quests?.legend || []).join('；');
+  const commandLv = state?.trainer?.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
+  const dateText =
+    save && Array.isArray(save.messages) && save.messages.length > 0
+      ? state?.environment?.date || 'Day 1'
+      : '';
+
+  const getvar = (varPath: string, opts?: { defaults?: any }) => {
+    const key = String(varPath || '').trim();
+    const def = opts && 'defaults' in opts ? opts.defaults : '';
+    switch (key) {
+      case 'stat_data.训练家.身份':
+        return rawIdentity || def;
+      case 'stat_data.训练家.可命令等级':
+        return commandLv;
+      case 'stat_data.环境.赛程':
+        return scheduleSignals || def;
+      case 'stat_data.任务.传说':
+        return legendText || def;
+      case 'stat_data.环境.日期':
+        return dateText;
+      case 'stat_data.环境.地区':
+        return state?.environment?.region || def;
+      case 'stat_data.环境.地点':
+        return state?.environment?.location || def;
+      default:
+        return def;
+    }
+  };
+
+  try {
+    const tokenRe = /<%([_=-]?)([\s\S]*?)[_-]?%>/g;
+    const lines: string[] = ['let __out = "";'];
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    while ((match = tokenRe.exec(prepared)) !== null) {
+      if (match.index > lastIndex) {
+        lines.push(`__out += ${JSON.stringify(prepared.slice(lastIndex, match.index))};`);
+      }
+      const mode = match[1];
+      const expr = match[2] || '';
+      if (mode === '=' || mode === '-') {
+        lines.push(`__out += String(${expr});`);
+      } else {
+        lines.push(expr);
+      }
+      lastIndex = tokenRe.lastIndex;
+    }
+    if (lastIndex < prepared.length) {
+      lines.push(`__out += ${JSON.stringify(prepared.slice(lastIndex))};`);
+    }
+    lines.push('__out;');
+
+    const rendered = String(
+      vm.runInNewContext(lines.join('\n'), { getvar }, { timeout: 500 }),
+    );
+
+    let result = rendered.replace(/\n{3,}/g, '\n\n').trim();
+    if (comment.includes('身份主线') && idProfile.isOrgMember && idProfile.orgMeta?.name) {
+      result = result.replace(/\{组织名\}/g, idProfile.orgMeta.name);
+    }
+    return result;
+  } catch {
+    // Safe fallback if a user custom worldbook entry contains malformed EJS syntax
+    return prepared.replace(/<%[\s\S]*?%>/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  }
+}
+
+/**
+ * Card 14.5 Wild Pokemon Totem Sync:
+ * When a wild-Pokemon save collects >= 5 Wild Charms (护符), slot #1 self Pokemon automatically
+ * ascends to Totem (霸主, battle & summary HP x2). Returns true if state was mutated.
+ */
+export function syncWildTotemBossStatus(state: TrainerStateSnapshot): boolean {
+  if (!state?.trainer || !Array.isArray(state.party) || state.party.length === 0) return false;
+  const prof = resolveIdentityUiProfile(state.trainer.identity, state.trainer.origin);
+  if (!prof.isWildPokemon) return false;
+
+  const badgeCase = resolveBadgeCase(state.trainer.badges, state.environment?.region);
+  const wildCharms = badgeCase.byCareerSubGroupCounts.wild?.owned || 0;
+  const selfMon = state.party[0];
+  if (wildCharms >= 5 && (!selfMon.bossKind || selfMon.bossKind === 'none')) {
+    const oldMax = selfMon.maxHp || 0;
+    const oldCur = selfMon.currentHp ?? oldMax;
+    selfMon.bossKind = 'totem';
+    const summary = calculatePokemonStatsSummary(
+      selfMon,
+      state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL,
+    );
+    selfMon.maxHp = summary.stats.hp;
+    if (oldMax > 0) {
+      const ratio = Math.max(0, Math.min(1, oldCur / oldMax));
+      selfMon.currentHp = Math.max(1, Math.round(summary.stats.hp * ratio));
+    } else {
+      selfMon.currentHp = summary.stats.hp;
+    }
+    return true;
+  }
+  return false;
+}
+
 /** Remove legacy battle math / MVU rules from worldbook entries when stripped for standalone engine */
-function cleanWorldbookBody(comment: string, content: string, stripLegacyBattle: boolean, userName: string): string {
+function cleanWorldbookBody(
+  comment: string,
+  content: string,
+  stripLegacyBattle: boolean,
+  userName: string,
+  save?: GameSave | null,
+): string {
   let body = content;
-  // Strip raw EJS tags cleanly
+  // Evaluate EJS conditional blocks against live save state (instead of blindly stripping tags!)
   if (body.includes('<%')) {
-    body = body.replace(/<%[\s\S]*?%>/g, '');
+    body = evaluateWorldbookEjs(body, save, comment);
   }
   if (stripLegacyBattle) {
     if (comment.includes('非战斗判定')) {
       body = body
         .replace(/<Dice_Sequence>/gi, '<builtin_dice_sequence>')
         .replace(/六维实战值照<Pokemon_Interactive_Battle_System>[^\n]*/g, '所有检定骰子必须严格按序取自本回合 <builtin_dice_sequence> 内置真随机骰子序列。');
+    } else if (comment.includes('华丽大赛')) {
+      // Preserve 100% of Card 14.5 Contest scoring, 100-point Showdown, 3 Judges & Audience rules,
+      // while replacing stale SillyTavern battle-engine / MVU references with standalone equivalents.
+      body = body
+        .replace(/<Dice_Sequence>/gi, '<builtin_dice_sequence>')
+        .replace(
+          /运算照<Pokemon_Interactive_Battle_System>[^\n]*/g,
+          '本华丽大赛/演出判定由剧情 AI 严格按下方公式并结合本回合 <builtin_dice_sequence> 内置真随机骰子执行；若赛场外突发真实宝可梦对战，再正常切入独立战斗引擎。',
+        )
+        .replace(
+          /认可·金钱·事迹照<SystemGuide>与<Pokemon_Aura>/g,
+          '获得华丽缎带/三冠卫星赛公主钥匙/大型庆典缎带杯时必须写入 <state_patch> 的 badgesAdd，奖金写入 moneyDelta，优胜个体值+2与经验在正文结算并同步状态。',
+        )
+        .replace(
+          /在战斗引擎第二部分外额外追加/g,
+          '直接按以下华丽大赛情境面板格式在正文中呈现',
+        );
+    } else if (comment.includes('赛事通则')) {
+      // Preserve Card 14.5 racing/surfing/water-race formulas, track obstacles, event & audience dice,
+      // while replacing stale SillyTavern battle-engine / Step A-F / MVU references with standalone equivalents.
+      body = body
+        .replace(/<Dice_Sequence>/gi, '<builtin_dice_sequence>')
+        .replace(
+          /运算照<Pokemon_Interactive_Battle_System>[^\n]*/g,
+          '本竞速/水上竞速赛事由剧情 AI 严格按下方速度位移公式并按序取用本回合 <builtin_dice_sequence> 内置真随机骰子执行；若赛场外突发真实对战再切入独立战斗引擎。',
+        )
+        .replace(/威吓·天气·入场特性照Step B触发/g, '威吓·天气·入场特性按原版规则在起跑时触发')
+        .replace(/照Step C取期望收益最高者/g, '按对位局势取期望收益最高者')
+        .replace(/照Step D-E算/g, '按攻防克制与招式威力合理估算')
+        .replace(/照Step F-1分配/g, '并在正文与状态中结算成长')
+        .replace(
+          /认可·金钱·声望事迹照<SystemGuide>与<Pokemon_Aura>/g,
+          '优胜奖章/纪念章写入 <state_patch> 的 badgesAdd，奖金写入 moneyDelta，声望写入 reputationDelta。',
+        )
+        .replace(
+          /在战斗引擎第二部分外额外追加/g,
+          '直接按以下赛事赛况面板格式在正文中呈现',
+        );
     } else {
       body = sanitizePromptForStandalone(body);
     }
@@ -110,6 +300,9 @@ function classifyWorldbookCategory(comment: string): string {
   if (/\[核心\]/.test(c)) return '核心规则';
   if (/\[机制\]/.test(c)) return '战斗与机制';
   if (/\[随机\]/.test(c)) return '随机遭遇';
+  if (/\[地点\]|水都|奥多马雷|欧鲁德朗|风来城|对战开拓区|橘子群岛|欧雷|菲欧雷|阿尔米亚|奥卜利比亚/.test(c)) {
+    return '剧场版与特殊地点';
+  }
   if (/\[地区\]|地区|关都|城都|丰缘|神奥|合众|卡洛斯|阿罗拉|伽勒尔|帕底亚/.test(c)) return '地区与城镇';
   if (/\[人物\]|馆主|天王|冠军|博士|火箭队|反派|劲敌/.test(c)) return '人物与组织';
   if (/\[mvu|变量|InitVar/i.test(c)) return '旧酒馆MVU/变量';
@@ -119,6 +312,21 @@ function classifyWorldbookCategory(comment: string): string {
 
 function buildWorldbookCorpus(save?: GameSave | null, userInput = ''): string {
   if (!save) return userInput || '';
+  const extraHints: string[] = [];
+  const combinedProbe = `${save.state.environment.region}\n${save.state.environment.location}\n${save.state.quests.main || ''}\n${userInput}`;
+  // Ensure Coordinators / Performers reliably activate the Contest scoring rulebook whenever preparing or competing
+  if (/协调家|表演者/.test(save.state.trainer.identity || '') && /参赛|比赛|报名|舞台|表演|缎带|庆典|初审|复赛|评委|彩排/.test(combinedProbe)) {
+    extraHints.push('华丽大赛');
+  }
+  // Ensure Racing / Water-Tour / Fula Festival events reliably activate the Race & Event rulebook
+  if (/水上竞速|冲浪赛|运河竞速|竞速|赛跑|风节|捉宝大会|接力赛/.test(combinedProbe)) {
+    extraHints.push('赛事通则', '竞速');
+  }
+  // Movie & spin-off landmark keyword bridges
+  if (/拉帝亚斯|拉帝欧斯|心之水滴|秘密花园|卡侬/.test(combinedProbe)) extraHints.push('水都奥多马雷');
+  if (/世界初始之树|波导勇者|艾琳女王|欧鲁德朗/.test(combinedProbe)) extraHints.push('欧鲁德朗城');
+  if (/风节|永燃圣火|捷拉奥拉|风来城/.test(combinedProbe)) extraHints.push('风来城');
+  if (/暗影宝可梦|密码团|黑暗洛奇亚|阿盖特村|欧雷/.test(combinedProbe)) extraHints.push('欧雷地区');
   return [
     save.state.environment.region,
     save.state.environment.location,
@@ -126,6 +334,7 @@ function buildWorldbookCorpus(save?: GameSave | null, userInput = ''): string {
     save.state.quests.main,
     ...save.state.quests.side,
     ...save.state.quests.legend,
+    ...extraHints,
     userInput,
     ...save.messages.slice(-3).map(m => m.prose),
   ].join('\n');
@@ -243,7 +452,7 @@ export function inspectWorldbookEntries(
         ? keys.filter(k => k.length >= 2 && corpus.includes(k))
         : [];
 
-    const cleanedContent = cleanWorldbookBody(comment, rawContent, stripLegacyBattle, userName);
+    const cleanedContent = cleanWorldbookBody(comment, rawContent, stripLegacyBattle, userName, save);
     let matchedInCurrentSave = false;
     if (effectiveEnabled && !isStrippedLegacy && cleanedContent) {
       if (isConstant) {
@@ -328,7 +537,8 @@ function formatTrainerStateForPrompt(save: GameSave, lastBattle?: BattleSummary 
         const reserveText = reserveIds.length > 0
           ? ` | 其余已掌握招式库:${reserveIds.slice(0, 12).map(m => store.getMoveCn(m)).join('/')}${reserveIds.length > 12 ? '…' : ''}`
           : '';
-        return `  ${i + 1}. ${p.isPartner ? '搭档' : ''}${p.nameCn}${p.nickname ? `(${p.nickname})` : ''} Lv.${p.level} [${p.abilityCn || p.abilityId}] HP:${p.currentHp ?? p.maxHp ?? '?'}/${p.maxHp ?? '?'} 亲密:${p.happiness} 出战招式(限4):${activeIds.map(m => store.getMoveCn(m)).join('/')}${reserveText}`;
+        const prefix = p.bossKind === 'totem' ? '霸主' : p.isPartner ? '搭档' : '';
+        return `  ${i + 1}. ${prefix}${p.nameCn}${p.nickname ? `(${p.nickname})` : ''} Lv.${p.level} [${p.abilityCn || p.abilityId}] HP:${p.currentHp ?? p.maxHp ?? '?'}/${p.maxHp ?? '?'} 亲密:${p.happiness} 出战招式(限4):${activeIds.map(m => store.getMoveCn(m)).join('/')}${reserveText}`;
       })
     : [
         save.openingConfig?.partyMode === 'auto'
@@ -366,6 +576,8 @@ function formatTrainerStateForPrompt(save: GameSave, lastBattle?: BattleSummary 
           .join(' / ')}${state.box.length > 18 ? ` …等共${state.box.length}只` : ''}`
       : '';
 
+  const awardReferenceBlock = buildAwardReferencePromptBlock(save);
+
   return [
     personaText ? `<user_persona>\n以下是玩家自由填写的独立主角人设 / 档案信息（必须严格尊重并融入叙事与 NPC 交互）：\n${personaHeader}${personaText}\n</user_persona>` : '',
     '<current_game_state>',
@@ -379,6 +591,7 @@ function formatTrainerStateForPrompt(save: GameSave, lastBattle?: BattleSummary 
     `人际关系：${relLines.join('；') || '暂无'}`,
     `任务：主线[${state.quests.main || '暂无'}] | 支线[${state.quests.side.join('；') || '暂无'}] | 传说[${state.quests.legend.join('；') || '暂无'}]`,
     `世界事件：附近[${state.worldEvents.nearby || '平静'}] | 地区新闻[${state.worldEvents.regionNews || '无'}] | 区域动态[${state.worldEvents.areaEvents || '无'}]`,
+    awardReferenceBlock ? `\n${awardReferenceBlock}` : '',
     lastBattle ? `\n<recent_battle_report>\n${lastBattle.narrativeBrief}\n</recent_battle_report>` : '',
     '</current_game_state>',
   ]
@@ -503,6 +716,18 @@ export function buildStoryPromptMessages(
 
   // 5. Evaluate all enabled after_history blocks in exact SillyTavern post-history order (CoT / Status Format / Utaha Salon / Flash Tail!)
   pushEvaluatedBlocks(messages, afterBlocks, macro, feat.stripLegacyBattleRules);
+
+  // 6. Optional Chatu8-style Main-LLM Inline Illustration Prompt Instruction (only when enabled + main_llm mode)
+  const illCfg = store.getConfig().illustration;
+  if (illCfg?.enabled && illCfg.promptMode === 'main_llm') {
+    const illInstr = buildMainLlmIllustrationInstruction(illCfg);
+    const tail = messages[messages.length - 1];
+    if (tail && tail.role === 'system') {
+      tail.content = `${tail.content}\n\n${illInstr}`;
+    } else {
+      messages.push({ role: 'system', content: illInstr });
+    }
+  }
 
   return messages;
 }
@@ -808,6 +1033,10 @@ export function parseAiStoryOutput(
   const rawOptionsBlock = [optionsRes.content, actionOptRes.content, choicesRes.content].filter(Boolean).join('\n');
   const actionOptions = parseStoryOptionsBlock(rawOptionsBlock);
 
+  // Extract optional Chatu8-style inline <image_prompt caption="...">...</image_prompt> blocks from Main LLM
+  const imgPromptRes = extractMainLlmImagePrompts(working);
+  working = imgPromptRes.rest;
+
   // 2b. Fallback extraction for bare 【在场女性NPC专属状态栏】 or bare `[角色名] ... 👤 当前行动:` blocks without <special_status> wrapper
   let specialStatus = specialRes.content;
   const bareSpecialRe = /(?:^|\n)[ \t]*【在场女性NPC专属状态栏】[\s\S]*?(?=\n[ \t]*(?:【文字自校】|【正文自审】|<\/?(?:utaha_drafting|recorder_)|<(?:state_patch|current_event|progress|summary|tl_patch|battle_trigger))|$)/i;
@@ -895,6 +1124,7 @@ export function parseAiStoryOutput(
       bgm: extractedBgm,
       appliedPatches: appliedPatches.length > 0 ? appliedPatches : undefined,
       actionOptions: actionOptions.length > 0 ? actionOptions : undefined,
+      illustrations: imgPromptRes.items.length > 0 ? imgPromptRes.items : undefined,
       battleTrigger,
     },
     statePatch,
@@ -907,7 +1137,7 @@ export function repairSaveMessagesIfNeeded(save: GameSave): { save: GameSave; ch
   const nextMessages = save.messages.map(m => {
     if (m.role !== 'assistant' || !m.rawText) return m;
     const hasLeak =
-      /<\/?(?:state_patch|current_event|progress|summary|tp|special_status|tl_patch|battle_trigger|options|action_options|choices|recorder_output|recorder_thinking|recorder_body|recorder_after_format|gametxt|recorder_done|utaha_drafting~?)\b/i.test(
+      /<\/?(?:state_patch|current_event|progress|summary|tp|special_status|tl_patch|battle_trigger|options|action_options|choices|image_prompt|images|recorder_output|recorder_thinking|recorder_body|recorder_after_format|gametxt|recorder_done|utaha_drafting~?)\b/i.test(
         m.prose,
       ) ||
       /【在场女性NPC专属状态栏】|【文字自校】|\[[^\[\]\/\n]{1,24}\][^\n]*👤\s*当前行动[:：]/i.test(m.prose);
@@ -921,6 +1151,7 @@ export function repairSaveMessagesIfNeeded(save: GameSave): { save: GameSave; ch
       ...m,
       ...parsed,
       drafting: parsed.drafting || m.drafting,
+      illustrations: m.illustrations && m.illustrations.length > 0 ? m.illustrations : parsed.illustrations,
     };
   });
   return {
@@ -1201,6 +1432,9 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
       targetMon.learnedMoves = Array.from(pool);
     }
   }
+
+  // Sync Card 14.5 Wild Pokemon Totem Ascension (5 Wild Charms -> Slot #1 self Pokemon becomes Totem HP x2)
+  syncWildTotemBossStatus(next);
 
   return next;
 }

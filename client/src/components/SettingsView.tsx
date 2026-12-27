@@ -15,6 +15,7 @@ import {
   ArrowUp,
   ArrowDown,
   Plug,
+  Image as ImageIcon,
   X,
 } from 'lucide-react';
 import type {
@@ -31,6 +32,7 @@ import type {
 import { BATTLE_AI_DIFFICULTY_META, BATTLE_AI_DIFFICULTY_ORDER, DEFAULT_JUDGE_AI_CONFIG } from '@shared/constants';
 import { api } from '../api';
 import { useAppStore } from '../store';
+import { IllustrationSettingsPanel } from './IllustrationSettingsPanel';
 
 const PROVIDER_META: Record<AiProviderType, { label: string; hint: string; defaultBase: string }> = {
   openai: {
@@ -97,7 +99,7 @@ export const SettingsView: React.FC = () => {
 
   const [testing, setTesting] = useState(false);
   const [testOutput, setTestOutput] = useState<string | null>(null);
-  const [subTab, setSubTab] = useState<'ai' | 'presets' | 'saves'>('ai');
+  const [subTab, setSubTab] = useState<'ai' | 'illustration' | 'presets' | 'saves'>('ai');
 
   // Extensible Preset Pack editing state
   const activePackFromStore =
@@ -318,9 +320,15 @@ export const SettingsView: React.FC = () => {
               {saveIndicator === 'saved' ? '✓ 已自动保存' : '⏳ 正在保存...'}
             </span>
           </div>
-          <div style={{ display: 'flex', gap: 6 }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             <button className={`btn ${subTab === 'ai' ? 'btn-primary' : ''}`} onClick={() => setSubTab('ai')}>
               <Cpu size={14} /> AI 接口配置
+            </button>
+            <button className={`btn ${subTab === 'illustration' ? 'btn-primary' : ''}`} onClick={() => setSubTab('illustration')}>
+              <ImageIcon size={14} /> 剧情插图 (NAI)
+              {config.illustration?.enabled && (
+                <span className="tag-badge" style={{ marginLeft: 3, fontSize: 10, padding: '0 4px' }}>ON</span>
+              )}
             </button>
             <button className={`btn ${subTab === 'presets' ? 'btn-primary' : ''}`} onClick={() => setSubTab('presets')}>
               <Sliders size={14} /> 预设包管理 ({presetPacks.length})
@@ -330,6 +338,9 @@ export const SettingsView: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {/* ==================== 1B. OPTIONAL STORY ILLUSTRATION (CHATU8 + NOVELAI) ==================== */}
+        {subTab === 'illustration' && <IllustrationSettingsPanel />}
 
         {/* ==================== 1. AI PROVIDERS (AUTO-SAVED PER PROVIDER + FETCH MODELS) ==================== */}
         {subTab === 'ai' && (

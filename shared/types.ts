@@ -151,6 +151,170 @@ export interface JudgeAiConfig {
   enableEnemyPhysics: boolean;
 }
 
+// ============================================================================
+// Optional Story Illustration System (Chatu8-style Dual Prompt Modes + NovelAI)
+// ============================================================================
+export type IllustrationPromptMode = 'main_llm' | 'separate_llm';
+export type IllustrationSeparateLlmMode = 'follow_main' | 'provider_profile' | 'custom_openai';
+
+export type NaiModelId =
+  | 'nai-diffusion-5-full'
+  | 'nai-diffusion-5-curated'
+  | 'nai-diffusion-4-5-full'
+  | 'nai-diffusion-4-5-curated'
+  | 'nai-diffusion-4-full'
+  | 'nai-diffusion-4-curated-preview'
+  | 'nai-diffusion-3';
+
+export type NaiSamplerId =
+  | 'k_euler_ancestral'
+  | 'k_euler'
+  | 'k_dpmpp_2s_ancestral'
+  | 'k_dpmpp_2m_sde'
+  | 'k_dpmpp_2m'
+  | 'k_dpmpp_sde'
+  | 'ddim_v3';
+
+export type NaiNoiseScheduleId = 'karras' | 'native' | 'exponential' | 'polyexponential';
+
+export interface NaiStylePreset {
+  id: string;
+  name: string;
+  description: string;
+  positivePrefix: string;
+  positiveSuffix: string;
+  negativePrompt: string;
+  isBuiltin?: boolean;
+}
+
+/** Single message entry inside a Chatu8-compatible LLM prompt & jailbreak preset */
+export interface Chatu8PresetEntry {
+  id: string;
+  name: string;
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+  enabled: boolean;
+  triggerMode?: 'always' | 'keyword';
+  triggerWords?: string;
+  andTriggerWords?: string;
+}
+
+export interface Chatu8ContextPreset {
+  id: string;
+  name: string;
+  description?: string;
+  isBuiltin?: boolean;
+  entries: Chatu8PresetEntry[];
+}
+
+/** ToolCall synthetic function field (aligned with SillyTavern st-chatu8 tool_call_config) */
+export interface Chatu8ToolCallField {
+  name: string;
+  description: string;
+  required?: boolean;
+  wrapTag?: string;
+}
+
+/** Synthetic Function Calling bypass config (core jailbreak channel in st-chatu8 for Gemini/Vertex/Claude) */
+export interface Chatu8ToolCallConfig {
+  enabled: boolean;
+  nameMode: 'dynamic' | 'fixed';
+  fixedName: string;
+  prefix: string;
+  desc: string;
+  fields: Chatu8ToolCallField[];
+}
+
+export interface Chatu8TailMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+/** Tail bypass message chain injected after preset entries with %TOOL_NAME% placeholder */
+export interface Chatu8TailMessagesConfig {
+  enabled: boolean;
+  messages: Chatu8TailMessage[];
+}
+
+/** NovelAI V4 / V4.5 / V5 per-character prompt + 5x5 grid coordinate + independent UC */
+export interface NaiCharacterPromptSlot {
+  prompt: string;
+  uc: string;
+  centerCode?: string; // e.g. "C3", "B2", "D4"
+  x?: number; // 0.1..0.9
+  y?: number; // 0.1..0.9
+}
+
+export interface StoryIllustrationConfig {
+  enabled: boolean; // Optional feature; STRICTLY defaults to false
+  autoGenerate: boolean; // Auto-run after each assistant story turn (only when enabled === true)
+  promptMode: IllustrationPromptMode; // 'main_llm' (inline <image_prompt>) | 'separate_llm' (post-turn dedicated LLM)
+  maxImagesPerTurn: number; // Custom 1..6 illustrations per floor
+  placementMode: 'inline' | 'bottom'; // 'inline': embed between story paragraphs via <regex> anchor (Chatu8 style); 'bottom': group at floor end
+  // Main-LLM inline prompt instruction (editable when promptMode === 'main_llm')
+  mainLlmInstruction: string;
+  // Separate LLM prompt director settings (used when promptMode === 'separate_llm' or manual prompt re-roll)
+  separateLlmMode: IllustrationSeparateLlmMode;
+  separateProvider: AiProviderType;
+  separateModel: string;
+  separateBaseUrl: string;
+  separateApiKey: string;
+  historyDepth: number; // 0..6 previous turns sent to separate LLM for outfit/scene continuity
+  mergeAdjacentRoles: boolean; // Coalesce consecutive user/system entries (like chatu8)
+  useRecommendedSize: boolean; // Apply <size>832x1216</size> recommended by Chatu8 preset
+  useAiCoords: boolean; // Pass <centers>A1~E5</centers> to NAI v4_prompt.use_coords
+  inheritMainPresetJailbreak: boolean; // Optionally prepend active story preset's jailbreak/framing blocks (e.g. Utaha)
+  toolCallConfig: Chatu8ToolCallConfig; // st-chatu8 synthetic ToolCall channel bypass
+  tailMessagesConfig: Chatu8TailMessagesConfig; // st-chatu8 tail bypass chain (%TOOL_NAME%)
+  promptSystemInstruction: string; // Legacy single-string fallback
+  activeContextPresetId: string;
+  contextPresets: Chatu8ContextPreset[];
+  // NovelAI Image API settings
+  naiApiKey: string;
+  naiBaseUrl: string; // default: https://image.novelai.net (supports custom proxy)
+  model: NaiModelId;
+  sampler: NaiSamplerId;
+  noiseSchedule: NaiNoiseScheduleId;
+  width: number;
+  height: number;
+  steps: number;
+  scale: number; // CFG guidance
+  cfgRescale: number;
+  varietyPlus: boolean;
+  sm: boolean; // V3 SMEA
+  smDyn: boolean; // V3 SMEA DYN
+  decrisp: boolean;
+  ucPreset: 0 | 1 | 2 | 3; // 0=Heavy, 1=Light, 2=Human Focus, 3=None
+  qualityToggle: boolean;
+  // Independent Style Preset Manager & Chatu8-style Prompt Replacements
+  activeStyleId: string;
+  styles: NaiStylePreset[];
+  promptReplacements: string; // line-by-line `source=target`
+}
+
+export interface StoryIllustrationItem {
+  id: string;
+  source: 'main_llm' | 'separate_llm' | 'manual';
+  status: 'pending' | 'generating_prompt' | 'generating_image' | 'done' | 'error';
+  caption?: string;
+  anchorText?: string; // Exact prose snippet from <regex>...</regex> used to embed image right under matching paragraph
+  tagThink?: string;
+  scenePrompt: string;
+  characters?: NaiCharacterPromptSlot[];
+  finalPositivePrompt?: string;
+  finalNegativePrompt?: string;
+  styleId?: string;
+  styleName?: string;
+  model?: string;
+  width?: number;
+  height?: number;
+  seed?: number;
+  orientation?: 'landscape' | 'portrait' | 'square';
+  imageUrl?: string;
+  error?: string;
+  createdAt: string;
+}
+
 export type PhysicsPresetId =
   | 'none'
   | 'clash'
@@ -469,6 +633,14 @@ export type BondCommandType = 'dodge' | 'standup' | 'endure' | 'now' | 'bond_meg
 
 export type BattleKind = 'wild' | 'trainer' | 'gym' | 'e4' | 'champion' | 'boss_legendary';
 
+export type TrainerBattleStyleId =
+  | 'hyper_offense'
+  | 'weather_terrain'
+  | 'setup_sweep'
+  | 'status_stall'
+  | 'pivot_balance'
+  | 'trick_bulky';
+
 export type BattleAiDifficulty = 'wild' | 'casual' | 'tactical' | 'gym' | 'e4' | 'champion';
 
 export type BattleAiMode = 'auto' | BattleAiDifficulty;
@@ -488,6 +660,10 @@ export interface BattleConfig {
   opponentName: string;
   opponentTitle: string;
   opponentTactic: string;
+  opponentStyle?: TrainerBattleStyleId;
+  opponentStyleLabel?: string;
+  opponentTrainerId?: string;
+  rewardBadgeId?: string;
   opponentTeam: PokemonInstance[];
   opponentAura?: AuraSpec | null;
   opponentBossAura?: AuraSpec | null; // 神兽/霸主独立气场，与训练家叠加
@@ -699,6 +875,8 @@ export interface BattleSnapshot {
   opponentName: string;
   opponentTitle: string;
   opponentTactic: string;
+  opponentStyle?: TrainerBattleStyleId;
+  opponentStyleLabel?: string;
   aiDifficulty: BattleAiDifficulty;
   aiDifficultyLabel: string;
   aiEngineId?: string;
@@ -726,6 +904,7 @@ export interface BattleSnapshot {
     detail: string;
   };
   summary?: BattleSummary;
+  newlyUnlockedMedals?: { id: string; nameCn: string; reason: string }[];
 }
 
 export interface BattlePlayerAction {
@@ -766,6 +945,7 @@ export interface ParsedStoryMessage {
   finishReason?: string;
   appliedPatches?: { old: string; next: string }[];
   actionOptions?: StoryActionOption[];
+  illustrations?: StoryIllustrationItem[];
   battleTrigger?: PendingBattleTrigger;
   diceSequence?: number[]; // Built-in CSPRNG 1d100 sequence generated for this story turn
   stateSnapshot?: TrainerStateSnapshot;
@@ -839,6 +1019,8 @@ export interface GameSave {
   messages: ParsedStoryMessage[];
   lastBattleSummary?: BattleSummary | null;
   seenSpecies?: number[]; // National dex numbers encountered in battle/story
+  battleWins?: number; // Cumulative victorious battles (for auto-unlockable milestones)
+  visitedRegions?: string[]; // Distinct regions visited across the journey
   phone?: SavePhoneData; // Card 14.5 Phone Suite persistent save data
 }
 
