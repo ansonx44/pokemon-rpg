@@ -8,6 +8,43 @@ let mainWindow = null;
 let serverProc = null;
 let isApplyingUpdate = false;
 
+function launchDetachedWindowsUpdater(scriptPath) {
+  const cleanEnv = { ...process.env, POKEMON_RPG_UPDATER_PS1: scriptPath };
+  delete cleanEnv.ELECTRON_RUN_AS_NODE;
+  const logPath = path.join(os.tmpdir(), 'pokemon-rpg-last-update.log');
+  const ts = new Date().toISOString();
+  try {
+    fs.writeFileSync(
+      logPath,
+      `=== Pokemon Arena Auto-Update Handoff ===\r\n[${ts}] [ElectronMain] pid=${process.pid} scriptPath=${scriptPath}\r\n`,
+      'utf8',
+    );
+  } catch {}
+
+  const cmdExe =
+    process.env.ComSpec || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe');
+  const psCmd =
+    '""%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "& ([Environment]::GetEnvironmentVariable(\'POKEMON_RPG_UPDATER_PS1\'))""';
+
+  const helper = spawn(cmdExe, ['/d', '/c', psCmd], {
+    cwd: os.tmpdir(),
+    env: cleanEnv,
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+    windowsVerbatimArguments: true,
+  });
+  helper.unref();
+  try {
+    fs.appendFileSync(
+      logPath,
+      `[${new Date().toISOString()}] [ElectronMain] Spawned detached updater launcher PID=${helper.pid}\r\n`,
+      'utf8',
+    );
+  } catch {}
+  return helper;
+}
+
 function createPokeballIcon() {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
     <circle cx="32" cy="32" r="29" fill="#ffffff" stroke="#111827" stroke-width="5"/>
@@ -94,20 +131,15 @@ function startEmbeddedServer() {
         const scriptPath = upd[1].trim();
         if (fs.existsSync(scriptPath)) {
           isApplyingUpdate = true;
-          const cleanEnv = { ...process.env };
-          delete cleanEnv.ELECTRON_RUN_AS_NODE;
-          const helper = spawn(
-            'powershell.exe',
-            ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
-            { cwd: os.tmpdir(), env: cleanEnv, detached: true, stdio: 'ignore', windowsHide: true },
-          );
-          helper.unref();
-          if (serverProc && !serverProc.killed) {
-            serverProc.kill();
-            serverProc = null;
-          }
-          app.quit();
-          setTimeout(() => app.exit(0), 1500);
+          launchDetachedWindowsUpdater(scriptPath);
+          setTimeout(() => {
+            if (serverProc && !serverProc.killed) {
+              serverProc.kill();
+              serverProc = null;
+            }
+            app.quit();
+            setTimeout(() => app.exit(0), 1200);
+          }, 250);
         }
       }
     });

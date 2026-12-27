@@ -166,7 +166,7 @@ function Write-UpdLog([string]$msg) {
 }
 
 try {
-  [System.IO.File]::WriteAllText($logPath, "=== Pokemon RPG Updater Started ===\`r\`n", [System.Text.Encoding]::UTF8)
+  [System.IO.File]::AppendAllText($logPath, "=== Pokemon RPG Updater PowerShell Started (PID=$PID) ===\`r\`n", [System.Text.Encoding]::UTF8)
 } catch {}
 
 Write-UpdLog "installDir=$installDir | currentExe=$currentExe | isPatch=$isPatch | parentPid=$parentPid | serverPid=$serverPid"
