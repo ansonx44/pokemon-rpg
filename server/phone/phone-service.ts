@@ -158,13 +158,28 @@ export const PASTURE_FACILITIES: { id: PastureFacilityId; name: string; bonusDes
 
 export const DEVON_SHOP_CATALOG: DevonShopItem[] = [
   // Balls
-  { id: 'pokeball', nameCn: '精灵球', category: 'ball', price: 200, sellPrice: 100, descCn: '用于捕捉野生宝可梦的基础球。', bagKey: 'pokeball', iconItemId: 'pokeball' },
-  { id: 'greatball', nameCn: '超级球', category: 'ball', price: 600, sellPrice: 300, descCn: '捕获率 1.5× 的高性能精灵球。', bagKey: 'greatball', iconItemId: 'greatball' },
-  { id: 'ultraball', nameCn: '高级球', category: 'ball', price: 1200, sellPrice: 600, descCn: '捕获率 2.0× 的顶级常规球。', bagKey: 'ultraball', iconItemId: 'ultraball' },
-  { id: 'quickball', nameCn: '先机球', category: 'ball', price: 1000, sellPrice: 500, descCn: '开战首回合投掷捕获率极高。', bagKey: 'quickball', iconItemId: 'quickball' },
-  { id: 'duskball', nameCn: '黑暗球', category: 'ball', price: 1000, sellPrice: 500, descCn: '在洞窟与夜晚捕获率显著提升。', bagKey: 'duskball', iconItemId: 'duskball' },
-  { id: 'luxuryball', nameCn: '豪华球', category: 'ball', price: 1500, sellPrice: 750, descCn: '收服的宝可梦初始亲密度大幅提升。', bagKey: 'luxuryball', iconItemId: 'luxuryball' },
-  { id: 'premierball', nameCn: '纪念球', category: 'ball', price: 300, sellPrice: 150, descCn: '纯白红环的稀有纪念款精灵球。', bagKey: 'premierball', iconItemId: 'premierball' },
+  { id: 'pokeball', nameCn: '精灵球', category: 'ball', price: 200, sellPrice: 100, descCn: '标准精灵球（Gen 9：×1.0）。', bagKey: 'pokeball', iconItemId: 'pokeball' },
+  { id: 'greatball', nameCn: '超级球', category: 'ball', price: 600, sellPrice: 300, descCn: '高性能球（Gen 9：×1.5）。', bagKey: 'greatball', iconItemId: 'greatball' },
+  { id: 'ultraball', nameCn: '高级球', category: 'ball', price: 1200, sellPrice: 600, descCn: '顶级常规球（Gen 9：×2.0）。', bagKey: 'ultraball', iconItemId: 'ultraball' },
+  { id: 'quickball', nameCn: '先机球', category: 'ball', price: 1000, sellPrice: 500, descCn: '第 1 回合投掷 ×5.0，否则 ×1.0（Gen 9）。', bagKey: 'quickball', iconItemId: 'quickball' },
+  { id: 'duskball', nameCn: '黑暗球', category: 'ball', price: 1000, sellPrice: 500, descCn: '夜晚或洞窟环境 ×3.0（Gen 9）。', bagKey: 'duskball', iconItemId: 'duskball' },
+  { id: 'diveball', nameCn: '潜水球', category: 'ball', price: 1000, sellPrice: 500, descCn: '对方处于水中/水面上即 ×3.5，不限属性（Gen 9）。', bagKey: 'diveball', iconItemId: 'diveball' },
+  { id: 'netball', nameCn: '捕网球', category: 'ball', price: 1000, sellPrice: 500, descCn: '水属性或虫属性目标 ×3.5（Gen 9）。', bagKey: 'netball', iconItemId: 'netball' },
+  { id: 'timerball', nameCn: '计时球', category: 'ball', price: 1000, sellPrice: 500, descCn: '随回合递增，第 11 回合达上限 ×4.0（Gen 9）。', bagKey: 'timerball', iconItemId: 'timerball' },
+  { id: 'repeatball', nameCn: '重复球', category: 'ball', price: 1000, sellPrice: 500, descCn: '曾捕获/持有同物种时 ×3.5（Gen 9）。', bagKey: 'repeatball', iconItemId: 'repeatball' },
+  { id: 'nestball', nameCn: '巢穴球', category: 'ball', price: 1000, sellPrice: 500, descCn: '目标 Lv.1~29 时 (41-等级)/10，最高 ×4.0（Gen 9）。', bagKey: 'nestball', iconItemId: 'nestball' },
+  { id: 'healball', nameCn: '治愈球', category: 'ball', price: 300, sellPrice: 150, descCn: '捕获后立即回满 HP 并清除所有异常状态（Gen 9）。', bagKey: 'healball', iconItemId: 'healball' },
+  { id: 'luxuryball', nameCn: '豪华球', category: 'ball', price: 1500, sellPrice: 750, descCn: '收服后亲密度成长速度翻倍（Gen 9）。', bagKey: 'luxuryball', iconItemId: 'luxuryball' },
+  { id: 'premierball', nameCn: '纪念球', category: 'ball', price: 300, sellPrice: 150, descCn: '纯白红环的稀有纪念款精灵球（Gen 9：×1.0）。', bagKey: 'premierball', iconItemId: 'premierball' },
+  { id: 'lureball', nameCn: '诱饵球', category: 'ball', price: 1500, sellPrice: 750, descCn: '柑果球：对方处于水中/水面上即 ×4.0（Gen 9 朱紫规则）。', bagKey: 'lureball', iconItemId: 'lureball' },
+  { id: 'levelball', nameCn: '等级球', category: 'ball', price: 1500, sellPrice: 750, descCn: '柑果球：我方等级高于目标时 ×2 / ×4 / ×8（Gen 9）。', bagKey: 'levelball', iconItemId: 'levelball' },
+  { id: 'loveball', nameCn: '甜蜜球', category: 'ball', price: 1500, sellPrice: 750, descCn: '柑果球：与我方同物种且异性时 ×8.0（Gen 9）。', bagKey: 'loveball', iconItemId: 'loveball' },
+  { id: 'fastball', nameCn: '速度球', category: 'ball', price: 1500, sellPrice: 750, descCn: '柑果球：目标速度种族值 ≥ 100 时 ×4.0（Gen 9）。', bagKey: 'fastball', iconItemId: 'fastball' },
+  { id: 'moonball', nameCn: '月亮球', category: 'ball', price: 1500, sellPrice: 750, descCn: '柑果球：月之石进化家族 ×4.0（Gen 9）。', bagKey: 'moonball', iconItemId: 'moonball' },
+  { id: 'heavyball', nameCn: '沉重球', category: 'ball', price: 1500, sellPrice: 750, descCn: '柑果球：按目标体重直接修正捕获率 -20/0/+20/+30（Gen 9）。', bagKey: 'heavyball', iconItemId: 'heavyball' },
+  { id: 'friendball', nameCn: '友友球', category: 'ball', price: 1500, sellPrice: 750, descCn: '柑果球：收服后基础亲密度直达 150（Gen 9）。', bagKey: 'friendball', iconItemId: 'friendball' },
+  { id: 'dreamball', nameCn: '梦境球', category: 'ball', price: 1500, sellPrice: 750, descCn: '目标处于睡眠状态时 ×4.0（Gen 9）。', bagKey: 'dreamball', iconItemId: 'dreamball' },
+  { id: 'beastball', nameCn: '究极球', category: 'ball', price: 3000, sellPrice: 1500, descCn: '对究极异兽 ×5.0，对普通宝可梦 ×0.1（Gen 9）。', bagKey: 'beastball', iconItemId: 'beastball' },
   // Medicine
   { id: 'potion', nameCn: '伤药', category: 'medicine', price: 300, sellPrice: 150, descCn: '回复宝可梦 20 点 HP。', bagKey: 'potion', iconItemId: 'potion' },
   { id: 'superpotion', nameCn: '好伤药', category: 'medicine', price: 700, sellPrice: 350, descCn: '回复宝可梦 60 点 HP。', bagKey: 'superpotion', iconItemId: 'superpotion' },
@@ -732,7 +747,8 @@ export function simulatePastureDay(save: GameSave): { save: GameSave; newLogs: n
   for (const entry of phone.pastureEntries) {
     entry.daysStayed += 1;
     const biome = PASTURE_BIOMES.find(b => b.id === entry.biomeId) || PASTURE_BIOMES[0];
-    const hapGain = entry.facilityId === 'rest' ? 16 : 10;
+    const baseHapGain = entry.facilityId === 'rest' ? 16 : 10;
+    const hapGain = entry.pokemon.ballId === 'luxuryball' ? baseHapGain * 2 : baseHapGain;
     entry.pokemon.happiness = Math.min(255, (entry.pokemon.happiness || 70) + hapGain);
     if (entry.facilityId === 'training' && entry.pokemon.level < 100) {
       entry.pokemon.exp = (entry.pokemon.exp || 0) + Math.max(15, entry.pokemon.level * 6);

@@ -246,7 +246,12 @@ export function buildStoryPromptMessages(
   store.load();
   const userName = save.state.trainer.name || '训练家';
   const feat = pack.features;
-  const macro = new StMacroContext(userName);
+  const boundPersona = store.resolvePersonaForSave(save);
+  const macro = new StMacroContext(userName, {
+    perspective: feat.perspective,
+    minWords: feat.minWords,
+    userPersona: (boundPersona?.description || save.state.trainer.persona || '').trim(),
+  });
   const messages: ChatMessage[] = [];
 
   const beforeBlocks = pack.blocks.filter(b => (b.placement || 'before_history') === 'before_history');
@@ -374,17 +379,71 @@ export function previewSystemPrompt(save: GameSave | null, pack: StoryPresetPack
     .join('\n\n');
 }
 
+const KNOWN_STRUCT_BOUNDARY =
+  '(?:<\\/?(?:recorder_output|recorder_thinking|recorder_body|recorder_after_format|recorder_done|gametxt|tp|summary|special_status|current_event|progress|tl_patch|state_patch|battle_trigger|bgm|utaha_whisper|lore_search|utaha_drafting~?|UpdateVariable|think|thinking|action_options|options)\\b|【(?:在场女性NPC专属状态栏|文字自校|正文自审|勘误补丁)】|$)';
+
 function extractTag(text: string, tag: string): { content?: string; rest: string } {
-  const re = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, 'gi');
+  const esc = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const re = new RegExp(`<${esc}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${esc}\\s*>`, 'gi');
   const matches: string[] = [];
   const rest = text.replace(re, (_, inner: string) => {
-    matches.push(inner.trim());
+    const cleaned = inner.trim();
+    if (cleaned) matches.push(cleaned);
     return '';
   });
   return {
     content: matches.length > 0 ? matches.join('\n\n') : undefined,
     rest,
   };
+}
+
+/**
+ * Fault-tolerant tag extractor:
+ * 1. Extracts all properly closed <tag>...</tag> blocks first.
+ * 2. If a dangling unclosed <tag> remains (e.g. model forgot </special_status> or stream got truncated),
+ *    captures up to the next top-level structural tag or end-of-text so raw tags NEVER leak into story prose!
+ */
+function extractTagTolerant(text: string, tag: string): { content?: string; rest: string } {
+  const closed = extractTag(text, tag);
+  let rest = closed.rest;
+  const parts: string[] = closed.content ? [closed.content] : [];
+
+  const esc = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const openRe = new RegExp(`<${esc}(?:\\s[^>]*)?>([\\s\\S]*?)(?=${KNOWN_STRUCT_BOUNDARY})`, 'gi');
+  rest = rest.replace(openRe, (_, inner: string) => {
+    const cleaned = inner.replace(/\s*\*{3,}\s*$/, '').trim();
+    if (cleaned) parts.push(cleaned);
+    return '';
+  });
+
+  // Also strip any stray closing or truncated closing fragment like </special_status> or </special_stat
+  const strayCloseRe = new RegExp(`<\\/${esc}\\s*>?`, 'gi');
+  rest = rest.replace(strayCloseRe, '');
+
+  return {
+    content: parts.length > 0 ? parts.join('\n\n') : undefined,
+    rest,
+  };
+}
+
+function tryParseEmbeddedJson<T>(source?: string): T | undefined {
+  if (!source) return undefined;
+  const cleaned = source.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
+  if (!cleaned) return undefined;
+  try {
+    return JSON.parse(cleaned) as T;
+  } catch {
+    const firstBrace = cleaned.indexOf('{');
+    const lastBrace = cleaned.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      try {
+        return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as T;
+      } catch {
+        // fall through
+      }
+    }
+    return undefined;
+  }
 }
 
 export interface StatePatchPayload {
@@ -445,53 +504,87 @@ export function parseAiStoryOutput(
 } {
   let working = rawText || '';
 
-  // 1. Safely extract <utaha_drafting~> ONLY if it doesn't accidentally swallow the whole story prose!
-  let inlineDrafting: string | undefined;
-  const draftRes = extractTag(working, 'utaha_drafting~');
-  if (draftRes.content) {
-    const strippedRest = draftRes.rest
-      .replace(/<(?:state_patch|current_event|progress|special_status|tl_patch|battle_trigger|bgm|utaha_whisper|lore_search)>[\s\S]*?<\/(?:state_patch|current_event|progress|special_status|tl_patch|battle_trigger|bgm|utaha_whisper|lore_search)>/gi, '')
-      .trim();
-    if (strippedRest.length >= 40) {
-      inlineDrafting = draftRes.content;
-      working = draftRes.rest;
+  // 1. Safely extract inline drafting/thinking tags (<utaha_drafting~>, <recorder_thinking>, <think>, <thinking>)
+  //    ONLY if they don't accidentally swallow the whole story prose!
+  const inlineThinkingParts: string[] = [];
+  const tryExtractThinking = (tagName: string) => {
+    const res = extractTag(working, tagName);
+    if (res.content) {
+      const strippedRest = res.rest
+        .replace(/<\/?(?:recorder_output|recorder_body|recorder_after_format|gametxt|recorder_done\s*\/?)>/gi, '')
+        .replace(/<(?:state_patch|current_event|progress|summary|tp|special_status|tl_patch|battle_trigger|bgm|utaha_whisper|lore_search|UpdateVariable)>[\s\S]*?(?:<\/(?:state_patch|current_event|progress|summary|tp|special_status|tl_patch|battle_trigger|bgm|utaha_whisper|lore_search|UpdateVariable)>|$)/gi, '')
+        .trim();
+      if (strippedRest.length >= 20) {
+        inlineThinkingParts.push(res.content);
+        working = res.rest;
+      } else {
+        // Model forgot to close thinking tag before prose; strip wrapper tag so prose isn't lost!
+        const esc = tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        working = working.replace(new RegExp(`<\\/?${esc}\\s*>`, 'gi'), '');
+      }
     } else {
-      // Model forgot to close <utaha_drafting~> before prose; strip wrapper tags and keep inner content!
-      working = working.replace(/<\/?utaha_drafting~?\s*>/gi, '');
+      const esc = tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      // If unclosed <recorder_thinking> followed by <recorder_body> or <gametxt>, salvage it cleanly
+      const unclosedBeforeBody = new RegExp(`<${esc}(?:\\s[^>]*)?>([\\s\\S]*?)(?=<(?:recorder_body|gametxt|tp)\\b)`, 'gi');
+      working = working.replace(unclosedBeforeBody, (_, inner: string) => {
+        if (inner.trim()) inlineThinkingParts.push(inner.trim());
+        return '';
+      });
+      working = working.replace(new RegExp(`<\\/?${esc}\\s*>`, 'gi'), '');
     }
-  } else {
-    // Strip any dangling lone </utaha_drafting~> or <utaha_drafting~>
-    working = working.replace(/<\/?utaha_drafting~?\s*>/gi, '');
-  }
+  };
 
-  // 2. Extract structured tags cleanly
-  const whisperRes = extractTag(working, 'utaha_whisper');
+  tryExtractThinking('utaha_drafting~');
+  tryExtractThinking('recorder_thinking');
+  tryExtractThinking('think');
+  tryExtractThinking('thinking');
+
+  // 2. Extract structured tags with full fault-tolerance for unclosed/truncated tags!
+  const whisperRes = extractTagTolerant(working, 'utaha_whisper');
   working = whisperRes.rest;
-  const loreRes = extractTag(working, 'lore_search');
+  const loreRes = extractTagTolerant(working, 'lore_search');
   working = loreRes.rest;
-  const specialRes = extractTag(working, 'special_status');
+  const tpRes = extractTagTolerant(working, 'tp');
+  working = tpRes.rest;
+  const specialRes = extractTagTolerant(working, 'special_status');
   working = specialRes.rest;
-  const curEventRes = extractTag(working, 'current_event');
+  const curEventRes = extractTagTolerant(working, 'current_event');
   working = curEventRes.rest;
-  const progressRes = extractTag(working, 'progress');
+  const progressRes = extractTagTolerant(working, 'progress');
   working = progressRes.rest;
-  const bgmRes = extractTag(working, 'bgm');
+  const summaryRes = extractTagTolerant(working, 'summary');
+  working = summaryRes.rest;
+  const bgmRes = extractTagTolerant(working, 'bgm');
   working = bgmRes.rest;
-  const tlPatchRes = extractTag(working, 'tl_patch');
+  const tlPatchRes = extractTagTolerant(working, 'tl_patch');
   working = tlPatchRes.rest;
-  const battleTrigRes = extractTag(working, 'battle_trigger');
+  const battleTrigRes = extractTagTolerant(working, 'battle_trigger');
   working = battleTrigRes.rest;
-  const statePatchRes = extractTag(working, 'state_patch');
+  const statePatchRes = extractTagTolerant(working, 'state_patch');
   working = statePatchRes.rest;
+  // Strip any legacy MVU <UpdateVariable> or Reverie <action_options> blocks if user toggled them on
+  const updateVarRes = extractTagTolerant(working, 'UpdateVariable');
+  working = updateVarRes.rest;
+  const actionOptRes = extractTagTolerant(working, 'action_options');
+  working = actionOptRes.rest;
 
-  // 2b. Fallback extraction for bare 【在场女性NPC专属状态栏】 blocks without <special_status> wrapper
+  // 2b. Fallback extraction for bare 【在场女性NPC专属状态栏】 or bare `[角色名] ... 👤 当前行动:` blocks without <special_status> wrapper
   let specialStatus = specialRes.content;
-  const bareSpecialRe = /(?:^|\n)[ \t]*【在场女性NPC专属状态栏】[\s\S]*?(?=\n[ \t]*(?:【文字自校】|【正文自审】|<\/?utaha_drafting|<(?:state_patch|current_event|progress|tl_patch|battle_trigger))|$)/i;
+  const bareSpecialRe = /(?:^|\n)[ \t]*【在场女性NPC专属状态栏】[\s\S]*?(?=\n[ \t]*(?:【文字自校】|【正文自审】|<\/?(?:utaha_drafting|recorder_)|<(?:state_patch|current_event|progress|summary|tl_patch|battle_trigger))|$)/i;
   const bareSpecialMatch = working.match(bareSpecialRe);
   if (bareSpecialMatch) {
     const cleanedSpecial = bareSpecialMatch[0].trim();
     specialStatus = [specialStatus, cleanedSpecial].filter(Boolean).join('\n\n');
     working = working.replace(bareSpecialMatch[0], '');
+  } else if (!specialStatus) {
+    // Also catch unclosed/bare `[角色名] ... 👤 当前行动:` block leaked at end of prose
+    const bareBracketRe = /(?:^|\n)[ \t]*\[[^\[\]\/\n]{1,24}\][^\n]*👤\s*当前行动[:：][\s\S]*?(?=\n[ \t]*(?:【文字自校】|【正文自审】|<\/?(?:recorder_|gametxt))|$)/i;
+    const bareBracketMatch = working.match(bareBracketRe);
+    if (bareBracketMatch) {
+      const cleanedSpecial = bareBracketMatch[0].replace(/\s*\*{3,}\s*$/, '').trim();
+      specialStatus = cleanedSpecial;
+      working = working.replace(bareBracketMatch[0], '');
+    }
   }
 
   // 2c. Fallback extraction for bare 【文字自校】 / 【正文自审】 / 【勘误补丁】 blocks without <tl_patch> wrapper
@@ -504,11 +597,15 @@ export function parseAiStoryOutput(
     working = working.replace(bareProofMatch[0], '');
   }
 
-  // 2d. Remove leftover Utaha/ST boilerplate artifacts from prose
+  // 2d. Unwrap Reverie container tags (<recorder_output>, <recorder_body>, <gametxt>, <recorder_after_format>, <recorder_done/>)
+  //     and remove leftover Utaha/ST boilerplate or truncated trailing half-tags from prose
   working = working
-    .replace(/<\/?utaha_drafting~?\s*>/gi, '')
-    .replace(/<(?:disclaimer|guifan|danmu|options|htmlcontent|UtahaEdit|done)>[\s\S]*?<\/(?:disclaimer|guifan|danmu|options|htmlcontent|UtahaEdit|done)>/gi, '')
+    .replace(/<\/?(?:recorder_output|recorder_body|recorder_after_format|gametxt|recorder_done|content|utaha_drafting~?)(?:\s[^>]*)?\/?>/gi, '')
+    .replace(/<(?:disclaimer|guifan|danmu|options|htmlcontent|UtahaEdit|done|appendix)>[\s\S]*?(?:<\/(?:disclaimer|guifan|danmu|options|htmlcontent|UtahaEdit|done|appendix)>|$)/gi, '')
     .replace(/<done>|```start|```end/gi, '')
+    // Strip dangling truncated XML tag fragment at the very end if stream got cut mid-tag (e.g. "</special_stat" or "<state_pat")
+    .replace(/<\/?[a-zA-Z_][a-zA-Z0-9_~-]{0,30}\s*$/g, '')
+    .replace(/\n[ \t]*\*{3,}[ \t]*$/g, '')
     .replace(/\n{3,}/g, '\n\n');
 
   let prose = working.trim();
@@ -532,40 +629,28 @@ export function parseAiStoryOutput(
     }
   }
 
-  let battleTrigger: PendingBattleTrigger | undefined;
-  const btSource = battleTrigRes.content || extractTag(rawText || '', 'battle_trigger').content;
-  if (btSource) {
-    try {
-      const cleaned = btSource.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
-      battleTrigger = JSON.parse(cleaned) as PendingBattleTrigger;
-    } catch {
-      // ignore malformed trigger json
-    }
-  }
+  const battleTrigger = tryParseEmbeddedJson<PendingBattleTrigger>(
+    battleTrigRes.content || extractTagTolerant(rawText || '', 'battle_trigger').content,
+  );
+  const statePatch = tryParseEmbeddedJson<StatePatchPayload>(
+    statePatchRes.content || extractTagTolerant(rawText || '', 'state_patch').content,
+  );
 
-  let statePatch: StatePatchPayload | undefined;
-  const spSource = statePatchRes.content || extractTag(rawText || '', 'state_patch').content;
-  if (spSource) {
-    try {
-      const cleaned = spSource.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
-      statePatch = JSON.parse(cleaned) as StatePatchPayload;
-    } catch {
-      // ignore malformed state patch json
-    }
-  }
-
-  const combinedDrafting = [externalThought.trim(), inlineDrafting].filter(Boolean).join('\n\n---\n\n') || undefined;
+  const combinedDrafting =
+    [externalThought.trim(), ...inlineThinkingParts].filter(Boolean).join('\n\n---\n\n') || undefined;
+  const combinedSummary = [progressRes.content, summaryRes.content].filter(Boolean).join('\n\n') || undefined;
 
   return {
     parsed: {
       rawText,
       prose: prose || '（正文内容为空，请查看上方折叠区块）',
       drafting: combinedDrafting,
+      timePlace: tpRes.content,
       whisper: whisperRes.content,
       loreSearch: loreRes.content,
       specialStatus,
       currentEvent: curEventRes.content,
-      progressSummary: progressRes.content,
+      progressSummary: combinedSummary,
       proofreadReport,
       bgm: bgmRes.content,
       appliedPatches: appliedPatches.length > 0 ? appliedPatches : undefined,
@@ -575,14 +660,16 @@ export function parseAiStoryOutput(
   };
 }
 
-/** Auto-repair any saved historical AI message that leaked raw Utaha/state tags into prose */
+/** Auto-repair any saved historical AI message that leaked raw Utaha/Reverie/state tags (including unclosed tags) into prose */
 export function repairSaveMessagesIfNeeded(save: GameSave): { save: GameSave; changed: boolean } {
   let changed = false;
   const nextMessages = save.messages.map(m => {
     if (m.role !== 'assistant' || !m.rawText) return m;
     const hasLeak =
-      /<(?:state_patch|current_event|progress|special_status|tl_patch|\/utaha_drafting~)>/i.test(m.prose) ||
-      /【在场女性NPC专属状态栏】|【文字自校】|<\/utaha_drafting~>/i.test(m.prose);
+      /<\/?(?:state_patch|current_event|progress|summary|tp|special_status|tl_patch|battle_trigger|recorder_output|recorder_thinking|recorder_body|recorder_after_format|gametxt|recorder_done|utaha_drafting~?)\b/i.test(
+        m.prose,
+      ) ||
+      /【在场女性NPC专属状态栏】|【文字自校】|\[[^\[\]\/\n]{1,24}\][^\n]*👤\s*当前行动[:：]/i.test(m.prose);
     if (!hasLeak) return m;
     const { parsed } = parseAiStoryOutput(m.rawText, '', true);
     changed = true;

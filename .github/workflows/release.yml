@@ -54,11 +54,25 @@ jobs:
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag_name }}" } else { "${{ github.ref_name }}" }
           New-Item -ItemType Directory -Force -Path dist-release | Out-Null
 
-          $fullZip = "dist-release/PokemonRPG-14.5-$tag-win-x64.zip"
+          $fullZip = "dist-release/PokemonRPG-$tag-win-x64.zip"
+          $fullPatchZip = "dist-release/PokemonRPG-patch-$tag.zip"
           $arenaZip = "dist-release/PokemonArena-Test-$tag-win-x64.zip"
+          $arenaPatchZip = "dist-release/PokemonArena-patch-$tag.zip"
 
           Compress-Archive -Path "release/win-unpacked/*" -DestinationPath $fullZip -CompressionLevel Optimal
           Compress-Archive -Path "release-arena/win-unpacked/*" -DestinationPath $arenaZip -CompressionLevel Optimal
+
+          # Build ultra-lightweight (~5 MB) incremental patch zips for 2-second in-app auto-update!
+          New-Item -ItemType Directory -Force -Path dist-patch-full/resources, dist-patch-arena/resources | Out-Null
+          Copy-Item "release/win-unpacked/resources/app.asar" "dist-patch-full/resources/" -Force
+          Copy-Item "release/win-unpacked/resources/dist" "dist-patch-full/resources/dist" -Recurse -Force
+          Copy-Item "release/win-unpacked/resources/data" "dist-patch-full/resources/data" -Recurse -Force
+          Compress-Archive -Path "dist-patch-full/*" -DestinationPath $fullPatchZip -CompressionLevel Optimal
+
+          Copy-Item "release-arena/win-unpacked/resources/app.asar" "dist-patch-arena/resources/" -Force
+          Copy-Item "release-arena/win-unpacked/resources/dist-arena" "dist-patch-arena/resources/dist-arena" -Recurse -Force
+          Copy-Item "release-arena/win-unpacked/resources/data" "dist-patch-arena/resources/data" -Recurse -Force
+          Compress-Archive -Path "dist-patch-arena/*" -DestinationPath $arenaPatchZip -CompressionLevel Optimal
 
           echo "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
           Get-ChildItem dist-release | Format-Table Name, Length
@@ -67,16 +81,16 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
-          name: "宝可梦战斗爽 14.5 · ${{ env.RELEASE_TAG }}"
+          name: "宝可梦RPG · ${{ env.RELEASE_TAG }}"
           body: |
             ${{ inputs.release_notes }}
 
-            ### 下载说明
-            - **`PokemonRPG-14.5-${{ env.RELEASE_TAG }}-win-x64.zip`**：完整正式版（AI 剧情冒险 + 回合制战斗 + 全图鉴 + 洛托姆小手机）。
+            ### 首次下载（绿色免安装完整版）
+            - **`PokemonRPG-${{ env.RELEASE_TAG }}-win-x64.zip`**：完整正式版（AI 剧情冒险 + 回合制战斗 + 全图鉴 + 洛托姆小手机）。
             - **`PokemonArena-Test-${{ env.RELEASE_TAG }}-win-x64.zip`**：纯对战测试版（免 API Key，离线全图鉴配队 + 6 档公平暗牌 AI）。
 
-            ### 覆盖更新说明
-            关闭旧版程序后，将新版压缩包解压覆盖至原目录即可，程序不会覆盖你原有的 `data/config.json`、`data/saves/` 与 `data/pokemon_home.json`。
+            ### 已有玩家更新方式（推荐应用内一键更新）
+            - 直接点击游戏顶栏 **「检查更新 → 一键原地更新」**，软件会自动拉取轻量 `*-patch-*.zip` 增量热更包（仅约全量包 1/10 体积）并在原地完成更新重启，无需重下整包，原有 `data/` 存档与 API 设置自动保留！
           generate_release_notes: true
           files: |
             dist-release/*.zip

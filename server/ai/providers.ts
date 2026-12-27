@@ -14,6 +14,7 @@ export interface StreamCallbacks {
 export interface AiCompletionResult {
   text: string;
   thought: string;
+  finishReason?: string;
 }
 
 function parseCustomHeaders(jsonStr: string): Record<string, string> {
@@ -141,11 +142,14 @@ async function callOpenAI(
 
   let text = '';
   let thought = '';
+  let finishReason: string | undefined;
   if (config.stream && cb) {
     await consumeSse(res, payload => {
       try {
         const json = JSON.parse(payload);
-        const delta = json.choices?.[0]?.delta;
+        const choice = json.choices?.[0];
+        if (choice?.finish_reason) finishReason = String(choice.finish_reason);
+        const delta = choice?.delta;
         if (!delta) return;
         const rDelta = delta.reasoning_content || delta.reasoning;
         if (typeof rDelta === 'string' && rDelta) {
@@ -162,13 +166,15 @@ async function callOpenAI(
     });
   } else {
     const json = (await res.json()) as any;
-    const msg = json.choices?.[0]?.message;
+    const choice = json.choices?.[0];
+    if (choice?.finish_reason) finishReason = String(choice.finish_reason);
+    const msg = choice?.message;
     thought = msg?.reasoning_content || msg?.reasoning || '';
     text = msg?.content || '';
     if (thought && cb?.onThought) cb.onThought(thought);
     if (text && cb) cb.onText(text);
   }
-  return { text, thought };
+  return { text, thought, finishReason };
 }
 
 function buildGeminiBody(config: AiProviderConfig, messages: ChatMessage[]) {
@@ -223,6 +229,7 @@ async function consumeGeminiResponse(
 ): Promise<AiCompletionResult> {
   let text = '';
   let thought = '';
+  let finishReason: string | undefined;
 
   const handleParts = (parts: any[] | undefined) => {
     if (!Array.isArray(parts)) return;
@@ -238,10 +245,19 @@ async function consumeGeminiResponse(
     }
   };
 
+  const inspectMeta = (json: any) => {
+    const cand = json?.candidates?.[0];
+    if (cand?.finishReason) finishReason = String(cand.finishReason);
+    if (json?.promptFeedback?.blockReason) {
+      finishReason = `PROMPT_BLOCKED:${json.promptFeedback.blockReason}`;
+    }
+  };
+
   if (stream && cb) {
     await consumeSse(res, payload => {
       try {
         const json = JSON.parse(payload);
+        inspectMeta(json);
         handleParts(json.candidates?.[0]?.content?.parts);
       } catch {
         // ignore keepalive
@@ -249,9 +265,10 @@ async function consumeGeminiResponse(
     });
   } else {
     const json = (await res.json()) as any;
+    inspectMeta(json);
     handleParts(json.candidates?.[0]?.content?.parts);
   }
-  return { text, thought };
+  return { text, thought, finishReason };
 }
 
 async function callGoogleNative(
@@ -427,11 +444,15 @@ async function consumeClaudeResponse(
 ): Promise<AiCompletionResult> {
   let text = '';
   let thought = '';
+  let finishReason: string | undefined;
 
   if (stream && cb) {
     await consumeSse(res, payload => {
       try {
         const json = JSON.parse(payload);
+        if (json.type === 'message_delta' && json.delta?.stop_reason) {
+          finishReason = String(json.delta.stop_reason);
+        }
         if (json.type === 'content_block_delta') {
           if (json.delta?.type === 'thinking_delta' && json.delta.thinking) {
             thought += json.delta.thinking;
@@ -447,6 +468,7 @@ async function consumeClaudeResponse(
     });
   } else {
     const json = (await res.json()) as any;
+    if (json.stop_reason) finishReason = String(json.stop_reason);
     for (const blk of json.content || []) {
       if (blk.type === 'thinking' && blk.thinking) {
         thought += blk.thinking;
@@ -457,7 +479,7 @@ async function consumeClaudeResponse(
       }
     }
   }
-  return { text, thought };
+  return { text, thought, finishReason };
 }
 
 async function callClaudeNative(

@@ -1,8 +1,11 @@
 @echo off
-chcp 65001 >nul
-cd /d E:\pokemonRPG
-if exist "release\win-unpacked\宝可梦战斗爽14.5.exe" (
-  start "" "release\win-unpacked\宝可梦战斗爽14.5.exe"
-) else (
-  call pnpm desktop
+cd /d "%~dp0"
+for %%F in ("release\win-unpacked\*RPG.exe") do (
+  start "" "%%~fF"
+  exit /b 0
 )
+for %%F in ("release\win-unpacked\*.exe") do (
+  start "" "%%~fF"
+  exit /b 0
+)
+call pnpm desktop

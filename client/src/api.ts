@@ -41,6 +41,31 @@ export interface AppConfig {
   utaha: UtahaPresetConfig;
 }
 
+export interface BgmTrack {
+  id: string;
+  source: 'netease' | 'tencent' | 'enls' | 'local';
+  title: string;
+  artist: string;
+  album?: string;
+  cover?: string;
+  durationText?: string;
+  directUrl?: string;
+  score?: number;
+}
+
+export interface BgmSearchResponse {
+  query: string;
+  parsedTitle: string;
+  parsedArtist: string;
+  tracks: BgmTrack[];
+}
+
+export interface BgmResolveResponse extends BgmSearchResponse {
+  selected: BgmTrack | null;
+  streamUrl: string | null;
+  note?: string;
+}
+
 export interface SaveSummary {
   id: string;
   name: string;
@@ -104,8 +129,8 @@ export const api = {
     }),
   deletePreset: (id: string) =>
     req<{ ok: boolean }>(`/api/presets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  resetBuiltinPreset: () =>
-    req<StoryPresetPack>('/api/presets/utaha_pokemon_v2/reset-builtin', { method: 'POST' }),
+  resetBuiltinPreset: (id = 'utaha_pokemon_v2') =>
+    req<StoryPresetPack>(`/api/presets/${encodeURIComponent(id)}/reset-builtin`, { method: 'POST' }),
   importStPreset: (rawJson: unknown, name?: string, stripBattleMath = true) =>
     req<StoryPresetPack>('/api/presets/import-st', {
       method: 'POST',
@@ -203,6 +228,8 @@ export const api = {
         nature: string;
         teraType: string;
         ballId: string;
+        ballCn?: string;
+        ballDesc?: string;
         status: string;
         currentHp: number;
         maxHp: number;
@@ -623,4 +650,10 @@ export const api = {
       }
     }
   },
+
+  // Rotom BGM Player API
+  getBgmPresets: () => req<{ curated: BgmTrack[]; local: BgmTrack[]; localDir: string }>('/api/bgm/presets'),
+  searchBgm: (q: string) => req<BgmSearchResponse>(`/api/bgm/search?q=${encodeURIComponent(q)}`),
+  resolveBgm: (payload: { query?: string; track?: BgmTrack }) =>
+    req<BgmResolveResponse>('/api/bgm/resolve', { method: 'POST', body: JSON.stringify(payload) }),
 };

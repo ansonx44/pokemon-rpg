@@ -53,7 +53,7 @@ function resolvePaths() {
 
 function startEmbeddedServer() {
   return new Promise((resolve, reject) => {
-    const { appRoot, dataDir, clientDir, serverBundle } = resolvePaths();
+    const { appRoot, dataDir, clientDir, serverBundle, isPackaged } = resolvePaths();
     if (!fs.existsSync(serverBundle)) {
       reject(new Error(`未找到编译后的后端核心文件：${serverBundle}，请先执行 pnpm build:app`));
       return;
@@ -61,6 +61,7 @@ function startEmbeddedServer() {
 
     // Spawn Node using Electron's own built-in Node runtime (ELECTRON_RUN_AS_NODE=1)!
     // Zero external Node.js installation needed on any Windows machine!
+    const exePath = app.getPath('exe');
     const env = {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
@@ -68,6 +69,13 @@ function startEmbeddedServer() {
       POKEMON_RPG_ROOT: appRoot,
       POKEMON_RPG_DATA_DIR: dataDir,
       POKEMON_RPG_CLIENT_DIR: clientDir,
+      ...(isPackaged
+        ? {
+            POKEMON_RPG_EXE_PATH: exePath,
+            POKEMON_RPG_INSTALL_DIR: path.dirname(exePath),
+            POKEMON_RPG_PARENT_PID: String(process.pid),
+          }
+        : {}),
     };
 
     const child = spawn(process.execPath, [serverBundle], {
@@ -88,6 +96,23 @@ function startEmbeddedServer() {
       if (m && !resolved) {
         resolved = true;
         resolve(Number(m[1]));
+      }
+      const upd = text.match(/POKEMON_RPG_APPLY_UPDATE:(.+)/);
+      if (upd && upd[1]) {
+        const scriptPath = upd[1].trim();
+        if (fs.existsSync(scriptPath)) {
+          const helper = spawn(
+            'powershell.exe',
+            ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
+            { detached: true, stdio: 'ignore', windowsHide: true },
+          );
+          helper.unref();
+          if (serverProc && !serverProc.killed) {
+            serverProc.kill();
+            serverProc = null;
+          }
+          app.quit();
+        }
       }
     });
 
@@ -120,7 +145,7 @@ async function createMainWindow() {
     height: 920,
     minWidth: 1080,
     minHeight: 700,
-    title: '宝可梦战斗爽 14.5 · 独立桌面版',
+    title: '宝可梦RPG',
     icon: createPokeballIcon(),
     backgroundColor: '#090e1c',
     autoHideMenuBar: true,
@@ -163,7 +188,7 @@ app.whenReady().then(async () => {
   try {
     await createMainWindow();
   } catch (err) {
-    dialog.showErrorBox('宝可梦战斗爽启动失败', String(err && err.message ? err.message : err));
+    dialog.showErrorBox('宝可梦RPG 启动失败', String(err && err.message ? err.message : err));
     app.quit();
   }
 });

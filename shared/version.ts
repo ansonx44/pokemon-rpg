@@ -1,6 +1,6 @@
 // Single source of truth for app version and GitHub update source.
 // Keep APP_VERSION in sync with package.json (managed automatically by `pnpm release <version>`).
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 export const GITHUB_REPO = 'ansonx44/pokemon-rpg';
 export const GITHUB_REPO_URL = `https://github.com/${GITHUB_REPO}`;
 export const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases`;
@@ -10,6 +10,8 @@ export interface UpdateCheckResult {
   latestVersion: string;
   hasUpdate: boolean;
   edition: 'full' | 'arena';
+  canAutoUpdate: boolean;
+  isPatchPackage: boolean;
   releaseName: string;
   releaseUrl: string;
   publishedAt: string;
@@ -18,6 +20,18 @@ export interface UpdateCheckResult {
   downloadAssetName: string;
   downloadSizeMb: number;
   repoUrl: string;
+  error?: string;
+}
+
+export type UpdateApplyPhase = 'idle' | 'downloading' | 'extracting' | 'applying' | 'restarting' | 'error';
+
+export interface UpdateProgressState {
+  phase: UpdateApplyPhase;
+  percent: number;
+  downloadedMb: number;
+  totalMb: number;
+  message: string;
+  targetVersion?: string;
   error?: string;
 }
 

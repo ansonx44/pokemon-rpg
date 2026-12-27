@@ -81,7 +81,7 @@ export const ArenaApp: React.FC = () => {
         </nav>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <UpdateCheckButton endpoint="/api/arena/update/check" showToast={showToast} />
+          <UpdateCheckButton apiBase="/api/arena/update" showToast={showToast} />
           <button
             type="button"
             className="theme-toggle"

@@ -799,7 +799,26 @@ export const SettingsView: React.FC = () => {
                 </label>
               </div>
 
-              <div style={{ display: 'flex', gap: 6 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  className="btn btn-gold"
+                  style={{ padding: '6px 10px', fontSize: 12 }}
+                  title="将本预设推荐的 Temperature / Top-P / 最大输出 Token 一键同步到当前主剧情 AI 配置（可防长文截断）"
+                  onClick={async () => {
+                    const dp = editingPack.defaultParams;
+                    await updateConfig({
+                      ai: {
+                        ...config.ai,
+                        temperature: dp.temperature,
+                        topP: dp.topP,
+                        maxTokens: dp.maxTokens,
+                      },
+                    });
+                    showToast(`已应用推荐参数：Temp ${dp.temperature} · Top-P ${dp.topP} · MaxTokens ${dp.maxTokens}`);
+                  }}
+                >
+                  ⚡ 应用推荐参数 (MaxTokens {editingPack.defaultParams.maxTokens})
+                </button>
                 <button className="btn btn-primary" style={{ padding: '6px 10px', fontSize: 12 }} onClick={handlePreviewPrompt}>
                   <Eye size={13} /> 预览实际发送给 AI 的提示词
                 </button>
@@ -808,10 +827,10 @@ export const SettingsView: React.FC = () => {
                     className="btn"
                     style={{ padding: '6px 10px', fontSize: 12 }}
                     onClick={async () => {
-                      const fresh = await api.resetBuiltinPreset();
+                      const fresh = await api.resetBuiltinPreset(editingPack.id);
                       await refreshPresets();
                       setEditingPack(fresh);
-                      showToast('已重置内置完整原版 Utaha 1029 预设 (v3.0)！');
+                      showToast(`已重置内置预设「${fresh.name}」！`);
                     }}
                   >
                     <RotateCcw size={13} /> 重置内置版

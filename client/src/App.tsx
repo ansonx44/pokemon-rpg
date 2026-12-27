@@ -9,6 +9,7 @@ import { PokedexView } from './components/PokedexView';
 import { WorldView } from './components/WorldView';
 import { SettingsView } from './components/SettingsView';
 import { UpdateCheckButton } from './components/UpdateCheckButton';
+import { BgmPlayerWidget } from './components/BgmPlayerWidget';
 
 const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
   { id: 'opening', label: '自定义开局', icon: <Sparkles size={15} /> },
@@ -36,7 +37,7 @@ export const App: React.FC = () => {
       <header className="topbar">
         <div className="brand">
           <span className="pokeball-dot" />
-          <span>{isPixel ? 'POKEMON RPG 14.5' : '宝可梦战斗爽 14.5 · 独立版'}</span>
+          <span>{isPixel ? 'POKEMON RPG' : '宝可梦RPG'}</span>
         </div>
 
         <nav className="nav-tabs">
@@ -64,7 +65,7 @@ export const App: React.FC = () => {
         </nav>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <UpdateCheckButton endpoint="/api/update/check" showToast={useAppStore.getState().showToast} />
+          <UpdateCheckButton apiBase="/api/update" showToast={useAppStore.getState().showToast} />
           <button
             className="theme-toggle"
             title="一键切换【现代洛托姆终端】与【怀旧像素掌机】双套 UI"
@@ -137,6 +138,8 @@ export const App: React.FC = () => {
           </div>
         </div>
       )}
+
+      {!loading && <BgmPlayerWidget />}
 
       {toast && (
         <div

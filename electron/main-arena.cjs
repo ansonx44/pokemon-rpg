@@ -51,6 +51,7 @@ function startEmbeddedServer() {
       return;
     }
 
+    const exePath = app.getPath('exe');
     const env = {
       ...process.env,
       ELECTRON_RUN_AS_NODE: '1',
@@ -58,6 +59,13 @@ function startEmbeddedServer() {
       POKEMON_RPG_ROOT: appRoot,
       POKEMON_RPG_DATA_DIR: dataDir,
       POKEMON_ARENA_CLIENT_DIR: clientDir,
+      ...(app.isPackaged
+        ? {
+            POKEMON_RPG_EXE_PATH: exePath,
+            POKEMON_RPG_INSTALL_DIR: path.dirname(exePath),
+            POKEMON_RPG_PARENT_PID: String(process.pid),
+          }
+        : {}),
     };
 
     const child = spawn(process.execPath, [serverBundle], {
@@ -78,6 +86,23 @@ function startEmbeddedServer() {
       if (m && !resolved) {
         resolved = true;
         resolve(Number(m[1]));
+      }
+      const upd = text.match(/POKEMON_RPG_APPLY_UPDATE:(.+)/);
+      if (upd && upd[1]) {
+        const scriptPath = upd[1].trim();
+        if (fs.existsSync(scriptPath)) {
+          const helper = spawn(
+            'powershell.exe',
+            ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', scriptPath],
+            { detached: true, stdio: 'ignore', windowsHide: true },
+          );
+          helper.unref();
+          if (serverProc && !serverProc.killed) {
+            serverProc.kill();
+            serverProc = null;
+          }
+          app.quit();
+        }
       }
     });
 

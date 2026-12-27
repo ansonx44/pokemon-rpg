@@ -346,7 +346,7 @@ export async function evaluateFreeformPhysicsWithAi(
     .join('、');
 
   const sysPrompt = [
-    '你是《宝可梦战斗爽》独立回合制引擎的【动画战术/口糊裁决官】。',
+    '你是《宝可梦RPG》独立回合制引擎的【动画战术/口糊裁决官】。',
     '任务：将玩家输入的自由战斗口糊按宝可梦世界物理常识严格审查并编译为精简 JSON，严禁无脑讨好玩家！',
     '铁律（必须严格遵守）：',
     '1. 【禁止破免疫与改属性】：绝对禁止突破属性免疫或特性免疫（例如绝不允许靠泼水用电系打穿地面系，也不允许改变招式原本的属性）！如果玩家试图强行破免疫或改属性，直接判定 feasible=false 或给极低阈值(10~20)并明确说明规则不允许。',
@@ -536,7 +536,7 @@ export async function generateEnemyBattleTacticsWithAi(
   }
 
   const sysPrompt = [
-    '你是《宝可梦战斗爽》回合制战斗引擎的【对手招牌战术生成器】。',
+    '你是《宝可梦RPG》回合制战斗引擎的【对手招牌战术生成器】。',
     `请根据对手身份、队伍与场地，一次性生成恰好 ${budget.count} 条符合该角色人设与强度的战斗物理/战术套路 JSON 数组。`,
     '严格约束：',
     `1. 数量必须为 ${budget.count} 条；每条 dmgMult 严格在 1.05 ~ ${budget.maxDmgMult} 之间；严禁破属性免疫或改招式属性。`,

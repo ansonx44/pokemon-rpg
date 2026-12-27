@@ -997,10 +997,25 @@ export const BattleView: React.FC = () => {
             {subMenu === 'bag' && (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div>
-                  <div style={{ fontWeight: 800, fontSize: 12.5, marginBottom: 6 }}>
-                    🔴 精灵球 {battle.canCatch ? '（可捕获当前目标）' : '（正式对战禁止投球）'}
+                  <div style={{ fontWeight: 800, fontSize: 12.5, marginBottom: 4 }}>
+                    🔴 精灵球 {battle.canCatch ? '（可捕获当前目标 · 按各球最新时代规则结算）' : '（正式对战禁止投球）'}
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {battle.canCatch && (
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 6, fontSize: 10.5 }}>
+                      <span className="tag-badge">第 {battle.turn} 回合{battle.turn === 1 ? ' · 先机球×5' : ` · 计时球×${Math.min(4, 1 + (battle.turn - 1) * 0.3).toFixed(1)}`}</span>
+                      {battle.targetInWater && (
+                        <span className="tag-badge" style={{ background: 'rgba(56,189,248,0.2)', color: '#38bdf8' }}>
+                          🌊 对方在水中（潜水球×3.5 / 诱饵球×4）
+                        </span>
+                      )}
+                      {battle.isDarkOrCave && (
+                        <span className="tag-badge" style={{ background: 'rgba(168,85,247,0.2)', color: '#c084fc' }}>
+                          🌙 夜晚/洞窟（黑暗球×3）
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
                     {ballsInBag.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>没有可用精灵球</div>}
                     {ballsInBag.map(([id, count]) => (
                       <button

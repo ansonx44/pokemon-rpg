@@ -159,6 +159,7 @@ export interface OpeningPokemonDraft {
   isIllegalAbility?: boolean;
   itemId: string;
   customItemName?: string;
+  ballId?: string;
   moves: string[]; // move IDs or custom move names
   ivs: StatsBlock;
   evs: StatsBlock;
@@ -377,6 +378,10 @@ export interface BattleConfig {
   opponentBossAura?: AuraSpec | null; // 神兽/霸主独立气场，与训练家叠加
   opponentMechanicsLimit: number;
   fieldId: DynamicFieldId;
+  locationName?: string;
+  timeOfDay?: string;
+  targetInWater?: boolean;
+  ownedSpeciesNums?: number[];
   canCatch: boolean;
   canRun: boolean;
   aiDifficulty: BattleAiDifficulty;
@@ -535,7 +540,22 @@ export interface BattleSummary {
   turns: number;
   opponentName: string;
   battleKind: BattleKind;
-  caughtPokemon?: { speciesId: string; nameCn: string; level: number; shiny: boolean; ballId: string };
+  caughtPokemon?: {
+    speciesId: string;
+    nameCn: string;
+    level: number;
+    shiny: boolean;
+    ballId: string;
+    ballCn?: string;
+    gender?: 'M' | 'F' | 'N';
+    nature?: string;
+    ivs?: StatsBlock;
+    hp?: number;
+    maxHp?: number;
+    status?: string;
+    postCatchHealFull?: boolean;
+    postCatchHappiness?: number;
+  };
   playerSurvivors: { nameCn: string; hp: number; maxHp: number; level: number; fainted: boolean }[];
   expGains: { uid: string; nameCn: string; expAdded: number; oldLevel: number; newLevel: number; evolvedTo?: string; learnedMoves?: string[] }[];
   prizeMoney: number;
@@ -579,6 +599,8 @@ export interface BattleSnapshot {
   opponentBench: ActiveMonView[];
   canCatch: boolean;
   canRun: boolean;
+  targetInWater?: boolean;
+  isDarkOrCave?: boolean;
   bagItems: Record<string, number>;
   logs: BattleLogEntry[];
   turnEvents: BattleTurnStep[];
@@ -612,6 +634,7 @@ export interface ParsedStoryMessage {
   rawText: string;
   prose: string;
   drafting?: string;
+  timePlace?: string;
   whisper?: string;
   loreSearch?: string;
   specialStatus?: string;
@@ -619,6 +642,7 @@ export interface ParsedStoryMessage {
   progressSummary?: string;
   proofreadReport?: string;
   bgm?: string;
+  finishReason?: string;
   appliedPatches?: { old: string; next: string }[];
   battleTrigger?: PendingBattleTrigger;
   diceSequence?: number[]; // Built-in CSPRNG 1d100 sequence generated for this story turn

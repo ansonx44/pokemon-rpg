@@ -3,6 +3,7 @@ import cors from 'cors';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import type {
   BattleAiDifficulty,
   BattleConfig,
@@ -66,7 +67,17 @@ import {
 } from './battle/physics-judge';
 import { canSpeciesLearnMove, ensureLearnedMoves, getSpeciesEggMoves, getSpeciesFullLearnset, normalizeMoveId, parseTmBagKey, rollInnateEggMoves, sanitizeActiveMoves } from './battle/move-pool';
 import { evaluateD100Check, generateTurnDiceSequence, rollDice, rollPokemonPotentialIvs, rollRandomNature } from './dice';
-import { checkGithubUpdate } from './update-checker';
+import { getPokeballNameCn, normalizePokeballId } from './battle/pokeball-rules';
+import { checkGithubUpdate, getUpdateProgress, startInPlaceUpdate } from './update-checker';
+import {
+  CURATED_POKEMON_TRACKS,
+  LOCAL_BGM_DIR,
+  isAllowedAudioProxyUrl,
+  listLocalBgmTracks,
+  resolveBgmForPlay,
+  searchBgmTracks,
+  type BgmTrack,
+} from './bgm/bgm-service';
 import { fetchProviderModels, generateWithAi } from './ai/providers';
 import {
   applyStatePatch,
@@ -76,7 +87,7 @@ import {
   repairSaveMessagesIfNeeded,
 } from './prompt/utaha-assembler';
 import {
-  buildBuiltinUtahaStandalonePack,
+  buildBuiltinPresetById,
   deletePresetPack,
   ensureDefaultPresetPacks,
   getPresetPack,
@@ -260,6 +271,7 @@ function draftToPokemonInstance(draft: OpeningPokemonDraft): PokemonInstance {
     isIllegalAbility: Boolean(draft.isIllegalAbility),
     itemId: itemLookup?.id || '',
     itemCn: draft.customItemName?.trim() || itemLookup?.nameCn || '',
+    ballId: normalizePokeballId(draft.ballId || 'pokeball'),
     moves: resolvedMoves.length > 0 ? resolvedMoves : undefined,
     ivs: draft.ivs,
     evs: draft.evs,
@@ -373,9 +385,17 @@ function buildSaveFromOpening(opening: OpeningConfig): GameSave {
   };
 }
 
-// ---------- Health & Built-in True CSPRNG Dice ----------
+// ---------- Health, In-Place Auto-Update & Built-in True CSPRNG Dice ----------
 app.get('/api/update/check', async (_req, res) => {
   res.json(await checkGithubUpdate('full'));
+});
+
+app.post('/api/update/apply', async (_req, res) => {
+  res.json(await startInPlaceUpdate('full'));
+});
+
+app.get('/api/update/progress', (_req, res) => {
+  res.json(getUpdateProgress());
 });
 
 app.get('/api/health', (_req, res) => {
@@ -477,7 +497,7 @@ app.put('/api/presets/:id', (req, res) => {
 });
 
 app.post('/api/presets', (req, res) => {
-  const base = buildBuiltinUtahaStandalonePack();
+  const base = buildBuiltinPresetById(store.getConfig().activePresetId);
   const pack = savePresetPack({
     ...base,
     ...(req.body || {}),
@@ -502,8 +522,8 @@ app.post('/api/presets/import-st', (req, res) => {
   }
 });
 
-app.post('/api/presets/:id/reset-builtin', (_req, res) => {
-  const fresh = savePresetPack(buildBuiltinUtahaStandalonePack());
+app.post('/api/presets/:id/reset-builtin', (req, res) => {
+  const fresh = savePresetPack(buildBuiltinPresetById(req.params.id));
   res.json(fresh);
 });
 
@@ -1151,7 +1171,9 @@ app.get('/api/saves/:id/pokemon/:uid/moves', (req, res) => {
       happiness: mon.happiness ?? 70,
       nature: mon.nature || 'Hardy',
       teraType: mon.teraType || calc.types[0] || 'Normal',
-      ballId: mon.ballId || 'pokeball',
+      ballId: normalizePokeballId(mon.ballId || 'pokeball'),
+      ballCn: getPokeballNameCn(mon.ballId || 'pokeball'),
+      ballDesc: BAG_ITEM_CATALOG[normalizePokeballId(mon.ballId || 'pokeball')]?.desc || '',
       status: mon.status || '',
       currentHp: curHpVal,
       maxHp: maxHpVal,
@@ -1485,11 +1507,15 @@ app.post('/api/story/turn', async (req, res) => {
       rawText: userInput.trim(),
       prose: userInput.trim(),
     };
+    const isAbnormalFinish =
+      result.finishReason && !/^(?:stop|end_turn)$/i.test(result.finishReason);
+
     const aiMsg = {
       id: `msg_${Date.now()}_a`,
       role: 'assistant' as const,
       timestamp: new Date().toISOString(),
       ...parsed,
+      finishReason: isAbnormalFinish ? result.finishReason : undefined,
       diceSequence: turnDiceSequence,
       stateSnapshot: updatedState,
       stateSnapshotBefore: stateBeforeTurn,
@@ -1628,11 +1654,15 @@ app.post('/api/story/regenerate', async (req, res) => {
     );
     const updatedState = applyStatePatch(baseState, statePatch);
 
+    const isAbnormalFinish =
+      result.finishReason && !/^(?:stop|end_turn)$/i.test(result.finishReason);
+
     const aiMsg = {
       id: `msg_${Date.now()}_a`,
       role: 'assistant' as const,
       timestamp: new Date().toISOString(),
       ...parsed,
+      finishReason: isAbnormalFinish ? result.finishReason : undefined,
       diceSequence: turnDiceSequence,
       stateSnapshot: updatedState,
       stateSnapshotBefore: baseState,
@@ -1836,6 +1866,21 @@ app.post('/api/battle/start', async (req, res) => {
     if (!config.aiEngineId) {
       config.aiEngineId = store.getConfig().battleAiEngineId || 'builtin_tactical_v2';
     }
+    if (save) {
+      config.locationName = req.body?.locationName || save.state.environment.location;
+      config.timeOfDay = req.body?.timeOfDay || save.state.environment.time;
+      if (typeof req.body?.targetInWater === 'boolean') {
+        config.targetInWater = req.body.targetInWater;
+      }
+      const ownedNums = new Set<number>();
+      for (const m of [...save.state.party, ...save.state.box]) {
+        if (m.speciesNum && m.speciesNum > 0) ownedNums.add(m.speciesNum);
+      }
+      for (const h of listHomePokemon()) {
+        if (h.pokemon?.speciesNum && h.pokemon.speciesNum > 0) ownedNums.add(h.pokemon.speciesNum);
+      }
+      config.ownedSpeciesNums = Array.from(ownedNums);
+    }
 
     // Pre-battle generation of opponent signature tactics scaled by opponent tier (uses Battle Judge AI if enabled, else local tier pool)
     if (
@@ -1928,6 +1973,14 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
           target.level = bMon.level;
           target.currentHp = bMon.hp;
           target.maxHp = bMon.maxHp;
+          // Card 14.5 & Gen 9 Luxury Ball: double friendship gain on battle victory!
+          if (snap.summary.winner === 'player' || snap.summary.winner === 'caught') {
+            const baseHapGain = bMon.fainted ? 0 : 3;
+            const hapMult = normalizePokeballId(target.ballId || 'pokeball') === 'luxuryball' ? 2 : 1;
+            if (baseHapGain > 0) {
+              target.happiness = Math.min(255, (target.happiness ?? 70) + baseHapGain * hapMult);
+            }
+          }
           const gainEntry = snap.summary.expGains.find(g => g.uid === bMon.uid);
           if (gainEntry && gainEntry.learnedMoves && gainEntry.learnedMoves.length > 0) {
             const pool = new Set(ensureLearnedMoves(target));
@@ -1945,11 +1998,23 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
       }
       if (snap.summary.caughtPokemon) {
         const c = snap.summary.caughtPokemon;
+        const caughtBallId = normalizePokeballId(c.ballId || 'pokeball');
         const caughtInst = createPokemonInstance(c.speciesId, c.level, {
           shiny: c.shiny,
-          ballId: c.ballId,
-          happiness: c.ballId === 'luxuryball' ? 200 : 70,
+          gender: c.gender,
+          nature: c.nature,
+          ivs: c.ivs,
+          ballId: caughtBallId,
+          happiness: c.postCatchHappiness ?? (caughtBallId === 'friendball' ? 150 : 70),
         });
+        if (c.postCatchHealFull || caughtBallId === 'healball') {
+          healPokemonForBox(caughtInst, nextState.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL);
+        } else if (c.maxHp && c.maxHp > 0) {
+          caughtInst.maxHp = c.maxHp;
+          caughtInst.currentHp = c.hp != null ? Math.max(1, Math.min(c.maxHp, c.hp)) : c.maxHp;
+          const validStatuses = new Set(['', 'par', 'brn', 'psn', 'tox', 'slp', 'frz']);
+          caughtInst.status = (validStatuses.has(c.status || '') ? (c.status || '') : '') as PokemonInstance['status'];
+        }
         // Built-in 1d100 innate Egg Move check for newly caught wild Pokémon!
         const eggCheck = rollInnateEggMoves(caughtInst.speciesId, {
           shiny: caughtInst.shiny,
@@ -2370,6 +2435,93 @@ app.post('/api/battle/:battleId/close', (req, res) => {
     if (activeBid === bid) activeBattleBySaveId.delete(sid);
   }
   res.json({ ok: true });
+});
+
+// ---------- Rotom BGM Music Player Endpoints ----------
+app.get('/api/bgm/presets', (_req, res) => {
+  res.json({
+    curated: CURATED_POKEMON_TRACKS,
+    local: listLocalBgmTracks(),
+    localDir: LOCAL_BGM_DIR,
+  });
+});
+
+app.get('/api/bgm/search', async (req, res) => {
+  try {
+    const q = String(req.query.q || '').trim();
+    const result = await searchBgmTracks(q);
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post('/api/bgm/resolve', async (req, res) => {
+  try {
+    const { query, track } = (req.body || {}) as { query?: string; track?: BgmTrack };
+    const result = await resolveBgmForPlay({ query, track });
+    res.json(result);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || String(err) });
+  }
+});
+
+app.get('/api/bgm/local/:file', (req, res) => {
+  const safeName = path.basename(String(req.params.file || ''));
+  if (!safeName || safeName.includes('..')) {
+    return res.status(400).json({ error: '无效音频文件名' });
+  }
+  const fullPath = path.join(LOCAL_BGM_DIR, safeName);
+  if (!fs.existsSync(fullPath)) {
+    return res.status(404).json({ error: '本地音频文件不存在' });
+  }
+  res.sendFile(fullPath);
+});
+
+app.get('/api/bgm/stream', async (req, res) => {
+  const rawUrl = String(req.query.url || '').trim();
+  if (!rawUrl || !isAllowedAudioProxyUrl(rawUrl)) {
+    return res.status(400).json({ error: '不支持的音频代理地址' });
+  }
+  try {
+    const headers: Record<string, string> = {
+      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+    };
+    if (req.headers.range) {
+      headers.Range = String(req.headers.range);
+    }
+    if (/music\.126\.net/i.test(rawUrl)) {
+      headers.Referer = 'https://music.163.com/';
+    } else if (/qqmusic|qq\.com/i.test(rawUrl)) {
+      headers.Referer = 'https://y.qq.com/';
+    }
+    const upstream = await fetch(rawUrl, {
+      headers,
+      redirect: 'follow',
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!upstream.ok && upstream.status !== 206) {
+      return res.status(upstream.status).end();
+    }
+    res.status(upstream.status);
+    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'etag']) {
+      const val = upstream.headers.get(h);
+      if (val) res.setHeader(h, val);
+    }
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    if (!upstream.body) return res.end();
+    const nodeStream = Readable.fromWeb(upstream.body as any);
+    nodeStream.on('error', () => {
+      if (!res.headersSent) res.status(502).end();
+      else res.end();
+    });
+    req.on('close', () => {
+      nodeStream.destroy();
+    });
+    nodeStream.pipe(res);
+  } catch (err: any) {
+    if (!res.headersSent) res.status(502).json({ error: err?.message || '音频流代理失败' });
+  }
 });
 
 // ---------- Serve Built Client Static Files for Standalone Desktop App ----------

@@ -26,7 +26,7 @@ import { DATA_DIR, store } from './data/store';
 import { ModdedPokemonBattle, activeBattles, calculatePokemonStatsSummary } from './battle/modded-engine';
 import { evaluateLocalPhysicsPreset, type PhysicsJudgeContext } from './battle/physics-judge';
 import { getSpeciesFullLearnset } from './battle/move-pool';
-import { checkGithubUpdate } from './update-checker';
+import { checkGithubUpdate, getUpdateProgress, startInPlaceUpdate } from './update-checker';
 
 store.load();
 
@@ -457,9 +457,17 @@ const POPULAR_ITEMS = [
   'loadeddice', 'throatspray', 'lightball', 'thickclub', 'muscleband', 'wiseglasses',
 ];
 
-// ---------- Arena Meta & Offline Pokedex Endpoints ----------
+// ---------- Arena Meta, In-Place Auto-Update & Offline Pokedex Endpoints ----------
 app.get('/api/arena/update/check', async (_req, res) => {
   res.json(await checkGithubUpdate('arena'));
+});
+
+app.post('/api/arena/update/apply', async (_req, res) => {
+  res.json(await startInPlaceUpdate('arena'));
+});
+
+app.get('/api/arena/update/progress', (_req, res) => {
+  res.json(getUpdateProgress());
 });
 
 app.get('/api/arena/meta', (_req, res) => {

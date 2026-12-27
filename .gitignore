@@ -3,6 +3,8 @@ node_modules/
 /dist/
 /dist-arena/
 /dist-release/
+/dist-patch-full/
+/dist-patch-arena/
 /release/
 /release-arena/
 *.tsbuildinfo

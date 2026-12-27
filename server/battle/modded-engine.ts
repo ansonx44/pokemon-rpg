@@ -39,6 +39,12 @@ import { ensureLearnedMoves, getNewlyUnlockedLevelUpMoves } from './move-pool';
 import { rollD100 } from '../dice';
 import type { AiDecisionResult, BattleAiContext, ObservedMonIntel } from './battle-ai';
 import { battleAiRegistry } from './ai-registry';
+import {
+  detectDarkOrCaveEnvironment,
+  detectTargetInWater,
+  evaluatePokeballCatchRule,
+  normalizePokeballId,
+} from './pokeball-rules';
 
 interface MonMeta {
   uid: string;
@@ -822,39 +828,72 @@ export class ModdedPokemonBattle {
       return this.getSnapshot();
     }
 
-    // Handle Pokeball Throw (14.5 D-2 Catch Formula)
+    // Handle Pokeball Throw (Latest-appearance era rules per ball + 14.5 D-2 catch check)
     if (action.type === 'ball') {
       if (!this.config.canCatch || !p2Act || p2Act.fainted) {
         this.pushLog('catch', '无法对训练家的宝可梦使用精灵球！');
         return this.getSnapshot();
       }
-      const ballId = action.itemId || 'pokeball';
-      if ((this.bagItems[ballId] || 0) <= 0) {
+      const rawKey = action.itemId || 'pokeball';
+      const ballId = normalizePokeballId(rawKey);
+      const bagLookupKey = (this.bagItems[rawKey] || 0) > 0 ? rawKey : ballId;
+      if ((this.bagItems[bagLookupKey] || 0) <= 0) {
         this.pushLog('catch', `背包里没有足够的 ${BAG_ITEM_CATALOG[ballId]?.nameCn || ballId}！`);
         return this.getSnapshot();
       }
-      this.bagItems[ballId]--;
-      const ballInfo = BAG_ITEM_CATALOG[ballId] || BAG_ITEM_CATALOG.pokeball;
+      this.bagItems[bagLookupKey]--;
       const meta2 = this.metaBySim.get(p2Act)!;
+      const meta1 = p1Act ? this.metaBySim.get(p1Act) : undefined;
+      const sp = store.findSpecies(p2Act.species.id);
+      const dexSp2 = this.battle.dex.species.get(p2Act.species.id);
+
+      const rule = evaluatePokeballCatchRule({
+        ballId,
+        turn: Math.max(1, this.battle.turn),
+        fieldId: this.config.fieldId,
+        locationName: this.config.locationName,
+        timeOfDay: this.config.timeOfDay,
+        targetInWater: this.config.targetInWater,
+        ownedSpeciesNums: this.config.ownedSpeciesNums ? new Set(this.config.ownedSpeciesNums) : undefined,
+        playerActive: p1Act
+          ? {
+              speciesId: p1Act.species.id,
+              speciesNum: meta1?.source.speciesNum || p1Act.species.num || 0,
+              level: p1Act.level,
+              gender: (p1Act.gender || meta1?.source.gender || '') as any,
+            }
+          : undefined,
+        target: {
+          speciesId: p2Act.species.id,
+          speciesNum: meta2.source.speciesNum || dexSp2?.num || sp?.num || 0,
+          nameCn: this.displayName(p2Act),
+          level: p2Act.level,
+          gender: (p2Act.gender || meta2.source.gender || '') as any,
+          types: [...p2Act.types],
+          status: p2Act.status || '',
+          baseSpeed: dexSp2?.baseStats?.spe,
+          weightKg: dexSp2?.weightkg,
+        },
+      });
 
       let caught = false;
       let roll = 1;
       let threshold = 100;
-      if (ballId === 'masterball') {
+      if (rule.guaranteed) {
         caught = true;
+        this.pushLog('catch', `掷出了【${rule.ballCn}】！${rule.reasonCn}`);
       } else {
-        let ballMult = ballInfo.ballRate || 1.0;
-        if (ballId === 'quickball' && this.battle.turn > 1) ballMult = 1.0;
         const hpRatio = p2Act.hp / Math.max(1, p2Act.maxhp);
         const statusBonus = p2Act.status === 'slp' || p2Act.status === 'frz' ? 20 : p2Act.status ? 10 : 0;
-        const sp = store.findSpecies(p2Act.species.id);
         const isLegend = meta2.source.bossKind === 'legendary' || (sp?.tags || []).some(t => t.includes('Legendary') || t.includes('Mythical'));
         const rarityMult = isLegend ? 0.12 : (meta2.source.bossKind !== 'none' || (sp && sp.evos.length === 0 && sp.prevo)) ? 0.5 : 1.0;
 
-        threshold = (30 + (1 - hpRatio) * 40 + statusBonus) * ballMult * rarityMult + meta2.breakBallBonus;
-        threshold = Math.min(95, Math.max(5, Math.round(threshold)));
+        // Apply Heavy Ball's flat catch-rate modifier before multiplier, floored at 5
+        const baseScore = Math.max(5, 30 + (1 - hpRatio) * 40 + statusBonus + rule.flatBonus);
+        threshold = baseScore * rule.multiplier * rarityMult + meta2.breakBallBonus;
+        threshold = Math.min(95, Math.max(2, Math.round(threshold)));
         roll = rollD100();
-        this.pushLog('catch', `掷出了【${ballInfo.nameCn}】！内置真随机捕获判定 1d100=${roll} / 阈值 ${threshold}%`);
+        this.pushLog('catch', `掷出了【${rule.ballCn}】！${rule.reasonCn} → 1d100=${roll} / 阈值 ${threshold}%`);
         caught = roll <= threshold;
       }
 
@@ -864,8 +903,8 @@ export class ModdedPokemonBattle {
         actorSide: 'player',
         targetSide: 'opponent',
         ballId,
-        bannerText: `${this.config.playerName} 掷出了【${ballInfo.nameCn}】！`,
-        subText: `红光将 ${this.displayName(p2Act)} 吸入球中……`,
+        bannerText: `${this.config.playerName} 掷出了【${rule.ballCn}】！`,
+        subText: rule.reasonCn,
       });
 
       // Step 2: Pokeball shake animation
@@ -875,8 +914,8 @@ export class ModdedPokemonBattle {
         targetSide: 'opponent',
         ballId,
         ballCaught: caught,
-        bannerText: `【${ballInfo.nameCn}】在地面剧烈晃动……`,
-        subText: ballId === 'masterball' ? '大师球锁定捕获！' : `捕获判定 D100=${roll} / 阈值 ${threshold}%`,
+        bannerText: `【${rule.ballCn}】在地面剧烈晃动……`,
+        subText: rule.guaranteed ? `${rule.ballCn}锁定必定捕获！` : `捕获判定 D100=${roll} / 阈值 ${threshold}%（${rule.eraLabel} 规则）`,
       });
 
       if (caught) {
@@ -886,18 +925,34 @@ export class ModdedPokemonBattle {
           level: p2Act.level,
           shiny: meta2.source.shiny,
           ballId,
+          ballCn: rule.ballCn,
+          gender: (p2Act.gender === 'M' || p2Act.gender === 'F' ? p2Act.gender : meta2.source.gender || 'N') as 'M' | 'F' | 'N',
+          nature: meta2.source.nature,
+          ivs: meta2.source.ivs ? { ...meta2.source.ivs } : undefined,
+          hp: rule.postCatch.healFull ? p2Act.maxhp : Math.max(1, p2Act.hp),
+          maxHp: p2Act.maxhp,
+          status: rule.postCatch.healFull ? '' : (p2Act.status || ''),
+          postCatchHealFull: Boolean(rule.postCatch.healFull),
+          postCatchHappiness: rule.postCatch.initialHappiness,
         };
-        this.pushLog('catch', `叮咚！成功收服了 ${this.displayName(p2Act)}（Lv.${p2Act.level}）！`);
+        const postEffectNote = rule.postCatch.healFull
+          ? '（治愈球生效：已回满 HP 并清除异常）'
+          : rule.postCatch.initialHappiness
+            ? `（友友球生效：基础亲密度直达 ${rule.postCatch.initialHappiness}）`
+            : rule.postCatch.doubleFriendshipGrowth
+              ? '（豪华球生效：今后亲密度成长翻倍）'
+              : '';
+        this.pushLog('catch', `叮咚！用【${rule.ballCn}】成功收服了 ${this.displayName(p2Act)}（Lv.${p2Act.level}）！${postEffectNote}`);
         this.pushStep({
           kind: 'catch',
           actorSide: 'player',
           targetSide: 'opponent',
           ballId,
           ballCaught: true,
-          bannerText: `✦ 叮咚！成功收服了 ${this.displayName(p2Act)}（Lv.${p2Act.level}）！`,
-          subText: `已收编至同行队伍或电脑盒子`,
+          bannerText: `✦ 叮咚！用【${rule.ballCn}】成功收服了 ${this.displayName(p2Act)}（Lv.${p2Act.level}）！`,
+          subText: postEffectNote || `已收编至同行队伍或电脑盒子`,
         });
-        this.highlights.push(`用${ballInfo.nameCn}收服了 Lv.${p2Act.level} ${this.displayName(p2Act)}`);
+        this.highlights.push(`用${rule.ballCn}收服了 Lv.${p2Act.level} ${this.displayName(p2Act)}`);
         this.settleExpForDefeated(p2Act);
         this.ended = true;
         this.winner = 'caught';
@@ -905,7 +960,7 @@ export class ModdedPokemonBattle {
         return this.getSnapshot();
       } else {
         meta2.breakBallBonus += 15;
-        this.pushLog('catch', `啊呀！${this.displayName(p2Act)} 挣脱了精灵球！（下次投球捕获率 +15%）`);
+        this.pushLog('catch', `啊呀！${this.displayName(p2Act)} 挣脱了【${rule.ballCn}】！（下次投球捕获率 +15%）`);
         this.pushStep({
           kind: 'catch',
           actorSide: 'player',
@@ -2929,6 +2984,16 @@ export class ModdedPokemonBattle {
       opponentBench: p2.pokemon.map((m, i) => this.toActiveMonView(m, i, p1Act)),
       canCatch: this.config.canCatch,
       canRun: this.config.canRun,
+      targetInWater: detectTargetInWater({
+        targetInWater: this.config.targetInWater,
+        fieldId: this.config.fieldId,
+        locationName: this.config.locationName,
+      }),
+      isDarkOrCave: detectDarkOrCaveEnvironment({
+        fieldId: this.config.fieldId,
+        locationName: this.config.locationName,
+        timeOfDay: this.config.timeOfDay,
+      }),
       bagItems: { ...this.bagItems },
       logs: this.logs.slice(-60),
       turnEvents: this.currentTurnSteps,

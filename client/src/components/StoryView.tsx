@@ -440,9 +440,14 @@ export const StoryView: React.FC = () => {
         {/* Top meta chips: BGM / Drafting + Floor Actions (Regenerate / Delete) */}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10, alignItems: 'center' }}>
           {m.bgm && (
-            <span className="tag-badge">
-              <Music size={12} /> BGM: {m.bgm}
-            </span>
+            <button
+              type="button"
+              className="tag-badge bgm-chip-btn"
+              title="点击立即使用洛托姆音乐盒点播此曲"
+              onClick={() => useAppStore.getState().requestBgm(m.bgm!)}
+            >
+              <Music size={12} /> BGM: {m.bgm} ▶
+            </button>
           )}
           {m.drafting && (
             <button className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => toggleBlock(draftKey)}>
@@ -503,11 +508,27 @@ export const StoryView: React.FC = () => {
           </div>
         )}
 
+        {m.timePlace && (
+          <div className="story-tp-pill">
+            <span>📍</span>
+            <span>{m.timePlace}</span>
+          </div>
+        )}
+
         <div className="msg-prose">
           {m.prose.split(/\n{2,}/).map((para, idx) => (
             <p key={idx}>{para}</p>
           ))}
         </div>
+
+        {m.finishReason && (
+          <div className="story-truncation-warn">
+            <strong>⚠️ 本楼输出提前结束（finishReason: {m.finishReason}）：</strong>
+            {/MAX_TOKENS|length/i.test(m.finishReason)
+              ? '模型达到单轮输出 Token 上限导致尾段被截断，建议在「AI 与预设」把最大输出 Token 调至 16384~32768 后重新生成该楼。'
+              : '可能触发上游内容审查或中途断流；可在「AI 与预设 → 预设包管理」调整模块或导入其他自定义预设后重新生成该楼。'}
+          </div>
+        )}
 
         {/* Theme-integrated Utaha 1029 Beautified Widgets */}
         {m.specialStatus && <UtahaSpecialStatusCard content={m.specialStatus} />}
@@ -583,9 +604,15 @@ export const StoryView: React.FC = () => {
               {state.environment.date} {state.environment.time} · {state.environment.weather}
             </span>
             {latestBgm && (
-              <span style={{ fontSize: 12, color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                <Music size={12} /> {latestBgm}
-              </span>
+              <button
+                type="button"
+                className="btn bgm-toolbar-btn"
+                style={{ padding: '3px 9px', fontSize: 12, color: 'var(--accent)' }}
+                title="点击立即在洛托姆音乐盒中播放当前剧情 BGM"
+                onClick={() => useAppStore.getState().requestBgm(latestBgm)}
+              >
+                <Music size={12} /> {latestBgm} ▶
+              </button>
             )}
           </div>
 
@@ -849,12 +876,20 @@ export const StoryView: React.FC = () => {
                   />
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
-                      <span style={{ fontWeight: 800, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <span
+                        style={{ fontWeight: 800, fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                        title={`捕获球种：${BAG_ITEM_CATALOG[mon.ballId || 'pokeball']?.nameCn || mon.ballId || '精灵球'}`}
+                      >
+                        <ItemIcon
+                          itemId={mon.ballId || 'pokeball'}
+                          nameCn={BAG_ITEM_CATALOG[mon.ballId || 'pokeball']?.nameCn || '精灵球'}
+                          size={15}
+                        />
                         {mon.isPartner ? '★' : ''}
                         {mon.nickname || mon.nameCn}
                         {mon.shiny ? '✨' : ''}
                         {pIdx === 0 && (
-                          <span style={{ marginLeft: 5, fontSize: 10, fontWeight: 700, color: 'var(--gold)' }}>首发</span>
+                          <span style={{ marginLeft: 3, fontSize: 10, fontWeight: 700, color: 'var(--gold)' }}>首发</span>
                         )}
                       </span>
                       <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', flexShrink: 0 }}>Lv.{mon.level}</span>
@@ -1321,6 +1356,35 @@ export const StoryView: React.FC = () => {
                         </span>
                       </span>
                     </div>
+                    {(() => {
+                      const bId = detailModalData.summary.ballId || 'pokeball';
+                      const bCn = detailModalData.summary.ballCn || BAG_ITEM_CATALOG[bId]?.nameCn || '精灵球';
+                      const bDesc = detailModalData.summary.ballDesc || BAG_ITEM_CATALOG[bId]?.desc || '';
+                      return (
+                        <div
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            gap: 8,
+                            paddingTop: 4,
+                            borderTop: '1px dashed var(--border-color)',
+                          }}
+                          title={bDesc || bCn}
+                        >
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                            <span style={{ color: 'var(--text-muted)' }}>捕获球种：</span>
+                            <ItemIcon itemId={bId} nameCn={bCn} size={20} />
+                            <strong>{bCn}</strong>
+                          </span>
+                          {bDesc && (
+                            <span style={{ fontSize: 10.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 210 }}>
+                              {bDesc}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 

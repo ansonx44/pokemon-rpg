@@ -29,17 +29,34 @@ const FIELD_PATTERNS: { icon: string; label: string; intimate?: boolean }[] = [
 
 function parseSpecialStatusText(raw: string): ParsedCharacterStatus[] {
   const cleaned = (raw || '')
+    .replace(/^<\/?special_status[^>]*>/gi, '')
+    .replace(/<\/?special_status[^>]*>$/gi, '')
     .replace(/^【在场女性NPC专属状态栏】\s*/i, '')
+    .replace(/\s*\*{3,}\s*$/, '')
     .trim();
   if (!cleaned) return [];
 
-  // Split by [角色名] ... [/角色名] blocks if present
+  // Split by [角色名] ... [/角色名] blocks (also fault-tolerant when closing [/角色名] is missing/truncated!)
   const blocks: { name: string; body: string }[] = [];
-  const blockRe = /\[([^\[\]\/]{1,24})\]([\s\S]*?)\[\/\1\]/g;
+  const closedRe = /\[([^\[\]\/\n]{1,24})\]([\s\S]*?)\[\/\1\]/g;
   let m: RegExpExecArray | null;
-  while ((m = blockRe.exec(cleaned)) !== null) {
+  let lastEnd = 0;
+  while ((m = closedRe.exec(cleaned)) !== null) {
     blocks.push({ name: m[1].trim(), body: m[2].trim() });
+    lastEnd = closedRe.lastIndex;
   }
+
+  // Handle any trailing unclosed [角色名] ... block (e.g. truncated before [/角色名])
+  const remainder = cleaned.slice(lastEnd).replace(/^\s*\*{3,}\s*/, '').trim();
+  if (remainder) {
+    const unclosedRe = /\[([^\[\]\/\n]{1,24})\]([\s\S]*?)(?=\[[^\[\]\/\n]{1,24}\]\s*(?:[^\s\[]|$)|$)/g;
+    let um: RegExpExecArray | null;
+    while ((um = unclosedRe.exec(remainder)) !== null) {
+      const b = um[2].replace(/\s*\*{3,}\s*$/, '').trim();
+      if (b) blocks.push({ name: um[1].trim(), body: b });
+    }
+  }
+
   if (blocks.length === 0) {
     blocks.push({ name: '在场角色', body: cleaned });
   }

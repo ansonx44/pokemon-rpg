@@ -1075,13 +1075,18 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {battle.canCatch && (
                   <div>
-                    <div style={{ fontSize: 12, fontWeight: 800, marginBottom: 6 }}>🔴 投掷精灵球：</div>
+                    <div style={{ fontSize: 12, fontWeight: 800, marginBottom: 5, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span>🔴 投掷精灵球（各球最新时代规则）：</span>
+                      {battle.targetInWater && <span className="tag-badge" style={{ fontSize: 10.5, color: '#38bdf8' }}>🌊 对方在水中</span>}
+                      {battle.isDarkOrCave && <span className="tag-badge" style={{ fontSize: 10.5, color: '#c084fc' }}>🌙 夜晚/洞窟</span>}
+                    </div>
                     <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       {ballsInBag.map(([k, count]) => (
                         <button
                           key={k}
                           type="button"
                           className="btn btn-gold"
+                          title={BAG_ITEM_CATALOG[k]?.desc || k}
                           disabled={busy || isPlaying}
                           style={{ padding: '5px 9px', fontSize: 12 }}
                           onClick={() => doAction({ type: 'ball', itemId: k })}

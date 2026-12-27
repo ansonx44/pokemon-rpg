@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import {
   ALL_REGIONS_CITIES,
+  BAG_ITEM_CATALOG,
   BUILTIN_AURAS,
   CREATOR_IDENTITY_GROUPS,
   NATURES_CN,
@@ -86,7 +87,7 @@ function rollDraftPotentialIvs(): { hp: number; atk: number; def: number; spa: n
   return ivs;
 }
 
-function makeEmptyDraft(defaultSpecies = 'pikachu'): OpeningPokemonDraft {
+function makeEmptyDraft(defaultSpecies = ''): OpeningPokemonDraft {
   return {
     uid: `draft_${Math.random().toString(36).slice(2, 9)}`,
     speciesId: defaultSpecies,
@@ -100,6 +101,7 @@ function makeEmptyDraft(defaultSpecies = 'pikachu'): OpeningPokemonDraft {
     isIllegalAbility: false,
     itemId: '',
     customItemName: '',
+    ballId: 'pokeball',
     moves: ['', '', '', ''],
     ivs: rollDraftPotentialIvs(),
     evs: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
@@ -136,7 +138,10 @@ const PokemonDraftCard: React.FC<{
   const [showAdvanced, setShowAdvanced] = useState(true);
 
   useEffect(() => {
-    if (!draft.speciesId || useCustomSpecies) return;
+    if (!draft.speciesId || useCustomSpecies) {
+      setSpeciesDetail(null);
+      return;
+    }
     api
       .getSpeciesDetail(draft.speciesId)
       .then(d => {
@@ -212,18 +217,40 @@ const PokemonDraftCard: React.FC<{
     <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          {!useCustomSpecies && (
+          {!useCustomSpecies && draft.speciesId ? (
             <PokemonSprite
               speciesId={draft.speciesId}
-              num={speciesDetail?.num || 25}
+              num={speciesDetail?.num || 0}
               shiny={draft.shiny}
               pixel={isPixel}
               size={52}
             />
+          ) : (
+            <div
+              style={{
+                width: 52,
+                height: 52,
+                borderRadius: isPixel ? 0 : 10,
+                border: '1.5px dashed var(--border-strong)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                fontSize: 20,
+                color: 'var(--text-muted)',
+                background: 'rgba(148, 163, 184, 0.08)',
+                flexShrink: 0,
+              }}
+              title={useCustomSpecies ? '自定义物种' : '尚未选择宝可梦'}
+            >
+              {useCustomSpecies ? '✨' : '?'}
+            </div>
           )}
           <div>
             <strong style={{ fontSize: 14 }}>
-              {title} · {useCustomSpecies ? (draft.customSpeciesName || '自定义宝可梦') : (speciesDetail?.nameCn || draft.speciesId)}
+              {title} ·{' '}
+              {useCustomSpecies
+                ? draft.customSpeciesName?.trim() || '未填写自定义物种'
+                : speciesDetail?.nameCn || draft.speciesId || '未选择宝可梦'}
             </strong>
             <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
               Lv.{draft.level} · {NATURES_CN[draft.nature]?.cn || draft.nature} · 亲密 {draft.happiness}
@@ -263,9 +290,24 @@ const PokemonDraftCard: React.FC<{
           </div>
         ) : (
           <div style={{ position: 'relative' }}>
-            <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 3 }}>
-              从全世代 1416 宝可梦图鉴检索选择（当前：{speciesDetail?.nameCn || draft.speciesId}）
-            </label>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 3, gap: 6 }}>
+              <label style={{ fontSize: 11.5, fontWeight: 700 }}>
+                从全世代 1416 宝可梦图鉴检索选择（当前：{speciesDetail?.nameCn || draft.speciesId || '未选择，请搜索'}）
+              </label>
+              {draft.speciesId && (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '1px 6px', fontSize: 10.5 }}
+                  onClick={() => {
+                    onChange({ ...draft, speciesId: '', abilityId: '', customAbilityName: '' });
+                    setSpeciesDetail(null);
+                  }}
+                >
+                  清空
+                </button>
+              )}
+            </div>
             <div style={{ position: 'relative' }}>
               <Search size={14} style={{ position: 'absolute', left: 9, top: 10, opacity: 0.6 }} />
               <input
@@ -520,6 +562,32 @@ const PokemonDraftCard: React.FC<{
             </div>
           </div>
 
+          {/* Poké Ball Selector */}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <label style={{ fontSize: 11.5, fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span>捕获/持有精灵球：</span>
+              <ItemIcon
+                itemId={draft.ballId || 'pokeball'}
+                nameCn={BAG_ITEM_CATALOG[draft.ballId || 'pokeball']?.nameCn || '精灵球'}
+                size={20}
+              />
+            </label>
+            <select
+              className="select"
+              style={{ width: 260, padding: '5px 8px', fontSize: 12 }}
+              value={draft.ballId || 'pokeball'}
+              onChange={e => onChange({ ...draft, ballId: e.target.value })}
+            >
+              {Object.entries(BAG_ITEM_CATALOG)
+                .filter(([, v]) => v.category === 'ball')
+                .map(([id, info]) => (
+                  <option key={id} value={id}>
+                    {info.nameCn} — {info.desc.slice(0, 22)}
+                  </option>
+                ))}
+            </select>
+          </div>
+
           {/* 4 Moves Selector (Search 935 moves + Auto-fill by level + Free custom text) */}
           <div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
@@ -756,8 +824,8 @@ export const OpeningCreatorView: React.FC = () => {
   const [startLocation, setStartLocation] = useState('');
 
   const [partyMode, setPartyMode] = useState<'none' | 'auto' | 'manual'>('auto');
-  const [selfPokemon, setSelfPokemon] = useState<OpeningPokemonDraft>(() => makeEmptyDraft('pikachu'));
-  const [partyDrafts, setPartyDrafts] = useState<OpeningPokemonDraft[]>([makeEmptyDraft('pikachu')]);
+  const [selfPokemon, setSelfPokemon] = useState<OpeningPokemonDraft>(() => makeEmptyDraft(''));
+  const [partyDrafts, setPartyDrafts] = useState<OpeningPokemonDraft[]>(() => [makeEmptyDraft('')]);
   const [extraNotes, setExtraNotes] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -780,7 +848,7 @@ export const OpeningCreatorView: React.FC = () => {
       : identityKey;
 
   const formatDraftSummary = (label: string, d: OpeningPokemonDraft) => {
-    const spName = d.customSpeciesName?.trim() || d.speciesId;
+    const spName = d.customSpeciesName?.trim() || d.speciesId || '（未选择物种）';
     const movesStr = d.moves.filter(Boolean).join('/');
     const evSum = STAT_LABELS.reduce((a, s) => a + (d.evs[s.key] || 0), 0);
     const parts = [
@@ -886,13 +954,23 @@ export const OpeningCreatorView: React.FC = () => {
     extraNotes,
   ]);
 
+  const hasDraftSpecies = (d: OpeningPokemonDraft) => Boolean(d.speciesId.trim() || d.customSpeciesName?.trim());
+
   const validate = (): string[] => {
     const miss: string[] = [];
     if (!playerName.trim()) miss.push('玩家名字');
     if (!finalIdentity) miss.push('身份');
     if (!finalRegion) miss.push('初始地区');
     if (!finalCity) miss.push('初始城市');
-    if (partyMode === 'manual' && !isPokemonSelf && partyDrafts.length === 0) miss.push('至少 1 只初始宝可梦');
+    if (isPokemonSelf && !hasDraftSpecies(selfPokemon)) miss.push('主角自身的宝可梦物种');
+    if (partyMode === 'manual') {
+      const validDrafts = partyDrafts.filter(hasDraftSpecies);
+      if (!isPokemonSelf && validDrafts.length === 0) {
+        miss.push('至少选择 1 只初始宝可梦');
+      } else if (validDrafts.length < partyDrafts.length) {
+        miss.push('手动配置的宝可梦尚未选择物种（请搜索选宠或移除空槽）');
+      }
+    }
     return miss;
   };
 
@@ -924,7 +1002,7 @@ export const OpeningCreatorView: React.FC = () => {
         commandLevel: startCmdLv,
         selfPokemon: isPokemonSelf ? selfPokemon : undefined,
         partyMode,
-        partyDrafts: partyMode === 'manual' ? partyDrafts : [],
+        partyDrafts: partyMode === 'manual' ? partyDrafts.filter(hasDraftSpecies) : [],
         extraNotes: extraNotes.trim() || undefined,
         openingPromptText,
       };
@@ -977,7 +1055,25 @@ export const OpeningCreatorView: React.FC = () => {
               全地区全城市自由选择或手填 · 全世代 1416 宝可梦精细配招/性格/特性/IV/EV · 不强塞默认开局，一切由你定义！
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-gold"
+              style={{ padding: '6px 10px', fontSize: 12 }}
+              title="播放原卡 14.5 同款红绿蓝无缝循环开局主题曲"
+              onClick={() =>
+                useAppStore.getState().requestBgmTrack({
+                  id: 'enls_rby_opening',
+                  source: 'enls',
+                  title: 'Opening (Part 2) · 红绿蓝经典开局曲',
+                  artist: '増田順一 (Pre-Looped)',
+                  album: 'Pokémon Red / Blue / Yellow OST',
+                  directUrl: 'https://enls.eu/prelooped/downloads/RBY/RBY%20102%20Opening%20(Part%202).ogg',
+                })
+              }
+            >
+              🎵 开局BGM
+            </button>
             {[
               [0, '1. 玩法说明'],
               [1, '2. 身份档案'],
@@ -997,13 +1093,175 @@ export const OpeningCreatorView: React.FC = () => {
           </div>
         </div>
 
-        {/* STEP 0: Guide */}
+        {/* STEP 0: Credits & Guide (Original Card 14.5 Full Credits + 8-Section Guide + Standalone Note) */}
         {step === 0 && (
-          <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10, fontSize: 13, lineHeight: 1.75 }}>
-            <h3 style={{ margin: 0 }}>📖 独立版核心玩法说明（继承 14.5 特色 × 真回合制战斗）</h3>
-            <div>• <strong>AI 专注剧情 + 真引擎跑战斗</strong>：剧情由你配置的 AI 接口与预设包（如精炼版 Utaha 1029）执笔，不再让 AI 手算六维与伤害；触发对战时自动切入魔改 <code>@pkmn/sim</code> 原版回合制舞台，战后真实战报自动回流给 AI 续写演出！</div>
-            <div>• <strong>14.5 特色战斗全保留</strong>：搭档种族值档位突破（510/540/570/600）、全民 Mega（含非官方 Mega）、多机制池共存（Mega / 极巨化 / Z招式 / 任选太晶）、C/B/A/S 气场挂钩、神兽两阶段锁血破盾、羁绊指令（快躲开/站起来/坚持住/趁现在/羁绊Mega）以及逐拍慢放演出 + 逐招详细伤害计算报表。</div>
-            <div>• <strong>自由开局</strong>：既可以扮演训练家/馆主/天王/冠军/协调家/研究员/组织成员，也可以直接选择「野生宝可梦 / 某人的宝可梦」亲自化身宝可梦开启旅途！所有选项既可从内置全库挑选，也都支持自由手填自定义。</div>
+          <div className="card guide-box" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="guide-standalone-banner">
+              <strong>🎮 独立桌面版说明：</strong>
+              剧情由你配置的 AI 接口与预设执笔（内置完整版 <strong>宝可梦 Utaha 1029</strong>，亦可在「AI 与预设」导入任意自定义酒馆预设 JSON），战斗数值与回合结算由本地魔改 <code>@pkmn/sim</code> 引擎真实执行并生成详细伤害报表，战报自动回流给 AI 续写演出；顶部栏支持一键检查与无损增量更新。
+            </div>
+
+            <div className="thanks-box">
+              <div className="thanks-title">📜 制作与共创致谢</div>
+              <div className="thanks-author-note">
+                原卡作者：<strong>飞仙儿</strong>（原角色卡发布于类脑子站，二改需要授权。喜欢的话点赞、回复支持一下，不然都没动力了。）
+              </div>
+              <div className="thanks-content">
+                <p>
+                  <strong>【二创说明】</strong>本卡基于 <strong>南居巷</strong> 大佬的宝可梦大世界卡二创制作，但所有条目都重做了，基本可以说是张新卡了。
+                </p>
+                <p><strong>【共创】</strong></p>
+                <p>• <strong>HKG3</strong>：将原版文字状态栏全面MVU化并梳理世界书分类结构（是所有后续修改的基础），补充大量绿灯人物与联盟大会世界书基础。</p>
+                <p>• <strong>弦九</strong>：全新MVU状态栏，增加了图鉴、属性克制查询、徽章盒、DIY宝可梦/技能/道具/特性等大量提升游玩体验的功能。其中点击道具、特性、招式就能一键显示效果的功能，意味着再也不用去网页搜索相关数据了，非常便利（而且图鉴这些完全不占用TOKEN，存在浏览器缓存中）。一天十更的勤奋更是恐怖如斯。目前还在改善图标和各项功能。</p>
+                <p>• <strong>duuujr</strong>：【同层论坛小手机】的原作者，包含论坛、通讯录、群聊与德文商店等功能，可用于远程联系劲敌、查看论坛讨论和自定义论坛风格；现已由<strong>狮子酱~</strong>接手并整合。顺带本卡封面也是母怪力侠制作的（论坛可能有母怪力真实你哦）。</p>
+                <p>• <strong>狮子酱~</strong>：【宝可梦小手机整合】：整合并持续维护论坛、训练家通讯录、得文云仓、得文培育中心、得文商店、宝可梦后院，以及创意工坊、训练家广场、通讯交换等功能；支持AI论坛与91论坛、宝可梦云端存取、繁育孵化与遗传、旅行养成、DIY作品发布导入、在线交流与指定/随机交换，并持续完善联机、安全、版本更新和手机端体验。</p>
+                <p>• <strong>浩二</strong>：基于弦九状态栏，制作了剑盾风和黑白2风状态栏 UI，可下载后切换（状态栏只能开一个，注意状态栏菜单里更新为最新版）。</p>
+                <p>• <strong>掌机</strong>：情境框与战斗框的美化，也是在酒馆助手的局部脚本（支持自定义配色方案，默认用的是我肘击出的图鉴方案，可以换纯色）。</p>
+                <p>• <strong>猫皮过长</strong>：宝可梦风的思维链美化。</p>
+                <p>• <strong>ΛΣƬ-骨科杯！你们知道吗？</strong>：宝可梦风格的变量更新美化。</p>
+                <p>• <strong>龙傲天</strong>：高强度测试试玩版并反馈了大量bug，提供各方面的玩法优化建议以及GIF图封面的制作。</p>
+                <p>• <strong>烟海</strong>：同样在试玩阶段熬夜测试并反馈了小手机等大量bug。</p>
+                <p><strong>【感谢】</strong></p>
+                <p>• <strong>梦星</strong> 大佬授权的【归墟】反篡改核心架构思路</p>
+                <p>• <strong>Rhysz瑞</strong> 大佬授权的命一串【技能招式美化】</p>
+                <p>• <strong>泉此方</strong> 大佬授权的二改预设</p>
+                <p>• <strong>SoliUmbra</strong>：大佬授权的小猫之神预设二改权限</p>
+                <p>• <strong>柏柏</strong> 大佬的音乐播放器</p>
+                <p>• <strong>Michael0421</strong> 大佬授权的防止3.1偷懒提示词（全面激活战斗智力）</p>
+                <p>• <strong>SheepSheep</strong> 大佬授权的咩咩预设二改</p>
+                <p>• <strong>akiyama43</strong> 大佬授权的fuck红楼梦去古风提示词</p>
+                <p>• <strong>鏡ノはな</strong> 大佬的都市宝可梦EJS条目参考（省TOKEN又智能触发，太好用了）</p>
+              </div>
+            </div>
+
+            <div className="guide-title">📖 核心系统与玩法指南（默认展开，点击标题可收起）</div>
+
+            <details className="guide-details" open>
+              <summary>⭐ 1. 羁绊指令与搭档觉醒</summary>
+              <div className="guide-content">
+                <p>
+                  <span className="guide-tag">羁绊指令</span>{' '}
+                  <strong>亲密度 ≥ 100 时可发动（状态栏战场有快速指令），每只宝可梦每场战斗限 1 次：</strong>
+                </p>
+                <p>• <strong>「坚持住」</strong>：清除全部异常状态 ＋ 物防/特防各+1阶 ＋ 恢复30%最大HP</p>
+                <p>• <strong>「站起来」</strong>：倒下濒死时以 1 HP 复苏 ＋ 物攻/特攻各+1阶 ＋ 本回合绝对锁血</p>
+                <p>• <strong>「快躲开」</strong>：对手本次攻击必定 MISS ＋ 速度+1阶 ＋ 闪避+1阶</p>
+                <p>• <strong>「趁现在」</strong>：本次行动必定先手 ＋ 必定暴击（伤害×1.5且无视防御增益）</p>
+                <p>• <strong>逆境被动</strong>：亲密≥100可在危机时提前进化先手拦截；亲密≥200可无需钥石直接触发【羁绊Mega进化】。</p>
+
+                <p style={{ marginTop: 8 }}>
+                  <span className="guide-tag">搭档觉醒</span>{' '}
+                  <strong>长期陪伴的宝可梦不用纠结种族值太低，亲密度 ≥ 200 觉醒为搭档（名字带「搭档」前缀）后，会随战斗与特训一路成长（可放心玩宝宝队）：</strong>
+                </p>
+                <p>• <strong>觉醒瞬间</strong>：六项个体值（IV）各 <strong>+10</strong>（上限 31，特训已突破 31 者保留）；并立刻按你的培育方向发放总成长点数的 <strong>30%</strong>（系统会列出六维分配方案供你确认）。</p>
+                <p>• <strong>成长上限（随【可命令等级】解锁；原种族不足上限者补足至上限，原种族已达标者改获额外加值，二者取其一）：</strong></p>
+                <div className="guide-subtable">
+                  <div className="tier-chip">Lv ≤ 28：补至 <strong>440</strong>（或 <strong>+15</strong>）</div>
+                  <div className="tier-chip">Lv 29~43：补至 <strong>480</strong>（或 <strong>+20</strong>）</div>
+                  <div className="tier-chip">Lv 44~54：补至 <strong>510</strong>（或 <strong>+30</strong>）</div>
+                  <div className="tier-chip">Lv 55~69：补至 <strong>540</strong>（或 <strong>+40</strong>）</div>
+                  <div className="tier-chip">Lv 70~100：补至 <strong>550</strong>（或 <strong>+50</strong>）</div>
+                </div>
+                <p>• <strong>单项封顶与进化</strong>：单项加值后最高到 <strong>150</strong>（原本 ≥150 的项不再加）。进化后会按新形态重算上限，已经拿到手的加值会完整保留。</p>
+                <p>• <strong>如何成长（击败对手或者特训会增长，但后备不涨；搭档觉醒前增长个体值，觉醒后同步增长种族值）：</strong></p>
+                <p> - 打赢强敌（对手高你 3 级以上，或馆主/霸主/头目/神兽）：个体值 <strong>+3</strong>，搭档再加种族值 <strong>+6</strong></p>
+                <p> - 打赢势均力敌的对手（等级差在 ±2 级内）：个体值 <strong>+2</strong>，搭档再加种族值 <strong>+4</strong></p>
+                <p> - 打赢较弱的对手（低你 3~9 级）：个体值 <strong>+1</strong>，搭档再加种族值 <strong>+2</strong>（低 10 级以上不再增长）</p>
+                <p> - 参加【特训】：参训宝可梦个体值大幅提升（且可突破 31 上限），搭档还能同步获得双倍种族值成长。</p>
+                <p> - 携带力量系列道具：战斗时速度减半，但击倒对手或特训后，对应属性个体值额外 <strong>+2</strong>。</p>
+              </div>
+            </details>
+
+            <details className="guide-details" open>
+              <summary>⭐ 2. 动画真实对战、招式对抗与气场</summary>
+              <div className="guide-content">
+                <p><span className="guide-tag">招式对抗</span> 经典的对波或近身对抗情节，可通过招式对抗指令发动（无视先后手，不计属性克制）：</p>
+                <p>• 两者伤害算式差值 ≤ 20% 时形成僵持，双方各承受【差值 + 5】的抵消反冲伤害。</p>
+                <p>• 差值 ＞ 20% 时强方招式贯穿弱方招式，并以【两招差值伤害】直接命中弱方。</p>
+                <p><span className="guide-tag">物理交互</span> 结合了【游戏精确回合制+动画战术灵活】，最大限度体现AI战斗的乐趣。所有战术都会给予数值化修正。复刻经典的高空躲技能、旋转水炮，跳起躲地震，打弱点加暴击，掩体减命中，拿武器进行招式变体（如拿石头岩石伤害，投掷汽水水属性伤害），甚至能盘外招 电光一闪抢敌人精灵球，让对方放不出底牌。（高低俯冲势能×1.2、掩体提供命中-20%、浸水后速度-1阶/电系×1.5/火系×0.5、着火每回合扣5点HP等）。</p>
+                <p><span className="guide-tag">气场加成</span> 由训练家事迹或宝可梦身份决定的常驻加成：</p>
+                <p>• <strong>① 招牌量化</strong>：C级(路人/小委托)单项×1.2或阶+1；B级(道馆/城镇级)单项×1.5；A级(天王/地区级)×1.8或双效果复合；S级(神兽/世界级)×2或全场规则。</p>
+                <p>• <strong>② 阶级强化</strong>：馆主/劲敌单阶+1；天王/干部单阶+2；霸主/冠军全阶+1；神兽全阶+2。</p>
+              </div>
+            </details>
+
+            <details className="guide-details" open>
+              <summary>⭐ 3. 自由挑战制与道馆实力定档</summary>
+              <div className="guide-content">
+                <p>本世界无固定线性挑战顺序，可按任意顺序挑战各地道馆。馆主会根据你当前地区的【徽章数量】动态调整考核实力：</p>
+                <p>• <strong>0 枚徽章</strong>：馆主等级 <strong>Lv.12~15</strong>｜出战 <strong>2</strong> 只｜搭档 <strong>0</strong> 只｜机制 <strong>0</strong> 种</p>
+                <p>• <strong>1 枚徽章</strong>：馆主等级 <strong>Lv.18~21</strong>｜出战 <strong>2</strong> 只｜搭档 <strong>0</strong> 只｜机制 <strong>0</strong> 种</p>
+                <p>• <strong>2~3 枚徽章</strong>：馆主等级 <strong>Lv.24~33</strong>｜出战 <strong>3</strong> 只｜搭档 <strong>2</strong> 只｜机制 <strong>1</strong> 种</p>
+                <p>• <strong>4~5 枚徽章</strong>：馆主等级 <strong>Lv.36~45</strong>｜出战 <strong>4</strong> 只｜搭档 <strong>3</strong> 只｜机制 <strong>2</strong> 种</p>
+                <p>• <strong>6 枚徽章</strong>：馆主等级 <strong>Lv.48~51</strong>｜出战 <strong>5</strong> 只｜搭档 <strong>4</strong> 只｜机制 <strong>2</strong> 种</p>
+                <p>• <strong>7 枚徽章</strong>：馆主等级 <strong>Lv.54~57</strong>｜出战 <strong>6</strong> 只｜搭档 <strong>5</strong> 只｜机制 <strong>3</strong> 种</p>
+                <p>• <strong>天王挑战</strong>：基准 <strong>Lv.75</strong>｜双方亮 6 选 <strong>3</strong> 出战，含 <strong>3</strong> 只搭档与 <strong>3</strong> 种机制（非挑战赛的全力模式为 <strong>6</strong> 只全战、<strong>6</strong> 搭档、<strong>4</strong> 机制）</p>
+                <p>• <strong>冠军挑战</strong>：基准 <strong>Lv.80</strong>（全力模式 80+）｜出战 <strong>6</strong> 只｜搭档 <strong>6</strong> 只｜机制 <strong>5</strong> 种</p>
+                <p>• <strong>阿罗拉诸岛巡礼</strong>（无道馆，按已完成大考验数 0~4 定级）：队长等级随考验数从 Lv.12 升至 Lv.36，岛屿之王/女王从 Lv.14 升至 Lv.62；出战队伍由 <strong>2 只（1 搭档 / 0 机制）</strong> 逐步升至 <strong>6 只（5 搭档 / 3 机制）</strong>，联盟战为 <strong>6 只全搭档 + 4~5 种机制</strong>。</p>
+                <p>• <strong>神兽与幻兽铁律</strong>：野外遭遇传说宝可梦固定为 <strong>二级神与幻兽 Lv.65~70</strong>、<strong>一级神 Lv.90</strong>、<strong>创世神 Lv.100</strong>（全员 HP×2），绝不会因为玩家等级低而变弱。</p>
+                <p>• <strong>机制道具获取</strong>：道馆战后无论胜负，馆主均会在结算时指点其所用机制道具（钥石/Z纯晶/太晶珠/极巨汤）的获取地点并记入支线。</p>
+              </div>
+            </details>
+
+            <details className="guide-details" open>
+              <summary>⭐ 4. 特训机遇与宝芬料理（动画风提升实力，避免打怪刷机）</summary>
+              <div className="guide-content">
+                <p><span className="guide-tag">特训机遇</span> 抵达新城镇或战斗失利后必定出现（以一集动画剧情展开）。</p>
+                <p>• 可指定领悟新技能、赚取高额报酬、提升亲密度、获得机制线索。</p>
+                <p>• 特训可使单项个体值<strong>突破 31 上限</strong>（如提升至 35/31），搭档还可同步提升种族值。</p>
+                <p><span className="guide-tag">培育家宝芬</span> 仅培育家身份才能读取到对应提示词（所以身份没培育家用不了）。使用2~5颗树果烹饪，依口味提升属性个体值与亲密度：</p>
+                <p>• 辣(物攻) / 涩(特攻) / 甜(速度) / 苦(特防) / 酸(物防) / 三味(HP)。大成功个体+5亲密+5；成功个体+2亲密+3；合口性格亲密度翻倍。每只宝可梦每日限食 5 份。</p>
+              </div>
+            </details>
+
+            <details className="guide-details" open>
+              <summary>⭐ 5. 竞速玩法</summary>
+              <div className="guide-content">
+                <p>动画里经典的各种竞速比赛玩法，有陆地、冲浪、飞行、接力等多种形式。通过跑团骰子的随机性和观众、场地、事件的变化提升可玩性。即使速度再快失败也会减速</p>
+                <p><span className="guide-tag">招式和物理交互都会转化为对应效果</span>：</p>
+                <p>• <strong>先制类（神速/冲岩）</strong>：检定阈值-10，本回合位移 × 1.3。</p>
+                <p>• <strong>提速类（高速移动/顺风）</strong>：阶级增加下回合生效，出招当回合自身位移 × 0.7。</p>
+                <p>• <strong>改地类（冰光铺冰/撒菱）</strong>：改写赛道地形，后方单位需掷检定否则滑倒减速或降速。</p>
+                <p>• <strong>干扰类（吐丝/催眠粉/吼叫）</strong>：命中使目标本回合检定阈值 -10~20 点。</p>
+                <p>• <strong>攻击类</strong>：移动出手命中率×0.7且自身位移×0.85。命中使目标位移×0.6；若伤害达到其最大HP的 1/4 则直接导致目标翻车（本回合位移归零）。</p>
+                <p>• <strong>连续出招惩罚</strong>：同一招式连续使用第 2 次起，检定阈值 <strong>-20</strong> 累加，更换其他招式后消除惩罚。</p>
+                <p><span className="guide-tag">赛程机制</span>：每回合动态变换赛道地形；偶数回合触发环境事件骰（野生群干扰/天气突变）；每回合末观众掷骰触发声援或喝倒彩。</p>
+              </div>
+            </details>
+
+            <details className="guide-details" open>
+              <summary>⭐ 6. 华丽大赛</summary>
+              <div className="guide-content">
+                <p>华丽大赛分为【初审单人表演】与【华丽对决】（双方各持 100 华丽点，限时 4 轮，招式伤害减半）。</p>
+                <p>• <strong>演出分</strong> ＝ 招式威力÷10 ＋ 视觉分(基础4 + 场地交互6 + 光效特效4 + 本系2) ＋ 双招组合分(+8) × 亲密度倍率。</p>
+                <p>• <strong>点数扣减</strong>：招式命中扣除对手等同于【演出分】的点数；自身检定失误扣除自身【演出分÷2】点数；借招反制或化解对方招式使本轮演出分 × 1.5；连续压制每轮追加扣除 10 点。</p>
+                <p>• <strong>评委与观众</strong>：3 位评委每轮末独立掷骰增减华丽点（±5点）；观众席根据焦点产生沸腾加分或压力减分。</p>
+              </div>
+            </details>
+
+            <details className="guide-details" open>
+              <summary>⭐ 7. DIY自创（技能 / 特性 / 道具 / 宝可梦）</summary>
+              <div className="guide-content">
+                <p>【弦九】制作的一个能极大提升游玩体验的功能。点击状态栏菜单「DIY」即可DIY宝可梦、技能、特性（比如赛尔号等其他世界观的、或者单纯自己原创设定），<strong>保存后全自动写入世界书常驻生效</strong>，无需手动配置：</p>
+                <p>• <strong>本地图源</strong>：宝可梦与道具图片必须从本地选择并保存，不支持图床或网络图片直链，以免作品发布、分享或导入后出现图片无法显示的问题。</p>
+                <p>• <strong>多形态与进化链</strong>：支持添加多个形态页（基础形态/进化形态/超极巨/Mega），可自定义种族值六维、多属性、原有/自创特性与分支进化触发条件。</p>
+                <p>• <strong>创意工坊</strong>：DIY作品可通过小手机发布到创意工坊，也能浏览、点赞、分享并导入其他人的作品。但状态栏的DIY数据和图标、图鉴见过宝可梦等保存在浏览器缓存中，更换设备和浏览器会丢失尚未导本地设置</p>
+              </div>
+            </details>
+
+            <details className="guide-details" open>
+              <summary>⭐ 8. 小手机（论坛 / 通讯录 / 云仓 / 培育 / 商店 / 后院 / 创意工坊 / 广场 / 通讯交换）</summary>
+              <div className="guide-content">
+                <p>• <strong>酒馆内更新提醒</strong>：小手机和状态栏均在酒馆内部更新——小手机顶部版本号变<strong>红色</strong>代表有更新；状态栏请在状态栏<strong>设置</strong>里检查更新。（本独立版可直接在顶部栏一键检查并应用更新）</p>
+                <p>• <strong>论坛与通讯</strong>：内置宝宝宝可萌大师论坛与91论坛，可自定义板块名称和AI提示词；训练家通讯录用于管理联系人，训练家广场提供联网交流与社区互动。</p>
+                <p>• <strong>得文云仓</strong>：可将宝可梦传送到“宝可梦之家”云端保存并安全取回，在云仓、队伍、盒子、后院与交换之间移动时保持原有个体身份。</p>
+                <p>• <strong>得文培育中心</strong>：支持亲本配对、产蛋、孵化、连续繁殖与家谱记录，并包含IV、性格、精灵球、特性及父母技能遗传等培育机制。</p>
+                <p>• <strong>宝可梦后院</strong>：可让暂时不随队的宝可梦外出旅行，记录生活、关系、成长与旅行经历，需要时可返回最近的宝可梦中心。</p>
+                <p>• <strong>得文商店</strong>：提供游戏内道具、装备和分类商品，使用正文中的游戏货币购买，并支持活动与商店目录更新。</p>
+                <p>• <strong>创意工坊与通讯交换</strong>：可发布、浏览、点赞、分享和导入DIY宝可梦、招式、特性与道具；通讯交换支持指定交换与随机交换。</p>
+                <p>• <strong>整合体验</strong>：以上功能统一在小手机中使用，并支持本地优先保存、公共联机、联机线路切换、版本检查与更新。</p>
+              </div>
+            </details>
           </div>
         )}
 
@@ -1434,7 +1692,7 @@ export const OpeningCreatorView: React.FC = () => {
                   <button
                     type="button"
                     className="btn"
-                    onClick={() => setPartyDrafts(arr => [...arr, makeEmptyDraft('eevee')])}
+                    onClick={() => setPartyDrafts(arr => [...arr, makeEmptyDraft('')])}
                   >
                     <Plus size={15} /> 添加第 {partyDrafts.length + 1} 只宝可梦
                   </button>

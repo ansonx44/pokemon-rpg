@@ -46,12 +46,12 @@ function isStMetaOrLegacyMvuBlock(name: string, content: string): boolean {
 }
 
 function classifyBlockCategory(name: string, placement: 'before_history' | 'after_history'): PresetBlockCategory {
-  if (/文风|人称/.test(name)) return 'style';
-  if (/nsfw|色色|性爱|亲密|情欲/i.test(name)) return 'nsfw';
-  if (/摘要|状态栏|自校|自审|点歌|BGM|选项|弹幕|平行|世界运行|好感度/.test(name)) return 'output';
-  if (/诗羽|召唤术|破甲|免责|尾部|思维链|小巧思/.test(name)) return 'persona';
-  if (/宝可梦|跑团|核心规则/.test(name)) return 'rules';
-  if (/指南|禁词|防|字数|转折|时间|零度|转述|沉浸|穿模|活人|动机|口语|难度|扩写|心理|创意|主提示|身份认知|创作立场/.test(name)) {
+  if (/文风|人称|叙事|西幻|轻小说|网文|古风|校园|都市|玄幻|修仙|武侠|科幻|悬疑|恐怖|末世/.test(name)) return 'style';
+  if (/nsfw|色色|性爱|亲密|情欲|直白|呻吟|淫语|男凝/i.test(name)) return 'nsfw';
+  if (/摘要|状态栏|自校|自审|点歌|BGM|选项|弹幕|平行|世界运行|好感度|时间地点|最终输出|变量输出|输出协议/.test(name)) return 'output';
+  if (/诗羽|召唤术|破甲|免责|尾部|思维链|小巧思|头部|预填充|Gemini|Claude|DeepSeek|Glm/i.test(name)) return 'persona';
+  if (/宝可梦|跑团|核心规则|独立引擎/.test(name)) return 'rules';
+  if (/指南|禁词|防|字数|转折|时间|零度|转述|沉浸|穿模|活人|动机|口语|难度|扩写|心理|创意|主提示|身份认知|创作立场|抢话|推进|结尾|措辞|表达|全知|体型/.test(name)) {
     return 'guidance';
   }
   return placement === 'after_history' ? 'output' : 'custom';
@@ -136,7 +136,7 @@ function convertStPresetToPack(
     if (!cleaned) continue;
 
     let enabled = Boolean(item.enabled);
-    // For the built-in Pokemon pack, preserve EVERY original enabled module AND additionally enable the Pokemon RPG core & anime canon blocks!
+    // For the built-in Pokemon Utaha pack, preserve EVERY original enabled module AND additionally enable the Pokemon RPG core & anime canon blocks!
     if (opts.autoEnablePokemonAddons) {
       if (name.includes('宝可梦跑团核心规则') || name.includes('宝可梦同人增强-动画优先')) {
         enabled = true;
@@ -172,7 +172,7 @@ function convertStPresetToPack(
     defaultParams: {
       temperature: Number(rawJson?.temperature ?? 1.0),
       topP: Number(rawJson?.top_p ?? 1.0),
-      maxTokens: Math.min(32768, Math.max(2048, Number(rawJson?.openai_max_tokens ?? 8192))),
+      maxTokens: Math.min(65536, Math.max(4096, Number(rawJson?.openai_max_tokens ?? 16384))),
       reasoningEffort: rawJson?.reasoning_effort || 'low',
     },
     features: {
@@ -241,8 +241,13 @@ export function buildBuiltinUtahaStandalonePack(): StoryPresetPack {
   };
 }
 
+export function buildBuiltinPresetById(_id: string): StoryPresetPack {
+  return buildBuiltinUtahaStandalonePack();
+}
+
 export function ensureDefaultPresetPacks() {
   ensureDir();
+
   const builtinPath = path.join(PRESET_PACKS_DIR, 'utaha_pokemon_v2.json');
   if (!fs.existsSync(builtinPath)) {
     const pack = buildBuiltinUtahaStandalonePack();
@@ -250,7 +255,6 @@ export function ensureDefaultPresetPacks() {
   } else {
     try {
       const existing = JSON.parse(fs.readFileSync(builtinPath, 'utf-8')) as StoryPresetPack;
-      // Upgrade legacy simplified (< 3.0.0) builtin pack automatically to full-fidelity v3.0.0 Utaha 1029!
       const isLegacySimplified =
         existing.isBuiltin &&
         (!existing.version || !existing.version.startsWith('3.')) &&

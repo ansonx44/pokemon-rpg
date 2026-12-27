@@ -1,9 +1,16 @@
 import { create } from 'zustand';
 import type { BattleSnapshot, GameSave, StoryPresetPack, UiTheme, UserPersonaProfile } from '@shared/types';
 import { DEFAULT_AI_CONFIG, DEFAULT_AI_PROFILES, DEFAULT_JUDGE_AI_CONFIG, DEFAULT_UTAHA_PRESET } from '@shared/constants';
-import { api, type AppConfig, type SaveSummary } from './api';
+import { api, type AppConfig, type BgmTrack, type SaveSummary } from './api';
 
 export type ActiveTab = 'opening' | 'story' | 'battle' | 'pokedex' | 'world' | 'settings';
+
+export interface BgmPlayRequest {
+  query?: string;
+  track?: BgmTrack;
+  auto?: boolean;
+  seq: number;
+}
 
 interface AppStore {
   tab: ActiveTab;
@@ -19,9 +26,13 @@ interface AppStore {
   worldData: any | null;
   loading: boolean;
   toast: string | null;
+  bgmRequest: BgmPlayRequest | null;
 
   setTab: (tab: ActiveTab) => void;
   showToast: (msg: string) => void;
+  requestBgm: (query: string, opts?: { auto?: boolean }) => void;
+  requestBgmTrack: (track: BgmTrack) => void;
+  clearBgmRequest: () => void;
   init: () => Promise<void>;
   setTheme: (theme: UiTheme) => Promise<void>;
   updateConfig: (patch: Partial<AppConfig>) => Promise<AppConfig>;
@@ -62,8 +73,14 @@ export const useAppStore = create<AppStore>((set, get) => ({
   worldData: null,
   loading: true,
   toast: null,
+  bgmRequest: null,
 
   setTab: tab => set({ tab }),
+  requestBgm: (query, opts) =>
+    set({ bgmRequest: { query, auto: opts?.auto, seq: Date.now() + Math.random() } }),
+  requestBgmTrack: track =>
+    set({ bgmRequest: { track, seq: Date.now() + Math.random() } }),
+  clearBgmRequest: () => set({ bgmRequest: null }),
 
   showToast: msg => {
     set({ toast: msg });
