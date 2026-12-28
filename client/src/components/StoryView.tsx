@@ -250,6 +250,7 @@ export const StoryView: React.FC = () => {
   const [streamText, setStreamText] = useState('');
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
   const [hudSubTab, setHudSubTab] = useState<'party' | 'bag' | 'quests' | 'npc'>('party');
+  const [mobileHudOpen, setMobileHudOpen] = useState(false);
   const [expandedBlocks, setExpandedBlocks] = useState<Record<string, boolean>>({});
   const [personaModalOpen, setPersonaModalOpen] = useState(false);
   const [personaEditId, setPersonaEditId] = useState('');
@@ -1107,6 +1108,17 @@ export const StoryView: React.FC = () => {
                 A+
               </button>
             </div>
+            <button
+              type="button"
+              className="btn btn-primary mobile-hud-toggle-btn"
+              style={{ padding: '4px 10px', fontSize: 12 }}
+              onClick={() => {
+                sfx.play('click');
+                setMobileHudOpen(true);
+              }}
+            >
+              <Backpack size={12} /> 状态/队伍 ({state.party.length}/6)
+            </button>
           </div>
 
           {config.cheatMode && (
@@ -1266,7 +1278,25 @@ export const StoryView: React.FC = () => {
         };
 
         return (
-      <aside className="hud-sidebar">
+      <>
+      {mobileHudOpen && (
+        <div
+          className="mobile-hud-backdrop"
+          onClick={() => setMobileHudOpen(false)}
+        />
+      )}
+      <aside className={`hud-sidebar ${mobileHudOpen ? 'mobile-open' : ''}`}>
+        <div className="mobile-hud-drawer-header">
+          <strong>🎒 状态 · 队伍 · 小手机</strong>
+          <button
+            type="button"
+            className="btn"
+            style={{ padding: '4px 9px', fontSize: 12 }}
+            onClick={() => setMobileHudOpen(false)}
+          >
+            <X size={14} /> 收起
+          </button>
+        </div>
         {/* Trainer / Identity Card */}
         <div
           className="card"
@@ -1840,6 +1870,7 @@ export const StoryView: React.FC = () => {
           </div>
         )}
       </aside>
+      </>
         );
       })()}
 

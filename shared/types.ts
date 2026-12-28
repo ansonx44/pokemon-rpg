@@ -1506,3 +1506,138 @@ export interface WorldbookInspectResponse {
   probeText: string;
   entries: WorldbookInspectEntry[];
 }
+
+// ==================== MOBILE LAN SHARE & DUAL-END SYNC ====================
+
+export interface SyncExportOptions {
+  includeSaves: boolean;
+  includePersonas: boolean;
+  includeHome: boolean;
+  includeDiy: boolean;
+  includeWorldbook: boolean;
+  includeArenaTeams: boolean;
+  includeUiPrefs: boolean;
+  /** Default false — sensitive credentials (AI keys, Vertex SA, NAI token) */
+  includeApiKeys: boolean;
+  /** Default false — personal/private story presets & illustration style/context presets */
+  includePrivatePresets: boolean;
+  /** Default false — local generated illustration PNG/JPG files (base64, can be large) */
+  includeIllustrations: boolean;
+}
+
+export type SyncConflictStrategy = 'latest' | 'keep_both' | 'overwrite_local';
+
+export interface SyncUiPrefs {
+  theme: UiTheme;
+  themeMode: UiThemeMode;
+  spriteStyle: PokemonSpriteStyle;
+  storyFontSize: number;
+  bgmPlayerEnabled: boolean;
+  customUi?: CustomUiConfig;
+  customUiSlots?: CustomUiSavedSlot[];
+  cheatMode: boolean;
+  battleAiMode: BattleAiMode;
+  battleAiEngineId: string;
+}
+
+export interface SyncApiKeysPayload {
+  activeProvider: AiProviderType;
+  ai: AiProviderConfig;
+  aiProfiles: AiProfilesMap;
+  judgeAi: JudgeAiConfig;
+  naiApiKey: string;
+}
+
+export interface SyncPrivatePresetsPayload {
+  activePresetId: string;
+  utaha: UtahaPresetConfig;
+  /** Illustration config with naiApiKey stripped */
+  illustrationWithoutKey: Omit<StoryIllustrationConfig, 'naiApiKey'>;
+  presetPacks: StoryPresetPack[];
+}
+
+export interface WorldbookCustomEntryData {
+  id: string;
+  comment: string;
+  keys: string[];
+  enabled: boolean;
+  constant: boolean;
+  order: number;
+  hasEjs: boolean;
+  content: string;
+}
+
+export interface SyncBundleV1 {
+  schemaVersion: 1;
+  appVersion: string;
+  exportedAt: string;
+  deviceName: string;
+  options: SyncExportOptions;
+  saves?: GameSave[];
+  personas?: { activePersonaId: string; personas: UserPersonaProfile[] };
+  home?: HomeStoredPokemon[];
+  diy?: DiyRegistryData;
+  worldbookOverrides?: {
+    overrides: Record<string, { enabled?: boolean; comment?: string; keys?: string[]; content?: string; constant?: boolean }>;
+    customEntries: WorldbookCustomEntryData[];
+  };
+  arenaTeams?: unknown[];
+  uiPrefs?: SyncUiPrefs;
+  apiKeys?: SyncApiKeysPayload;
+  privatePresets?: SyncPrivatePresetsPayload;
+  illustrations?: Record<string, string>;
+}
+
+export interface SyncModuleCount {
+  added: number;
+  updated: number;
+  keptLocal: number;
+  conflictCopies: number;
+}
+
+export interface SyncMergeReport {
+  ok: boolean;
+  mergedAt: string;
+  strategy: SyncConflictStrategy;
+  sourceDevice: string;
+  modules: {
+    saves: SyncModuleCount;
+    personas: SyncModuleCount;
+    home: SyncModuleCount;
+    diy: SyncModuleCount;
+    worldbook: SyncModuleCount;
+    arenaTeams: SyncModuleCount;
+    uiPrefs: boolean;
+    apiKeys: boolean;
+    privatePresets: SyncModuleCount;
+    illustrations: SyncModuleCount;
+  };
+  summaryText: string;
+}
+
+export interface SyncDataStats {
+  saves: number;
+  personas: number;
+  home: number;
+  diyTotal: number;
+  illustrations: number;
+  presetPacks: number;
+}
+
+export interface LanIpEntry {
+  name: string;
+  address: string;
+  isVirtual: boolean;
+}
+
+export interface LanShareStatus {
+  enabled: boolean;
+  port: number;
+  ips: LanIpEntry[];
+  selectedIp: string;
+  url: string;
+  pin: string;
+  pairToken: string;
+  qrSvgDataUrl: string;
+  stats: SyncDataStats;
+}

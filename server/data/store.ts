@@ -531,9 +531,11 @@ class DataStore {
     return readJson<GameSave | null>(path.join(SAVES_DIR, `${safeId}.json`), null);
   }
 
-  writeSave(save: GameSave): GameSave {
+  writeSave(save: GameSave, opts?: { preserveUpdatedAt?: boolean }): GameSave {
     const safeId = save.id.replace(/[^a-zA-Z0-9_-]/g, '') || `save_${Date.now()}`;
-    const updated: GameSave = { ...save, id: safeId, updatedAt: new Date().toISOString() };
+    const updatedAt =
+      opts?.preserveUpdatedAt && save.updatedAt ? save.updatedAt : new Date().toISOString();
+    const updated: GameSave = { ...save, id: safeId, updatedAt };
     fs.writeFileSync(path.join(SAVES_DIR, `${safeId}.json`), JSON.stringify(updated, null, 2), 'utf-8');
     return updated;
   }
@@ -583,6 +585,10 @@ class DataStore {
   private writePersonasState(state: { activePersonaId: string; personas: UserPersonaProfile[] }) {
     fs.writeFileSync(USER_PERSONAS_PATH, JSON.stringify(state, null, 2), 'utf-8');
     return state;
+  }
+
+  replacePersonasState(state: { activePersonaId: string; personas: UserPersonaProfile[] }) {
+    return this.writePersonasState(state);
   }
 
   createPersona(input: { name?: string; gender?: string; description?: string }): {

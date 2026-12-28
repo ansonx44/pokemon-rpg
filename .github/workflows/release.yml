@@ -1,4 +1,4 @@
-name: Release Windows Builds
+name: Release Windows & Android Builds
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: '发布版本号（例如 v1.0.0）'
+        description: '发布版本号（例如 v1.6.0）'
         required: true
-        default: 'v1.0.0'
+        default: 'v1.6.0'
       release_notes:
         description: '本次更新说明（可选）'
         required: false
@@ -19,7 +19,7 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  build-windows:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -48,7 +48,7 @@ jobs:
       - name: Build Standalone Battle Arena App
         run: pnpm build:arena-exe
 
-      - name: Package Release Zips
+      - name: Package Windows Release Zips
         shell: pwsh
         run: |
           $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag_name }}" } else { "${{ github.ref_name }}" }
@@ -62,7 +62,6 @@ jobs:
           Compress-Archive -Path "release/win-unpacked/*" -DestinationPath $fullZip -CompressionLevel Optimal
           Compress-Archive -Path "release-arena/win-unpacked/*" -DestinationPath $arenaZip -CompressionLevel Optimal
 
-          # Build ultra-lightweight (~5 MB) incremental patch zips for 2-second in-app auto-update!
           New-Item -ItemType Directory -Force -Path dist-patch-full/resources, dist-patch-arena/resources | Out-Null
           Copy-Item "release/win-unpacked/resources/app.asar" "dist-patch-full/resources/" -Force
           Copy-Item "release/win-unpacked/resources/dist" "dist-patch-full/resources/dist" -Recurse -Force
@@ -74,23 +73,108 @@ jobs:
           Copy-Item "release-arena/win-unpacked/resources/data" "dist-patch-arena/resources/data" -Recurse -Force
           Compress-Archive -Path "dist-patch-arena/*" -DestinationPath $arenaPatchZip -CompressionLevel Optimal
 
-          echo "RELEASE_TAG=$tag" >> $env:GITHUB_ENV
           Get-ChildItem dist-release | Format-Table Name, Length
+
+      - name: Upload Windows Release Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-release-zips
+          path: dist-release/*.zip
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'pnpm'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Ensure Android SDK platform 37 / 36 installed
+        run: |
+          yes | sdkmanager --licenses >/dev/null 2>&1 || true
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" || sdkmanager "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build Android Web Bundle & In-Process Engine
+        run: pnpm build:android-web
+
+      - name: Sync Capacitor Android Project
+        run: npx cap sync android
+
+      - name: Build Signed Release APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Prepare APK Artifact
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}"
+          mkdir -p dist-release-android
+          cp android/app/build/outputs/apk/release/app-release.apk "dist-release-android/PokemonRPG-${TAG}-android.apk"
+          ls -lh dist-release-android/
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-release-apk
+          path: dist-release-android/*.apk
+
+  publish-release:
+    needs: [build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Windows Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-release-zips
+          path: dist-release
+
+      - name: Download Android Artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: android-release-apk
+          path: dist-release
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ env.RELEASE_TAG }}
-          name: "宝可梦RPG · ${{ env.RELEASE_TAG }}"
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
+          name: "宝可梦RPG · ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}"
           body: |
             ${{ inputs.release_notes }}
 
-            ### 首次下载（绿色免安装完整版）
-            - **`PokemonRPG-${{ env.RELEASE_TAG }}-win-x64.zip`**：完整正式版（AI 剧情冒险 + 回合制战斗 + 全图鉴 + 洛托姆小手机）。
-            - **`PokemonArena-Test-${{ env.RELEASE_TAG }}-win-x64.zip`**：纯对战测试版（免 API Key，离线全图鉴配队 + 6 档公平暗牌 AI）。
+            ### 桌面端首次下载（Windows 绿色免安装完整版）
+            - **`PokemonRPG-${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}-win-x64.zip`**：完整正式版（AI 剧情冒险 + 回合制战斗 + 全图鉴 + 洛托姆小手机）。
+            - **`PokemonArena-Test-${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}-win-x64.zip`**：纯对战测试版（免 API Key，离线全图鉴配队 + 6 档公平暗牌 AI）。
 
-            ### 已有玩家更新方式（推荐应用内一键更新）
-            - 直接点击游戏顶栏 **「检查更新 → 一键原地更新」**，软件会自动拉取轻量 `*-patch-*.zip` 增量热更包（仅约全量包 1/10 体积）并在原地完成更新重启，无需重下整包，原有 `data/` 存档与 API 设置自动保留！
+            ### Android 手机离线独立版（APK）
+            - **`PokemonRPG-${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}-android.apk`**：纯离线独立安卓 App，自带全图鉴、世界书与 `@pkmn/sim` 单双打战斗引擎，支持直连 AI / NovelAI 生图。
+            - **手机端更新**：在 App 内点右下角 **「更多 → 检查更新 → 一键原地更新」**，即可自动拉取新版 APK 覆盖升级，本地存档 100% 保留。
+            - **与电脑同步**：进入 **「AI与预设 → 手机与同步」**，既可导出/导入整库 `.json` 同步包（API Key/私有预设/插图均默认关闭按需勾选），也可在同一 Wi-Fi 下填写电脑端 IP 与 6 位配对码一键双向同步。
+
+            ### 桌面端已有玩家更新方式（推荐应用内一键更新）
+            - 点击游戏顶栏 **「检查更新 → 一键原地更新」**，自动拉取轻量 `*-patch-*.zip` 热更包完成原地升级重启。
           generate_release_notes: true
           files: |
-            dist-release/*.zip
+            dist-release/*

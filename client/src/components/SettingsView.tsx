@@ -20,6 +20,7 @@ import {
   Copy,
   Download,
   Edit3,
+  Smartphone,
 } from 'lucide-react';
 import type {
   AiProfilesMap,
@@ -36,6 +37,7 @@ import { BATTLE_AI_DIFFICULTY_META, BATTLE_AI_DIFFICULTY_ORDER, DEFAULT_JUDGE_AI
 import { api } from '../api';
 import { useAppStore } from '../store';
 import { IllustrationSettingsPanel } from './IllustrationSettingsPanel';
+import { MobileSyncPanel } from './MobileSyncPanel';
 import { sfx } from '../utils/sfx';
 
 const PROVIDER_META: Record<AiProviderType, { label: string; hint: string; defaultBase: string }> = {
@@ -76,6 +78,8 @@ export const SettingsView: React.FC = () => {
     refreshSaves,
     setCurrentSave,
     setTab,
+    settingsSubTab,
+    setSettingsSubTab,
     showToast,
   } = useAppStore();
 
@@ -103,7 +107,8 @@ export const SettingsView: React.FC = () => {
 
   const [testing, setTesting] = useState(false);
   const [testOutput, setTestOutput] = useState<string | null>(null);
-  const [subTab, setSubTab] = useState<'ai' | 'illustration' | 'presets' | 'saves'>('ai');
+  const subTab = settingsSubTab;
+  const setSubTab = setSettingsSubTab;
 
   // Extensible Preset Pack editing state
   const activePackFromStore =
@@ -406,8 +411,14 @@ export const SettingsView: React.FC = () => {
             <button className={`btn ${subTab === 'saves' ? 'btn-primary' : ''}`} onClick={() => setSubTab('saves')}>
               <Save size={14} /> 存档与档案
             </button>
+            <button className={`btn ${subTab === 'mobile' ? 'btn-primary' : ''}`} onClick={() => setSubTab('mobile')}>
+              <Smartphone size={14} /> 手机与同步
+            </button>
           </div>
         </div>
+
+        {/* ==================== 1C. MOBILE LAN SHARE & DUAL-END SYNC ==================== */}
+        {subTab === 'mobile' && <MobileSyncPanel />}
 
         {/* ==================== 1B. OPTIONAL STORY ILLUSTRATION (CHATU8 + NOVELAI) ==================== */}
         {subTab === 'illustration' && <IllustrationSettingsPanel />}

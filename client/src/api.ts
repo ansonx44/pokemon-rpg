@@ -21,6 +21,7 @@ import type {
   GameSave,
   HomeStoredPokemon,
   JudgeAiConfig,
+  LanShareStatus,
   OpeningConfig,
   PastureBiomeId,
   PastureFacilityId,
@@ -35,6 +36,10 @@ import type {
   StoryIllustrationConfig,
   StoryIllustrationItem,
   StoryPresetPack,
+  SyncBundleV1,
+  SyncConflictStrategy,
+  SyncExportOptions,
+  SyncMergeReport,
   UiTheme,
   UiThemeMode,
   WorldbookInspectResponse,
@@ -113,13 +118,73 @@ export interface SaveSummary {
   partyCount: number;
 }
 
+const PAIR_TOKEN_STORAGE_KEY = 'pokemon_rpg_pair_token';
+
+export function getStoredPairToken(): string {
+  try {
+    return localStorage.getItem(PAIR_TOKEN_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setStoredPairToken(token: string) {
+  try {
+    if (token) localStorage.setItem(PAIR_TOKEN_STORAGE_KEY, token);
+    else localStorage.removeItem(PAIR_TOKEN_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export async function capturePairTokenFromUrl(): Promise<void> {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const token = params.get('pairToken')?.trim();
+    if (!token) return;
+    setStoredPairToken(token);
+    params.delete('pairToken');
+    const qs = params.toString();
+    const cleanUrl = `${window.location.pathname}${qs ? `?${qs}` : ''}${window.location.hash}`;
+    window.history.replaceState({}, '', cleanUrl);
+    await fetch('/api/sync/pair-verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pairToken: token }),
+    }).catch(() => {});
+  } catch {
+    // ignore
+  }
+}
+
+function authHeaders(extra?: HeadersInit): Record<string, string> {
+  const token = getStoredPairToken();
+  const base: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (token) base['X-Sync-Token'] = token;
+  if (extra) {
+    if (Array.isArray(extra)) {
+      for (const [k, v] of extra) base[k] = v;
+    } else if (extra instanceof Headers) {
+      extra.forEach((v, k) => {
+        base[k] = v;
+      });
+    } else {
+      Object.assign(base, extra);
+    }
+  }
+  return base;
+}
+
 async function req<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     ...init,
+    headers: authHeaders(init?.headers),
   });
   if (!res.ok) {
     const txt = await res.text().catch(() => '');
+    if (res.status === 401 && txt.includes('PAIR_REQUIRED')) {
+      window.dispatchEvent(new CustomEvent('pokemon-rpg-pair-required'));
+    }
     throw new Error(txt || `HTTP ${res.status}`);
   }
   return res.json() as Promise<T>;
@@ -728,7 +793,7 @@ export const api = {
   ) {
     const res = await fetch('/api/story/turn', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(),
       body: JSON.stringify({ saveId, userInput }),
     });
     if (!res.ok || !res.body) {
@@ -782,7 +847,7 @@ export const api = {
   ) {
     const res = await fetch('/api/story/regenerate', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authHeaders(),
       body: JSON.stringify({ saveId, messageId }),
     });
     if (!res.ok || !res.body) {
@@ -896,5 +961,53 @@ export const api = {
     req<{ ok: boolean; save: GameSave }>(
       `/api/illustration/${encodeURIComponent(saveId)}/${encodeURIComponent(messageId)}/${encodeURIComponent(illId)}`,
       { method: 'DELETE' },
+    ),
+
+  // Mobile LAN Share & Dual-End Sync
+  getLanStatus: () => req<LanShareStatus>('/api/sync/lan/status'),
+  toggleLanShare: (payload: { enabled?: boolean; selectedIp?: string; rotatePin?: boolean }) =>
+    req<LanShareStatus>('/api/sync/lan/toggle', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  verifyPairPin: async (pin: string) => {
+    const res = await fetch('/api/sync/pair-verify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin }),
+    });
+    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; pairToken?: string; error?: string };
+    if (!res.ok || !data.ok || !data.pairToken) {
+      throw new Error(data.error || '配对码错误');
+    }
+    setStoredPairToken(data.pairToken);
+    return data;
+  },
+  exportSyncBundle: (options: Partial<SyncExportOptions>) =>
+    req<SyncBundleV1>('/api/sync/export', {
+      method: 'POST',
+      body: JSON.stringify({ options }),
+    }),
+  importSyncBundle: (payload: {
+    bundle: SyncBundleV1;
+    strategy: SyncConflictStrategy;
+    applyOptions?: Partial<SyncExportOptions>;
+  }) =>
+    req<SyncMergeReport>('/api/sync/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  remoteExchangeSync: (payload: {
+    remoteUrl: string;
+    pin: string;
+    strategy: SyncConflictStrategy;
+    options: Partial<SyncExportOptions>;
+  }) =>
+    req<{ ok: boolean; localReport: SyncMergeReport; remoteReport: SyncMergeReport | null }>(
+      '/api/sync/remote-exchange',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
     ),
 };

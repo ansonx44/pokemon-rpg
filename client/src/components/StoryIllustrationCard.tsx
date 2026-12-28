@@ -11,6 +11,7 @@ import {
   X,
 } from 'lucide-react';
 import type { NaiStylePreset, StoryIllustrationItem } from '@shared/types';
+import { resolveIllustrationUrl } from '../utils/mobile-runtime';
 
 interface StoryIllustrationCardProps {
   messageId: string;
@@ -122,7 +123,7 @@ export const StoryIllustrationCard: React.FC<StoryIllustrationCardProps> = ({
                   <a
                     className="btn"
                     style={{ padding: '2px 7px', fontSize: 11, textDecoration: 'none' }}
-                    href={item.imageUrl}
+                    href={resolveIllustrationUrl(item.imageUrl)}
                     download={`pokemon-rpg-${item.id}.png`}
                     title="保存原图 PNG"
                   >
@@ -143,7 +144,7 @@ export const StoryIllustrationCard: React.FC<StoryIllustrationCardProps> = ({
 
             {item.imageUrl ? (
               <div className="story-ill-img-wrap" onClick={() => setLightboxItem(item)}>
-                <img src={item.imageUrl} alt={item.caption || '剧情插图'} loading="lazy" />
+                <img src={resolveIllustrationUrl(item.imageUrl)} alt={item.caption || '剧情插图'} loading="lazy" />
                 <span className="story-ill-zoom-hint">
                   <Maximize2 size={12} /> 点击放大
                 </span>
@@ -296,7 +297,7 @@ export const StoryIllustrationCard: React.FC<StoryIllustrationCardProps> = ({
                 <a
                   className="btn btn-primary"
                   style={{ padding: '5px 10px', fontSize: 12, textDecoration: 'none' }}
-                  href={lightboxItem.imageUrl}
+                  href={resolveIllustrationUrl(lightboxItem.imageUrl)}
                   download={`pokemon-rpg-${lightboxItem.id}.png`}
                 >
                   <Download size={13} /> 下载原图
@@ -307,7 +308,7 @@ export const StoryIllustrationCard: React.FC<StoryIllustrationCardProps> = ({
               </div>
             </div>
             <img
-              src={lightboxItem.imageUrl}
+              src={resolveIllustrationUrl(lightboxItem.imageUrl)}
               alt={lightboxItem.caption || '剧情插图'}
               style={{ width: '100%', maxHeight: '72vh', objectFit: 'contain', borderRadius: 'var(--radius-sm)' }}
             />

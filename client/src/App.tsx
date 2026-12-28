@@ -12,9 +12,14 @@ import {
   Sun,
   Moon,
   Box,
+  Smartphone,
+  Menu,
+  X,
+  Lock,
 } from 'lucide-react';
 import { isAiProviderConfigured } from '@shared/constants';
 import { normalizeStoryFontSize, resolveActiveUiAppearance } from '@shared/ui-themes';
+import { api, capturePairTokenFromUrl } from './api';
 import { useAppStore, type ActiveTab } from './store';
 import { OpeningCreatorView } from './components/OpeningCreatorView';
 import { StoryView } from './components/StoryView';
@@ -38,12 +43,55 @@ const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
 ];
 
 export const App: React.FC = () => {
-  const { tab, setTab, config, setThemeMode, setSpriteStyle, init, loading, battle, toast } = useAppStore();
+  const {
+    tab,
+    setTab,
+    setSettingsSubTab,
+    config,
+    setThemeMode,
+    setSpriteStyle,
+    init,
+    loading,
+    battle,
+    toast,
+    showToast,
+  } = useAppStore();
   const [aiPromptDismissed, setAiPromptDismissed] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [pairRequired, setPairRequired] = useState(false);
+  const [pinDraft, setPinDraft] = useState('');
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinError, setPinError] = useState<string | null>(null);
 
   useEffect(() => {
-    init();
+    const onPairReq = () => setPairRequired(true);
+    window.addEventListener('pokemon-rpg-pair-required', onPairReq);
+    void (async () => {
+      await capturePairTokenFromUrl();
+      await init();
+    })();
+    return () => {
+      window.removeEventListener('pokemon-rpg-pair-required', onPairReq);
+    };
   }, [init]);
+
+  const handleSubmitPin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!pinDraft.trim()) return;
+    setPinBusy(true);
+    setPinError(null);
+    try {
+      await api.verifyPairPin(pinDraft.trim());
+      setPairRequired(false);
+      setPinDraft('');
+      showToast('✅ 配对成功，正在载入游戏数据……');
+      await init();
+    } catch (err: any) {
+      setPinError(err?.message || '配对码错误，请重新核对');
+    } finally {
+      setPinBusy(false);
+    }
+  };
 
   const ui = useMemo(
     () =>
@@ -117,6 +165,18 @@ export const App: React.FC = () => {
         </nav>
 
         <div className="topbar-quick-actions">
+          <button
+            type="button"
+            className="theme-toggle desktop-only-action"
+            title="开启手机局域网扫码直连与双端同步"
+            onClick={() => {
+              setSettingsSubTab('mobile');
+              setTab('settings');
+            }}
+          >
+            <Smartphone size={13} />
+            <span>手机同步</span>
+          </button>
           <UpdateCheckButton apiBase="/api/update" showToast={useAppStore.getState().showToast} />
           <button
             type="button"
@@ -217,6 +277,153 @@ export const App: React.FC = () => {
       )}
 
       {!loading && bgmPlayerEnabled && <BgmPlayerWidget />}
+
+      {/* Mobile Fixed Bottom Navigation Bar (shown on <= 820px) */}
+      <nav className="mobile-bottom-nav" aria-label="手机底部导航">
+        {[
+          { id: 'story' as ActiveTab, label: '剧情', icon: <BookOpen size={18} /> },
+          { id: 'battle' as ActiveTab, label: '战斗', icon: <Swords size={18} />, dot: Boolean(battle && !battle.ended) },
+          { id: 'pokedex' as ActiveTab, label: '图鉴', icon: <Database size={18} /> },
+          { id: 'opening' as ActiveTab, label: '开局', icon: <Sparkles size={18} /> },
+        ].map(item => (
+          <button
+            key={item.id}
+            type="button"
+            className={`mobile-bottom-btn ${tab === item.id ? 'active' : ''}`}
+            onClick={() => {
+              setMobileMoreOpen(false);
+              setTab(item.id);
+            }}
+          >
+            <span style={{ position: 'relative', display: 'inline-flex' }}>
+              {item.icon}
+              {item.dot && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: -2,
+                    right: -4,
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: '#ef4444',
+                  }}
+                />
+              )}
+            </span>
+            <span>{item.label}</span>
+          </button>
+        ))}
+        <button
+          type="button"
+          className={`mobile-bottom-btn ${mobileMoreOpen || tab === 'worldbook' || tab === 'ui' || tab === 'settings' ? 'active' : ''}`}
+          onClick={() => setMobileMoreOpen(v => !v)}
+        >
+          {mobileMoreOpen ? <X size={18} /> : <Menu size={18} />}
+          <span>更多</span>
+        </button>
+      </nav>
+
+      {/* Mobile "More" Action Sheet */}
+      {mobileMoreOpen && (
+        <div className="mobile-sheet-backdrop" onClick={() => setMobileMoreOpen(false)}>
+          <div className="mobile-more-sheet card" onClick={e => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <strong style={{ fontSize: 14 }}>更多功能与快捷开关</strong>
+              <button type="button" className="btn" style={{ padding: '4px 8px' }} onClick={() => setMobileMoreOpen(false)}>
+                <X size={14} />
+              </button>
+            </div>
+            <div className="mobile-more-grid">
+              <button
+                type="button"
+                className={`btn ${tab === 'worldbook' ? 'btn-primary' : ''}`}
+                onClick={() => { setMobileMoreOpen(false); setTab('worldbook'); }}
+              >
+                <BookMarked size={15} /> 世界书
+              </button>
+              <button
+                type="button"
+                className={`btn ${tab === 'ui' ? 'btn-primary' : ''}`}
+                onClick={() => { setMobileMoreOpen(false); setTab('ui'); }}
+              >
+                <Palette size={15} /> UI外观与字号
+              </button>
+              <button
+                type="button"
+                className={`btn ${tab === 'settings' ? 'btn-primary' : ''}`}
+                onClick={() => { setMobileMoreOpen(false); setSettingsSubTab('ai'); setTab('settings'); }}
+              >
+                <Settings size={15} /> AI 与预设
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => { setMobileMoreOpen(false); setSettingsSubTab('mobile'); setTab('settings'); }}
+              >
+                <Smartphone size={15} /> 手机与同步
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void setThemeMode(isNight ? 'day' : 'night')}
+              >
+                {isNight ? <Moon size={15} /> : <Sun size={15} />} {isNight ? '夜间风格' : '日间风格'}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => void setSpriteStyle(usePixelSprite ? '3d' : 'pixel')}
+              >
+                {usePixelSprite ? <Gamepad2 size={15} /> : <Box size={15} />} {usePixelSprite ? '像素图标' : '3D图标'}
+              </button>
+            </div>
+            <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>软件版本与自动更新</span>
+              <UpdateCheckButton apiBase="/api/update" showToast={showToast} />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* LAN Pairing PIN Unlock Modal (remote mobile devices without valid token) */}
+      {pairRequired && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(0,0,0,0.78)',
+            zIndex: 200,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <form onSubmit={handleSubmitPin} className="card" style={{ maxWidth: 380, width: '100%', padding: 20, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 16, fontWeight: 900 }}>
+              <Lock size={18} color="var(--accent)" /> 请输入电脑端配对码
+            </div>
+            <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
+              为保护你的存档与 API 密钥，请在电脑端「AI与预设 → 手机与同步」查看 6 位数字配对码（或直接用手机扫描二维码免输解锁）。
+            </div>
+            <input
+              className="input"
+              inputMode="numeric"
+              autoFocus
+              maxLength={6}
+              placeholder="输入 6 位数字配对码"
+              value={pinDraft}
+              onChange={e => setPinDraft(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              style={{ textAlign: 'center', fontSize: 22, letterSpacing: 6, fontWeight: 800 }}
+            />
+            {pinError && <div style={{ fontSize: 12, color: 'var(--danger)' }}>{pinError}</div>}
+            <button type="submit" className="btn btn-primary" disabled={pinBusy || pinDraft.length < 6}>
+              {pinBusy ? '正在校验……' : '解锁并进入游戏'}
+            </button>
+          </form>
+        </div>
+      )}
 
       {toast && (
         <div

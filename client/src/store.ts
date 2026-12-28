@@ -11,6 +11,7 @@ import {
 import { api, type AppConfig, type BgmTrack, type SaveSummary } from './api';
 
 export type ActiveTab = 'opening' | 'story' | 'battle' | 'pokedex' | 'world' | 'worldbook' | 'ui' | 'settings';
+export type SettingsSubTab = 'ai' | 'illustration' | 'presets' | 'saves' | 'mobile';
 
 export interface BgmPlayRequest {
   query?: string;
@@ -26,6 +27,7 @@ export interface BgmPlayRequest {
 
 interface AppStore {
   tab: ActiveTab;
+  settingsSubTab: SettingsSubTab;
   config: AppConfig;
   presetPacks: StoryPresetPack[];
   personas: UserPersonaProfile[];
@@ -41,6 +43,7 @@ interface AppStore {
   bgmRequest: BgmPlayRequest | null;
 
   setTab: (tab: ActiveTab) => void;
+  setSettingsSubTab: (sub: SettingsSubTab) => void;
   showToast: (msg: string) => void;
   requestBgm: (
     query: string,
@@ -70,6 +73,7 @@ interface AppStore {
 
 export const useAppStore = create<AppStore>((set, get) => ({
   tab: 'opening',
+  settingsSubTab: 'ai',
   config: {
     theme: DEFAULT_UI_THEME,
     themeMode: DEFAULT_UI_THEME_MODE,
@@ -102,6 +106,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   bgmRequest: null,
 
   setTab: tab => set({ tab }),
+  setSettingsSubTab: settingsSubTab => set({ settingsSubTab }),
   requestBgm: (query, opts) => {
     if (get().config.bgmPlayerEnabled === false) return;
     set({

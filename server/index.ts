@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import type {
@@ -114,6 +115,15 @@ import {
   syncWildTotemBossStatus,
 } from './prompt/utaha-assembler';
 import {
+  buildSyncStats,
+  exportSyncBundle,
+  generateQrSvgDataUrl,
+  listPrivateLanIps,
+  mergeSyncBundle,
+  normalizeSyncExportOptions,
+} from './sync/sync-service';
+import type { LanShareStatus, SyncBundleV1, SyncConflictStrategy, SyncExportOptions } from '../shared/types';
+import {
   buildBuiltinPresetById,
   deletePresetPack,
   ensureDefaultPresetPacks,
@@ -128,7 +138,129 @@ ensureDefaultPresetPacks();
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '15mb' }));
+app.use(express.json({ limit: '60mb' }));
+
+// ==================== LAN SHARE & PAIRING AUTH MIDDLEWARE ====================
+let lanServer: http.Server | null = null;
+let lanPort = 3457;
+let lanSelectedIp = '';
+let lanPin = String(Math.floor(100000 + Math.random() * 900000));
+let lanPairToken = crypto.randomBytes(16).toString('hex');
+
+function isLoopbackIp(addr?: string | null): boolean {
+  if (!addr) return false;
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
+
+function parseCookieValue(cookieHeader: string | undefined, key: string): string {
+  if (!cookieHeader) return '';
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    if (part.slice(0, idx).trim() === key) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return '';
+}
+
+function rotateLanCredentials() {
+  lanPin = String(Math.floor(100000 + Math.random() * 900000));
+  lanPairToken = crypto.randomBytes(16).toString('hex');
+}
+
+function isRequestAuthenticated(req: express.Request): boolean {
+  if (isLoopbackIp(req.socket.remoteAddress)) return true;
+  const headerToken = String(req.headers['x-sync-token'] || '').trim();
+  const queryToken = typeof req.query.pairToken === 'string' ? req.query.pairToken.trim() : '';
+  const cookieToken = parseCookieValue(req.headers.cookie, 'pokemon_rpg_pair_token');
+  const candidate = headerToken || queryToken || cookieToken;
+  return Boolean(candidate && candidate === lanPairToken);
+}
+
+app.use((req, res, next) => {
+  if (isLoopbackIp(req.socket.remoteAddress)) return next();
+
+  // If landing via QR URL with ?pairToken=xxx, stamp session cookie automatically
+  if (typeof req.query.pairToken === 'string' && req.query.pairToken.trim() === lanPairToken) {
+    res.setHeader(
+      'Set-Cookie',
+      `pokemon_rpg_pair_token=${encodeURIComponent(lanPairToken)}; Path=/; SameSite=Lax; Max-Age=604800`,
+    );
+  }
+
+  // Only guard /api/* (except health & pair-verify); allow static UI assets so phone can render the PIN unlock modal
+  if (req.path.startsWith('/api/')) {
+    if (req.path === '/api/health' || req.path === '/api/sync/pair-verify') {
+      return next();
+    }
+    if (!isRequestAuthenticated(req)) {
+      res.status(401).json({
+        error: 'PAIR_REQUIRED',
+        message: '请先输入电脑端显示的 6 位配对码或扫码配对',
+      });
+      return;
+    }
+  }
+  next();
+});
+
+async function buildLanShareStatus(): Promise<LanShareStatus> {
+  const ips = listPrivateLanIps();
+  if (!lanSelectedIp || !ips.some(x => x.address === lanSelectedIp)) {
+    lanSelectedIp = ips[0]?.address || '127.0.0.1';
+  }
+  const enabled = Boolean(lanServer && lanServer.listening);
+  const url = enabled ? `http://${lanSelectedIp}:${lanPort}/?pairToken=${encodeURIComponent(lanPairToken)}` : '';
+  const qrSvgDataUrl = enabled && url ? await generateQrSvgDataUrl(url) : '';
+  return {
+    enabled,
+    port: lanPort,
+    ips,
+    selectedIp: lanSelectedIp,
+    url,
+    pin: lanPin,
+    pairToken: lanPairToken,
+    qrSvgDataUrl,
+    stats: buildSyncStats(),
+  };
+}
+
+function listenOnLanPort(portToTry: number): Promise<http.Server> {
+  return new Promise((resolve, reject) => {
+    const srv = app.listen(portToTry, '0.0.0.0');
+    srv.once('listening', () => resolve(srv));
+    srv.once('error', err => reject(err));
+  });
+}
+
+async function startLanShareServer(preferredIp?: string): Promise<LanShareStatus> {
+  if (preferredIp) lanSelectedIp = preferredIp;
+  if (lanServer && lanServer.listening) {
+    return buildLanShareStatus();
+  }
+  rotateLanCredentials();
+  try {
+    lanServer = await listenOnLanPort(3457);
+  } catch {
+    lanServer = await listenOnLanPort(0);
+  }
+  const addr = lanServer.address();
+  if (addr && typeof addr === 'object') {
+    lanPort = addr.port;
+  }
+  console.log(`[PokemonRPG LAN] Mobile share listening on http://0.0.0.0:${lanPort}`);
+  return buildLanShareStatus();
+}
+
+function stopLanShareServer(): Promise<void> {
+  return new Promise(resolve => {
+    if (!lanServer) return resolve();
+    const s = lanServer;
+    lanServer = null;
+    s.close(() => resolve());
+  });
+}
 
 /** Track active ongoing battle per saveId so moves cannot be swapped mid-battle */
 const activeBattleBySaveId = new Map<string, string>();
@@ -3355,6 +3487,154 @@ app.delete('/api/illustration/:saveId/:messageId/:illId', (req, res) => {
   res.json({ ok: true, save: updated });
 });
 
+// ---------- Mobile LAN Share & Dual-End Sync API ----------
+app.get('/api/sync/lan/status', async (_req, res) => {
+  try {
+    res.json(await buildLanShareStatus());
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post('/api/sync/lan/toggle', async (req, res) => {
+  if (!isLoopbackIp(req.socket.remoteAddress)) {
+    return res.status(403).json({ error: '仅限电脑本机启停局域网直连服务' });
+  }
+  try {
+    const { enabled, selectedIp, rotatePin } = (req.body || {}) as {
+      enabled?: boolean;
+      selectedIp?: string;
+      rotatePin?: boolean;
+    };
+    if (selectedIp) lanSelectedIp = String(selectedIp).trim();
+    if (rotatePin) {
+      rotateLanCredentials();
+    }
+    if (enabled === true) {
+      const status = await startLanShareServer(selectedIp);
+      return res.json(status);
+    }
+    if (enabled === false) {
+      await stopLanShareServer();
+    }
+    res.json(await buildLanShareStatus());
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post('/api/sync/pair-verify', (req, res) => {
+  const { pin, pairToken } = (req.body || {}) as { pin?: string; pairToken?: string };
+  const pinMatch = typeof pin === 'string' && pin.trim() === lanPin;
+  const tokenMatch = typeof pairToken === 'string' && pairToken.trim() === lanPairToken;
+  if (!isLoopbackIp(req.socket.remoteAddress) && !pinMatch && !tokenMatch) {
+    return res.status(401).json({ ok: false, error: '配对码错误，请核对电脑端显示的 6 位数字' });
+  }
+  res.setHeader(
+    'Set-Cookie',
+    `pokemon_rpg_pair_token=${encodeURIComponent(lanPairToken)}; Path=/; SameSite=Lax; Max-Age=604800`,
+  );
+  res.json({ ok: true, pairToken: lanPairToken });
+});
+
+app.post('/api/sync/export', (req, res) => {
+  try {
+    const opts = normalizeSyncExportOptions(req.body?.options || req.body);
+    const bundle = exportSyncBundle(opts);
+    res.json(bundle);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post('/api/sync/import', (req, res) => {
+  try {
+    const { bundle, strategy, applyOptions } = (req.body || {}) as {
+      bundle?: SyncBundleV1;
+      strategy?: SyncConflictStrategy;
+      applyOptions?: Partial<SyncExportOptions>;
+    };
+    if (!bundle) return res.status(400).json({ error: '缺少同步包数据 bundle' });
+    const report = mergeSyncBundle(bundle, {
+      strategy,
+      applyOptions: normalizeSyncExportOptions(applyOptions || bundle.options),
+    });
+    res.json(report);
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post('/api/sync/exchange', (req, res) => {
+  try {
+    const { bundle, strategy, options } = (req.body || {}) as {
+      bundle?: SyncBundleV1;
+      strategy?: SyncConflictStrategy;
+      options?: Partial<SyncExportOptions>;
+    };
+    const normOpts = normalizeSyncExportOptions(options || bundle?.options);
+    const report = bundle
+      ? mergeSyncBundle(bundle, { strategy, applyOptions: normOpts })
+      : null;
+    const responseBundle = exportSyncBundle(normOpts);
+    res.json({ ok: true, report, bundle: responseBundle });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post('/api/sync/remote-exchange', async (req, res) => {
+  try {
+    const { remoteUrl, pin, strategy, options } = (req.body || {}) as {
+      remoteUrl?: string;
+      pin?: string;
+      strategy?: SyncConflictStrategy;
+      options?: Partial<SyncExportOptions>;
+    };
+    const cleanBase = String(remoteUrl || '').trim().replace(/\/+$/, '').split('?')[0];
+    if (!/^https?:\/\//i.test(cleanBase)) {
+      return res.status(400).json({ error: '请填写有效的局域网地址（例如 http://192.168.1.10:3457）' });
+    }
+    const normOpts = normalizeSyncExportOptions(options);
+    const pairRes = await fetch(`${cleanBase}/api/sync/pair-verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: String(pin || '').trim() }),
+    });
+    const pairData = (await pairRes.json().catch(() => ({}))) as { ok?: boolean; pairToken?: string; error?: string };
+    if (!pairRes.ok || !pairData.ok || !pairData.pairToken) {
+      return res.status(401).json({ error: pairData.error || '对端配对码校验失败' });
+    }
+
+    const outgoing = exportSyncBundle(normOpts);
+    const exRes = await fetch(`${cleanBase}/api/sync/exchange`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Sync-Token': pairData.pairToken,
+      },
+      body: JSON.stringify({ bundle: outgoing, strategy, options: normOpts }),
+    });
+    const exData = (await exRes.json().catch(() => ({}))) as {
+      ok?: boolean;
+      report?: unknown;
+      bundle?: SyncBundleV1;
+      error?: string;
+    };
+    if (!exRes.ok || !exData.bundle) {
+      return res.status(502).json({ error: exData.error || '对端双向同步响应异常' });
+    }
+    const localReport = mergeSyncBundle(exData.bundle, { strategy, applyOptions: normOpts });
+    res.json({
+      ok: true,
+      localReport,
+      remoteReport: exData.report || null,
+    });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || String(err) });
+  }
+});
+
 // ---------- Serve Built Client Static Files for Standalone Desktop App ----------
 const clientDistDir = process.env.POKEMON_RPG_CLIENT_DIR
   ? path.resolve(process.env.POKEMON_RPG_CLIENT_DIR)
@@ -3374,3 +3654,11 @@ const server = app.listen(PORT, '127.0.0.1', () => {
   console.log(`[PokemonRPG Server] Listening on http://127.0.0.1:${actualPort}`);
   console.log(`POKEMON_RPG_READY:${actualPort}`);
 });
+
+for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(sig, () => {
+    void stopLanShareServer().finally(() => {
+      server.close(() => process.exit(0));
+    });
+  });
+}

@@ -1,6 +1,6 @@
 {
   "name": "pokemon-rpg",
-  "version": "1.5.1",
+  "version": "1.6.0",
   "description": "宝可梦RPG - Standalone Windows Pokémon RPG & Modded Battle Engine",
   "author": "ansonx44",
   "repository": {
@@ -23,6 +23,8 @@
     "build:arena:server": "node scripts/build-arena.mjs",
     "build:arena": "pnpm build:arena:client && pnpm build:arena:server",
     "build:arena-exe": "pnpm build:arena && electron-builder --config electron-builder.arena.json --win dir",
+    "build:android-web": "node scripts/build-android-web.mjs",
+    "cap:sync": "pnpm build:android-web && cap sync android",
     "build:data": "python scripts/import-card-145.py && node scripts/build-pokedex.mjs",
     "test:battle": "tsx server/battle/test-battle.ts",
     "release": "node scripts/release-version.mjs",
@@ -69,22 +71,29 @@
     }
   },
   "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
     "@pkmn/dex": "^0.11.0",
     "@pkmn/sim": "^0.11.0",
+    "buffer": "^6.0.3",
     "cors": "^2.8.5",
     "express": "^5.1.0",
     "fast-json-patch": "^3.1.1",
+    "fflate": "^0.8.4",
     "google-auth-library": "^9.15.1",
     "lucide-react": "^0.511.0",
+    "qrcode": "^1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "zod": "^3.25.0",
     "zustand": "^5.0.5"
   },
   "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.1",
     "@types/node": "^22.15.0",
+    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.5.0",

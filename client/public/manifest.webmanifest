@@ -1,0 +1,19 @@
+{
+  "name": "宝可梦RPG",
+  "short_name": "宝可梦RPG",
+  "description": "宝可梦 RPG 剧情冒险与魔改 @pkmn/sim 回合制战斗（支持局域网扫码直连）",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090e1c",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/pokeball-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

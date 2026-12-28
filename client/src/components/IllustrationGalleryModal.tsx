@@ -3,6 +3,7 @@ import { Download, Image as ImageIcon, Search, Trash2, X, ZoomIn } from 'lucide-
 import type { GameSave, StoryIllustrationItem } from '@shared/types';
 import { api } from '../api';
 import { sfx } from '../utils/sfx';
+import { resolveIllustrationUrl } from '../utils/mobile-runtime';
 
 interface FlatGalleryItem {
   floorNo: number;
@@ -173,7 +174,7 @@ export const IllustrationGalleryModal: React.FC<IllustrationGalleryModalProps> =
                     }}
                   >
                     <img
-                      src={entry.item.imageUrl}
+                      src={resolveIllustrationUrl(entry.item.imageUrl)}
                       alt={entry.item.caption || '剧情插图'}
                       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }}
                       loading="lazy"
@@ -287,7 +288,7 @@ export const IllustrationGalleryModal: React.FC<IllustrationGalleryModalProps> =
                 </div>
               </div>
               <img
-                src={lightbox.item.imageUrl}
+                src={resolveIllustrationUrl(lightbox.item.imageUrl)}
                 alt={lightbox.item.caption || '剧情插图'}
                 style={{ maxWidth: '100%', maxHeight: '62vh', objectFit: 'contain', borderRadius: 8, background: '#0f172a' }}
               />
