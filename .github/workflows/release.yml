@@ -130,7 +130,7 @@ jobs:
         run: pnpm build:android-web
 
       - name: Sync Capacitor Android Project
-        run: npx cap sync android
+        run: pnpm exec cap sync android
 
       - name: Build Signed Release APK
         working-directory: android

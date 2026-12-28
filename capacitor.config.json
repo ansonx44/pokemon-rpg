@@ -1,0 +1,13 @@
+{
+  "appId": "com.pokemonrpg.standalone",
+  "appName": "宝可梦RPG",
+  "webDir": "dist/android-web",
+  "android": {
+    "allowMixedContent": true,
+    "backgroundColor": "#090e1c"
+  },
+  "server": {
+    "androidScheme": "http",
+    "cleartext": true
+  }
+}

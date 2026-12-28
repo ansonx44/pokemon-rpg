@@ -1,6 +1,6 @@
 // Single source of truth for app version and GitHub update source.
 // Keep APP_VERSION in sync with package.json (managed automatically by `pnpm release <version>`).
-export const APP_VERSION = '1.6.1';
+export const APP_VERSION = '1.6.2';
 export const GITHUB_REPO = 'ansonx44/pokemon-rpg';
 export const GITHUB_REPO_URL = `https://github.com/${GITHUB_REPO}`;
 export const GITHUB_RELEASES_URL = `${GITHUB_REPO_URL}/releases`;
