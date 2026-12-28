@@ -4888,4 +4888,24 @@ body {
     flex-wrap: wrap;
     width: 100%;
   }
+
+  /* Mobile GPU battery optimization: disable expensive full-screen backdrop blurs */
+  .topbar,
+  .mobile-bottom-nav,
+  .bgm-mini-pill,
+  .bgm-panel,
+  .bgm-panel-card,
+  .card,
+  .modal-panel,
+  .story-toolbar,
+  .hud-sidebar {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .bgm-fab .spin-slow,
+  .bgm-cover.is-spinning,
+  .region-map-pin-dot {
+    animation: none !important;
+  }
 }

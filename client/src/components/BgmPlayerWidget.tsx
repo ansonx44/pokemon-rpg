@@ -22,13 +22,14 @@ import {
   MapPin,
   Swords,
 } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
 import { api, type BgmResolvePayload, type BgmTrack } from '../api';
 import { useAppStore } from '../store';
 import { sfx } from '../utils/sfx';
 
 const LS_VOL = 'pokemon_rpg_bgm_vol';
 const LS_MUTED = 'pokemon_rpg_bgm_muted';
-const LS_AUTO = 'pokemon_rpg_bgm_auto';
+const LS_AUTO = 'pokemon_rpg_bgm_auto_v2';
 const LS_LOOP = 'pokemon_rpg_bgm_loop';
 const LS_MIN = 'pokemon_rpg_bgm_minimized';
 const LS_PKM_ONLY = 'pokemon_rpg_bgm_pkm_only';
@@ -111,9 +112,20 @@ const CURATED_GROUPS: { key: NonNullable<BgmTrack['category']>; label: string }[
 ];
 
 export const BgmPlayerWidget: React.FC = () => {
-  const { tab, battle, currentSave, bgmRequest, clearBgmRequest, showToast } = useAppStore();
+  const { tab, battle, currentSave, bgmRequest, clearBgmRequest, showToast, setBgmPlayerEnabled } = useAppStore(
+    useShallow(s => ({
+      tab: s.tab,
+      battle: s.battle,
+      currentSave: s.currentSave,
+      bgmRequest: s.bgmRequest,
+      clearBgmRequest: s.clearBgmRequest,
+      showToast: s.showToast,
+      setBgmPlayerEnabled: s.setBgmPlayerEnabled,
+    })),
+  );
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const lastWholeSecRef = useRef<number>(-1);
   const fadeRafRef = useRef<number>(0);
   const lastAutoKeyRef = useRef<string>('');
   const errorHopCountRef = useRef<number>(0);
@@ -195,7 +207,7 @@ export const BgmPlayerWidget: React.FC = () => {
   }, [muted, volume]);
   const [sfxEnabled, setSfxEnabled] = useState(() => sfx.isEnabled());
   const [sfxVolume, setSfxVolume] = useState(() => sfx.getVolume());
-  const [autoFollow, setAutoFollow] = useState(() => readBool(LS_AUTO, true));
+  const [autoFollow, setAutoFollow] = useState(() => readBool(LS_AUTO, false));
   const [pokemonOnly, setPokemonOnly] = useState(() => readBool(LS_PKM_ONLY, true));
   const [loop, setLoop] = useState(() => readBool(LS_LOOP, true));
 
@@ -742,12 +754,28 @@ export const BgmPlayerWidget: React.FC = () => {
         bottom: 'auto',
       };
 
+  useEffect(() => {
+    if (expanded) {
+      const sec = audioRef.current?.currentTime || 0;
+      lastWholeSecRef.current = Math.floor(sec);
+      setCurTime(sec);
+    }
+  }, [expanded]);
+
   return (
     <>
       <audio
         ref={audioRef}
-        preload="auto"
-        onTimeUpdate={e => setCurTime(e.currentTarget.currentTime || 0)}
+        preload="none"
+        onTimeUpdate={e => {
+          if (!expanded) return;
+          const sec = e.currentTarget.currentTime || 0;
+          const whole = Math.floor(sec);
+          if (whole !== lastWholeSecRef.current) {
+            lastWholeSecRef.current = whole;
+            setCurTime(sec);
+          }
+        }}
         onLoadedMetadata={e => setDuration(e.currentTarget.duration || 0)}
         onPlay={() => {
           setPlaying(true);
@@ -802,6 +830,22 @@ export const BgmPlayerWidget: React.FC = () => {
                   onClick={() => setAutoFollow(v => !v)}
                 >
                   <Sparkles size={11} /> {autoFollow ? '逐楼切歌: 开' : '逐楼切歌: 关'}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '2px 7px', fontSize: 11, color: 'var(--danger)' }}
+                  title="停用并隐藏悬浮音乐盒（可在「UI外观」随时重新开启）"
+                  onClick={async () => {
+                    const a = audioRef.current;
+                    if (a) a.pause();
+                    setPlaying(false);
+                    setExpanded(false);
+                    await setBgmPlayerEnabled(false);
+                    showToast('已停用音乐盒，可在「UI外观」随时重新开启');
+                  }}
+                >
+                  停用播放器
                 </button>
                 <button
                   type="button"

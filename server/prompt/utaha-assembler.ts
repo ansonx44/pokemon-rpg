@@ -20,6 +20,7 @@ import {
   BUILTIN_AURAS,
   DEFAULT_BOX_NAMES,
   DEFAULT_START_COMMAND_LEVEL,
+  NATURES_CN,
   applyCard145Approvals,
   applyCard145DeedBonus,
   applyCard145LeagueBonus,
@@ -586,7 +587,10 @@ function formatTrainerStateForPrompt(save: GameSave, lastBattle?: BattleSummary 
           ? ` | 其余已掌握招式库:${reserveIds.slice(0, 12).map(m => store.getMoveCn(m)).join('/')}${reserveIds.length > 12 ? '…' : ''}`
           : '';
         const prefix = p.bossKind === 'totem' ? '霸主' : p.isPartner ? '搭档' : '';
-        return `  ${i + 1}. ${prefix}${p.nameCn}${p.nickname ? `(${p.nickname})` : ''} Lv.${p.level} [${p.abilityCn || p.abilityId}] HP:${p.currentHp ?? p.maxHp ?? '?'}/${p.maxHp ?? '?'} 亲密:${p.happiness} 出战招式(限4):${activeIds.map(m => store.getMoveCn(m)).join('/')}${reserveText}`;
+        const natureCn = NATURES_CN[p.nature]?.cn || p.nature || '未知';
+        const statusLabel = p.status ? ` 异常:${p.status}` : '';
+        const itemLabel = p.itemCn || p.itemId ? ` 携带:${p.itemCn || p.itemId}` : '';
+        return `  ${i + 1}. ${prefix}${p.nameCn}${p.nickname ? `(${p.nickname})` : ''} Lv.${p.level} [性格:${natureCn}｜特性:${p.abilityCn || p.abilityId}] HP:${p.currentHp ?? p.maxHp ?? '?'}/${p.maxHp ?? '?'}${statusLabel}${itemLabel} 亲密:${p.happiness} 出战招式(限4):${activeIds.map(m => store.getMoveCn(m)).join('/')}${reserveText}`;
       })
     : [
         save.openingConfig?.partyMode === 'auto'
@@ -976,6 +980,7 @@ export interface StatePatchPayload {
   partyAdd?: {
     speciesId: string;
     nameCn?: string;
+    nickname?: string;
     level?: number;
     gender?: 'M' | 'F' | 'N';
     shiny?: boolean;
@@ -983,14 +988,155 @@ export interface StatePatchPayload {
     awakenedPartner?: boolean;
     fromEgg?: boolean;
     nature?: string;
+    ability?: string;
+    abilityId?: string;
+    abilityCn?: string;
     moves?: string[];
+    itemId?: string;
+    itemCn?: string;
+    ballId?: string;
+    happiness?: number;
+    status?: string;
+    currentHp?: number;
   }[];
+  partyUpdate?: {
+    target: string;
+    nickname?: string;
+    level?: number;
+    nature?: string;
+    ability?: string;
+    abilityId?: string;
+    abilityCn?: string;
+    moves?: string[];
+    addMoves?: string[];
+    removeMoves?: string[];
+    itemId?: string;
+    itemCn?: string;
+    currentHp?: number;
+    hpDelta?: number;
+    hpPercent?: number;
+    fullHeal?: boolean;
+    status?: string;
+    cureStatus?: boolean;
+    happinessDelta?: number;
+    happiness?: number;
+    shiny?: boolean;
+    gender?: 'M' | 'F' | 'N';
+    ballId?: string;
+    teraType?: string;
+    isPartner?: boolean;
+    boxMove?: 'to_box' | 'to_party';
+    remove?: boolean;
+  }[];
+  healParty?:
+    | boolean
+    | 'all'
+    | {
+        target?: string;
+        hpDelta?: number;
+        hpPercent?: number;
+        fullHeal?: boolean;
+        cureStatus?: boolean;
+      }[];
   partnerAwaken?: string[]; // 旅途中亲密度≥200触发羁绊事件后正式觉醒为搭档的宝可梦（uid/物种/中文名/昵称）
   learnMoves?: {
     target: string; // uid / speciesId / 中文名 / 昵称
     moves: string[]; // 通过教学狂 / 导师教学 / 技能机 / 特训领悟的新招式
   }[];
 }
+
+function normalizeNatureKey(raw?: string): string | null {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  const lower = s.toLowerCase();
+  for (const [key, info] of Object.entries(NATURES_CN)) {
+    if (key.toLowerCase() === lower || info.cn === s) return key;
+  }
+  return null;
+}
+
+function normalizeStatusCode(raw?: string): '' | 'brn' | 'par' | 'tox' | 'psn' | 'slp' | 'frz' {
+  const s = String(raw || '').trim().toLowerCase();
+  if (!s || s === 'none' || s === 'ok' || s === 'normal' || s === '正常' || s === '无' || s === '治愈') return '';
+  if (s === 'brn' || s === 'burn' || s.includes('灼伤') || s.includes('烧伤')) return 'brn';
+  if (s === 'par' || s === 'paralysis' || s.includes('麻痹')) return 'par';
+  if (s === 'tox' || s.includes('剧毒')) return 'tox';
+  if (s === 'psn' || s === 'poison' || s.includes('中毒')) return 'psn';
+  if (s === 'slp' || s === 'sleep' || s.includes('睡眠') || s.includes('睡着')) return 'slp';
+  if (s === 'frz' || s === 'freeze' || s.includes('冰冻')) return 'frz';
+  return '';
+}
+
+function findPartyOrBoxTarget(
+  next: TrainerStateSnapshot,
+  rawTarget: string,
+): { mon: PokemonInstance; loc: 'party' | 'box'; idx: number } | null {
+  const raw = String(rawTarget || '').trim();
+  if (!raw) return null;
+  const needle = raw.toLowerCase();
+  if (needle === '首发' || needle === 'lead' || needle === 'first') {
+    return next.party[0] ? { mon: next.party[0], loc: 'party', idx: 0 } : null;
+  }
+  const slotMatch = needle.match(/^#?([1-6])(?:号位|号|槽)?$/);
+  if (slotMatch) {
+    const idx = Number(slotMatch[1]) - 1;
+    if (next.party[idx]) return { mon: next.party[idx], loc: 'party', idx };
+  }
+  const matchMon = (p: PokemonInstance) =>
+    p.uid.toLowerCase() === needle ||
+    p.speciesId.toLowerCase() === needle ||
+    p.nameCn.toLowerCase() === needle ||
+    (p.nickname && p.nickname.toLowerCase() === needle);
+  const pIdx = next.party.findIndex(matchMon);
+  if (pIdx >= 0) return { mon: next.party[pIdx], loc: 'party', idx: pIdx };
+  const bIdx = next.box.findIndex(matchMon);
+  if (bIdx >= 0) return { mon: next.box[bIdx], loc: 'box', idx: bIdx };
+  return null;
+}
+
+function recalcMonHp(mon: PokemonInstance, commandLevel = 15, preserveRatio = true) {
+  const prevMax = typeof mon.maxHp === 'number' && mon.maxHp > 0 ? mon.maxHp : undefined;
+  const prevCur = typeof mon.currentHp === 'number' ? mon.currentHp : undefined;
+  const calc = calculatePokemonStatsSummary(mon, commandLevel);
+  const baseHp = Math.max(1, calc.stats.hp);
+  const nextMax = mon.bossKind === 'totem' ? baseHp * 2 : baseHp;
+  mon.maxHp = nextMax;
+  if (prevCur === undefined) {
+    mon.currentHp = nextMax;
+  } else if (preserveRatio && prevMax && prevMax > 0 && prevMax !== nextMax) {
+    if (prevCur <= 0) mon.currentHp = 0;
+    else mon.currentHp = Math.max(1, Math.min(nextMax, Math.round((prevCur / prevMax) * nextMax)));
+  } else {
+    mon.currentHp = Math.max(0, Math.min(nextMax, Math.round(prevCur)));
+  }
+}
+
+interface MedicineHealSpec {
+  hpFlat?: number;
+  fullHp?: boolean;
+  cureStatus?: boolean;
+  revivePct?: number;
+}
+
+const MEDICINE_HEAL_MAP: Record<string, MedicineHealSpec> = {
+  伤药: { hpFlat: 20 },
+  好伤药: { hpFlat: 60 },
+  厉害伤药: { hpFlat: 120 },
+  全满药: { fullHp: true },
+  全复药: { fullHp: true, cureStatus: true },
+  美味之水: { hpFlat: 30 },
+  劲爽汽水: { hpFlat: 50 },
+  果汁牛奶: { hpFlat: 70 },
+  哞哞鲜奶: { hpFlat: 100 },
+  活力碎片: { revivePct: 50 },
+  活力块: { revivePct: 100 },
+  万能药: { cureStatus: true },
+  解毒药: { cureStatus: true },
+  解麻药: { cureStatus: true },
+  灼伤药: { cureStatus: true },
+  解冻药: { cureStatus: true },
+  解眠药: { cureStatus: true },
+};
 
 export function parseAiStoryOutput(
   rawText: string,
@@ -1394,17 +1540,22 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
   if (Array.isArray(patch.partyAdd) && patch.partyAdd.length > 0) {
     store.load();
     const isHighRankIdentity = /馆主|天王|冠军/.test(next.trainer.identity || '') || (next.trainer.commandLevel ?? 15) >= 40;
+    const cmdLv = next.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
     for (const entry of patch.partyAdd) {
       if (!entry?.speciesId && !entry?.nameCn) continue;
       const sp = store.findSpecies(entry.speciesId || entry.nameCn || '');
       if (!sp) continue;
       const lv = Math.max(1, Math.min(100, Number(entry.level) || 5));
-      const alreadyHas = next.party.some(p => p.speciesId === sp.id && p.level === lv);
+      const alreadyHas = next.party.some(p => p.speciesId === sp.id && p.level === lv && (!entry.nickname || p.nickname === entry.nickname));
       if (alreadyHas) continue;
       const learned = Array.from(new Set((sp.levelUpMoves || []).filter(([l]) => l <= lv).map(([, m]) => m))).slice(-4);
       const fallbackPool = learned.length > 0 ? learned : ['tackle', 'quickattack'];
       const moves = sanitizeActiveMoves(entry.moves, fallbackPool);
-      const abId = (sp.abilities[0] || 'pressure').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const requestedAb = entry.ability || entry.abilityId || entry.abilityCn || '';
+      const resolvedAb = requestedAb ? store.findAbility(requestedAb) : null;
+      const fallbackAbId = (sp.abilities[0] || 'pressure').toLowerCase().replace(/[^a-z0-9]/g, '');
+      const abId = resolvedAb?.id || fallbackAbId;
+      const abCn = resolvedAb?.nameCn || entry.abilityCn?.trim() || store.getAbilityCn(abId);
       const baseLearned = Array.from(new Set([...moves, ...(sp.levelUpMoves || []).filter(([l]) => l <= lv).map(([, m]) => m)]));
 
       // Starter / newly acquired Pokémon are NOT automatically Partners for rookie trainers;
@@ -1426,40 +1577,267 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
       });
       const finalLearned = Array.from(new Set([...baseLearned, ...eggCheck.grantedMoves]));
       const activeMoves = sanitizeActiveMoves([...moves, ...eggCheck.grantedMoves], fallbackPool);
+      const resolvedNature = normalizeNatureKey(entry.nature) || rollRandomNature();
 
       const mon: PokemonInstance = {
         uid: `mon_${crypto.randomBytes(4).toString('hex')}`,
         speciesId: sp.id,
         speciesNum: sp.num,
         nameCn: entry.nameCn?.trim() || sp.nameCn,
+        nickname: entry.nickname?.trim() || undefined,
         level: lv,
         exp: 0,
         nextLevelExp: Math.round(16 * lv + 0.6 * lv * lv),
         gender: entry.gender || (Math.random() < 0.5 ? 'M' : 'F'),
         shiny: Boolean(entry.shiny),
         abilityId: abId,
-        abilityCn: store.getAbilityCn(abId),
-        nature: entry.nature && entry.nature.trim() ? entry.nature.trim() : rollRandomNature(),
+        abilityCn: abCn,
+        nature: resolvedNature,
         ivs: rolledPotential.ivs,
         evs: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
         moves: activeMoves,
         learnedMoves: finalLearned,
         innateEggMoveNote: eggCheck.note,
-        itemId: '',
-        itemCn: '',
-        ballId: 'pokeball',
-        happiness: allowPartner ? 160 : 70,
+        itemId: entry.itemId?.trim() || '',
+        itemCn: entry.itemCn?.trim() || (entry.itemId ? store.getItemCn(entry.itemId) : ''),
+        ballId: entry.ballId?.trim() || 'pokeball',
+        happiness: typeof entry.happiness === 'number' ? Math.max(0, Math.min(255, Math.round(entry.happiness))) : allowPartner ? 160 : 70,
+        status: normalizeStatusCode(entry.status),
         teraType: sp.types[0] || 'Normal',
         isPartner: allowPartner,
         partnerTier: allowPartner ? 'elite' : 'none',
         partnerFocus: [],
         bossKind: 'none',
       };
+      recalcMonHp(mon, cmdLv, false);
+      if (typeof entry.currentHp === 'number') {
+        mon.currentHp = Math.max(0, Math.min(mon.maxHp || 1, Math.round(entry.currentHp)));
+      }
       if (next.party.length < 6) {
         next.party.push(mon);
       } else {
         mon.status = '';
+        mon.currentHp = mon.maxHp;
         next.box.push(mon);
+      }
+    }
+  }
+
+  let hpOrStatusTouchedByPatch = false;
+  const cmdLvNow = next.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
+
+  // Existing Pokémon edits: nature / ability / moves / level / nickname / held item / HP / status / box move / remove
+  if (Array.isArray(patch.partyUpdate) && patch.partyUpdate.length > 0) {
+    store.load();
+    for (const upd of patch.partyUpdate) {
+      if (!upd?.target) continue;
+      const found = findPartyOrBoxTarget(next, upd.target);
+      if (!found) continue;
+      const { mon, loc, idx } = found;
+
+      if (upd.remove) {
+        if (loc === 'party' && next.party.length > 1) {
+          next.party.splice(idx, 1);
+        } else if (loc === 'box') {
+          next.box.splice(idx, 1);
+        }
+        continue;
+      }
+
+      let needRecalcHp = typeof mon.maxHp !== 'number' || mon.maxHp <= 0;
+      if (typeof upd.nickname === 'string') mon.nickname = upd.nickname.trim() || undefined;
+      if (typeof upd.level === 'number' && Number.isFinite(upd.level)) {
+        const nextLv = Math.max(1, Math.min(100, Math.round(upd.level)));
+        if (nextLv !== mon.level) {
+          mon.level = nextLv;
+          mon.nextLevelExp = Math.round(16 * nextLv + 0.6 * nextLv * nextLv);
+          needRecalcHp = true;
+          const sp = store.findSpecies(mon.speciesId);
+          if (sp) {
+            const pool = new Set(ensureLearnedMoves(mon));
+            for (const [lvReq, mv] of sp.levelUpMoves || []) {
+              if (lvReq <= nextLv) pool.add(mv);
+            }
+            mon.learnedMoves = Array.from(pool);
+          }
+        }
+      }
+      if (upd.nature) {
+        const normNature = normalizeNatureKey(upd.nature);
+        if (normNature && normNature !== mon.nature) {
+          mon.nature = normNature;
+          needRecalcHp = true;
+        }
+      }
+      const reqAb = upd.ability || upd.abilityId || upd.abilityCn;
+      if (reqAb) {
+        const resolved = store.findAbility(reqAb);
+        if (resolved) {
+          mon.abilityId = resolved.id;
+          mon.abilityCn = resolved.nameCn;
+        } else if (upd.abilityCn?.trim()) {
+          mon.abilityCn = upd.abilityCn.trim();
+        }
+      }
+      if (Array.isArray(upd.moves) && upd.moves.length > 0) {
+        const sanitized = sanitizeActiveMoves(upd.moves, mon.moves);
+        if (sanitized.length > 0) {
+          mon.moves = sanitized;
+          mon.learnedMoves = Array.from(new Set([...ensureLearnedMoves(mon), ...sanitized]));
+        }
+      }
+      if (Array.isArray(upd.addMoves) && upd.addMoves.length > 0) {
+        const pool = new Set(ensureLearnedMoves(mon));
+        for (const rawMv of upd.addMoves) {
+          const mvId = normalizeMoveId(rawMv);
+          if (!mvId) continue;
+          pool.add(mvId);
+          if (mon.moves.length < 4 && !mon.moves.includes(mvId)) mon.moves.push(mvId);
+        }
+        mon.learnedMoves = Array.from(pool);
+      }
+      if (Array.isArray(upd.removeMoves) && upd.removeMoves.length > 0) {
+        const dropSet = new Set(upd.removeMoves.map(m => normalizeMoveId(m)).filter((x): x is string => Boolean(x)));
+        const kept = mon.moves.filter(m => !dropSet.has(m));
+        if (kept.length > 0) mon.moves = kept;
+      }
+      if (typeof upd.itemId === 'string') {
+        mon.itemId = upd.itemId.trim();
+        mon.itemCn = upd.itemCn?.trim() || (mon.itemId ? store.getItemCn(mon.itemId) : '');
+      } else if (typeof upd.itemCn === 'string') {
+        mon.itemCn = upd.itemCn.trim();
+      }
+      if (typeof upd.happiness === 'number') {
+        mon.happiness = Math.max(0, Math.min(255, Math.round(upd.happiness)));
+      } else if (typeof upd.happinessDelta === 'number') {
+        mon.happiness = Math.max(0, Math.min(255, Math.round((mon.happiness ?? 70) + upd.happinessDelta)));
+      }
+      if (typeof upd.shiny === 'boolean') mon.shiny = upd.shiny;
+      if (upd.gender === 'M' || upd.gender === 'F' || upd.gender === 'N') mon.gender = upd.gender;
+      if (typeof upd.ballId === 'string' && upd.ballId.trim()) mon.ballId = upd.ballId.trim();
+      if (typeof upd.teraType === 'string' && upd.teraType.trim()) mon.teraType = upd.teraType.trim();
+      if (typeof upd.isPartner === 'boolean') {
+        mon.isPartner = upd.isPartner;
+        if (upd.isPartner) mon.partnerTier = getPartnerTierByCommandLevel(cmdLvNow);
+      }
+
+      if (needRecalcHp) {
+        recalcMonHp(mon, cmdLvNow, true);
+      }
+
+      const maxHp = mon.maxHp || 1;
+      if (upd.fullHeal) {
+        mon.currentHp = maxHp;
+        mon.status = '';
+        hpOrStatusTouchedByPatch = true;
+      } else {
+        if (typeof upd.hpPercent === 'number' && Number.isFinite(upd.hpPercent)) {
+          const pct = Math.max(0, Math.min(100, upd.hpPercent));
+          mon.currentHp = Math.max(0, Math.min(maxHp, Math.round((maxHp * pct) / 100)));
+          hpOrStatusTouchedByPatch = true;
+        }
+        if (typeof upd.hpDelta === 'number' && Number.isFinite(upd.hpDelta)) {
+          const baseCur = typeof mon.currentHp === 'number' ? mon.currentHp : maxHp;
+          mon.currentHp = Math.max(0, Math.min(maxHp, Math.round(baseCur + upd.hpDelta)));
+          hpOrStatusTouchedByPatch = true;
+        }
+        if (typeof upd.currentHp === 'number' && Number.isFinite(upd.currentHp)) {
+          mon.currentHp = Math.max(0, Math.min(maxHp, Math.round(upd.currentHp)));
+          hpOrStatusTouchedByPatch = true;
+        }
+      }
+      if (upd.cureStatus) {
+        mon.status = '';
+        hpOrStatusTouchedByPatch = true;
+      } else if (typeof upd.status === 'string') {
+        mon.status = normalizeStatusCode(upd.status);
+        hpOrStatusTouchedByPatch = true;
+      }
+
+      if (upd.boxMove === 'to_box' && loc === 'party' && next.party.length > 1) {
+        const [moved] = next.party.splice(idx, 1);
+        recalcMonHp(moved, cmdLvNow, false);
+        moved.currentHp = moved.maxHp;
+        moved.status = '';
+        next.box.push(moved);
+      } else if (upd.boxMove === 'to_party' && loc === 'box' && next.party.length < 6) {
+        const [moved] = next.box.splice(idx, 1);
+        next.party.push(moved);
+      }
+    }
+  }
+
+  // Dedicated party healing (Pokémon Center rest, potions, berries, etc.)
+  if (patch.healParty === true || patch.healParty === 'all') {
+    for (const mon of next.party) {
+      recalcMonHp(mon, cmdLvNow, false);
+      mon.currentHp = mon.maxHp;
+      mon.status = '';
+    }
+    hpOrStatusTouchedByPatch = true;
+  } else if (Array.isArray(patch.healParty) && patch.healParty.length > 0) {
+    for (const h of patch.healParty) {
+      const targets = h?.target
+        ? [findPartyOrBoxTarget(next, h.target)?.mon].filter((m): m is PokemonInstance => Boolean(m))
+        : next.party;
+      for (const mon of targets) {
+        recalcMonHp(mon, cmdLvNow, false);
+        const maxHp = mon.maxHp || 1;
+        if (h.fullHeal) {
+          mon.currentHp = maxHp;
+        } else {
+          if (typeof h.hpPercent === 'number' && Number.isFinite(h.hpPercent)) {
+            mon.currentHp = Math.max(0, Math.min(maxHp, Math.round((mon.currentHp ?? maxHp) + (maxHp * h.hpPercent) / 100)));
+          }
+          if (typeof h.hpDelta === 'number' && Number.isFinite(h.hpDelta)) {
+            mon.currentHp = Math.max(0, Math.min(maxHp, Math.round((mon.currentHp ?? maxHp) + h.hpDelta)));
+          }
+        }
+        if (h.cureStatus) mon.status = '';
+      }
+    }
+    hpOrStatusTouchedByPatch = true;
+  }
+
+  // Smart auto-potion fallback: if the AI consumed healing medicine via itemsDelta
+  // WITHOUT emitting healParty or partyUpdate HP/status changes, heal the neediest party member automatically!
+  if (!hpOrStatusTouchedByPatch && patch.itemsDelta && next.party.length > 0) {
+    for (const [rawKey, rawDelta] of Object.entries(patch.itemsDelta)) {
+      const delta = Math.round(rawDelta);
+      if (delta >= 0) continue;
+      const itemName = rawKey.trim();
+      const spec = MEDICINE_HEAL_MAP[itemName];
+      if (!spec) continue;
+      const uses = Math.min(10, Math.abs(delta));
+      for (let i = 0; i < uses; i++) {
+        for (const mon of next.party) {
+          if (typeof mon.maxHp !== 'number' || mon.maxHp <= 0) recalcMonHp(mon, cmdLvNow, false);
+        }
+        if (spec.revivePct) {
+          const fainted = next.party.find(m => (m.currentHp ?? m.maxHp ?? 1) <= 0);
+          if (!fainted) break;
+          const maxHp = fainted.maxHp || 1;
+          fainted.currentHp = Math.max(1, Math.round((maxHp * spec.revivePct) / 100));
+          fainted.status = '';
+          continue;
+        }
+        let targetMon: PokemonInstance | undefined;
+        if (spec.hpFlat || spec.fullHp) {
+          const injured = next.party
+            .filter(m => (m.currentHp ?? m.maxHp ?? 1) > 0 && (m.currentHp ?? m.maxHp ?? 1) < (m.maxHp || 1))
+            .sort((a, b) => (a.currentHp ?? 0) / (a.maxHp || 1) - (b.currentHp ?? 0) / (b.maxHp || 1));
+          targetMon = injured[0];
+        }
+        if (!targetMon && spec.cureStatus) {
+          targetMon = next.party.find(m => Boolean(m.status));
+        }
+        if (!targetMon) break;
+        const maxHp = targetMon.maxHp || 1;
+        if (spec.fullHp) targetMon.currentHp = maxHp;
+        else if (spec.hpFlat) {
+          targetMon.currentHp = Math.max(0, Math.min(maxHp, Math.round((targetMon.currentHp ?? maxHp) + spec.hpFlat)));
+        }
+        if (spec.cureStatus) targetMon.status = '';
       }
     }
   }

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
 import {
   Sparkles,
   Swords,
@@ -53,6 +53,7 @@ import {
 } from '@shared/ui-themes';
 import { api } from '../api';
 import { useAppStore } from '../store';
+import { useStoryStreamStore } from '../storyStreamStore';
 import { PokemonSprite } from './PokemonSprite';
 import { UtahaEventProgressCard, UtahaOptionsCard, UtahaProofreadCard, UtahaSpecialStatusCard } from './UtahaWidgets';
 import {
@@ -226,6 +227,50 @@ type PokemonDetailData = Awaited<ReturnType<typeof api.getPokemonMoves>> & {
   activeIds: string[];
 };
 
+const StoryStreamingBubble = memo<{
+  saveId: string;
+  provider: string;
+  model: string;
+  onTickScroll: () => void;
+}>(({ saveId, provider, model, onTickScroll }) => {
+  const streamThought = useStoryStreamStore(s => (s.saveId === saveId ? s.streamThought : ''));
+  const streamText = useStoryStreamStore(s => (s.saveId === saveId ? s.streamText : ''));
+
+  useEffect(() => {
+    onTickScroll();
+  }, [streamThought, streamText, onTickScroll]);
+
+  return (
+    <div className="msg-bubble assistant">
+      <div style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 700, marginBottom: 4 }}>
+        ✦ AI 导演正在执笔中……（{provider.toUpperCase()} / {model}）
+      </div>
+      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>
+        🛡️ 后台保活运行中：切换页面或切到其他应用也会继续生成并自动保存
+      </div>
+      {streamThought && (
+        <div
+          style={{
+            fontSize: 12,
+            color: 'var(--text-muted)',
+            borderLeft: '2px solid var(--border-strong)',
+            paddingLeft: 10,
+            marginBottom: 10,
+            maxHeight: 160,
+            overflowY: 'auto',
+            whiteSpace: 'pre-wrap',
+          }}
+        >
+          {streamThought}
+        </div>
+      )}
+      <div className="msg-prose" style={{ whiteSpace: 'pre-wrap' }}>
+        {streamText || '正在连接模型并编排 Utaha 1029 剧情镜头……'}
+      </div>
+    </div>
+  );
+});
+
 export const StoryView: React.FC = () => {
   const {
     currentSave,
@@ -253,9 +298,15 @@ export const StoryView: React.FC = () => {
   const [input, setInput] = useState('');
   const isStreamingThisSave = storyGen.streaming && storyGen.saveId === currentSave?.id;
   const streaming = storyGen.streaming;
-  const streamThought = isStreamingThisSave ? storyGen.streamThought : '';
-  const streamText = isStreamingThisSave ? storyGen.streamText : '';
   const pendingUserText = isStreamingThisSave ? storyGen.pendingUserText : null;
+  const handleStreamTickScroll = useCallback(() => {
+    const el = feedRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distanceFromBottom < 220) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, []);
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editingMsgDraft, setEditingMsgDraft] = useState('');
   const [savingEditMsg, setSavingEditMsg] = useState(false);
@@ -480,7 +531,7 @@ export const StoryView: React.FC = () => {
     if (feedRef.current) {
       feedRef.current.scrollTop = feedRef.current.scrollHeight;
     }
-  }, [currentSave?.messages.length, pendingUserText, streamText, streamThought]);
+  }, [currentSave?.messages.length, pendingUserText, isStreamingThisSave]);
 
   // Auto-dispatch opening config to AI right after creating a custom opening save
   useEffect(() => {
@@ -1223,34 +1274,13 @@ export const StoryView: React.FC = () => {
             </div>
           )}
 
-          {isStreamingThisSave && (
-            <div className="msg-bubble assistant">
-              <div style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 700, marginBottom: 4 }}>
-                ✦ AI 导演正在执笔中……（{config.ai.provider.toUpperCase()} / {config.ai.model}）
-              </div>
-              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>
-                🛡️ 后台保活运行中：切换页面或切到其他应用也会继续生成并自动保存
-              </div>
-              {streamThought && (
-                <div
-                  style={{
-                    fontSize: 12,
-                    color: 'var(--text-muted)',
-                    borderLeft: '2px solid var(--border-strong)',
-                    paddingLeft: 10,
-                    marginBottom: 10,
-                    maxHeight: 160,
-                    overflowY: 'auto',
-                    whiteSpace: 'pre-wrap',
-                  }}
-                >
-                  {streamThought}
-                </div>
-              )}
-              <div className="msg-prose" style={{ whiteSpace: 'pre-wrap' }}>
-                {streamText || '正在连接模型并编排 Utaha 1029 剧情镜头……'}
-              </div>
-            </div>
+          {isStreamingThisSave && currentSave && (
+            <StoryStreamingBubble
+              saveId={currentSave.id}
+              provider={config.ai.provider}
+              model={config.ai.model}
+              onTickScroll={handleStreamTickScroll}
+            />
           )}
         </div>
 

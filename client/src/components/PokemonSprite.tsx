@@ -110,6 +110,8 @@ export const PokemonSprite: React.FC<Props> = ({
         <img
           src={src}
           alt={alt || speciesId}
+          loading="lazy"
+          decoding="async"
           style={{
             width: effectiveSize,
             height: effectiveSize,
@@ -131,6 +133,8 @@ export const PokemonSprite: React.FC<Props> = ({
     <img
       src={src}
       alt={alt || speciesId}
+      loading="lazy"
+      decoding="async"
       className={className}
       style={
         effectiveSize

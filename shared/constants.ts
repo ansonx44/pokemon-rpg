@@ -194,6 +194,7 @@ export const DEFAULT_AI_PROFILES: AiProfilesMap = {
     enablePromptCache: true,
     enablePrefill: false,
     customHeadersJson: '{}',
+    enableToolCall: false,
   },
   google: {
     provider: 'google',
@@ -604,6 +605,7 @@ export const DEFAULT_AI_CONFIG: AiProviderConfig = {
   enablePromptCache: true,
   enablePrefill: false,
   customHeadersJson: '{}',
+  enableToolCall: false,
 };
 
 export const DEFAULT_UTAHA_PRESET: UtahaPresetConfig = {

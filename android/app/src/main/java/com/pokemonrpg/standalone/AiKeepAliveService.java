@@ -28,7 +28,7 @@ public class AiKeepAliveService extends Service {
     public static final String EXTRA_TITLE = "title";
     public static final String EXTRA_TEXT = "text";
 
-    private static final long MAX_WAKE_LOCK_MS = 6L * 60L * 1000L; // 6-minute safety cap
+    private static final long MAX_WAKE_LOCK_MS = 3L * 60L * 1000L; // 3-minute safety cap
     private static volatile boolean running = false;
 
     private PowerManager.WakeLock wakeLock;

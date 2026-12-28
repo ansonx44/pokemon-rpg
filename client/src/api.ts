@@ -812,6 +812,7 @@ export const api = {
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
     let eventName = 'message';
+    let receivedTerminal = false;
 
     while (true) {
       const { done, value } = await reader.read();
@@ -833,13 +834,21 @@ export const api = {
             if (eventName === 'dice') handlers.onDice?.(data.sequence || []);
             else if (eventName === 'thought') handlers.onThought(data.delta || '');
             else if (eventName === 'text') handlers.onText(data.delta || '');
-            else if (eventName === 'done') handlers.onDone(data);
-            else if (eventName === 'error') handlers.onError(data.message || '未知错误');
+            else if (eventName === 'done') {
+              receivedTerminal = true;
+              handlers.onDone(data);
+            } else if (eventName === 'error') {
+              receivedTerminal = true;
+              handlers.onError(data.message || '未知错误');
+            }
           } catch {
             // ignore partial frame
           }
         }
       }
+    }
+    if (!receivedTerminal) {
+      handlers.onError('连接意外中断，请重试（若刚切到后台可先点刷新查看存档是否已保存）');
     }
   },
 
@@ -866,6 +875,7 @@ export const api = {
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
     let eventName = 'message';
+    let receivedTerminal = false;
 
     while (true) {
       const { done, value } = await reader.read();
@@ -886,13 +896,21 @@ export const api = {
             const data = JSON.parse(line.slice(5).trim());
             if (eventName === 'thought') handlers.onThought(data.delta || '');
             else if (eventName === 'text') handlers.onText(data.delta || '');
-            else if (eventName === 'done') handlers.onDone(data);
-            else if (eventName === 'error') handlers.onError(data.message || '未知错误');
+            else if (eventName === 'done') {
+              receivedTerminal = true;
+              handlers.onDone(data);
+            } else if (eventName === 'error') {
+              receivedTerminal = true;
+              handlers.onError(data.message || '未知错误');
+            }
           } catch {
             // ignore partial frame
           }
         }
       }
+    }
+    if (!receivedTerminal) {
+      handlers.onError('连接意外中断，请重试（若刚切到后台可先点刷新查看存档是否已保存）');
     }
   },
 

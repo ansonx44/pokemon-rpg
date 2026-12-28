@@ -11,6 +11,7 @@ import {
   normalizeStoryFontSize,
 } from '@shared/ui-themes';
 import { api, type AppConfig, type BgmTrack, type SaveSummary } from './api';
+import { useStoryStreamStore } from './storyStreamStore';
 import { acquireBackgroundKeepAlive, releaseBackgroundKeepAlive } from './utils/keepAlive';
 import { sfx } from './utils/sfx';
 
@@ -22,8 +23,6 @@ export interface StoryGenState {
   saveId: string | null;
   mode: 'turn' | 'regenerate' | null;
   pendingUserText: string | null;
-  streamThought: string;
-  streamText: string;
 }
 
 export interface RunIllustrationOpts {
@@ -40,8 +39,6 @@ const EMPTY_STORY_GEN: StoryGenState = {
   saveId: null,
   mode: null,
   pendingUserText: null,
-  streamThought: '',
-  streamText: '',
 };
 
 export interface BgmPlayRequest {
@@ -365,14 +362,13 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
 
     const activeSaveId = currentSave.id;
+    useStoryStreamStore.getState().resetStream(activeSaveId);
     set({
       storyGen: {
         streaming: true,
         saveId: activeSaveId,
         mode: 'turn',
         pendingUserText: text,
-        streamThought: '',
-        streamText: '',
       },
     });
     await acquireBackgroundKeepAlive(
@@ -409,15 +405,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     try {
       await api.streamStoryTurn(activeSaveId, text, {
-        onThought: delta =>
-          set(s => ({
-            storyGen: { ...s.storyGen, streamThought: s.storyGen.streamThought + delta },
-          })),
-        onText: delta =>
-          set(s => ({
-            storyGen: { ...s.storyGen, streamText: s.storyGen.streamText + delta },
-          })),
+        onThought: delta => useStoryStreamStore.getState().appendThought(delta),
+        onText: delta => useStoryStreamStore.getState().appendText(delta),
         onDone: ({ save, aiMessage, newlyUnlockedMedals }) => {
+          useStoryStreamStore.getState().clearStream();
           set(s => ({
             currentSave: !s.currentSave || s.currentSave.id === save.id ? save : s.currentSave,
             storyGen: EMPTY_STORY_GEN,
@@ -432,6 +423,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         },
         onError: msg => {
           outcome = { ok: false, error: msg };
+          useStoryStreamStore.getState().clearStream();
           set({ storyGen: EMPTY_STORY_GEN });
           get().showToast(`AI 生成失败：${msg}（已为你保留刚才的输入）`);
         },
@@ -439,9 +431,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
     } catch (err: any) {
       const msg = err?.message || String(err);
       outcome = { ok: false, error: msg };
+      useStoryStreamStore.getState().clearStream();
       set({ storyGen: EMPTY_STORY_GEN });
       get().showToast(`AI 生成失败：${msg}（已为你保留刚才的输入）`);
     } finally {
+      useStoryStreamStore.getState().clearStream();
       if (get().storyGen.streaming) {
         set({ storyGen: EMPTY_STORY_GEN });
       }
@@ -460,14 +454,13 @@ export const useAppStore = create<AppStore>((set, get) => ({
     }
 
     const activeSaveId = currentSave.id;
+    useStoryStreamStore.getState().resetStream(activeSaveId);
     set({
       storyGen: {
         streaming: true,
         saveId: activeSaveId,
         mode: 'regenerate',
         pendingUserText: null,
-        streamThought: '',
-        streamText: '',
       },
     });
     await acquireBackgroundKeepAlive(
@@ -504,15 +497,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
     try {
       await api.streamRegenerateStoryMessage(activeSaveId, messageId, {
-        onThought: delta =>
-          set(s => ({
-            storyGen: { ...s.storyGen, streamThought: s.storyGen.streamThought + delta },
-          })),
-        onText: delta =>
-          set(s => ({
-            storyGen: { ...s.storyGen, streamText: s.storyGen.streamText + delta },
-          })),
+        onThought: delta => useStoryStreamStore.getState().appendThought(delta),
+        onText: delta => useStoryStreamStore.getState().appendText(delta),
         onDone: ({ save, aiMessage, newlyUnlockedMedals }) => {
+          useStoryStreamStore.getState().clearStream();
           set(s => ({
             currentSave: !s.currentSave || s.currentSave.id === save.id ? save : s.currentSave,
             storyGen: EMPTY_STORY_GEN,
@@ -527,6 +515,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         },
         onError: msg => {
           outcome = { ok: false, error: msg };
+          useStoryStreamStore.getState().clearStream();
           set({ storyGen: EMPTY_STORY_GEN });
           get().showToast(`重新生成失败：${msg}`);
         },
@@ -534,9 +523,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
     } catch (err: any) {
       const msg = err?.message || String(err);
       outcome = { ok: false, error: msg };
+      useStoryStreamStore.getState().clearStream();
       set({ storyGen: EMPTY_STORY_GEN });
       get().showToast(`重新生成失败：${msg}`);
     } finally {
+      useStoryStreamStore.getState().clearStream();
       if (get().storyGen.streaming) {
         set({ storyGen: EMPTY_STORY_GEN });
       }

@@ -491,6 +491,9 @@ export const UiSettingsView: React.FC = () => {
                   <Box size={15} /> 3D 动图
                 </button>
               </div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                💡 手机端建议选「像素点阵」并按需关闭音乐盒，可明显降低发热与耗电。
+              </div>
             </div>
           </div>
 
@@ -716,6 +719,9 @@ export const UiSettingsView: React.FC = () => {
                 >
                   <VolumeX size={15} /> 已关闭
                 </button>
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+                💡 默认不会自动开播；停用后完全隐藏悬浮球并停止后台音频加载，更省电。
               </div>
             </div>
 

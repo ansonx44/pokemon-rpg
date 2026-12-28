@@ -593,6 +593,17 @@ export const SettingsView: React.FC = () => {
               <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <input type="checkbox" checked={currentAi.stream} onChange={e => patchCurrentAi({ stream: e.target.checked })} /> 流式 SSE 逐字输出
               </label>
+              <label
+                style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                title="将主剧情请求封装为标准 Function Calling / Tool Call 输出，可显著降低部分模型（Gemini/Claude/Vertex）的误拦撞甲概率；若部分中转站不支持工具调用请关闭"
+              >
+                <input
+                  type="checkbox"
+                  checked={Boolean(currentAi.enableToolCall)}
+                  onChange={e => patchCurrentAi({ enableToolCall: e.target.checked })}
+                />{' '}
+                🛡️ 防撞甲工具调用（Tool Call）
+              </label>
               {(activeProvider === 'google' || activeProvider === 'vertex') && (
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <input type="checkbox" checked={currentAi.disableSafetyFilters} onChange={e => patchCurrentAi({ disableSafetyFilters: e.target.checked })} /> Gemini 全安全过滤设为 OFF

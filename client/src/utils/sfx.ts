@@ -47,6 +47,8 @@ class SfxEngine {
   private enabled = true;
   private volume = 0.45;
   private listeners = new Set<() => void>();
+  private idleSuspendTimer: ReturnType<typeof setTimeout> | null = null;
+  private visibilityHooked = false;
 
   constructor() {
     try {
@@ -58,10 +60,44 @@ class SfxEngine {
         if (Number.isFinite(v)) this.volume = Math.max(0, Math.min(1, v));
       }
     } catch {}
+    this.hookVisibility();
+  }
+
+  private hookVisibility() {
+    if (this.visibilityHooked || typeof document === 'undefined') return;
+    this.visibilityHooked = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') {
+        this.suspendContext();
+      }
+    });
+  }
+
+  private suspendContext() {
+    if (this.idleSuspendTimer !== null) {
+      clearTimeout(this.idleSuspendTimer);
+      this.idleSuspendTimer = null;
+    }
+    if (this.ctx && this.ctx.state === 'running') {
+      this.ctx.suspend().catch(() => {});
+    }
+  }
+
+  private scheduleIdleSuspend() {
+    if (this.idleSuspendTimer !== null) {
+      clearTimeout(this.idleSuspendTimer);
+    }
+    this.idleSuspendTimer = setTimeout(() => {
+      this.idleSuspendTimer = null;
+      if (this.ctx && this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
+    }, 15000);
   }
 
   private ensureContext(): AudioContext | null {
     if (typeof window === 'undefined') return null;
+    this.hookVisibility();
     if (!this.ctx) {
       const AC = window.AudioContext || (window as any).webkitAudioContext;
       if (!AC) return null;
@@ -70,6 +106,7 @@ class SfxEngine {
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
+    this.scheduleIdleSuspend();
     return this.ctx;
   }
 

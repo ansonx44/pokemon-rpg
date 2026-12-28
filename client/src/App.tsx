@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import {
   BookOpen,
   BookMarked,
@@ -52,11 +53,30 @@ export const App: React.FC = () => {
     setSpriteStyle,
     init,
     loading,
-    battle,
-    storyGen,
+    battleEnded,
+    hasBattle,
+    storyStreaming,
+    currentSaveId,
     toast,
     showToast,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow(s => ({
+      tab: s.tab,
+      setTab: s.setTab,
+      setSettingsSubTab: s.setSettingsSubTab,
+      config: s.config,
+      setThemeMode: s.setThemeMode,
+      setSpriteStyle: s.setSpriteStyle,
+      init: s.init,
+      loading: s.loading,
+      hasBattle: Boolean(s.battle),
+      battleEnded: Boolean(s.battle?.ended),
+      storyStreaming: s.storyGen.streaming,
+      currentSaveId: s.currentSave?.id || null,
+      toast: s.toast,
+      showToast: s.showToast,
+    })),
+  );
   const [aiPromptDismissed, setAiPromptDismissed] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [pairRequired, setPairRequired] = useState(false);
@@ -152,7 +172,7 @@ export const App: React.FC = () => {
             >
               {item.icon}
               <span>{item.label}</span>
-              {item.id === 'battle' && battle && !battle.ended && (
+              {item.id === 'battle' && hasBattle && !battleEnded && (
                 <span
                   style={{
                     width: 7,
@@ -163,7 +183,7 @@ export const App: React.FC = () => {
                   }}
                 />
               )}
-              {item.id === 'story' && storyGen.streaming && tab !== 'story' && (
+              {item.id === 'story' && storyStreaming && tab !== 'story' && (
                 <span
                   style={{
                     width: 7,
@@ -191,7 +211,7 @@ export const App: React.FC = () => {
             <Smartphone size={13} />
             <span>手机同步</span>
           </button>
-          <UpdateCheckButton apiBase="/api/update" showToast={useAppStore.getState().showToast} compactOnMobile />
+          <UpdateCheckButton apiBase="/api/update" showToast={showToast} compactOnMobile />
           <button
             type="button"
             className="theme-toggle"
@@ -232,7 +252,11 @@ export const App: React.FC = () => {
         ) : (
           <>
             {tab === 'opening' && <OpeningCreatorView />}
-            {tab === 'story' && <StoryView />}
+            {(tab === 'story' || Boolean(currentSaveId)) && (
+              <div style={{ display: tab === 'story' ? 'flex' : 'none', flex: 1, minHeight: 0, width: '100%' }}>
+                <StoryView />
+              </div>
+            )}
             {tab === 'battle' && <BattleView />}
             {tab === 'pokedex' && <PokedexView />}
             {tab === 'world' && <WorldView />}
@@ -296,8 +320,8 @@ export const App: React.FC = () => {
       <nav className="mobile-bottom-nav" aria-label="手机底部导航">
         {[
           { id: 'opening' as ActiveTab, label: '开局', icon: <Sparkles size={18} /> },
-          { id: 'battle' as ActiveTab, label: '战斗', icon: <Swords size={18} />, dot: Boolean(battle && !battle.ended) },
-          { id: 'story' as ActiveTab, label: '剧情', icon: <BookOpen size={18} />, dotColor: storyGen.streaming && tab !== 'story' ? 'var(--accent)' : undefined },
+          { id: 'battle' as ActiveTab, label: '战斗', icon: <Swords size={18} />, dot: hasBattle && !battleEnded },
+          { id: 'story' as ActiveTab, label: '剧情', icon: <BookOpen size={18} />, dotColor: storyStreaming && tab !== 'story' ? 'var(--accent)' : undefined },
           { id: 'pokedex' as ActiveTab, label: '图鉴', icon: <Database size={18} /> },
         ].map(item => (
           <button

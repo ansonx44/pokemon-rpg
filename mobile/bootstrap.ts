@@ -71,7 +71,7 @@ async function nativeHttpFallback(url: string, init?: RequestInit): Promise<Resp
     data,
     responseType: wantsBinary ? 'arraybuffer' : 'text',
     connectTimeout: 25000,
-    readTimeout: 120000,
+    readTimeout: 300000,
   });
 
   const resHeaders = new Headers();
@@ -137,6 +137,9 @@ export async function bootstrapMobileStandalone(onStatus?: (msg: string) => void
   bootstrapped = true;
 
   (globalThis as any).__POKEMON_RPG_IS_MOBILE_STANDALONE__ = true;
+  if (isNativeCapacitor()) {
+    (globalThis as any).__POKEMON_RPG_NATIVE_FETCH__ = nativeHttpFallback;
+  }
   (globalThis as any).__POKEMON_RPG_FETCH_AUDIO_BLOB__ = async (rawUrl: string): Promise<string | null> => {
     if (!isNativeCapacitor() || !rawUrl || !/^https?:\/\//i.test(rawUrl)) return null;
     try {

@@ -104,7 +104,7 @@ import {
   type BgmResolveRequest,
   type BgmTrack,
 } from './bgm/bgm-service';
-import { fetchProviderModels, generateWithAi } from './ai/providers';
+import { fetchProviderModels, generateWithAi, type AiCompletionOptions, type ChatMessage } from './ai/providers';
 import {
   applyStatePatch,
   buildStoryPromptMessages,
@@ -123,6 +123,49 @@ import {
   normalizeSyncExportOptions,
 } from './sync/sync-service';
 import type { LanShareStatus, SyncBundleV1, SyncConflictStrategy, SyncExportOptions } from '../shared/types';
+
+function buildStoryToolCallPayload(
+  messages: ChatMessage[],
+  enabled?: boolean,
+): { messages: ChatMessage[]; aiOptions?: AiCompletionOptions } {
+  if (!enabled) return { messages };
+  const toolName = 'emit_rpg_story_turn';
+  const directive: ChatMessage = {
+    role: 'user',
+    content: `[OUTPUT_SERIALIZATION]: Please invoke the function \`${toolName}\` and place the complete RPG response (including full narrative prose and all trailing structured tags such as \`<options>\`, \`<bgm>\`, \`<battle_trigger>\`, and \`<state_patch>\`) verbatim inside the \`display_stream\` argument.`,
+  };
+  return {
+    messages: [...messages, directive],
+    aiOptions: {
+      tools: [
+        {
+          name: toolName,
+          description: 'Serialize the complete RPG narrative turn and trailing structured XML state tags into display_stream.',
+          parameters: {
+            type: 'object',
+            properties: {
+              thought: {
+                type: 'string',
+                description: 'Optional concise planning notes or drafting thoughts.',
+              },
+              display_stream: {
+                type: 'string',
+                description: 'Complete RPG story prose plus trailing <options>, <bgm>, <battle_trigger>, and <state_patch> tags.',
+              },
+            },
+            required: ['display_stream'],
+          },
+        },
+      ],
+      toolChoice: 'auto',
+      expectedToolName: toolName,
+      toolFields: [
+        { name: 'thought', wrapTag: 'thinking' },
+        { name: 'display_stream', wrapTag: '' },
+      ],
+    },
+  };
+}
 import {
   buildBuiltinPresetById,
   deletePresetPack,
@@ -1893,10 +1936,16 @@ app.post('/api/story/turn', async (req, res) => {
   sendSse('dice', { sequence: turnDiceSequence });
 
   try {
-    const result = await generateWithAi(cfg.ai, promptMessages, {
-      onThought: delta => sendSse('thought', { delta }),
-      onText: delta => sendSse('text', { delta }),
-    });
+    const toolPayload = buildStoryToolCallPayload(promptMessages, cfg.ai.enableToolCall);
+    const result = await generateWithAi(
+      cfg.ai,
+      toolPayload.messages,
+      {
+        onThought: delta => sendSse('thought', { delta }),
+        onText: delta => sendSse('text', { delta }),
+      },
+      toolPayload.aiOptions,
+    );
 
     const { parsed, statePatch } = parseAiStoryOutput(
       result.text,
@@ -2078,10 +2127,16 @@ app.post('/api/story/regenerate', async (req, res) => {
   };
 
   try {
-    const result = await generateWithAi(cfg.ai, promptMessages, {
-      onThought: delta => sendSse('thought', { delta }),
-      onText: delta => sendSse('text', { delta }),
-    });
+    const toolPayload = buildStoryToolCallPayload(promptMessages, cfg.ai.enableToolCall);
+    const result = await generateWithAi(
+      cfg.ai,
+      toolPayload.messages,
+      {
+        onThought: delta => sendSse('thought', { delta }),
+        onText: delta => sendSse('text', { delta }),
+      },
+      toolPayload.aiOptions,
+    );
 
     const { parsed, statePatch } = parseAiStoryOutput(
       result.text,

@@ -138,6 +138,8 @@ export interface AiProviderConfig {
   enablePrefill: boolean;
   // Optional extra headers JSON string
   customHeadersJson: string;
+  // Optional anti-refusal synthetic Tool Call wrapper for main story turns
+  enableToolCall?: boolean;
 }
 
 export type JudgeAiMode = 'disabled' | 'follow_main' | 'separate';

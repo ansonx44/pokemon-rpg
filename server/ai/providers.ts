@@ -794,15 +794,12 @@ async function callClaudeNative(
   return consumeClaudeResponse(res, stream, cb, options);
 }
 
-export async function generateWithAi(
+async function dispatchProvider(
   config: AiProviderConfig,
   messages: ChatMessage[],
   cb?: StreamCallbacks,
   options?: AiCompletionOptions,
 ): Promise<AiCompletionResult> {
-  if (!config.model?.trim()) {
-    throw new Error('请先在 AI 设置中填写模型名称（Model）。');
-  }
   switch (config.provider) {
     case 'openai':
       return callOpenAI(config, messages, cb, options);
@@ -814,6 +811,67 @@ export async function generateWithAi(
       return callClaudeNative(config, messages, cb, options);
     default:
       throw new Error(`不支持的 AI 接口类型: ${String(config.provider)}`);
+  }
+}
+
+export async function generateWithAi(
+  config: AiProviderConfig,
+  messages: ChatMessage[],
+  cb?: StreamCallbacks,
+  options?: AiCompletionOptions,
+): Promise<AiCompletionResult> {
+  if (!config.model?.trim()) {
+    throw new Error('请先在 AI 设置中填写模型名称（Model）。');
+  }
+
+  let emittedTextChars = 0;
+  const trackedCb: StreamCallbacks | undefined = cb
+    ? {
+        onThought: cb.onThought ? delta => cb.onThought!(delta) : undefined,
+        onText: delta => {
+          emittedTextChars += (delta || '').length;
+          cb.onText(delta);
+        },
+      }
+    : undefined;
+
+  try {
+    return await dispatchProvider(config, messages, trackedCb, options);
+  } catch (err) {
+    const isMobileStandalone = Boolean((globalThis as any).__POKEMON_RPG_IS_MOBILE_STANDALONE__);
+    const nativeFetch = (globalThis as any).__POKEMON_RPG_NATIVE_FETCH__ as
+      | ((url: string, init?: RequestInit) => Promise<Response>)
+      | undefined;
+
+    if (isMobileStandalone && config.stream && emittedTextChars < 40) {
+      console.warn(
+        '[AI] Mobile streaming interrupted early; retrying once with non-streaming native HTTP:',
+        err instanceof Error ? err.message : String(err),
+      );
+      const prevFetch = globalThis.fetch;
+      const shouldSwapFetch = typeof nativeFetch === 'function';
+      if (shouldSwapFetch) {
+        globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+          const urlStr = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+          if (/^https?:\/\//i.test(urlStr)) {
+            return nativeFetch!(urlStr, init);
+          }
+          return prevFetch(input as any, init);
+        }) as typeof fetch;
+      }
+      try {
+        const retryConfig: AiProviderConfig = { ...config, stream: false };
+        const res = await dispatchProvider(retryConfig, messages, undefined, options);
+        if (res.thought && cb?.onThought) cb.onThought(res.thought);
+        if (res.text && cb?.onText) cb.onText(res.text);
+        return res;
+      } finally {
+        if (shouldSwapFetch) {
+          globalThis.fetch = prevFetch;
+        }
+      }
+    }
+    throw err;
   }
 }
 

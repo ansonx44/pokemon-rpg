@@ -284,6 +284,30 @@ class DataStore {
     return this.abilitiesById[id]?.nameCn || diyRegistry.getAbilityEntry(abilityId)?.nameCn || abilityId;
   }
 
+  findAbility(query: string): { id: string; nameCn: string } | null {
+    const raw = String(query || '').trim();
+    if (!raw) return null;
+    const norm = raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (norm && this.abilitiesById[norm]) {
+      return { id: norm, nameCn: this.abilitiesById[norm].nameCn };
+    }
+    const diyExact = diyRegistry.getAbilityEntry(raw);
+    if (diyExact) {
+      return { id: diyExact.id || norm || raw, nameCn: diyExact.nameCn };
+    }
+    const rawLower = raw.toLowerCase();
+    for (const [id, ab] of Object.entries(this.abilitiesById)) {
+      if (ab.nameCn === raw || ab.name?.toLowerCase() === rawLower) {
+        return { id, nameCn: ab.nameCn };
+      }
+    }
+    const fuzzyCn = Object.entries(this.abilitiesById).find(([, ab]) => ab.nameCn.includes(raw) || (raw.length >= 2 && raw.includes(ab.nameCn)));
+    if (fuzzyCn) {
+      return { id: fuzzyCn[0], nameCn: fuzzyCn[1].nameCn };
+    }
+    return null;
+  }
+
   getItemCn(itemId: string): string {
     const id = itemId.toLowerCase().replace(/[^a-z0-9]/g, '');
     return this.itemsById[id]?.nameCn || diyRegistry.getItemEntry(itemId)?.nameCn || itemId;
