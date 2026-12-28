@@ -69,6 +69,8 @@ export const MobileSyncPanel: React.FC = () => {
   const [importBusy, setImportBusy] = useState(false);
   const [lastReport, setLastReport] = useState<SyncMergeReport | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteDraft, setPasteDraft] = useState('');
 
   const [remoteUrl, setRemoteUrl] = useState('');
   const [remotePin, setRemotePin] = useState('');
@@ -207,6 +209,59 @@ export const MobileSyncPanel: React.FC = () => {
     return text;
   };
 
+  const applyImportedJsonText = async (rawText: string, fileLabel: string, byteSize?: number) => {
+    const cleaned = rawText.replace(/^\uFEFF/, '');
+    if (!cleaned.trim()) {
+      const sizeInfo = typeof byteSize === 'number' ? `，实际大小 ${byteSize} 字节` : '';
+      throw new Error(
+        `该文件在手机上的内容为空（${fileLabel}${sizeInfo}），很可能是下载没完成或客户端保存成了空文件，请重新保存原文件（正常约 1.4 MB）后再试`,
+      );
+    }
+    const parsed = JSON.parse(cleaned) as SyncBundleV1;
+    const effectiveApplyOpts: SyncExportOptions = {
+      ...opts,
+      includePrivatePresets: opts.includePrivatePresets || Boolean(parsed.privatePresets),
+      includeApiKeys: opts.includeApiKeys || Boolean(parsed.apiKeys),
+      includeIllustrations:
+        opts.includeIllustrations || Boolean(parsed.illustrations && Object.keys(parsed.illustrations).length > 0),
+    };
+    const report = await api.importSyncBundle({
+      bundle: parsed,
+      strategy,
+      applyOptions: effectiveApplyOpts,
+    });
+    setLastReport(report);
+    await afterSyncRefresh();
+    await fetchLanStatus();
+    sfx.play('confirm');
+    showToast(`✅ 同步包合并完成：${report.summaryText}`);
+  };
+
+  const handleImportBundleClick = async () => {
+    const cap = (globalThis as any).Capacitor;
+    const nativePicker = cap?.isNativePlatform?.() ? cap?.Plugins?.LocalFilePicker : null;
+    if (nativePicker && typeof nativePicker.pickJsonText === 'function') {
+      setImportBusy(true);
+      try {
+        const res = (await nativePicker.pickJsonText()) as {
+          canceled?: boolean;
+          name?: string;
+          size?: number;
+          text?: string;
+        };
+        if (res?.canceled) return;
+        await applyImportedJsonText(res?.text || '', res?.name || 'sync.json', res?.size);
+        return;
+      } catch (err: any) {
+        showToast(`导入同步包失败：${err?.message || err}`);
+        return;
+      } finally {
+        setImportBusy(false);
+      }
+    }
+    importInputRef.current?.click();
+  };
+
   const handleImportBundleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const inputEl = e.currentTarget;
     const file = inputEl.files?.[0];
@@ -214,28 +269,28 @@ export const MobileSyncPanel: React.FC = () => {
     setImportBusy(true);
     try {
       const rawText = await readFileAsUtf8(file);
-      const parsed = JSON.parse(rawText) as SyncBundleV1;
-      const effectiveApplyOpts: SyncExportOptions = {
-        ...opts,
-        includePrivatePresets: opts.includePrivatePresets || Boolean(parsed.privatePresets),
-        includeApiKeys: opts.includeApiKeys || Boolean(parsed.apiKeys),
-        includeIllustrations:
-          opts.includeIllustrations || Boolean(parsed.illustrations && Object.keys(parsed.illustrations).length > 0),
-      };
-      const report = await api.importSyncBundle({
-        bundle: parsed,
-        strategy,
-        applyOptions: effectiveApplyOpts,
-      });
-      setLastReport(report);
-      await afterSyncRefresh();
-      await fetchLanStatus();
-      sfx.play('confirm');
-      showToast(`✅ 同步包合并完成：${report.summaryText}`);
+      await applyImportedJsonText(rawText, file.name || 'sync.json', file.size);
     } catch (err: any) {
       showToast(`导入同步包失败：${err?.message || err}`);
     } finally {
       inputEl.value = '';
+      setImportBusy(false);
+    }
+  };
+
+  const handleImportPastedJson = async () => {
+    if (!pasteDraft.trim()) {
+      showToast('请先粘贴同步包 JSON 内容');
+      return;
+    }
+    setImportBusy(true);
+    try {
+      await applyImportedJsonText(pasteDraft, '粘贴文本', pasteDraft.length);
+      setPasteDraft('');
+      setPasteOpen(false);
+    } catch (err: any) {
+      showToast(`粘贴导入失败：${err?.message || err}`);
+    } finally {
       setImportBusy(false);
     }
   };
@@ -489,10 +544,18 @@ export const MobileSyncPanel: React.FC = () => {
             type="button"
             className="btn"
             disabled={importBusy}
-            onClick={() => importInputRef.current?.click()}
+            onClick={() => void handleImportBundleClick()}
           >
             {importBusy ? <Loader2 size={14} className="spin" /> : <Upload size={14} />}
             导入同步包合并
+          </button>
+          <button
+            type="button"
+            className="btn"
+            disabled={importBusy}
+            onClick={() => setPasteOpen(v => !v)}
+          >
+            📋 {pasteOpen ? '收起粘贴导入' : '粘贴 JSON 导入'}
           </button>
           <input
             ref={importInputRef}
@@ -502,6 +565,28 @@ export const MobileSyncPanel: React.FC = () => {
             onChange={handleImportBundleFile}
           />
         </div>
+
+        {pasteOpen && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 8, background: 'var(--bg-panel)', border: '1px dashed var(--border-color)' }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              如果手机文件管理器选文件读到 0 字节，可直接把同步包内容复制粘贴到下面导入：
+            </div>
+            <textarea
+              className="input"
+              rows={5}
+              placeholder='粘贴以 {"schemaVersion":1,... 开头的同步包 JSON'
+              value={pasteDraft}
+              onChange={e => setPasteDraft(e.target.value)}
+              style={{ fontFamily: 'var(--font-mono)', fontSize: 11.5 }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn" onClick={() => setPasteOpen(false)}>取消</button>
+              <button type="button" className="btn btn-primary" disabled={importBusy || !pasteDraft.trim()} onClick={() => void handleImportPastedJson()}>
+                立即解析并合并
+              </button>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Card 3: Dual-End LAN Bidirectional Sync */}
