@@ -473,7 +473,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                   </button>
                 </div>
 
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button
                     type="button"
                     className="btn"
@@ -481,20 +481,54 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                   >
                     <Plus size={13} /> 发新帖
                   </button>
+                  {boardId !== 'all' && boardId !== 'm_all' && (
+                    <button
+                      type="button"
+                      className="btn"
+                      disabled={busy}
+                      title="仅针对当前选中的子板块多刷 2~3 条新帖"
+                      onClick={async () => {
+                        setBusy(true);
+                        setForumError(null);
+                        try {
+                          const res = await api.phoneForumRefresh(save.id, forumType, boardId, 'single');
+                          applySave(res.save);
+                          if (res.source === 'fallback') {
+                            showToast('⚠️ 未配置 AI 接口，已生成本版离线示例帖');
+                          } else {
+                            showToast(`✨ 已为本版刷出 ${res.added.length} 条特色新帖！`);
+                          }
+                        } catch (err: any) {
+                          const msg = err?.message || String(err);
+                          setForumError(msg);
+                          showToast(msg);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <RefreshCw size={12} /> 刷本版
+                    </button>
+                  )}
                   <button
                     type="button"
-                    className="btn btn-gold"
+                    className={`btn ${forumType === 'mature91' ? 'btn-danger' : 'btn-gold'}`}
                     disabled={busy}
+                    title={
+                      forumType === 'mature91'
+                        ? '一键为 91 里论坛全部 4 个子板块（黑市委托 / R18同人 / XP交流 / 里世界情报）各刷 1 条热帖'
+                        : '一键为大师论坛全部 5 个子板块（战术 / 培育 / 世界 / 奇闻 / 速报）各刷 1 条热帖'
+                    }
                     onClick={async () => {
                       setBusy(true);
                       setForumError(null);
                       try {
-                        const res = await api.phoneForumRefresh(save.id, forumType, boardId);
+                        const res = await api.phoneForumRefresh(save.id, forumType, boardId, 'all_boards');
                         applySave(res.save);
                         if (res.source === 'fallback') {
-                          showToast('⚠️ 未配置 AI 接口，已生成 1 条离线示例帖（配好 AI 后即可真正动态生成）');
+                          showToast(`⚠️ 未配置 AI 接口，已为全区 ${res.added.length} 个子版各生成 1 条离线示例帖`);
                         } else {
-                          showToast(`✨ AI 已结合当前剧情刷出 ${res.added.length} 条热帖！`);
+                          showToast(`✨ 已一键为${forumType === 'mature91' ? ' 91 里论坛' : '大师论坛'}全部 ${res.added.length} 个子板块刷出新帖！`);
                         }
                       } catch (err: any) {
                         const msg = err?.message || String(err);
@@ -505,7 +539,12 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                       }
                     }}
                   >
-                    <RefreshCw size={13} /> {busy ? '刷新热帖中...' : 'AI 刷热帖'}
+                    <RefreshCw size={13} />{' '}
+                    {busy
+                      ? '全区生成中...'
+                      : forumType === 'mature91'
+                        ? '🔥 一键刷 91 全区'
+                        : '⚡ 一键刷全区热帖'}
                   </button>
                 </div>
               </div>
@@ -537,23 +576,47 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                 </div>
               )}
 
-              {/* Board Filter Strip */}
-              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                {curBoardList.map(b => (
-                  <button
-                    key={b.id}
-                    type="button"
-                    className={`btn ${boardId === b.id ? 'btn-primary' : ''}`}
-                    style={{ padding: '3px 9px', fontSize: 11.5 }}
-                    onClick={() => {
-                      setBoardId(b.id);
-                      setOpenThreadId(null);
-                    }}
-                  >
-                    {b.label}
-                  </button>
-                ))}
-              </div>
+              {/* Board Filter Strip with live per-board counts & icons */}
+              {(() => {
+                const boardBadgeMeta: Record<string, { icon: string; color: string }> = {
+                  all: { icon: '📋', color: 'var(--accent)' },
+                  battle: { icon: '⚔️', color: '#ef4444' },
+                  breed: { icon: '🥚', color: '#10b981' },
+                  world: { icon: '🌍', color: '#0ea5e9' },
+                  weird: { icon: '👻', color: '#a855f7' },
+                  news: { icon: '📰', color: '#f59e0b' },
+                  m_all: { icon: '🌙', color: '#f43f5e' },
+                  m_bounty: { icon: '💰', color: '#f59e0b' },
+                  m_fanart: { icon: '🔞', color: '#ec4899' },
+                  m_xp: { icon: '🔥', color: '#ef4444' },
+                  m_secret: { icon: '🕶️', color: '#8b5cf6' },
+                };
+                return (
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                    {curBoardList.map(b => {
+                      const count = (phone?.forumThreads || []).filter(
+                        t => t.forumType === forumType && (b.id === 'all' || b.id === 'm_all' || t.boardId === b.id),
+                      ).length;
+                      const bm = boardBadgeMeta[b.id] || { icon: '•', color: 'var(--accent)' };
+                      return (
+                        <button
+                          key={b.id}
+                          type="button"
+                          className={`btn ${boardId === b.id ? (forumType === 'mature91' ? 'btn-danger' : 'btn-primary') : ''}`}
+                          style={{ padding: '3px 9px', fontSize: 11.5 }}
+                          onClick={() => {
+                            setBoardId(b.id);
+                            setOpenThreadId(null);
+                          }}
+                        >
+                          {bm.icon} {b.label}
+                          <span style={{ opacity: 0.78, marginLeft: 3 }}>({count})</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
 
               {/* New Thread Composer */}
               {newPostOpen && (
@@ -666,6 +729,37 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                   </div>
 
                   <div style={{ borderBottom: '1px solid var(--border-color)', paddingBottom: 10 }}>
+                    {(() => {
+                      const bMeta: Record<string, { label: string; icon: string; color: string }> = {
+                        battle: { label: '战术交流', icon: '⚔️', color: '#ef4444' },
+                        breed: { label: '培育一条龙', icon: '🥚', color: '#10b981' },
+                        world: { label: '世界之大', icon: '🌍', color: '#0ea5e9' },
+                        weird: { label: '奇闻异事', icon: '👻', color: '#a855f7' },
+                        news: { label: '速报资讯', icon: '📰', color: '#f59e0b' },
+                        m_bounty: { label: '黑市委托', icon: '💰', color: '#f59e0b' },
+                        m_fanart: { label: 'R18同人阁', icon: '🔞', color: '#ec4899' },
+                        m_xp: { label: 'XP交流协会', icon: '🔥', color: '#ef4444' },
+                        m_secret: { label: '里世界情报', icon: '🕶️', color: '#8b5cf6' },
+                      };
+                      const bm = bMeta[openedThread.boardId];
+                      return (
+                        <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexWrap: 'wrap', marginBottom: 4 }}>
+                          {bm && (
+                            <span
+                              className="tag-badge"
+                              style={{ fontSize: 10.5, borderColor: bm.color, color: bm.color }}
+                            >
+                              {bm.icon} {bm.label}
+                            </span>
+                          )}
+                          {(openedThread.tags || []).map((tg, ti) => (
+                            <span key={ti} className="tag-badge" style={{ fontSize: 10.5 }}>
+                              #{tg}
+                            </span>
+                          ))}
+                        </div>
+                      );
+                    })()}
                     <h3 style={{ margin: '4px 0 6px', fontSize: 16 }}>{openedThread.title}</h3>
                     <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 8 }}>
                       楼主：<strong>{openedThread.author}</strong> · 👍 {openedThread.likes}
@@ -715,11 +809,24 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                 </div>
               ) : visibleThreads.length === 0 ? (
                 <div className="card" style={{ padding: 28, textAlign: 'center', color: 'var(--text-secondary)' }}>
-                  本板块暂时还没有帖子，点右上角 <strong>「AI 刷热帖」</strong> 或 <strong>「发新帖」</strong> 吧！
+                  本板块暂时还没有帖子，点右上角 <strong>「{forumType === 'mature91' ? '🔥 一键刷 91 全区' : '⚡ 一键刷全区热帖'}」</strong> 或 <strong>「发新帖」</strong> 吧！
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {visibleThreads.map(th => (
+                  {visibleThreads.map(th => {
+                    const bMeta: Record<string, { label: string; icon: string; color: string }> = {
+                      battle: { label: '战术', icon: '⚔️', color: '#ef4444' },
+                      breed: { label: '培育', icon: '🥚', color: '#10b981' },
+                      world: { label: '见闻', icon: '🌍', color: '#0ea5e9' },
+                      weird: { label: '奇闻', icon: '👻', color: '#a855f7' },
+                      news: { label: '速报', icon: '📰', color: '#f59e0b' },
+                      m_bounty: { label: '黑市委托', icon: '💰', color: '#f59e0b' },
+                      m_fanart: { label: 'R18同人', icon: '🔞', color: '#ec4899' },
+                      m_xp: { label: 'XP协会', icon: '🔥', color: '#ef4444' },
+                      m_secret: { label: '里世界', icon: '🕶️', color: '#8b5cf6' },
+                    };
+                    const bm = bMeta[th.boardId];
+                    return (
                     <div
                       key={th.id}
                       className="card"
@@ -727,24 +834,38 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                       style={{
                         cursor: 'pointer',
                         padding: '10px 13px',
-                        borderColor: th.injectedToStory ? 'var(--gold)' : undefined,
+                        borderColor: th.injectedToStory ? 'var(--gold)' : bm ? bm.color : undefined,
                       }}
                     >
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                        <strong style={{ fontSize: 14 }}>{th.title}</strong>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
+                          {bm && (
+                            <span
+                              className="tag-badge"
+                              style={{ fontSize: 10.5, borderColor: bm.color, color: bm.color, flexShrink: 0 }}
+                            >
+                              {bm.icon} {bm.label}
+                            </span>
+                          )}
+                          <strong style={{ fontSize: 14, wordBreak: 'break-word' }}>{th.title}</strong>
+                        </div>
                         <div style={{ display: 'flex', gap: 5, alignItems: 'center', flexShrink: 0 }}>
                           {th.injectedToStory && <span className="tag-badge" style={{ color: 'var(--gold)', fontSize: 10.5 }}>📌 已注入正文</span>}
                           <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>💬 {th.replies.length}</span>
                         </div>
                       </div>
                       <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 4, lineHeight: 1.5 }}>
-                        {th.content.slice(0, 110)}{th.content.length > 110 ? '...' : ''}
+                        {th.content.slice(0, 120)}{th.content.length > 120 ? '...' : ''}
                       </div>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 5 }}>
-                        {th.author} · 👍 {th.likes}
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 5, display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                        <span>{th.author} · 👍 {th.likes}</span>
+                        {(th.tags || []).slice(0, 2).map((tg, ti) => (
+                          <span key={ti} style={{ opacity: 0.78 }}>#{tg}</span>
+                        ))}
                       </div>
                     </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

@@ -746,12 +746,17 @@ export const api = {
       `/api/saves/${encodeURIComponent(saveId)}/phone/pasture/simulate`,
       { method: 'POST' },
     ),
-  phoneForumRefresh: (saveId: string, forumType: PhoneForumType, boardId: PhoneForumBoardId) =>
+  phoneForumRefresh: (
+    saveId: string,
+    forumType: PhoneForumType,
+    boardId: PhoneForumBoardId,
+    scope: 'all_boards' | 'single' = 'all_boards',
+  ) =>
     req<{ save: GameSave; added: any[]; source?: 'ai' | 'fallback'; modelUsed?: string }>(
       `/api/saves/${encodeURIComponent(saveId)}/phone/forum/refresh`,
       {
         method: 'POST',
-        body: JSON.stringify({ forumType, boardId }),
+        body: JSON.stringify({ forumType, boardId, scope }),
       },
     ),
   phoneForumPost: (

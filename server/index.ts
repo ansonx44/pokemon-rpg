@@ -2986,9 +2986,10 @@ app.post('/api/saves/:id/phone/forum/refresh', async (req, res) => {
     if (!save) return res.status(404).json({ error: '存档不存在' });
     const forumType = req.body?.forumType === 'mature91' ? 'mature91' : 'safe';
     const boardId = (req.body?.boardId || (forumType === 'mature91' ? 'm_all' : 'all')) as any;
+    const scope = req.body?.scope === 'single' ? 'single' : 'all_boards';
     const cfg = store.getConfig();
     const judgeAi = store.getEffectiveJudgeAiConfig();
-    res.json(await refreshForumThreads(save, forumType, boardId, judgeAi || cfg.ai, judgeAi ? cfg.ai : null));
+    res.json(await refreshForumThreads(save, forumType, boardId, judgeAi || cfg.ai, judgeAi ? cfg.ai : null, scope));
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
