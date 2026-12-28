@@ -33,6 +33,7 @@ export interface BgmSearchResponse {
 export interface BgmResolveResponse extends BgmSearchResponse {
   selected: BgmTrack | null;
   streamUrl: string | null;
+  directUrl?: string | null;
   matchedBy: BgmMatchKind;
   sceneLabel?: string;
   note?: string;
@@ -617,6 +618,33 @@ const ALLOWED_PROXY_HOSTS = [
   'myqcloud.com',
 ];
 
+const HTTPS_UPGRADE_AUDIO_HOSTS = [
+  'music.126.net',
+  'qq.com',
+  'qqmusic.qq.com',
+  'enls.eu',
+  'injahow.cn',
+  'qijieya.cn',
+  'vincentzyu233.cn',
+  'gdstudio.xyz',
+  'myqcloud.com',
+];
+
+export function upgradeAudioUrlToHttps(rawUrl: string): string {
+  if (!/^http:\/\//i.test(rawUrl)) return rawUrl;
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    if (HTTPS_UPGRADE_AUDIO_HOSTS.some(suffix => host === suffix || host.endsWith('.' + suffix))) {
+      u.protocol = 'https:';
+      return u.toString();
+    }
+  } catch {
+    // ignore
+  }
+  return rawUrl;
+}
+
 export function isAllowedAudioProxyUrl(rawUrl: string): boolean {
   try {
     const u = new URL(rawUrl);
@@ -1132,7 +1160,7 @@ export async function resolveTrackDirectUrl(track: BgmTrack): Promise<string | n
     return null;
   }
   if (track.source === 'enls' && track.directUrl) {
-    return track.directUrl;
+    return upgradeAudioUrlToHttps(track.directUrl);
   }
 
   const cacheKey = `${track.source}:${track.id}`;
@@ -1142,6 +1170,7 @@ export async function resolveTrackDirectUrl(track: BgmTrack): Promise<string | n
   }
 
   let resolved: string | null = null;
+  const isBrowserRuntime = typeof window !== 'undefined';
 
   if (track.source === 'netease') {
     // 1. Luoyue Cloudflare Netease (HQ 320k -> Standard fallback)
@@ -1151,7 +1180,7 @@ export async function resolveTrackDirectUrl(track: BgmTrack): Promise<string | n
         6000,
       );
       if (typeof j?.data?.url === 'string' && /^https?:\/\//i.test(j.data.url)) {
-        resolved = j.data.url;
+        resolved = upgradeAudioUrlToHttps(j.data.url);
         break;
       }
     }
@@ -1165,7 +1194,7 @@ export async function resolveTrackDirectUrl(track: BgmTrack): Promise<string | n
         );
         const loc = res.headers.get('location');
         if (loc && /^https?:\/\//i.test(loc) && !/\/404/i.test(loc)) {
-          resolved = loc;
+          resolved = upgradeAudioUrlToHttps(loc);
         }
       } catch {
         // ignore
@@ -1174,15 +1203,19 @@ export async function resolveTrackDirectUrl(track: BgmTrack): Promise<string | n
 
     // 3. Fallback: Netease public outer url (works for non-VIP tracks)
     if (!resolved) {
+      const probe = `https://music.163.com/song/media/outer/url?id=${encodeURIComponent(track.id)}.mp3`;
       try {
-        const probe = `https://music.163.com/song/media/outer/url?id=${encodeURIComponent(track.id)}.mp3`;
         const res = await fetch(probe, { redirect: 'manual', signal: AbortSignal.timeout(5000) });
         const loc = res.headers.get('location');
         if (loc && /^https?:\/\//i.test(loc) && !/\/404/i.test(loc)) {
-          resolved = loc;
+          resolved = upgradeAudioUrlToHttps(loc);
+        } else if (isBrowserRuntime && res.type === 'opaqueredirect') {
+          resolved = probe;
         }
       } catch {
-        // ignore
+        if (isBrowserRuntime) {
+          resolved = probe;
+        }
       }
     }
   } else if (track.source === 'tencent') {
@@ -1195,7 +1228,7 @@ export async function resolveTrackDirectUrl(track: BgmTrack): Promise<string | n
         6000,
       );
       if (typeof j?.data?.url === 'string' && /^https?:\/\//i.test(j.data.url)) {
-        resolved = j.data.url;
+        resolved = upgradeAudioUrlToHttps(j.data.url);
         break;
       }
     }
@@ -1212,11 +1245,13 @@ export function buildProxyStreamUrl(directUrl: string): string {
   return `/api/bgm/stream?url=${encodeURIComponent(directUrl)}`;
 }
 
-async function pickFirstPlayable(tracks: BgmTrack[]): Promise<{ selected: BgmTrack; streamUrl: string } | null> {
+async function pickFirstPlayable(
+  tracks: BgmTrack[],
+): Promise<{ selected: BgmTrack; streamUrl: string; directUrl: string } | null> {
   for (const cand of tracks.slice(0, 5)) {
     const direct = await resolveTrackDirectUrl(cand);
     if (direct) {
-      return { selected: cand, streamUrl: buildProxyStreamUrl(direct) };
+      return { selected: cand, streamUrl: buildProxyStreamUrl(direct), directUrl: direct };
     }
   }
   return null;
@@ -1236,6 +1271,7 @@ export async function resolveBgmForPlay(opts: BgmResolveRequest): Promise<BgmRes
       tracks: [opts.track],
       selected: direct ? opts.track : null,
       streamUrl: direct ? buildProxyStreamUrl(direct) : null,
+      directUrl: direct || null,
       matchedBy: 'manual',
       sceneLabel: opts.track.sceneTag || '手动点播',
       note: direct ? undefined : '该版本暂时无法获取可播放音频流，请切换其他候选版本',
@@ -1254,6 +1290,7 @@ export async function resolveBgmForPlay(opts: BgmResolveRequest): Promise<BgmRes
       tracks: resolvedLoc.alternatives,
       selected: playable?.selected || null,
       streamUrl: playable?.streamUrl || null,
+      directUrl: playable?.directUrl || null,
       matchedBy: 'battle',
       sceneLabel: resolvedLoc.sceneLabel,
       note: playable ? undefined : '当前战斗配乐暂无法获取直链，请尝试切换其他战斗曲',
@@ -1283,6 +1320,7 @@ export async function resolveBgmForPlay(opts: BgmResolveRequest): Promise<BgmRes
         tracks,
         selected: playable.selected,
         streamUrl: playable.streamUrl,
+        directUrl: playable.directUrl,
         matchedBy: 'bgm_tag',
         sceneLabel: playable.selected.sceneTag || (opts.location ? `剧情配乐 · ${opts.location}` : '剧情点歌'),
       };
@@ -1305,6 +1343,7 @@ export async function resolveBgmForPlay(opts: BgmResolveRequest): Promise<BgmRes
         tracks: locRes.alternatives,
         selected: locPlayable?.selected || null,
         streamUrl: locPlayable?.streamUrl || null,
+        directUrl: locPlayable?.directUrl || null,
         matchedBy: 'location',
         sceneLabel: locRes.sceneLabel,
         note: `原标签「${rawQuery}」非宝可梦官方曲目或暂无音源，已自动切换为${locRes.sceneLabel}`,
@@ -1315,6 +1354,7 @@ export async function resolveBgmForPlay(opts: BgmResolveRequest): Promise<BgmRes
       ...searchRes,
       selected: null,
       streamUrl: null,
+      directUrl: null,
       matchedBy: 'bgm_tag',
       note: pokemonOnly
         ? '未检索到匹配的宝可梦官方原声（如需搜非宝可梦歌曲，可先关闭顶部「仅宝可梦OST」锁）'
@@ -1340,6 +1380,7 @@ export async function resolveBgmForPlay(opts: BgmResolveRequest): Promise<BgmRes
       tracks: locRes.alternatives,
       selected: playable?.selected || null,
       streamUrl: playable?.streamUrl || null,
+      directUrl: playable?.directUrl || null,
       matchedBy: 'location',
       sceneLabel: locRes.sceneLabel,
       note: playable ? undefined : '当前地点配乐暂无法获取直链，请切换候选版本',
@@ -1359,6 +1400,7 @@ export async function resolveBgmForPlay(opts: BgmResolveRequest): Promise<BgmRes
     tracks: CURATED_POKEMON_TRACKS,
     selected: playable?.selected || null,
     streamUrl: playable?.streamUrl || null,
+    directUrl: playable?.directUrl || null,
     matchedBy: 'location',
     sceneLabel: '经典原声 · 真新镇',
   };

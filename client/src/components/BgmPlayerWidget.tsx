@@ -118,6 +118,28 @@ export const BgmPlayerWidget: React.FC = () => {
   const reqSeqRef = useRef<number>(0);
   const currentTrackRef = useRef<BgmTrack | null>(null);
   const playingRef = useRef<boolean>(false);
+  const blobUrlRef = useRef<string | null>(null);
+  const currentDirectUrlRef = useRef<string | null>(null);
+  const triedBlobFallbackRef = useRef<boolean>(false);
+
+  const revokeActiveBlobUrl = useCallback(() => {
+    if (blobUrlRef.current) {
+      try {
+        URL.revokeObjectURL(blobUrlRef.current);
+      } catch {
+        // ignore
+      }
+      blobUrlRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => revokeActiveBlobUrl(), [revokeActiveBlobUrl]);
+
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.setAttribute('referrerpolicy', 'no-referrer');
+    }
+  }, []);
 
   const [expanded, setExpanded] = useState(false);
   const [minimized, setMinimized] = useState(() => {
@@ -350,9 +372,25 @@ export const BgmPlayerWidget: React.FC = () => {
   );
 
   const playStream = useCallback(
-    async (track: BgmTrack, streamUrl: string, queryLabel?: string, noteText?: string) => {
+    async (
+      track: BgmTrack,
+      streamUrl: string,
+      queryLabel?: string,
+      noteText?: string,
+      directUrl?: string | null,
+    ) => {
       const a = audioRef.current;
       if (!a) return;
+      const isMobileStandalone = Boolean((globalThis as any).__POKEMON_RPG_IS_MOBILE_STANDALONE__);
+      revokeActiveBlobUrl();
+      currentDirectUrlRef.current = directUrl || null;
+      triedBlobFallbackRef.current = false;
+
+      const effectiveSrc =
+        isMobileStandalone && directUrl && !directUrl.startsWith('/api/bgm/')
+          ? directUrl
+          : streamUrl;
+
       setCurrentTrack(track);
       currentTrackRef.current = track;
       if (queryLabel !== undefined) setCurrentQuery(queryLabel);
@@ -362,7 +400,7 @@ export const BgmPlayerWidget: React.FC = () => {
       setDuration(0);
 
       a.pause();
-      a.src = streamUrl;
+      a.src = effectiveSrc;
       a.loop = loop;
       a.muted = muted;
       a.load();
@@ -379,7 +417,7 @@ export const BgmPlayerWidget: React.FC = () => {
         setStatusNote('浏览器拦截了自动播放，点一下播放按钮即可开播');
       }
     },
-    [fadeInAudio, loop, muted, volume],
+    [fadeInAudio, loop, muted, revokeActiveBlobUrl, volume],
   );
 
   const resolveAndPlay = useCallback(
@@ -426,7 +464,7 @@ export const BgmPlayerWidget: React.FC = () => {
             return;
           }
 
-          await playStream(res.selected, res.streamUrl, labelHint, res.note);
+          await playStream(res.selected, res.streamUrl, labelHint, res.note, res.directUrl);
           if (!opts?.silentToast) {
             showToast(`🎵 ${res.sceneLabel ? `[${res.sceneLabel}] ` : ''}${res.selected.title} - ${res.selected.artist}`);
           }
@@ -447,7 +485,7 @@ export const BgmPlayerWidget: React.FC = () => {
   );
 
   const playSpecificTrack = useCallback(
-    async (track: BgmTrack) => {
+    async (track: BgmTrack, silent?: boolean) => {
       const seq = ++reqSeqRef.current;
       setLoading(true);
       setStatusNote(`正在加载「${track.title}」…`);
@@ -457,10 +495,12 @@ export const BgmPlayerWidget: React.FC = () => {
         setSceneLabel(res.sceneLabel || track.sceneTag || '手动点播');
         setMatchedBy('manual');
         if (res.selected && res.streamUrl) {
-          await playStream(res.selected, res.streamUrl, track.title);
+          await playStream(res.selected, res.streamUrl, track.title, res.note, res.directUrl);
         } else {
           setStatusNote(res.note || '该版本暂无法播放，请换一个候选版本');
-          showToast(`🎵「${track.title}」暂无法获取直链，请尝试其他版本`);
+          if (!silent) {
+            showToast(`🎵「${track.title}」暂无法获取直链，请尝试其他版本`);
+          }
         }
       } catch (err: any) {
         if (seq !== reqSeqRef.current) return;
@@ -536,10 +576,62 @@ export const BgmPlayerWidget: React.FC = () => {
     clearBgmRequest();
   }, [bgmRequest, clearBgmRequest, playSpecificTrack, pokemonOnly, resolveAndPlay]);
 
-  // Try next candidate automatically if an audio stream errors out
-  const handleAudioError = () => {
+  // Try native Blob fetch fallback on mobile APK first, then hop to next candidate silently
+  const handleAudioError = async () => {
     setPlaying(false);
     playingRef.current = false;
+
+    const isMobileStandalone = Boolean((globalThis as any).__POKEMON_RPG_IS_MOBILE_STANDALONE__);
+    const fetchAudioBlob = (globalThis as any).__POKEMON_RPG_FETCH_AUDIO_BLOB__ as
+      | ((url: string) => Promise<string | null>)
+      | undefined;
+    const activeDirectUrl = currentDirectUrlRef.current;
+    const seqAtError = reqSeqRef.current;
+
+    if (
+      isMobileStandalone &&
+      typeof fetchAudioBlob === 'function' &&
+      activeDirectUrl &&
+      !activeDirectUrl.startsWith('/api/bgm/') &&
+      !triedBlobFallbackRef.current
+    ) {
+      triedBlobFallbackRef.current = true;
+      setStatusNote('正在通过内置通道加载音频流…');
+      const blobUrl = await fetchAudioBlob(activeDirectUrl);
+      if (seqAtError !== reqSeqRef.current) {
+        if (blobUrl) {
+          try {
+            URL.revokeObjectURL(blobUrl);
+          } catch {
+            // ignore
+          }
+        }
+        return;
+      }
+      if (blobUrl && audioRef.current) {
+        revokeActiveBlobUrl();
+        blobUrlRef.current = blobUrl;
+        const a = audioRef.current;
+        a.pause();
+        a.src = blobUrl;
+        a.loop = loop;
+        a.muted = muted;
+        a.load();
+        try {
+          await a.play();
+          setPlaying(true);
+          playingRef.current = true;
+          setAutoplayBlocked(false);
+          setStatusNote('');
+          fadeInAudio(a, volume);
+          return;
+        } catch {
+          // continue to next candidate
+        }
+      }
+    }
+
+    if (seqAtError !== reqSeqRef.current) return;
     if (!currentTrack || candidates.length <= 1 || errorHopCountRef.current >= 2) {
       setStatusNote('当前音源播放中断，可展开选择其他官方版本');
       return;
@@ -550,7 +642,7 @@ export const BgmPlayerWidget: React.FC = () => {
     if (nextTrack && (nextTrack.id !== currentTrack.id || nextTrack.source !== currentTrack.source)) {
       errorHopCountRef.current += 1;
       setStatusNote('当前线路不可用，自动切换下一候选版本…');
-      playSpecificTrack(nextTrack);
+      void playSpecificTrack(nextTrack, true);
     }
   };
 

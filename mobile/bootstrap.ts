@@ -66,7 +66,8 @@ async function nativeHttpFallback(url: string, init?: RequestInit): Promise<Resp
     }
   }
 
-  const wantsBinary = /image\.novelai\.net|audio|mp3|ogg|flac/i.test(url);
+  const wantsBinary =
+    /image\.novelai\.net|music\.126\.net|qqmusic\.qq\.com|enls\.eu|\.(mp3|ogg|flac|m4a|wav)(\?|$)|audio/i.test(url);
   const res = await CapacitorHttp.request({
     url,
     method,
@@ -95,9 +96,89 @@ async function nativeHttpFallback(url: string, init?: RequestInit): Promise<Resp
   return new Response(String(res.data ?? ''), { status: res.status || 200, headers: resHeaders });
 }
 
+const HTTPS_AUDIO_HOSTS = [
+  'music.126.net',
+  'qq.com',
+  'qqmusic.qq.com',
+  'enls.eu',
+  'injahow.cn',
+  'qijieya.cn',
+  'vincentzyu233.cn',
+  'gdstudio.xyz',
+  'myqcloud.com',
+];
+
+function upgradeMobileAudioUrl(rawUrl: string): string {
+  if (!/^http:\/\//i.test(rawUrl)) return rawUrl;
+  try {
+    const u = new URL(rawUrl);
+    const host = u.hostname.toLowerCase();
+    if (HTTPS_AUDIO_HOSTS.some(s => host === s || host.endsWith('.' + s))) {
+      u.protocol = 'https:';
+      return u.toString();
+    }
+  } catch {
+    // ignore
+  }
+  return rawUrl;
+}
+
+function guessAudioMime(url: string, contentType?: string): string {
+  if (contentType && /audio\//i.test(contentType)) return contentType.split(';')[0].trim();
+  if (/\.ogg(\?|$)/i.test(url)) return 'audio/ogg';
+  if (/\.flac(\?|$)/i.test(url)) return 'audio/flac';
+  if (/\.wav(\?|$)/i.test(url)) return 'audio/wav';
+  if (/\.m4a(\?|$)/i.test(url)) return 'audio/mp4';
+  return 'audio/mpeg';
+}
+
 export async function bootstrapMobileStandalone(onStatus?: (msg: string) => void): Promise<void> {
   if (bootstrapped) return;
   bootstrapped = true;
+
+  (globalThis as any).__POKEMON_RPG_IS_MOBILE_STANDALONE__ = true;
+  (globalThis as any).__POKEMON_RPG_FETCH_AUDIO_BLOB__ = async (rawUrl: string): Promise<string | null> => {
+    if (!isNativeCapacitor() || !rawUrl || !/^https?:\/\//i.test(rawUrl)) return null;
+    try {
+      const targetUrl = upgradeMobileAudioUrl(rawUrl);
+      const headers: Record<string, string> = {
+        'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+      };
+      if (/music\.126\.net|music\.163\.com/i.test(targetUrl)) {
+        headers.Referer = 'https://music.163.com/';
+      } else if (/qqmusic|qq\.com/i.test(targetUrl)) {
+        headers.Referer = 'https://y.qq.com/';
+      }
+      const res = await CapacitorHttp.request({
+        url: targetUrl,
+        method: 'GET',
+        headers,
+        responseType: 'arraybuffer',
+        connectTimeout: 20000,
+        readTimeout: 45000,
+      });
+      if ((res.status || 0) >= 400 || !res.data) return null;
+      const mime = guessAudioMime(
+        targetUrl,
+        res.headers?.['content-type'] || res.headers?.['Content-Type'],
+      );
+      let bytes: Uint8Array | null = null;
+      if (typeof res.data === 'string') {
+        bytes = base64ToUint8Array(res.data);
+      } else if (res.data instanceof ArrayBuffer) {
+        bytes = new Uint8Array(res.data);
+      } else if (ArrayBuffer.isView(res.data)) {
+        bytes = new Uint8Array(res.data.buffer, res.data.byteOffset, res.data.byteLength);
+      }
+      if (!bytes || bytes.byteLength < 1024) return null;
+      const blob = new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
+        type: mime,
+      });
+      return URL.createObjectURL(blob);
+    } catch {
+      return null;
+    }
+  };
 
   const rawFetch = window.fetch.bind(window);
   (globalThis as any).__POKEMON_RPG_RAW_FETCH__ = rawFetch;

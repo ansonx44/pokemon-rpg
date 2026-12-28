@@ -94,6 +94,7 @@ export interface BgmSearchResponse {
 export interface BgmResolveResponse extends BgmSearchResponse {
   selected: BgmTrack | null;
   streamUrl: string | null;
+  directUrl?: string | null;
   matchedBy: 'manual' | 'battle' | 'bgm_tag' | 'location';
   sceneLabel?: string;
   note?: string;
