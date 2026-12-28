@@ -349,6 +349,8 @@ export class ModdedPokemonBattle {
 
   private playerMechanicsUsed = 0;
   private opponentMechanicsUsed = 0;
+  private playerMechanicsLog: string[] = [];
+  private opponentMechanicsLog: string[] = [];
   private consecutiveOpponentSwitches = 0;
   private lastOpponentMoveId = '';
   private lastOpponentIntent = '';
@@ -791,6 +793,9 @@ export class ModdedPokemonBattle {
         }
         this.recomputeModdedStats(mon, meta, auras, false);
         const cn = store.findSpecies(officialMega.id)?.nameCn || `超级${this.displayName(mon)}`;
+        const mechEntry = `${this.displayName(mon)}·${freeBond ? '羁绊超级进化' : '超级进化'}（${cn}）`;
+        if (isP1) this.playerMechanicsLog.push(mechEntry);
+        else this.opponentMechanicsLog.push(mechEntry);
         this.pushLog('mechanic', `${freeBond ? '【羁绊超级进化】' : '【超级进化】'}耀眼光芒迸发！${this.displayName(mon)} 进化为 ${cn}（特性：${store.getAbilityCn(mon.ability)}）！`);
         this.pushStep({
           kind: 'mechanic',
@@ -813,6 +818,9 @@ export class ModdedPokemonBattle {
         }
         this.recomputeModdedStats(mon, meta, auras, false);
         const finalAbCn = store.getAbilityCn(mon.ability);
+        const mechEntry = `${this.displayName(mon)}·${freeBond ? '羁绊全民Mega' : '全民超级进化'}（${spec.nameCn}）`;
+        if (isP1) this.playerMechanicsLog.push(mechEntry);
+        else this.opponentMechanicsLog.push(mechEntry);
         this.pushLog('mechanic', `${freeBond ? '【羁绊·全民Mega】' : '【全民超级进化】'}羁绊共鸣突破物种界限！${this.displayName(mon)} 觉醒为 ${spec.nameCn}（种族+100，特性：${finalAbCn}）！`);
         this.pushStep({
           kind: 'mechanic',
@@ -833,6 +841,9 @@ export class ModdedPokemonBattle {
       if (isP1) this.playerMechanicsUsed++;
       else this.opponentMechanicsUsed++;
       this.recomputeModdedStats(mon, meta, auras, false);
+      const mechEntry = `${this.displayName(mon)}·极巨化`;
+      if (isP1) this.playerMechanicsLog.push(mechEntry);
+      else this.opponentMechanicsLog.push(mechEntry);
       this.pushLog('mechanic', `【极巨化】暗红伽勒尔能量席卷全场！${this.displayName(mon)} 巨大化，HP 临时翻倍（持续 3 回合）！`);
       this.pushStep({
         kind: 'mechanic',
@@ -857,6 +868,9 @@ export class ModdedPokemonBattle {
       mon.setType(chosenType);
       if (isP1) this.playerMechanicsUsed++;
       else this.opponentMechanicsUsed++;
+      const mechEntry = `${this.displayName(mon)}·太晶化（${TYPE_CN[chosenType] || chosenType}）`;
+      if (isP1) this.playerMechanicsLog.push(mechEntry);
+      else this.opponentMechanicsLog.push(mechEntry);
       this.pushLog('mechanic', `【太晶化】璀璨结晶覆盖全身！${this.displayName(mon)} 太晶化为【${TYPE_CN[chosenType] || chosenType}】属性！`);
       this.pushStep({
         kind: 'mechanic',
@@ -873,6 +887,9 @@ export class ModdedPokemonBattle {
       meta.usedZMove = true;
       if (isP1) this.playerMechanicsUsed++;
       else this.opponentMechanicsUsed++;
+      const mechEntry = `${this.displayName(mon)}·Z招式`;
+      if (isP1) this.playerMechanicsLog.push(mechEntry);
+      else this.opponentMechanicsLog.push(mechEntry);
       this.pushLog('mechanic', `【Z招式】训练家与 ${this.displayName(mon)} 的全力姿态共振！本回合招式升华为必中 Z 招式！`);
       this.pushStep({
         kind: 'mechanic',
@@ -3320,18 +3337,110 @@ export class ModdedPokemonBattle {
     }
   }
 
+  private buildTurnChronicleFromLogs(): string[] {
+    const grouped = new Map<number, string[]>();
+    const importantTurns = new Set<number>();
+
+    const shouldSkip = (entry: BattleLogEntry): boolean => {
+      const t = entry.text.trim();
+      if (!t) return true;
+      if (/^【战斗结束】/.test(t)) return true;
+      if (/^(?:本场机制次数已耗尽|背包中尚未拥有|亲密度不足|羁绊 Mega 需要|正式对战中无法逃跑|无法对训练家的宝可梦|背包里没有足够的|道具数量不足|无法对濒死宝可梦)/.test(t)) {
+        return true;
+      }
+      if (entry.kind === 'field' && entry.turn <= 0) return true;
+      if (entry.kind === 'system' && entry.turn <= 0) return true;
+      return false;
+    };
+
+    for (const entry of this.logs) {
+      if (shouldSkip(entry)) continue;
+      if (entry.kind === 'system' && !/去吧，|使用了【|回来吧|物理交互|招式对抗|收回|替补|换上|派出/.test(entry.text)) {
+        continue;
+      }
+      const turnNo = Math.max(0, entry.turn || 0);
+      const compact = entry.text.replace(/\s+/g, ' ').trim().slice(0, 95);
+      if (!grouped.has(turnNo)) grouped.set(turnNo, []);
+      grouped.get(turnNo)!.push(compact);
+      if (
+        entry.kind === 'mechanic' ||
+        entry.kind === 'bond' ||
+        entry.kind === 'catch' ||
+        /濒死|倒下|失去战斗能力|要害|效果绝佳|超级进化|极巨化|太晶化|Z招式|成功收服/.test(compact)
+      ) {
+        importantTurns.add(turnNo);
+      }
+    }
+
+    const sortedTurns = Array.from(grouped.keys()).sort((a, b) => a - b);
+    const keepTurns = new Set<number>();
+    if (sortedTurns.length <= 20) {
+      for (const t of sortedTurns) keepTurns.add(t);
+    } else {
+      for (const t of sortedTurns.slice(0, 4)) keepTurns.add(t);
+      for (const t of sortedTurns.slice(-14)) keepTurns.add(t);
+      for (const t of importantTurns) keepTurns.add(t);
+    }
+
+    const lines: string[] = [];
+    let skipped = false;
+    let totalChars = 0;
+    for (const t of sortedTurns) {
+      if (!keepTurns.has(t)) {
+        if (!skipped) {
+          lines.push('…（中间常规交锋已略过）…');
+          skipped = true;
+        }
+        continue;
+      }
+      skipped = false;
+      const body = grouped.get(t)!.slice(0, 10).join('｜');
+      const line = t === 0 ? `开场：${body}` : `第${t}回合：${body}`;
+      if (totalChars + line.length > 2600 && lines.length >= 6) {
+        lines.push('…（后续常规日志过长已截断，请以最终状态为准）…');
+        break;
+      }
+      lines.push(line);
+      totalChars += line.length;
+    }
+    return lines;
+  }
+
   private finalizeBattle(winner: BattleSummary['winner']) {
     const maxFoeLv = Math.max(...this.battle.p2.pokemon.map(p => p.level), 1);
     const prizeMult = this.config.kind === 'gym' ? 400 : this.config.kind === 'e4' || this.config.kind === 'champion' ? 500 : this.config.kind === 'wild' ? 0 : 100;
     const prizeMoney = winner === 'player' ? maxFoeLv * prizeMult : 0;
 
+    const statusCnMap: Record<string, string> = {
+      brn: '灼伤',
+      par: '麻痹',
+      psn: '中毒',
+      tox: '剧毒',
+      slp: '睡眠',
+      frz: '冰冻',
+    };
+
     const playerSurvivors = this.battle.p1.pokemon.map(p => ({
       nameCn: this.displayName(p),
-      hp: p.hp,
+      hp: Math.max(0, p.hp),
       maxHp: p.maxhp,
       level: p.level,
       fainted: p.fainted || p.hp <= 0,
+      status: p.status ? statusCnMap[p.status] || String(p.status) : '',
     }));
+
+    const opponentRoster = this.battle.p2.pokemon.map(p => {
+      const m = this.metaBySim.get(p);
+      return {
+        nameCn: this.displayName(p),
+        level: p.level,
+        hp: Math.max(0, p.hp),
+        maxHp: p.maxhp,
+        fainted: p.fainted || p.hp <= 0,
+        status: p.status ? statusCnMap[p.status] || String(p.status) : '',
+        shiny: Boolean(m?.source?.shiny),
+      };
+    });
 
     const outcomeLabel =
       winner === 'player' ? '我方获胜' :
@@ -3341,6 +3450,17 @@ export class ModdedPokemonBattle {
 
     this.pushLog('result', `【战斗结束】${outcomeLabel}！${prizeMoney > 0 ? `获得奖金 ₽${prizeMoney}。` : ''}`);
 
+    const turnChronicle = this.buildTurnChronicleFromLogs();
+    const usedMechanics = {
+      player: [...this.playerMechanicsLog],
+      opponent: [...this.opponentMechanicsLog],
+    };
+
+    const mechanicsSummaryLine =
+      usedMechanics.player.length === 0 && usedMechanics.opponent.length === 0
+        ? '机制发动记录：双方均未发动任何特殊机制（无 Mega / 极巨化 / 太晶化 / Z招式）。'
+        : `机制发动记录：我方[${usedMechanics.player.join('、') || '无'}]｜对手[${usedMechanics.opponent.join('、') || '无'}]。`;
+
     const rewardHint = (() => {
       if (winner !== 'player' || !this.config.rewardBadgeId) return '';
       const found = findAnyBadgeOrMedalById(this.config.rewardBadgeId);
@@ -3348,25 +3468,37 @@ export class ModdedPokemonBattle {
       return `对应规范徽章/荣誉：「${found.label}」（若属正式道馆/联盟/开拓试炼胜利且玩家尚未持有，请于 <state_patch> badgesAdd 写明该规范名）。`;
     })();
 
+    const formatLabel = this.effectiveFormat === 'doubles' ? '2v2 双打' : '单打';
     const briefLines = [
-      `[真实引擎战报] 对手：${this.config.opponentTitle ? this.config.opponentTitle + ' ' : ''}${this.config.opponentName}（${this.config.kind}${this.config.opponentStyleLabel ? ` · ${this.config.opponentStyleLabel}` : ''}，场地：${this.field.nameCn}）`,
+      `[真实引擎战报] 对手：${this.config.opponentTitle ? this.config.opponentTitle + ' ' : ''}${this.config.opponentName}（${this.config.kind} · ${formatLabel}${this.config.opponentStyleLabel ? ` · ${this.config.opponentStyleLabel}` : ''}，场地：${this.field.nameCn}）`,
       `结果：${outcomeLabel}，历时 ${Math.max(1, this.battle.turn)} 回合${prizeMoney > 0 ? `，奖金 ₽${prizeMoney}` : ''}。`,
       rewardHint,
-      this.caughtPokemon ? `收服：Lv.${this.caughtPokemon.level} ${this.caughtPokemon.shiny ? '闪光' : ''}${this.caughtPokemon.nameCn}。` : '',
-      `我方状态：${playerSurvivors.map(s => `${s.nameCn}(Lv.${s.level} ${s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`})`).join('、')}。`,
+      this.caughtPokemon
+        ? `收服：Lv.${this.caughtPokemon.level} ${this.caughtPokemon.shiny ? '闪光' : ''}${this.caughtPokemon.nameCn}（使用：${this.caughtPokemon.ballCn || this.caughtPokemon.ballId}，已自动同步入队/盒子）。`
+        : '',
+      `对手阵容实况：${opponentRoster.map(s => `${s.shiny ? '✨闪光' : ''}${s.nameCn}(Lv.${s.level} ${s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`}${!s.fainted && s.status ? `·${s.status}` : ''})`).join('、')}。`,
+      `我方阵容实况：${playerSurvivors.map(s => `${s.nameCn}(Lv.${s.level} ${s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`}${!s.fainted && s.status ? `·${s.status}` : ''})`).join('、')}。`,
+      mechanicsSummaryLine,
       this.pendingExpGains.filter(g => g.newLevel > g.oldLevel).length > 0
         ? `升级成长：${this.pendingExpGains.filter(g => g.newLevel > g.oldLevel).map(g => `${g.nameCn} Lv.${g.oldLevel}→${g.newLevel}${g.evolvedTo ? `(可进化:${g.evolvedTo})` : ''}${g.learnedMoves && g.learnedMoves.length > 0 ? `(领悟新招式入库:${g.learnedMoves.map(m => store.getMoveCn(m)).join('·')})` : ''}`).join('、')}。`
         : '',
       this.highlights.length > 0 ? `高光与演出名场面：${this.highlights.slice(0, 10).join('；')}。` : '',
+      turnChronicle.length > 0 ? `逐回合交锋实况：\n${turnChronicle.map(l => `  - ${l}`).join('\n')}` : '',
     ].filter(Boolean);
 
     this.summary = {
       winner,
       turns: Math.max(1, this.battle.turn),
       opponentName: this.config.opponentName,
+      opponentTitle: this.config.opponentTitle,
       battleKind: this.config.kind,
+      format: this.effectiveFormat,
+      fieldNameCn: this.field.nameCn,
       caughtPokemon: this.caughtPokemon,
       playerSurvivors,
+      opponentRoster,
+      usedMechanics,
+      turnChronicle,
       expGains: this.pendingExpGains,
       prizeMoney,
       highlights: this.highlights,

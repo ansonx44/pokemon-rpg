@@ -320,6 +320,7 @@ export const StoryView: React.FC = () => {
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
   const [radarScanning, setRadarScanning] = useState(false);
   const [radarOpen, setRadarOpen] = useState(true);
+  const [battleReportExpanded, setBattleReportExpanded] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [badgeModalOpen, setBadgeModalOpen] = useState(false);
   const [galleryModalOpen, setGalleryModalOpen] = useState(false);
@@ -1217,24 +1218,60 @@ export const StoryView: React.FC = () => {
               border: 'var(--border-width) solid var(--gold)',
               background: 'rgba(251, 191, 36, 0.14)',
               display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 12,
+              flexDirection: 'column',
+              gap: 8,
               fontSize: 12.5,
             }}
           >
-            <div>
-              <strong>📋 刚打完的真实战报已挂入上下文：</strong>
-              <span>{currentSave.lastBattleSummary.narrativeBrief.split('\n')[0]}</span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div style={{ flex: 1, minWidth: 180 }}>
+                <strong>📋 刚打完的真实战报已强约束挂入上下文：</strong>
+                <span>{currentSave.lastBattleSummary.narrativeBrief.split('\n')[0]}</span>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '5px 9px', fontSize: 12 }}
+                  onClick={() => setBattleReportExpanded(v => !v)}
+                >
+                  {battleReportExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  {battleReportExpanded ? '收起战报' : '展开核对战报'}
+                </button>
+                <button
+                  className="btn btn-gold"
+                  style={{ padding: '5px 10px', fontSize: 12 }}
+                  disabled={streaming}
+                  onClick={() =>
+                    handleSend(
+                      '（战斗已按真实战报结束，请严格依照逐回合战报实况、出场阵容、招式过程、机制发动、伤亡残血、升级与收服结果续写战后演出与在场角色反应，严禁篡改战果或编造未发生的招式与机制）',
+                    )
+                  }
+                >
+                  <Sparkles size={13} /> 让 AI 写战后剧情
+                </button>
+              </div>
             </div>
-            <button
-              className="btn btn-gold"
-              style={{ padding: '5px 10px', fontSize: 12, flexShrink: 0 }}
-              disabled={streaming}
-              onClick={() => handleSend('（战斗已按真实战报结束，请顺着刚才的对战结果、受伤/升级/收服情况继续推进战后剧情与在场角色反应）')}
-            >
-              <Sparkles size={13} /> 让 AI 写战后剧情
-            </button>
+            {battleReportExpanded && (
+              <pre
+                style={{
+                  margin: 0,
+                  padding: '8px 10px',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--bg-card)',
+                  border: '1px solid var(--border-color)',
+                  fontFamily: 'var(--font-main)',
+                  fontSize: 12,
+                  lineHeight: 1.6,
+                  whiteSpace: 'pre-wrap',
+                  maxHeight: 240,
+                  overflowY: 'auto',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {currentSave.lastBattleSummary.narrativeBrief}
+              </pre>
+            )}
           </div>
         )}
 

@@ -832,7 +832,10 @@ export interface BattleSummary {
   winner: 'player' | 'opponent' | 'draw' | 'escaped' | 'caught';
   turns: number;
   opponentName: string;
+  opponentTitle?: string;
   battleKind: BattleKind;
+  format?: 'singles' | 'doubles';
+  fieldNameCn?: string;
   caughtPokemon?: {
     speciesId: string;
     nameCn: string;
@@ -849,7 +852,10 @@ export interface BattleSummary {
     postCatchHealFull?: boolean;
     postCatchHappiness?: number;
   };
-  playerSurvivors: { nameCn: string; hp: number; maxHp: number; level: number; fainted: boolean }[];
+  playerSurvivors: { nameCn: string; hp: number; maxHp: number; level: number; fainted: boolean; status?: string }[];
+  opponentRoster?: { nameCn: string; level: number; hp: number; maxHp: number; fainted: boolean; status?: string; shiny?: boolean }[];
+  usedMechanics?: { player: string[]; opponent: string[] };
+  turnChronicle?: string[];
   expGains: { uid: string; nameCn: string; expAdded: number; oldLevel: number; newLevel: number; evolvedTo?: string; learnedMoves?: string[] }[];
   prizeMoney: number;
   highlights: string[];

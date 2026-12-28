@@ -331,7 +331,7 @@ export const DYNAMIC_FIELDS: Record<string, DynamicFieldSpec> = {
     id: 'standard',
     nameCn: '标准对战场地',
     description: '平整开阔的联盟标准对战场，无额外环境干扰。',
-    rules: ['按标准 9 世代与 特色规则结算'],
+    rules: ['按标准 9 世代与特色规则结算'],
   },
   dense_forest: {
     id: 'dense_forest',
