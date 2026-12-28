@@ -1,6 +1,6 @@
 {
   "name": "pokemon-rpg",
-  "version": "1.6.3",
+  "version": "1.6.4",
   "description": "宝可梦RPG - Standalone Windows Pokémon RPG & Modded Battle Engine",
   "author": "ansonx44",
   "repository": {
@@ -24,7 +24,7 @@
     "build:arena": "pnpm build:arena:client && pnpm build:arena:server",
     "build:arena-exe": "pnpm build:arena && electron-builder --config electron-builder.arena.json --win dir",
     "build:android-web": "node scripts/build-android-web.mjs",
-    "cap:sync": "pnpm build:android-web && cap sync android",
+    "cap:sync": "pnpm build:android-web && node scripts/sync-android-assets.mjs",
     "build:data": "python scripts/import-card-145.py && node scripts/build-pokedex.mjs",
     "test:battle": "tsx server/battle/test-battle.ts",
     "release": "node scripts/release-version.mjs",

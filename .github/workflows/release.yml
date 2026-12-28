@@ -130,9 +130,7 @@ jobs:
         run: pnpm build:android-web
 
       - name: Sync Capacitor Android Project
-        run: |
-          mkdir -p android/app/src/main/assets
-          pnpm exec cap sync android
+        run: node scripts/sync-android-assets.mjs
 
       - name: Build Signed Release APK
         working-directory: android
