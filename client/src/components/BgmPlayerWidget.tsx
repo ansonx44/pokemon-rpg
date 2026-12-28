@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Disc3,
+  GripVertical,
   Music,
   Pause,
   Play,
@@ -31,6 +32,39 @@ const LS_AUTO = 'pokemon_rpg_bgm_auto';
 const LS_LOOP = 'pokemon_rpg_bgm_loop';
 const LS_MIN = 'pokemon_rpg_bgm_minimized';
 const LS_PKM_ONLY = 'pokemon_rpg_bgm_pkm_only';
+const LS_POS = 'pokemon_rpg_bgm_pos_v1';
+
+interface BgmDockPos {
+  side: 'left' | 'right';
+  yRatio: number;
+}
+
+const DEFAULT_DOCK_POS: BgmDockPos = { side: 'right', yRatio: 0.78 };
+
+function getSafeYBounds(vw = window.innerWidth, vh = window.innerHeight) {
+  const isMobile = vw <= 820;
+  const topPad = isMobile ? 62 : 68;
+  const bottomReserve = isMobile ? 176 : 128;
+  const maxY = Math.max(topPad, vh - bottomReserve);
+  return { isMobile, topPad, maxY };
+}
+
+function readDockPos(): BgmDockPos {
+  try {
+    const raw = localStorage.getItem(LS_POS);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const side: 'left' | 'right' = parsed?.side === 'left' ? 'left' : 'right';
+      const yRatio = typeof parsed?.yRatio === 'number' && Number.isFinite(parsed.yRatio)
+        ? Math.max(0, Math.min(1, parsed.yRatio))
+        : DEFAULT_DOCK_POS.yRatio;
+      return { side, yRatio };
+    }
+  } catch {
+    // ignore
+  }
+  return DEFAULT_DOCK_POS;
+}
 
 function readBool(key: string, fallback: boolean): boolean {
   try {
@@ -86,7 +120,33 @@ export const BgmPlayerWidget: React.FC = () => {
   const playingRef = useRef<boolean>(false);
 
   const [expanded, setExpanded] = useState(false);
-  const [minimized, setMinimized] = useState(() => readBool(LS_MIN, false));
+  const [minimized, setMinimized] = useState(() => {
+    try {
+      const v = localStorage.getItem(LS_MIN);
+      if (v === '1') return true;
+      if (v === '0') return false;
+    } catch {
+      // ignore
+    }
+    return typeof window !== 'undefined' && window.innerWidth <= 820;
+  });
+  const [dockPos, setDockPos] = useState<BgmDockPos>(() => readDockPos());
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 720,
+  }));
+  const [dragCoord, setDragCoord] = useState<{ x: number; y: number } | null>(null);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    offsetX: number;
+    offsetY: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const draggingRef = useRef(false);
+  const suppressClickRef = useRef(false);
   const [panelTab, setPanelTab] = useState<'candidates' | 'curated' | 'local'>('curated');
 
   const [volume, setVolume] = useState(() => readNum(LS_VOL, 0.35));
@@ -132,10 +192,103 @@ export const BgmPlayerWidget: React.FC = () => {
       localStorage.setItem(LS_PKM_ONLY, pokemonOnly ? '1' : '0');
       localStorage.setItem(LS_LOOP, loop ? '1' : '0');
       localStorage.setItem(LS_MIN, minimized ? '1' : '0');
+      localStorage.setItem(LS_POS, JSON.stringify(dockPos));
     } catch {
       // ignore
     }
-  }, [volume, muted, autoFollow, pokemonOnly, loop, minimized]);
+  }, [volume, muted, autoFollow, pokemonOnly, loop, minimized, dockPos]);
+
+  useEffect(() => {
+    const onResize = () => {
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const handleDockPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      offsetX: e.clientX - rect.left,
+      offsetY: e.clientY - rect.top,
+      width: rect.width,
+      height: rect.height,
+    };
+    draggingRef.current = false;
+  }, []);
+
+  const handleDockPointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const st = dragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    const dx = e.clientX - st.startX;
+    const dy = e.clientY - st.startY;
+    if (!draggingRef.current) {
+      if (Math.hypot(dx, dy) <= 6) return;
+      draggingRef.current = true;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    e.preventDefault();
+    const minX = 6;
+    const maxX = Math.max(minX, window.innerWidth - st.width - 6);
+    const minY = 48;
+    const maxY = Math.max(minY, window.innerHeight - st.height - 8);
+    const x = Math.max(minX, Math.min(maxX, e.clientX - st.offsetX));
+    const y = Math.max(minY, Math.min(maxY, e.clientY - st.offsetY));
+    setDragCoord({ x, y });
+  }, []);
+
+  const finishDockDrag = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const st = dragStateRef.current;
+    if (!st || st.pointerId !== e.pointerId) return;
+    const wasDragging = draggingRef.current;
+    dragStateRef.current = null;
+    draggingRef.current = false;
+    if (!wasDragging) return;
+
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+
+    const minX = 6;
+    const maxX = Math.max(minX, window.innerWidth - st.width - 6);
+    const curX = Math.max(minX, Math.min(maxX, e.clientX - st.offsetX));
+    const curY = e.clientY - st.offsetY;
+    const centerX = curX + st.width / 2;
+    const side: 'left' | 'right' = centerX < window.innerWidth / 2 ? 'left' : 'right';
+
+    const bounds = getSafeYBounds(window.innerWidth, window.innerHeight);
+    const span = Math.max(1, bounds.maxY - bounds.topPad);
+    const clampedY = Math.max(bounds.topPad, Math.min(bounds.maxY, curY));
+    const yRatio = Math.max(0, Math.min(1, (clampedY - bounds.topPad) / span));
+
+    setDragCoord(null);
+    setDockPos({ side, yRatio });
+
+    suppressClickRef.current = true;
+    window.setTimeout(() => {
+      suppressClickRef.current = false;
+    }, 80);
+  }, []);
+
+  const handleDockClickCapture = useCallback((e: React.MouseEvent<HTMLElement>) => {
+    if (suppressClickRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      suppressClickRef.current = false;
+    }
+  }, []);
 
   // Load curated & local tracks once
   const loadPresets = useCallback(async () => {
@@ -464,6 +617,19 @@ export const BgmPlayerWidget: React.FC = () => {
     setCurTime(nextSec);
   };
 
+  const safeBounds = getSafeYBounds(viewport.w, viewport.h);
+  const computedTop = Math.round(
+    safeBounds.topPad + (safeBounds.maxY - safeBounds.topPad) * Math.max(0, Math.min(1, dockPos.yRatio)),
+  );
+  const dockStyle: React.CSSProperties = dragCoord
+    ? { left: dragCoord.x, top: dragCoord.y, right: 'auto', bottom: 'auto' }
+    : {
+        top: computedTop,
+        left: dockPos.side === 'left' ? (safeBounds.isMobile ? 8 : 14) : 'auto',
+        right: dockPos.side === 'right' ? (safeBounds.isMobile ? 8 : 14) : 'auto',
+        bottom: 'auto',
+      };
+
   return (
     <>
       <audio
@@ -489,10 +655,12 @@ export const BgmPlayerWidget: React.FC = () => {
         onError={handleAudioError}
       />
 
-      <div className={`bgm-dock ${expanded ? 'is-expanded' : ''} ${minimized && !expanded ? 'is-minimized' : ''}`}>
-        {/* Expanded Rotom BGM Player Panel */}
-        {expanded && (
-          <div className="bgm-panel card">
+      {/* Expanded Rotom BGM Player Panel in Safe Viewport Layer */}
+      {expanded && (
+        <>
+          <div className="bgm-panel-backdrop" onClick={() => setExpanded(false)} />
+          <div className={`bgm-panel-layer ${dockPos.side === 'left' ? 'side-left' : 'side-right'}`}>
+            <div className="bgm-panel card">
             <div className="bgm-panel-head">
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                 <Radio size={15} color="var(--accent)" />
@@ -806,16 +974,31 @@ export const BgmPlayerWidget: React.FC = () => {
                     );
                   })
                 ))}
+              </div>
             </div>
           </div>
-        )}
+        </>
+      )}
 
-        {/* Floating Mini Pill / Compact Disc Toggle */}
+      <div
+        className={`bgm-dock side-${dockPos.side} ${dragCoord ? 'is-dragging' : ''} ${expanded ? 'is-expanded' : ''} ${minimized && !expanded ? 'is-minimized' : ''}`}
+        style={dockStyle}
+      >
+        {/* Floating Mini Pill / Compact Disc Toggle (Draggable on PC & Mobile) */}
         {minimized && !expanded ? (
           <button
             type="button"
             className={`bgm-fab ${playing ? 'is-playing' : ''}`}
-            title={currentTrack ? `洛托姆 OST：${currentTrack.title}（点击展开）` : '展开洛托姆 OST 音乐盒'}
+            title={
+              currentTrack
+                ? `洛托姆 OST：${currentTrack.title}（可拖动挪位 · 点击展开）`
+                : '洛托姆 OST 音乐盒（可拖动挪位 · 点击展开）'
+            }
+            onPointerDown={handleDockPointerDown}
+            onPointerMove={handleDockPointerMove}
+            onPointerUp={finishDockDrag}
+            onPointerCancel={finishDockDrag}
+            onClickCapture={handleDockClickCapture}
             onClick={() => {
               setMinimized(false);
               setExpanded(true);
@@ -824,7 +1007,18 @@ export const BgmPlayerWidget: React.FC = () => {
             <Disc3 size={18} className={playing ? 'spin-slow' : ''} />
           </button>
         ) : (
-          <div className={`bgm-mini-pill ${playing ? 'is-playing' : ''}`}>
+          <div
+            className={`bgm-mini-pill ${playing ? 'is-playing' : ''}`}
+            onPointerDown={handleDockPointerDown}
+            onPointerMove={handleDockPointerMove}
+            onPointerUp={finishDockDrag}
+            onPointerCancel={finishDockDrag}
+            onClickCapture={handleDockClickCapture}
+          >
+            <span className="bgm-drag-handle" title="按住可拖动到屏幕任意位置">
+              <GripVertical size={13} />
+            </span>
+
             <button
               type="button"
               className="bgm-mini-play"

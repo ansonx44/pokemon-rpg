@@ -34,6 +34,8 @@ export const WorldbookView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string>('');
   const [viewSourceMode, setViewSourceMode] = useState<'cleaned' | 'raw'>('cleaned');
+  const [mobilePane, setMobilePane] = useState<'list' | 'detail'>('list');
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
 
   // Inline editor state for selected entry
   const [editing, setEditing] = useState(false);
@@ -190,6 +192,7 @@ export const WorldbookView: React.FC = () => {
       setNewConstant(false);
       if (next.entries.find(x => x.isCustom)) {
         setSelectedId(next.entries.find(x => x.isCustom)!.id);
+        setMobilePane('detail');
       }
       showToast('已新增自定义世界书条目！');
     } catch (err: any) {
@@ -256,32 +259,54 @@ export const WorldbookView: React.FC = () => {
           </div>
         </div>
 
-        {/* Filter Pills + Trigger Probe */}
-        <div className="wb-toolbar-row">
-          <div className="wb-filter-pills">
-            {(
-              [
-                ['all', `全部 (${data?.total ?? 0})`],
-                ['injected', `🟢 本轮实注 (${data?.injectedCount ?? 0})`],
-                ['constant', `🔵 蓝灯常驻 (${data?.constantCount ?? 0})`],
-                ['keyword', `⚡ 绿灯关键词 (${data?.keywordCount ?? 0})`],
-                ['stripped', `🚫 独立引擎剥离 (${data?.strippedCount ?? 0})`],
-                ['custom', `✨ 自定义 (${data?.customCount ?? 0})`],
-              ] as [FilterMode, string][]
-            ).map(([mode, label]) => (
-              <button
-                key={mode}
-                type="button"
-                className={`btn ${filterMode === mode ? 'btn-primary' : ''}`}
-                style={{ padding: '4px 9px', fontSize: 11.5 }}
-                onClick={() => setFilterMode(mode)}
-              >
-                {label}
-              </button>
-            ))}
+        {/* Always-visible search bar + mobile collapsible filter/probe tools */}
+        <div className="wb-search-group">
+          <div style={{ position: 'relative', flex: 1, minWidth: 160 }}>
+            <Search size={13} style={{ position: 'absolute', left: 9, top: 9, opacity: 0.6 }} />
+            <input
+              className="input"
+              style={{ paddingLeft: 28, fontSize: 12, paddingTop: 5, paddingBottom: 5 }}
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              placeholder="搜标题 / 关键词 / 正文内容..."
+            />
           </div>
+          <button
+            type="button"
+            className={`btn wb-mobile-tools-toggle ${mobileToolsOpen ? 'btn-primary' : ''}`}
+            style={{ padding: '5px 9px', fontSize: 11.5, whiteSpace: 'nowrap', flexShrink: 0 }}
+            onClick={() => setMobileToolsOpen(v => !v)}
+          >
+            <Filter size={13} /> {mobileToolsOpen ? '收起筛选' : '筛选/测试 ▾'}
+          </button>
+        </div>
 
-          <div className="wb-search-group">
+        <div className={`wb-collapsible-tools ${mobileToolsOpen ? 'is-open' : ''}`}>
+          {/* Filter Pills + Category Select */}
+          <div className="wb-toolbar-row">
+            <div className="wb-filter-pills">
+              {(
+                [
+                  ['all', `全部 (${data?.total ?? 0})`],
+                  ['injected', `🟢 本轮实注 (${data?.injectedCount ?? 0})`],
+                  ['constant', `🔵 蓝灯常驻 (${data?.constantCount ?? 0})`],
+                  ['keyword', `⚡ 绿灯关键词 (${data?.keywordCount ?? 0})`],
+                  ['stripped', `🚫 独立引擎剥离 (${data?.strippedCount ?? 0})`],
+                  ['custom', `✨ 自定义 (${data?.customCount ?? 0})`],
+                ] as [FilterMode, string][]
+              ).map(([mode, label]) => (
+                <button
+                  key={mode}
+                  type="button"
+                  className={`btn ${filterMode === mode ? 'btn-primary' : ''}`}
+                  style={{ padding: '4px 9px', fontSize: 11.5 }}
+                  onClick={() => setFilterMode(mode)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
             <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
               <Filter size={13} style={{ opacity: 0.7 }} />
               <select
@@ -297,58 +322,68 @@ export const WorldbookView: React.FC = () => {
                 ))}
               </select>
             </div>
-            <div style={{ position: 'relative', flex: 1, minWidth: 180 }}>
-              <Search size={13} style={{ position: 'absolute', left: 9, top: 9, opacity: 0.6 }} />
-              <input
-                className="input"
-                style={{ paddingLeft: 28, fontSize: 12, paddingTop: 5, paddingBottom: 5 }}
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                placeholder="搜标题 / 关键词 / 正文内容..."
-              />
-            </div>
           </div>
-        </div>
 
-        {/* Real-time keyword trigger simulator */}
-        <form
-          className="wb-probe-row"
-          onSubmit={e => {
-            e.preventDefault();
-            setAppliedProbe(probeInput.trim());
-          }}
-        >
-          <span style={{ fontSize: 12, fontWeight: 800, color: 'var(--accent)', whiteSpace: 'nowrap' }}>
-            <Zap size={13} style={{ verticalAlign: -2 }} /> 模拟输入触发测试：
-          </span>
-          <input
-            className="input"
-            style={{ fontSize: 12, padding: '5px 9px' }}
-            value={probeInput}
-            onChange={e => setProbeInput(e.target.value)}
-            placeholder="输入一句打算发送的剧情（如：去百代道馆挑战菜种 / 参加华丽大赛 / 遇到火箭队），测试会触发哪些绿灯条目…"
-          />
-          <button type="submit" className="btn btn-gold" style={{ padding: '5px 11px', fontSize: 12, whiteSpace: 'nowrap' }}>
-            测试命中
-          </button>
-          {appliedProbe && (
-            <button
-              type="button"
-              className="btn"
-              style={{ padding: '5px 9px', fontSize: 12, whiteSpace: 'nowrap' }}
-              onClick={() => {
-                setProbeInput('');
-                setAppliedProbe('');
-              }}
-            >
-              清空模拟
+          {/* Real-time keyword trigger simulator */}
+          <form
+            className="wb-probe-row"
+            onSubmit={e => {
+              e.preventDefault();
+              setAppliedProbe(probeInput.trim());
+            }}
+          >
+            <span style={{ fontSize: 12, fontWeight: 800, color: 'var(--accent)', whiteSpace: 'nowrap' }}>
+              <Zap size={13} style={{ verticalAlign: -2 }} /> 模拟输入触发测试：
+            </span>
+            <input
+              className="input"
+              style={{ fontSize: 12, padding: '5px 9px' }}
+              value={probeInput}
+              onChange={e => setProbeInput(e.target.value)}
+              placeholder="输入一句打算发送的剧情（如：去百代道馆挑战菜种 / 参加华丽大赛 / 遇到火箭队），测试会触发哪些绿灯条目…"
+            />
+            <button type="submit" className="btn btn-gold" style={{ padding: '5px 11px', fontSize: 12, whiteSpace: 'nowrap' }}>
+              测试命中
             </button>
-          )}
-        </form>
+            {appliedProbe && (
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '5px 9px', fontSize: 12, whiteSpace: 'nowrap' }}
+                onClick={() => {
+                  setProbeInput('');
+                  setAppliedProbe('');
+                }}
+              >
+                清空模拟
+              </button>
+            )}
+          </form>
+        </div>
+      </div>
+
+      {/* Mobile Master-Detail Switch Tabs (<= 900px only) */}
+      <div className="wb-mobile-pane-tabs">
+        <button
+          type="button"
+          className={`btn ${mobilePane === 'list' ? 'btn-primary' : ''}`}
+          style={{ padding: '7px 10px', fontSize: 12.5, fontWeight: 800 }}
+          onClick={() => setMobilePane('list')}
+        >
+          条目列表 ({filteredEntries.length})
+        </button>
+        <button
+          type="button"
+          className={`btn ${mobilePane === 'detail' ? 'btn-primary' : ''}`}
+          style={{ padding: '7px 10px', fontSize: 12.5, fontWeight: 800 }}
+          onClick={() => setMobilePane('detail')}
+        >
+          条目详情{selectedEntry ? '' : '（未选）'}
+        </button>
       </div>
 
       {/* Main Split View: Left Entry List + Right Detail Inspector */}
-      <div className="wb-split">
+      <div className="wb-split" data-mobile-pane={mobilePane}>
         <div className="card wb-list-pane">
           <div className="wb-pane-subhead">
             <span>匹配条目：{filteredEntries.length} 条</span>
@@ -378,7 +413,10 @@ export const WorldbookView: React.FC = () => {
                   <div
                     key={entry.id}
                     className={`wb-entry-item ${isSelected ? 'selected' : ''} ${entry.matchedInCurrentSave ? 'is-hit' : ''} ${!entry.effectiveEnabled || entry.triggerMode === 'stripped_legacy' ? 'is-muted' : ''}`}
-                    onClick={() => setSelectedId(entry.id)}
+                    onClick={() => {
+                      setSelectedId(entry.id);
+                      setMobilePane('detail');
+                    }}
                   >
                     <div className="wb-entry-item-top">
                       <span className="wb-light-dot" style={{ background: dotColor }} />
@@ -414,6 +452,14 @@ export const WorldbookView: React.FC = () => {
         </div>
 
         <div className="card wb-detail-pane">
+          <button
+            type="button"
+            className="btn wb-mobile-back-btn"
+            style={{ padding: '5px 10px', fontSize: 12, fontWeight: 700 }}
+            onClick={() => setMobilePane('list')}
+          >
+            ← 返回条目列表 ({filteredEntries.length} 条)
+          </button>
           {!selectedEntry ? (
             <div style={{ margin: 'auto', fontSize: 13, color: 'var(--text-muted)' }}>请在左侧选择一条世界书条目查看详情</div>
           ) : (

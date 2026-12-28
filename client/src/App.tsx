@@ -177,7 +177,7 @@ export const App: React.FC = () => {
             <Smartphone size={13} />
             <span>手机同步</span>
           </button>
-          <UpdateCheckButton apiBase="/api/update" showToast={useAppStore.getState().showToast} />
+          <UpdateCheckButton apiBase="/api/update" showToast={useAppStore.getState().showToast} compactOnMobile />
           <button
             type="button"
             className="theme-toggle"
@@ -281,10 +281,10 @@ export const App: React.FC = () => {
       {/* Mobile Fixed Bottom Navigation Bar (shown on <= 820px) */}
       <nav className="mobile-bottom-nav" aria-label="手机底部导航">
         {[
-          { id: 'story' as ActiveTab, label: '剧情', icon: <BookOpen size={18} /> },
-          { id: 'battle' as ActiveTab, label: '战斗', icon: <Swords size={18} />, dot: Boolean(battle && !battle.ended) },
-          { id: 'pokedex' as ActiveTab, label: '图鉴', icon: <Database size={18} /> },
           { id: 'opening' as ActiveTab, label: '开局', icon: <Sparkles size={18} /> },
+          { id: 'battle' as ActiveTab, label: '战斗', icon: <Swords size={18} />, dot: Boolean(battle && !battle.ended) },
+          { id: 'story' as ActiveTab, label: '剧情', icon: <BookOpen size={18} /> },
+          { id: 'pokedex' as ActiveTab, label: '图鉴', icon: <Database size={18} /> },
         ].map(item => (
           <button
             key={item.id}

@@ -21,6 +21,7 @@ interface UpdateCheckButtonProps {
   /** Base update API prefix, e.g. "/api/update" or "/api/arena/update" */
   apiBase: string;
   showToast?: (msg: string) => void;
+  compactOnMobile?: boolean;
 }
 
 /** Lightweight inline Markdown renderer for GitHub Release notes */
@@ -109,7 +110,7 @@ function ReleaseNotesView({ notes }: { notes: string }) {
   );
 }
 
-export const UpdateCheckButton: React.FC<UpdateCheckButtonProps> = ({ apiBase, showToast }) => {
+export const UpdateCheckButton: React.FC<UpdateCheckButtonProps> = ({ apiBase, showToast, compactOnMobile = false }) => {
   const [checking, setChecking] = useState(false);
   const [result, setResult] = useState<UpdateCheckResult | null>(null);
   const [modalOpen, setModalOpen] = useState(false);
@@ -417,7 +418,7 @@ export const UpdateCheckButton: React.FC<UpdateCheckButtonProps> = ({ apiBase, s
     <>
       <button
         type="button"
-        className={`btn ${hasUpdate ? 'btn-gold' : ''}`}
+        className={`btn ${hasUpdate ? 'btn-gold' : ''} ${compactOnMobile ? 'update-btn-compact-mobile' : ''}`}
         style={{
           padding: '5px 9px',
           fontSize: 11.5,
@@ -433,12 +434,13 @@ export const UpdateCheckButton: React.FC<UpdateCheckButtonProps> = ({ apiBase, s
         {hasUpdate ? (
           <>
             <Sparkles size={13} />
-            <span>新版本 v{result?.latestVersion}</span>
+            <span className="update-btn-new-full">新版本 v{result?.latestVersion}</span>
+            <span className="update-btn-new-short">新v{result?.latestVersion}</span>
           </>
         ) : (
           <>
             <RefreshCw size={12} className={checking ? 'spin' : undefined} />
-            <span>v{APP_VERSION} · {checking ? '检查中' : '检查更新'}</span>
+            <span className="update-btn-idle-text">v{APP_VERSION} · {checking ? '检查中' : '检查更新'}</span>
           </>
         )}
       </button>
