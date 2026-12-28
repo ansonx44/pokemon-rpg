@@ -85,6 +85,7 @@ jobs:
           path: dist-release/*.zip
 
   build-android:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -162,6 +163,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     needs: [build-windows, build-android]
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Download Windows Artifacts
         uses: actions/download-artifact@v4
@@ -176,24 +178,35 @@ jobs:
           path: dist-release
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
-          name: "宝可梦RPG · ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}"
-          body: |
-            ${{ inputs.release_notes }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}
+          EXTRA_NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          cat > release-body.md <<EOF
+          ${EXTRA_NOTES}
 
-            ### 桌面端首次下载（Windows 绿色免安装完整版）
-            - **`PokemonRPG-${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}-win-x64.zip`**：完整正式版（AI 剧情冒险 + 回合制战斗 + 全图鉴 + 洛托姆小手机）。
-            - **`PokemonArena-Test-${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}-win-x64.zip`**：纯对战测试版（免 API Key，离线全图鉴配队 + 6 档公平暗牌 AI）。
+          ### 桌面端首次下载（Windows 绿色免安装完整版）
+          - **\`PokemonRPG-${TAG}-win-x64.zip\`**：完整正式版（AI 剧情冒险 + 回合制战斗 + 全图鉴 + 洛托姆小手机）。
+          - **\`PokemonArena-Test-${TAG}-win-x64.zip\`**：纯对战测试版（免 API Key，离线全图鉴配队 + 6 档公平暗牌 AI）。
 
-            ### Android 手机离线独立版（APK）
-            - **`PokemonRPG-${{ github.event_name == 'workflow_dispatch' && inputs.tag_name || github.ref_name }}-android.apk`**：纯离线独立安卓 App，自带全图鉴、世界书与 `@pkmn/sim` 单双打战斗引擎，支持直连 AI / NovelAI 生图。
-            - **手机端更新**：在 App 内点右下角 **「更多 → 检查更新 → 一键原地更新」**，即可自动拉取新版 APK 覆盖升级，本地存档 100% 保留。
-            - **与电脑同步**：进入 **「AI与预设 → 手机与同步」**，既可导出/导入整库 `.json` 同步包（API Key/私有预设/插图均默认关闭按需勾选），也可在同一 Wi-Fi 下填写电脑端 IP 与 6 位配对码一键双向同步。
+          ### Android 手机离线独立版（APK）
+          - **\`PokemonRPG-${TAG}-android.apk\`**：纯离线独立安卓 App，自带全图鉴、世界书与 \`@pkmn/sim\` 单双打战斗引擎，支持直连 AI / NovelAI 生图。
+          - **手机端更新**：在 App 内点右下角 **「更多 → 检查更新」**，直接下载新版 APK 覆盖升级，本地存档 100% 保留。
+          - **与电脑同步**：进入 **「AI与预设 → 手机与同步」**，既可导出/导入整库 \`.json\` 同步包（API Key/私有预设/插图均默认关闭按需勾选），也可在同一 Wi-Fi 下填写电脑端 IP 与 6 位配对码（或直接粘贴完整直连链接）一键双向同步。
 
-            ### 桌面端已有玩家更新方式（推荐应用内一键更新）
-            - 点击游戏顶栏 **「检查更新 → 一键原地更新」**，自动拉取轻量 `*-patch-*.zip` 热更包完成原地升级重启。
-          generate_release_notes: true
-          files: |
-            dist-release/*
+          ### 桌面端已有玩家更新方式（推荐应用内一键更新）
+          - 点击游戏顶栏 **「检查更新 → 一键原地更新」**，自动拉取轻量 \`*-patch-*.zip\` 热更包完成原地升级重启。
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists, uploading assets..."
+            gh release upload "$TAG" dist-release/* --clobber
+          else
+            echo "Creating release $TAG..."
+            gh release create "$TAG" dist-release/* \
+              --title "宝可梦RPG · ${TAG}" \
+              --notes-file release-body.md \
+              --generate-notes
+          fi

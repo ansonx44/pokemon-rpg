@@ -296,15 +296,18 @@ export const MobileSyncPanel: React.FC = () => {
   };
 
   const handleRemoteExchange = async () => {
-    if (!remoteUrl.trim() || !remotePin.trim()) {
-      showToast('请先填写对端局域网地址与 6 位配对码');
+    const trimmedUrl = remoteUrl.trim();
+    const trimmedPin = remotePin.trim();
+    const hasUrlToken = /[?&](?:pairToken|pair)=[^&]+/i.test(trimmedUrl);
+    if (!trimmedUrl || (!trimmedPin && !hasUrlToken)) {
+      showToast('请先填写对端局域网地址与 6 位配对码（或直接粘贴含 ?pairToken= 的完整网址）');
       return;
     }
     setSyncBusy(true);
     try {
       const res = await api.remoteExchangeSync({
-        remoteUrl: remoteUrl.trim(),
-        pin: remotePin.trim(),
+        remoteUrl: trimmedUrl,
+        pin: trimmedPin,
         strategy,
         options: opts,
       });
@@ -315,7 +318,16 @@ export const MobileSyncPanel: React.FC = () => {
       sfx.play('confirm');
       showToast(`🔄 双端同步完成！本机：${res.localReport.summaryText}`);
     } catch (err: any) {
-      showToast(`双端同步失败：${err?.message || err}`);
+      let msg = err?.message || String(err);
+      if (typeof msg === 'string' && msg.trim().startsWith('{')) {
+        try {
+          const parsedErr = JSON.parse(msg);
+          if (parsedErr?.error) msg = String(parsedErr.error);
+        } catch {
+          // keep raw
+        }
+      }
+      showToast(`双端同步失败：${msg}`);
     } finally {
       setSyncBusy(false);
     }
@@ -601,14 +613,14 @@ export const MobileSyncPanel: React.FC = () => {
           <input
             className="input"
             style={{ flex: 2, minWidth: 200 }}
-            placeholder="对端地址，例如 http://192.168.1.10:3457"
+            placeholder="对端地址（支持直接粘贴带 ?pairToken= 的完整网址）"
             value={remoteUrl}
             onChange={e => setRemoteUrl(e.target.value)}
           />
           <input
             className="input"
-            style={{ width: 130 }}
-            placeholder="6 位配对码"
+            style={{ width: 170 }}
+            placeholder="6 位配对码（网址含 token 可留空）"
             maxLength={6}
             value={remotePin}
             onChange={e => setRemotePin(e.target.value.replace(/\D/g, '').slice(0, 6))}

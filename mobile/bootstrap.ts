@@ -17,16 +17,10 @@ function isSameOriginApi(urlStr: string): boolean {
   }
 }
 
-function isLocalHostOrLan(urlStr: string): boolean {
+function isLoopbackOnly(urlStr: string): boolean {
   try {
     const u = new URL(urlStr, window.location.origin);
-    return (
-      u.hostname === 'localhost' ||
-      u.hostname === '127.0.0.1' ||
-      /^192\.168\./.test(u.hostname) ||
-      /^10\./.test(u.hostname) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(u.hostname)
-    );
+    return u.hostname === 'localhost' || u.hostname === '127.0.0.1';
   } catch {
     return false;
   }
@@ -211,8 +205,8 @@ export async function bootstrapMobileStandalone(onStatus?: (msg: string) => void
     try {
       return await rawFetch(input as any, init);
     } catch (err) {
-      // If external request hit CORS inside Android WebView, retry transparently via native CapacitorHttp
-      if (isNativeCapacitor() && /^https?:\/\//i.test(urlStr) && !isLocalHostOrLan(urlStr)) {
+      // If external or LAN request hit CORS/PNA inside Android WebView, retry transparently via native CapacitorHttp
+      if (isNativeCapacitor() && /^https?:\/\//i.test(urlStr) && !isLoopbackOnly(urlStr)) {
         return nativeHttpFallback(urlStr, init);
       }
       throw err;

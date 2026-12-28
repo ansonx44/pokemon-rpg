@@ -179,6 +179,7 @@ function isRequestAuthenticated(req: express.Request): boolean {
 }
 
 app.use((req, res, next) => {
+  if (req.method === 'OPTIONS') return next();
   if (isLoopbackIp(req.socket.remoteAddress)) return next();
 
   // If landing via QR URL with ?pairToken=xxx, stamp session cookie automatically
@@ -3623,19 +3624,43 @@ app.post('/api/sync/remote-exchange', async (req, res) => {
       strategy?: SyncConflictStrategy;
       options?: Partial<SyncExportOptions>;
     };
-    const cleanBase = String(remoteUrl || '').trim().replace(/\/+$/, '').split('?')[0];
-    if (!/^https?:\/\//i.test(cleanBase)) {
+    const rawInput = String(remoteUrl || '').trim();
+    const withProto = /^https?:\/\//i.test(rawInput) ? rawInput : rawInput ? `http://${rawInput}` : '';
+    let parsedRemote: URL | null = null;
+    try {
+      parsedRemote = withProto ? new URL(withProto) : null;
+    } catch {
+      parsedRemote = null;
+    }
+    if (!parsedRemote || (parsedRemote.protocol !== 'http:' && parsedRemote.protocol !== 'https:')) {
       return res.status(400).json({ error: '请填写有效的局域网地址（例如 http://192.168.1.10:3457）' });
     }
+    const cleanBase = parsedRemote.origin;
+    const urlPairToken =
+      parsedRemote.searchParams.get('pairToken') || parsedRemote.searchParams.get('pair') || '';
     const normOpts = normalizeSyncExportOptions(options);
-    const pairRes = await fetch(`${cleanBase}/api/sync/pair-verify`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin: String(pin || '').trim() }),
-    });
+
+    let pairRes: Response;
+    try {
+      pairRes = await fetch(`${cleanBase}/api/sync/pair-verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          pin: String(pin || '').trim(),
+          pairToken: urlPairToken || undefined,
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+    } catch (netErr: any) {
+      return res.status(502).json({
+        error: `无法连接对端 ${cleanBase}：${netErr?.message || String(netErr)}（请确认电脑端已开启「局域网直连」、双方同一 Wi-Fi 且防火墙已放行端口）`,
+      });
+    }
     const pairData = (await pairRes.json().catch(() => ({}))) as { ok?: boolean; pairToken?: string; error?: string };
     if (!pairRes.ok || !pairData.ok || !pairData.pairToken) {
-      return res.status(401).json({ error: pairData.error || '对端配对码校验失败' });
+      return res.status(401).json({
+        error: pairData.error || `对端配对码校验失败 (HTTP ${pairRes.status})，请核对最新 6 位配对码或完整直连网址`,
+      });
     }
 
     const outgoing = exportSyncBundle(normOpts);
