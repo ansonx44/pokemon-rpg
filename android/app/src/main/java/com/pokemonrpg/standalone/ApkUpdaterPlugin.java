@@ -115,7 +115,7 @@ public class ApkUpdaterPlugin extends Plugin {
                                 Math.max(4, pct),
                                 dlMb,
                                 totalMb,
-                                String.format("正在下载新版 APK：%.1f / %.1f MB", dlMb, totalMb)
+                                String.format(java.util.Locale.US, "正在下载新版 APK：%.1f / %.1f MB", dlMb, totalMb)
                             );
                         }
                     }

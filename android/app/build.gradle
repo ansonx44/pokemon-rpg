@@ -1,11 +1,17 @@
-apply plugin: 'com.android.application'
-
 import groovy.json.JsonSlurper
 
-def pkgJson = new JsonSlurper().parse(file('../../package.json'))
-def appVerName = (pkgJson.version ?: '1.0.0').toString()
-def verParts = appVerName.replaceAll(/[^0-9.]/, '').tokenize('.').collect { it as int }
-def appVerCode = ((verParts[0] ?: 1) * 10000) + ((verParts[1] ?: 0) * 100) + (verParts[2] ?: 0)
+apply plugin: 'com.android.application'
+
+def appVerName = '1.6.3'
+def appVerCode = 10603
+try {
+    def pkgJson = new JsonSlurper().parse(file('../../package.json'))
+    appVerName = (pkgJson.version ?: '1.6.3').toString()
+    def verParts = appVerName.replaceAll(/[^0-9.]/, '').tokenize('.').collect { it as int }
+    appVerCode = ((verParts[0] ?: 1) * 10000) + ((verParts[1] ?: 0) * 100) + (verParts[2] ?: 0)
+} catch (Exception ignored) {
+    logger.warn("Could not parse ../../package.json for Android version, using default ${appVerName}")
+}
 
 def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
 def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion

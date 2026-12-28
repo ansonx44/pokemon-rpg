@@ -130,11 +130,14 @@ jobs:
         run: pnpm build:android-web
 
       - name: Sync Capacitor Android Project
-        run: pnpm exec cap sync android
+        run: |
+          mkdir -p android/app/src/main/assets
+          pnpm exec cap sync android
 
       - name: Build Signed Release APK
         working-directory: android
         run: |
+          sed -i 's/\r$//' gradlew
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
 
