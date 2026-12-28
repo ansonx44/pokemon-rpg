@@ -133,7 +133,7 @@ export async function bootstrapMobileStandalone(onStatus?: (msg: string) => void
   };
 
   onStatus?.('正在唤醒手机内置游戏核心……');
-  const engineUrl = './mobile-engine.js';
+  const engineUrl = new URL('/mobile-engine.js', window.location.origin).href;
   const engineMod = (await import(/* @vite-ignore */ engineUrl)) as {
     hydrateAndStartMobileEngine?: (cb?: (msg: string) => void) => Promise<void>;
   };

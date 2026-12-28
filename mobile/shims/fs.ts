@@ -143,13 +143,13 @@ export async function hydrateMobileFs(onStatus?: (msg: string) => void): Promise
   // 1. Load bundled static seed data manifest (pokedex, world, default presets)
   onStatus?.('正在载入全国图鉴与世界观数据库……');
   try {
-    const manifestRes = await fetch('./static-data/manifest.json');
+    const manifestRes = await fetch('/static-data/manifest.json');
     if (manifestRes.ok) {
       const files = (await manifestRes.json()) as string[];
       await Promise.all(
         files.map(async rel => {
           const clean = String(rel || '').replace(/^\/+/, '');
-          const res = await fetch(`./static-data/${clean}`);
+          const res = await fetch(`/static-data/${clean}`);
           if (!res.ok) return;
           const buf = new Uint8Array(await res.arrayBuffer());
           seedFileDirect(`/data/${clean}`, buf, false);
