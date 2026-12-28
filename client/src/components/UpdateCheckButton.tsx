@@ -395,10 +395,14 @@ export const UpdateCheckButton: React.FC<UpdateCheckButtonProps> = ({ apiBase, s
                     type="button"
                     className="btn btn-primary"
                     style={{ fontSize: 12 }}
-                    title="当前为源码开发模式，请执行 git pull 或点击手动下载打包版"
+                    title={
+                      /\.apk$/i.test(result.downloadAssetName || '')
+                        ? '使用手机系统浏览器直接下载最新 APK 并覆盖安装（本地存档自动保留）'
+                        : '当前为源码开发模式，请执行 git pull 或点击手动下载打包版'
+                    }
                     onClick={() => window.open(result.downloadUrl, '_blank', 'noopener')}
                   >
-                    <Download size={13} /> 手动下载新版
+                    <Download size={13} /> {/\.apk$/i.test(result.downloadAssetName || '') ? '下载新版 APK' : '手动下载新版'}
                     {result.downloadSizeMb > 0 ? ` (${result.downloadSizeMb} MB)` : ''}
                   </button>
                 )

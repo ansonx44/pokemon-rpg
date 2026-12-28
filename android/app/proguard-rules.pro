@@ -19,10 +19,3 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
-
-# Preserve Capacitor custom plugin & WebView reflection methods
--keep class com.pokemonrpg.standalone.ApkUpdaterPlugin { *; }
--keep @com.getcapacitor.annotation.CapacitorPlugin class * { *; }
--keepclassmembers class * {
-    @com.getcapacitor.PluginMethod public <methods>;
-}
