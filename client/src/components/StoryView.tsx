@@ -56,6 +56,7 @@ import { useAppStore } from '../store';
 import { useStoryStreamStore } from '../storyStreamStore';
 import { PokemonSprite } from './PokemonSprite';
 import { UtahaEventProgressCard, UtahaOptionsCard, UtahaProofreadCard, UtahaSpecialStatusCard } from './UtahaWidgets';
+import { StoryProseBlockView, splitProseToLogicalBlocks } from './StoryProseBlocks';
 import {
   ALL_HONOR_MEDALS,
   BADGE_GALLERY_TABS,
@@ -78,16 +79,6 @@ function normalizeAnchorForMatch(text: string): string {
   return String(text || '')
     .toLowerCase()
     .replace(/[\s「」『』“”"'`【】\[\]()（）《》<>.,，。！？!?;；:：…—\-~·、]/g, '');
-}
-
-/** Split story prose into clean display paragraphs (falls back to single newlines if LLM emitted few double-newlines) */
-function splitProseParagraphs(prose: string): string[] {
-  const raw = String(prose || '').trim();
-  if (!raw) return [];
-  const doubleSplit = raw.split(/\n{2,}/).map(s => s.trim()).filter(Boolean);
-  if (doubleSplit.length >= 3) return doubleSplit;
-  const singleSplit = raw.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  return singleSplit.length > doubleSplit.length ? singleSplit : doubleSplit;
 }
 
 /**
@@ -896,10 +887,10 @@ export const StoryView: React.FC = () => {
         )}
 
         {(() => {
-          const paragraphs = splitProseParagraphs(m.prose);
+          const blocks = splitProseToLogicalBlocks(m.prose);
           const placementMode = config.illustration?.placementMode || 'inline';
           const { byPara, trailing } = mapIllustrationsToParagraphs(
-            paragraphs,
+            blocks.map(b => b.rawText),
             m.illustrations || [],
             placementMode,
           );
@@ -959,11 +950,11 @@ export const StoryView: React.FC = () => {
           ) : (
             <>
               <div className="msg-prose">
-                {paragraphs.map((para, pIdx) => {
-                  const inlineItems = byPara.get(pIdx);
+                {blocks.map((block, bIdx) => {
+                  const inlineItems = byPara.get(bIdx);
                   return (
-                    <React.Fragment key={pIdx}>
-                      <p>{para}</p>
+                    <React.Fragment key={bIdx}>
+                      <StoryProseBlockView block={block} />
                       {inlineItems && inlineItems.length > 0 && (
                         <StoryIllustrationCard
                           messageId={m.id}

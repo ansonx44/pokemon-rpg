@@ -2106,6 +2106,349 @@ body {
   color: var(--text-primary);
 }
 
+/* ==================== Card 14.5 Context Boxes & Markdown Prose ==================== */
+.story-md-paragraph {
+  margin: 0 0 0.78em 0;
+  word-break: break-word;
+}
+.story-md-paragraph:last-child {
+  margin-bottom: 0;
+}
+
+.story-callout {
+  --co-accent: var(--accent);
+  --co-header-bg: rgba(56, 189, 248, 0.14);
+  --co-body-bg: rgba(56, 189, 248, 0.06);
+  --co-border: rgba(56, 189, 248, 0.36);
+
+  margin: 12px 0;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--co-border);
+  border-left: 4px solid var(--co-accent);
+  background: var(--co-body-bg);
+  overflow: hidden;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.06);
+}
+
+.story-callout.cat-check {
+  --co-accent: #0284c7;
+  --co-header-bg: rgba(14, 165, 233, 0.15);
+  --co-body-bg: rgba(14, 165, 233, 0.06);
+  --co-border: rgba(14, 165, 233, 0.38);
+}
+
+.story-callout.cat-settlement {
+  --co-accent: #059669;
+  --co-header-bg: rgba(16, 185, 129, 0.16);
+  --co-body-bg: rgba(16, 185, 129, 0.06);
+  --co-border: rgba(16, 185, 129, 0.38);
+}
+
+.story-callout.cat-contest {
+  --co-accent: #db2777;
+  --co-header-bg: rgba(236, 72, 153, 0.15);
+  --co-body-bg: rgba(236, 72, 153, 0.06);
+  --co-border: rgba(236, 72, 153, 0.38);
+}
+
+.story-callout.cat-notice {
+  --co-accent: #d97706;
+  --co-header-bg: rgba(245, 158, 11, 0.16);
+  --co-body-bg: rgba(245, 158, 11, 0.06);
+  --co-border: rgba(245, 158, 11, 0.4);
+}
+
+.story-callout.cat-battle {
+  --co-accent: #e11d48;
+  --co-header-bg: rgba(244, 63, 94, 0.15);
+  --co-body-bg: rgba(244, 63, 94, 0.06);
+  --co-border: rgba(244, 63, 94, 0.38);
+}
+
+.story-callout.cat-care {
+  --co-accent: #ea580c;
+  --co-header-bg: rgba(249, 115, 22, 0.15);
+  --co-body-bg: rgba(249, 115, 22, 0.06);
+  --co-border: rgba(249, 115, 22, 0.38);
+}
+
+[data-mode="night"] .story-callout.cat-check {
+  --co-accent: #38bdf8;
+  --co-header-bg: rgba(56, 189, 248, 0.18);
+  --co-body-bg: rgba(15, 23, 42, 0.45);
+  --co-border: rgba(56, 189, 248, 0.4);
+}
+
+[data-mode="night"] .story-callout.cat-settlement {
+  --co-accent: #34d399;
+  --co-header-bg: rgba(16, 185, 129, 0.18);
+  --co-body-bg: rgba(15, 23, 42, 0.45);
+  --co-border: rgba(52, 211, 153, 0.4);
+}
+
+[data-mode="night"] .story-callout.cat-contest {
+  --co-accent: #f472b6;
+  --co-header-bg: rgba(244, 114, 182, 0.18);
+  --co-body-bg: rgba(15, 23, 42, 0.45);
+  --co-border: rgba(244, 114, 182, 0.4);
+}
+
+[data-mode="night"] .story-callout.cat-notice {
+  --co-accent: #fbbf24;
+  --co-header-bg: rgba(251, 191, 36, 0.18);
+  --co-body-bg: rgba(15, 23, 42, 0.45);
+  --co-border: rgba(251, 191, 36, 0.42);
+}
+
+[data-mode="night"] .story-callout.cat-battle {
+  --co-accent: #fb7185;
+  --co-header-bg: rgba(244, 63, 94, 0.18);
+  --co-body-bg: rgba(15, 23, 42, 0.45);
+  --co-border: rgba(251, 113, 133, 0.4);
+}
+
+[data-mode="night"] .story-callout.cat-care {
+  --co-accent: #fb923c;
+  --co-header-bg: rgba(249, 115, 22, 0.18);
+  --co-body-bg: rgba(15, 23, 42, 0.45);
+  --co-border: rgba(251, 146, 60, 0.4);
+}
+
+[data-retro="1"] .story-callout {
+  border-radius: var(--radius-sm);
+  border: 2px solid var(--border-strong);
+  border-left: 5px solid var(--co-accent);
+  background: var(--bg-card);
+  box-shadow: 3px 3px 0 var(--shadow-color);
+}
+
+.story-callout-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  font-size: calc(var(--story-font-size, 14.5px) * 0.92);
+  font-weight: 900;
+  color: var(--text-primary);
+  background: var(--co-header-bg);
+  border-bottom: 1px solid var(--co-border);
+  line-height: 1.4;
+}
+
+[data-retro="1"] .story-callout-header {
+  border-bottom: 2px solid var(--border-strong);
+}
+
+.story-callout-icon {
+  flex-shrink: 0;
+  font-size: 1.05em;
+}
+
+.story-callout-body {
+  padding: 9px 12px;
+  font-size: calc(var(--story-font-size, 14.5px) * 0.92);
+  line-height: 1.65;
+  color: var(--text-primary);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  word-break: break-word;
+}
+
+.story-callout-spacer {
+  height: 4px;
+}
+
+.story-callout-line {
+  line-height: 1.65;
+}
+
+.story-callout-subnote {
+  margin-top: 2px;
+  padding: 5px 9px;
+  border-left: 2px dashed var(--co-border);
+  background: rgba(128, 128, 128, 0.08);
+  font-size: 0.92em;
+  color: var(--text-secondary);
+  border-radius: 3px;
+}
+
+.story-callout-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: rgba(128, 128, 128, 0.06);
+  border: 1px solid rgba(128, 128, 128, 0.14);
+}
+
+[data-mode="night"] .story-callout-item {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+[data-retro="1"] .story-callout-item {
+  border-radius: 2px;
+  border: 1px dashed var(--border-color);
+  background: var(--bg-panel);
+}
+
+.story-callout-bullet {
+  color: var(--co-accent);
+  font-weight: 900;
+  flex-shrink: 0;
+  min-width: 12px;
+  line-height: 1.65;
+}
+
+.story-callout-item-body {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.62;
+}
+
+.story-kv-label {
+  font-weight: 800;
+  color: var(--co-accent);
+}
+
+.story-kv-sep {
+  color: var(--text-secondary);
+  font-weight: 700;
+}
+
+.story-kv-val {
+  color: var(--text-primary);
+}
+
+.story-inline-code {
+  display: inline;
+  padding: 1px 5px;
+  margin: 0 2px;
+  border-radius: 4px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.88em;
+  background: rgba(128, 128, 128, 0.14);
+  border: 1px solid rgba(128, 128, 128, 0.28);
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+[data-mode="night"] .story-inline-code {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.story-dice-glyph {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 900;
+  color: var(--accent);
+  padding: 0 2px;
+}
+
+.story-hl-success {
+  color: #059669;
+  font-weight: 900;
+}
+[data-mode="night"] .story-hl-success {
+  color: #34d399;
+}
+
+.story-hl-fail {
+  color: #dc2626;
+  font-weight: 900;
+}
+[data-mode="night"] .story-hl-fail {
+  color: #fb7185;
+}
+
+.story-hl-gold {
+  color: #b45309;
+  font-weight: 900;
+}
+[data-mode="night"] .story-hl-gold {
+  color: #fbbf24;
+}
+
+.story-md-heading {
+  margin: 12px 0 6px;
+  font-weight: 900;
+  color: var(--text-primary);
+  line-height: 1.4;
+}
+.story-md-heading.lvl-1 {
+  font-size: calc(var(--story-font-size, 14.5px) * 1.18);
+  border-bottom: 1px solid var(--border-color);
+  padding-bottom: 4px;
+}
+.story-md-heading.lvl-2 {
+  font-size: calc(var(--story-font-size, 14.5px) * 1.08);
+}
+.story-md-heading.lvl-3 {
+  font-size: var(--story-font-size, 14.5px);
+  color: var(--accent);
+}
+
+.story-md-hr {
+  border: none;
+  border-top: 1px dashed var(--border-strong);
+  margin: 12px 0;
+  opacity: 0.7;
+}
+
+.story-md-list {
+  margin: 6px 0 10px;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.68;
+}
+
+.story-table-wrap {
+  margin: 10px 0;
+  overflow-x: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+}
+
+.story-md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: calc(var(--story-font-size, 14.5px) * 0.88);
+}
+.story-md-table th,
+.story-md-table td {
+  padding: 6px 9px;
+  border: 1px solid var(--border-color);
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+}
+.story-md-table th {
+  background: var(--bg-panel);
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.story-code-block {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: rgba(15, 23, 42, 0.08);
+  overflow-x: auto;
+  font-size: calc(var(--story-font-size, 14.5px) * 0.86);
+  line-height: 1.55;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+[data-mode="night"] .story-code-block {
+  background: rgba(0, 0, 0, 0.36);
+}
+
 /* ==================== Rotom Floating BGM Music Player ==================== */
 .bgm-chip-btn {
   cursor: pointer;
@@ -4907,5 +5250,20 @@ body {
   .bgm-cover.is-spinning,
   .region-map-pin-dot {
     animation: none !important;
+  }
+
+  .story-callout {
+    margin: 9px 0;
+  }
+  .story-callout-header {
+    padding: 6px 10px;
+  }
+  .story-callout-body {
+    padding: 8px 10px;
+    gap: 4px;
+  }
+  .story-callout-item {
+    padding: 4px 6px;
+    gap: 5px;
   }
 }
