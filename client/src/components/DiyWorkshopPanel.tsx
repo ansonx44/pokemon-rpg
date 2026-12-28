@@ -476,7 +476,7 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-              已启用 <strong>{characters.filter(c => c.enabled !== false).length}</strong> / {characters.length} 位扩展角色（停用后自动从世界书与通讯录隐藏）
+              已启用 <strong>{characters.filter(c => c.enabled !== false).length}</strong> / {characters.length} 位扩展角色（启用后注入世界书供剧情自然邂逅，结识后自动同步至通讯录）
             </div>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               <input
@@ -702,7 +702,7 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
                   配置专属战斗气场（原卡 14.5 规范，触发对战时真实生效）
                 </label>
                 {charHasAura && (
-                  <div style={{ display: 'grid', gridTemplateColumns: '90px 1fr 1fr 90px', gap: 8 }}>
+                  <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '90px 1fr 1fr 90px', gap: 8 }}>
                     <select className="select" value={charAuraRank} onChange={e => setCharAuraRank(e.target.value as AuraRank)}>
                       <option value="C">C级</option>
                       <option value="B">B级</option>
@@ -755,7 +755,7 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
                   </button>
                 </div>
                 {(charDraft.team || []).map((slot: DiyCharacterPokemonSpec, idx: number) => (
-                  <div key={idx} style={{ display: 'grid', gridTemplateColumns: '1fr 100px 68px 1.2fr auto', gap: 6, alignItems: 'center' }}>
+                  <div key={idx} className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 100px 68px 1.2fr auto', gap: 6, alignItems: 'center' }}>
                     <input
                       className="input"
                       style={{ padding: '4px 7px', fontSize: 11.5 }}
@@ -875,7 +875,7 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
                   }}
                 >
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10, flexWrap: 'wrap' }}>
-                    <div style={{ display: 'flex', gap: 11, alignItems: 'flex-start', minWidth: 0, flex: 1 }}>
+                    <div style={{ display: 'flex', gap: 11, alignItems: 'flex-start', minWidth: 0, flex: '1 1 230px' }}>
                       <label
                         title="点击更换头像/立绘"
                         style={{
@@ -1137,7 +1137,7 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
                 </div>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                 <div>
                   <label style={{ fontSize: 11, fontWeight: 700 }}>特性 ID（逗号分隔，支持官方 319 特性）</label>
                   <input className="input" value={spAbilitiesText} onChange={e => setSpAbilitiesText(e.target.value)} placeholder="torrent, swiftSwim" />
@@ -1205,8 +1205,8 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
                 const total = sp.baseStats.hp + sp.baseStats.atk + sp.baseStats.def + sp.baseStats.spa + sp.baseStats.spd + sp.baseStats.spe;
                 return (
                   <div key={sp.id} className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 180px' }}>
                         <PokemonSprite speciesId={sp.id} pixel={isPixel} size={42} />
                         <div>
                           <div style={{ fontWeight: 900, fontSize: 14 }}>{sp.nameCn}</div>
@@ -1319,7 +1319,7 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
                   <input className="input" type="number" min={1} max={40} value={moveDraft.pp ?? 15} onChange={e => setMoveDraft(d => ({ ...d, pp: Number(e.target.value) }))} />
                 </label>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 8 }}>
+              <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 8 }}>
                 <label style={{ fontSize: 11.5 }}>
                   战斗附加特效
                   <select className="select" value={moveDraft.effectType || 'none'} onChange={e => setMoveDraft(d => ({ ...d, effectType: e.target.value as DiyMoveEffectType }))}>
@@ -1369,8 +1369,8 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 9 }}>
               {movesList.map(mv => (
                 <div key={mv.id} className="card" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                    <strong style={{ fontSize: 13.5 }}>{mv.nameCn}</strong>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 13.5, minWidth: 0, flex: '1 1 140px' }}>{mv.nameCn}</strong>
                     <span className="type-pill" style={{ background: TYPE_COLORS[mv.type] || '#64748b', fontSize: 10.5 }}>
                       {TYPE_CN[mv.type] || mv.type} · {mv.category === 'Physical' ? '物理' : mv.category === 'Special' ? '特殊' : '变化'}
                     </span>
@@ -1501,8 +1501,8 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 9 }}>
               {abilitiesList.map(ab => (
                 <div key={ab.id} className="card" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                    <strong style={{ fontSize: 13.5 }}>✨ {ab.nameCn}</strong>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 13.5, minWidth: 0, flex: '1 1 140px' }}>✨ {ab.nameCn}</strong>
                     <code style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{ab.id}</code>
                   </div>
                   {ab.effectType && ab.effectType !== 'none' && (
@@ -1641,8 +1641,8 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 9 }}>
               {itemsList.map(it => (
                 <div key={it.id} className="card" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                    <strong style={{ fontSize: 13.5 }}>🎒 {it.nameCn}</strong>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 13.5, minWidth: 0, flex: '1 1 140px' }}>🎒 {it.nameCn}</strong>
                     <span className="tag-badge" style={{ fontSize: 10.5 }}>₽{it.price ?? 0}</span>
                   </div>
                   <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>ID: <code>{it.id}</code> · 分类：{it.category}</div>

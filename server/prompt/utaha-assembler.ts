@@ -960,8 +960,8 @@ export interface StatePatchPayload {
   itemsDelta?: Record<string, number>;
   relationships?: Record<string, { affinityDelta?: number; affinity?: number; note?: string }>;
   questMain?: string;
-  questSideAdd?: string;
-  questLegendAdd?: string;
+  questSideAdd?: string | string[];
+  questLegendAdd?: string | string[];
   worldNearby?: string;
   worldNews?: string;
   worldArea?: string;
@@ -1297,16 +1297,46 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
       };
     }
   }
+  const splitCleanItems = (val: string | string[] | undefined): string[] => {
+    if (!val) return [];
+    const arr = Array.isArray(val) ? val : [val];
+    const out: string[] = [];
+    for (const entry of arr) {
+      if (typeof entry !== 'string') continue;
+      for (const part of entry.split(/[;；\r\n]+/)) {
+        const clean = part.replace(/^[\s•·\-*]+/, '').trim();
+        if (clean) out.push(clean);
+      }
+    }
+    return out;
+  };
+  const normalizeMultilineEvent = (val: string): string =>
+    val
+      .split(/[;；\r\n]+/)
+      .map(s => s.replace(/^[\s•·\-*]+/, '').trim())
+      .filter(Boolean)
+      .join('\n');
+
   if (patch.questMain) next.quests.main = patch.questMain;
-  if (patch.questSideAdd && !next.quests.side.includes(patch.questSideAdd)) {
-    next.quests.side = [...next.quests.side.slice(-2), patch.questSideAdd];
+  if (patch.questSideAdd) {
+    const existing = splitCleanItems(next.quests.side);
+    const additions = splitCleanItems(patch.questSideAdd);
+    for (const item of additions) {
+      if (!existing.includes(item)) existing.push(item);
+    }
+    next.quests.side = existing.slice(-6);
   }
-  if (patch.questLegendAdd && !next.quests.legend.includes(patch.questLegendAdd)) {
-    next.quests.legend = [...next.quests.legend.slice(-2), patch.questLegendAdd];
+  if (patch.questLegendAdd) {
+    const existing = splitCleanItems(next.quests.legend);
+    const additions = splitCleanItems(patch.questLegendAdd);
+    for (const item of additions) {
+      if (!existing.includes(item)) existing.push(item);
+    }
+    next.quests.legend = existing.slice(-6);
   }
-  if (patch.worldNearby) next.worldEvents.nearby = patch.worldNearby;
-  if (patch.worldNews) next.worldEvents.regionNews = patch.worldNews;
-  if (patch.worldArea) next.worldEvents.areaEvents = patch.worldArea;
+  if (patch.worldNearby) next.worldEvents.nearby = normalizeMultilineEvent(patch.worldNearby);
+  if (patch.worldNews) next.worldEvents.regionNews = normalizeMultilineEvent(patch.worldNews);
+  if (patch.worldArea) next.worldEvents.areaEvents = normalizeMultilineEvent(patch.worldArea);
 
   if (patch.customAura && patch.customAura.title?.trim()) {
     const ca = patch.customAura;

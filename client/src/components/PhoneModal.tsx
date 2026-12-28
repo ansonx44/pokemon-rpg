@@ -689,9 +689,13 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
             </div>
           ) : activeApp === 'contacts' ? (
             /* ==================== 2. TRAINER CONTACTS & GROUP CHAT ==================== */
-            <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: 12, height: '100%' }}>
+            <div
+              className="phone-contacts-split"
+              data-has-chat={activeChat ? '1' : '0'}
+              style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: 12, height: '100%' }}
+            >
               {/* Left Sidebar: Contacts & Threads */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div className="phone-contacts-sidebar" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <div style={{ display: 'flex', gap: 5 }}>
                   <button type="button" className="btn btn-primary" style={{ flex: 1, fontSize: 11.5, padding: '5px 6px' }} onClick={() => setAddContactOpen(v => !v)}>
                     <Plus size={12} /> 加联系人
@@ -842,7 +846,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
               </div>
 
               {/* Right Chat Pane */}
-              <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10, minHeight: 460 }}>
+              <div className="card phone-contacts-chat" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10, minHeight: 460 }}>
                 {!activeChat ? (
                   <div style={{ margin: 'auto', textAlign: 'center', color: 'var(--text-secondary)', fontSize: 13 }}>
                     在左侧点击任意联系人开启私聊，或点「建群聊」拉多人聊天！
@@ -850,7 +854,19 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                 ) : (
                   <>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap', borderBottom: '1px solid var(--border-color)', paddingBottom: 8 }}>
-                      <strong>{activeChat.isGroup ? '👥 ' : '💬 '}{activeChat.title}</strong>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                        <button
+                          type="button"
+                          className="btn phone-contacts-back-btn"
+                          style={{ padding: '3px 8px', fontSize: 11.5, flexShrink: 0 }}
+                          onClick={() => setActiveChatId('')}
+                        >
+                          ← 返回
+                        </button>
+                        <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                          {activeChat.isGroup ? '👥 ' : '💬 '}{activeChat.title}
+                        </strong>
+                      </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                         {(() => {
                           const diyContact = !activeChat.isGroup
@@ -921,6 +937,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                     <div style={{ display: 'flex', gap: 6 }}>
                       <input
                         className="input"
+                        style={{ flex: 1, minWidth: 0 }}
                         disabled={busy}
                         placeholder={`给 ${activeChat.title} 发消息...`}
                         value={chatInput}
@@ -943,6 +960,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                       <button
                         type="button"
                         className="btn btn-primary"
+                        style={{ flexShrink: 0 }}
                         disabled={busy || !chatInput.trim()}
                         onClick={async () => {
                           setBusy(true);
@@ -1087,11 +1105,11 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
                 <strong style={{ fontSize: 14 }}>🥚 亲本配对与产蛋（支持百变怪万能配对、红线 5V 遗传、父母招式自动遗传）</strong>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                   <div>
                     <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>亲本 A</label>
                     <select className="select" value={parentAUid} onChange={e => setParentAUid(e.target.value)}>
-                      <option value="">-- 选择队伍/盒子里的宝可梦 --</option>
+                      <option value="">-- 选择亲本 A（队伍/盒子）--</option>
                       {allOwnedMons.map(({ mon, source }) => (
                         <option key={mon.uid} value={mon.uid}>
                           [{source === 'party' ? '队' : '盒'}] {mon.nickname || mon.nameCn} Lv.{mon.level} ({mon.gender}·{mon.nature})
@@ -1102,7 +1120,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                   <div>
                     <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>亲本 B</label>
                     <select className="select" value={parentBUid} onChange={e => setParentBUid(e.target.value)}>
-                      <option value="">-- 选择另一只宝可梦 --</option>
+                      <option value="">-- 选择亲本 B（队伍/盒子）--</option>
                       {allOwnedMons.map(({ mon, source }) => (
                         <option key={mon.uid} value={mon.uid}>
                           [{source === 'party' ? '队' : '盒'}] {mon.nickname || mon.nameCn} Lv.{mon.level} ({mon.gender}·{mon.nature})
@@ -1117,9 +1135,9 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                     <input type="checkbox" checked={useDestinyKnot} onChange={e => setUseDestinyKnot(e.target.checked)} />
                     🧵 红线精育服务（遗传 5 项个体值，服务费 ₽1500；普通 ₽500）
                   </label>
-                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap', maxWidth: '100%' }}>
                     <span>🪨 不变之石锁性格：</span>
-                    <select className="select" style={{ width: 125, padding: '2px 6px', fontSize: 11.5 }} value={lockNatureFrom} onChange={e => setLockNatureFrom(e.target.value as any)}>
+                    <select className="select" style={{ width: 'auto', minWidth: 135, maxWidth: '100%', padding: '2px 6px', fontSize: 11.5 }} value={lockNatureFrom} onChange={e => setLockNatureFrom(e.target.value as any)}>
                       <option value="none">随机性格</option>
                       <option value="A">锁定亲本 A 性格</option>
                       <option value="B">锁定亲本 B 性格</option>

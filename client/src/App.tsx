@@ -18,7 +18,7 @@ import {
   Lock,
 } from 'lucide-react';
 import { isAiProviderConfigured } from '@shared/constants';
-import { normalizeStoryFontSize, resolveActiveUiAppearance } from '@shared/ui-themes';
+import { normalizeSpriteScale, normalizeStoryFontSize, resolveActiveUiAppearance } from '@shared/ui-themes';
 import { api, capturePairTokenFromUrl } from './api';
 import { useAppStore, type ActiveTab } from './store';
 import { OpeningCreatorView } from './components/OpeningCreatorView';
@@ -108,11 +108,13 @@ export const App: React.FC = () => {
   const usePixelSprite = config.spriteStyle === 'pixel';
   const storyFontSize = normalizeStoryFontSize(config.storyFontSize);
   const storyLineHeight = storyFontSize >= 18 ? 1.85 : 1.8;
+  const spriteScale = normalizeSpriteScale(config.spriteScale);
   const bgmPlayerEnabled = config.bgmPlayerEnabled !== false;
   const themeVars = {
     ...ui.cssVars,
     '--story-font-size': `${storyFontSize}px`,
     '--story-line-height': String(storyLineHeight),
+    '--pokemon-sprite-scale': String(spriteScale / 100),
   } as React.CSSProperties;
 
   const mainAiReady = isAiProviderConfigured(config.ai);

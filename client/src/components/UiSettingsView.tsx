@@ -28,15 +28,19 @@ import type {
   UiTheme,
 } from '@shared/types';
 import {
+  DEFAULT_SPRITE_SCALE,
   DEFAULT_STORY_FONT_SIZE,
   GENERATION_META,
+  MAX_SPRITE_SCALE,
   MAX_STORY_FONT_SIZE,
+  MIN_SPRITE_SCALE,
   MIN_STORY_FONT_SIZE,
   POKEMON_UI_THEMES,
   UI_PATTERN_OPTIONS,
   UI_STYLE_FAMILY_OPTIONS,
   createDefaultCustomUi,
   getUiThemeDef,
+  normalizeSpriteScale,
   normalizeStoryFontSize,
   resolveActiveUiAppearance,
   type PokemonUiThemeDef,
@@ -284,6 +288,7 @@ export const UiSettingsView: React.FC = () => {
     setTheme,
     setThemeMode,
     setSpriteStyle,
+    setSpriteScale,
     setStoryFontSize,
     setBgmPlayerEnabled,
     setCustomUi,
@@ -312,6 +317,7 @@ export const UiSettingsView: React.FC = () => {
   const activeDef = ui.themeDef;
   const isNight = config.themeMode === 'night';
   const usePixelSprite = config.spriteStyle === 'pixel';
+  const spriteScale = normalizeSpriteScale(config.spriteScale);
   const storyFontSize = normalizeStoryFontSize(config.storyFontSize);
   const storyLineHeight = storyFontSize >= 18 ? 1.85 : 1.8;
   const bgmPlayerEnabled = config.bgmPlayerEnabled !== false;
@@ -416,7 +422,7 @@ export const UiSettingsView: React.FC = () => {
                 </span>
               </div>
               <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 4 }}>
-                当前基底：<strong style={{ color: 'var(--text-primary)' }}>{activeDef.nameCn}</strong> · {isNight ? '🌙 夜间风格' : '☀️ 日间风格'} · 图标：{usePixelSprite ? '👾 复古像素' : '🧊 3D 动图'} · 字号：{storyFontSize}px · 音乐盒：{bgmPlayerEnabled ? '开' : '关'}
+                当前基底：<strong style={{ color: 'var(--text-primary)' }}>{activeDef.nameCn}</strong> · {isNight ? '🌙 夜间风格' : '☀️ 日间风格'} · 图标：{usePixelSprite ? '👾 复古像素' : '🧊 3D 动图'} · 大小：{spriteScale}% · 字号：{storyFontSize}px · 音乐盒：{bgmPlayerEnabled ? '开' : '关'}
               </div>
             </div>
             <button type="button" className="btn" style={{ padding: '5px 10px', fontSize: 12 }} onClick={handleRandomTheme}>
@@ -485,6 +491,94 @@ export const UiSettingsView: React.FC = () => {
                   <Box size={15} /> 3D 动图
                 </button>
               </div>
+            </div>
+          </div>
+
+          {/* Pokemon Sprite Size Control (decoupled from theme) */}
+          <div className="ui-sprite-preview-box" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 11.5, fontWeight: 800, color: 'var(--text-secondary)' }}>
+                  宝可梦图标大小（独立于 UI 主题，PC/手机实时生效）
+                </span>
+                <span className="tag-badge" style={{ fontSize: 11, padding: '1px 7px' }}>
+                  {spriteScale}%
+                </span>
+              </div>
+              <button
+                type="button"
+                className={`btn ${spriteScale !== DEFAULT_SPRITE_SCALE ? 'btn-gold' : ''}`}
+                style={{ padding: '2px 8px', fontSize: 11 }}
+                disabled={spriteScale === DEFAULT_SPRITE_SCALE}
+                onClick={() => {
+                  sfx.play('click');
+                  void setSpriteScale(DEFAULT_SPRITE_SCALE);
+                }}
+              >
+                <RotateCcw size={11} /> 恢复默认
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {[
+                { label: '精致', scale: 80 },
+                { label: '默认', scale: 100 },
+                { label: '放大', scale: 120 },
+                { label: '超大', scale: 145 },
+              ].map(preset => (
+                <button
+                  key={preset.scale}
+                  type="button"
+                  className={`btn ${spriteScale === preset.scale ? 'btn-primary' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  onClick={() => {
+                    sfx.play('click');
+                    void setSpriteScale(preset.scale);
+                  }}
+                >
+                  {preset.label} {preset.scale}%
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '3px 10px', fontSize: 13, fontWeight: 800 }}
+                disabled={spriteScale <= MIN_SPRITE_SCALE}
+                onClick={() => {
+                  sfx.play('click');
+                  void setSpriteScale(spriteScale - 5);
+                }}
+              >
+                −
+              </button>
+              <input
+                type="range"
+                min={MIN_SPRITE_SCALE}
+                max={MAX_SPRITE_SCALE}
+                step={5}
+                value={spriteScale}
+                onChange={e => void setSpriteScale(Number(e.target.value), { persist: false })}
+                onMouseUp={e => void setSpriteScale(Number((e.target as HTMLInputElement).value), { persist: true })}
+                onTouchEnd={e => void setSpriteScale(Number((e.target as HTMLInputElement).value), { persist: true })}
+                onKeyUp={e => void setSpriteScale(Number((e.target as HTMLInputElement).value), { persist: true })}
+                style={{ flex: 1, accentColor: 'var(--accent)', cursor: 'pointer' }}
+                aria-label="宝可梦图标大小"
+              />
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '3px 10px', fontSize: 13, fontWeight: 800 }}
+                disabled={spriteScale >= MAX_SPRITE_SCALE}
+                onClick={() => {
+                  sfx.play('click');
+                  void setSpriteScale(spriteScale + 5);
+                }}
+              >
+                +
+              </button>
             </div>
           </div>
 

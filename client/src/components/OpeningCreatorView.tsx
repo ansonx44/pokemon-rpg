@@ -476,7 +476,7 @@ const PokemonDraftCard: React.FC<{
       {showAdvanced && (
         <>
           {/* Ability & Held Item */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <div style={{ position: 'relative' }}>
               <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 3 }}>
                 特性（可点选本种合法特性，也可搜索全319特性或直接手填自定义）
@@ -649,7 +649,7 @@ const PokemonDraftCard: React.FC<{
           </div>
 
           {/* IVs & EVs Grid */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+          <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
             <div className="card" style={{ padding: 9 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6, gap: 6, flexWrap: 'wrap' }}>
                 {(() => {
@@ -1274,7 +1274,7 @@ export const OpeningCreatorView: React.FC = () => {
         {step === 1 && (
           <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
             <h3 style={{ margin: 0 }}>🪪 第 2 步：主角档案与身份</h3>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 180px', gap: 12 }}>
+            <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 180px', gap: 12 }}>
               <div>
                 <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
                   {isPokemonSelf ? '主角名字（宝可梦昵称）*' : '玩家名字 *'}
@@ -1546,7 +1546,7 @@ export const OpeningCreatorView: React.FC = () => {
               )}
 
               {auraMode === 'custom' && (
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px', gap: 10 }}>
+                <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 120px', gap: 10 }}>
                   <div>
                     <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 3 }}>自定义气场名称</label>
                     <input
@@ -1591,7 +1591,7 @@ export const OpeningCreatorView: React.FC = () => {
               )}
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '240px 1fr', gap: 12, alignItems: 'center' }}>
+            <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '240px 1fr', gap: 12, alignItems: 'center' }}>
               <div>
                 <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
                   {previewIdProfile.isWildPokemon
@@ -1617,7 +1617,7 @@ export const OpeningCreatorView: React.FC = () => {
           <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 14 }}>
             <h3 style={{ margin: 0 }}>🗺️ 第 3 步：全地区与全城市选择（支持自定义手填）</h3>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
                   <label style={{ fontSize: 12, fontWeight: 700 }}>初始地区（全 13 地区组）*</label>

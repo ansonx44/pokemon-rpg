@@ -715,6 +715,10 @@ function computeSaveDexSets(save: GameSave | null) {
   for (const n of save.seenSpecies || []) {
     if (Number(n) > 0) seenNums.add(Number(n));
   }
+  // Any caught species must also be counted as seen
+  for (const n of caughtNums) {
+    seenNums.add(n);
+  }
   return { caughtNums, seenNums };
 }
 
@@ -867,15 +871,19 @@ app.get('/api/pokedex/species', (req, res) => {
   let caughtCount = 0;
   let seenCount = 0;
   for (const n of uniqueRegionNums) {
-    if (caughtNums.has(n)) caughtCount++;
-    else if (seenNums.has(n)) seenCount++;
+    if (caughtNums.has(n)) {
+      caughtCount++;
+      seenCount++;
+    } else if (seenNums.has(n)) {
+      seenCount++;
+    }
   }
   const regionTotal = uniqueRegionNums.size;
 
   if (gen > 0) list = list.filter(s => s.gen === gen);
   if (type) list = list.filter(s => s.types.includes(type) || s.typesCn.includes(type));
   if (collection === 'caught') list = list.filter(s => s.collectionStatus === 'caught');
-  else if (collection === 'seen') list = list.filter(s => s.collectionStatus === 'seen');
+  else if (collection === 'seen') list = list.filter(s => s.collectionStatus === 'seen' || s.collectionStatus === 'caught');
   else if (collection === 'unknown') list = list.filter(s => s.collectionStatus === 'unknown');
   if (q) {
     const qNum = q.replace(/^#/, '').replace(/^0+/, '');

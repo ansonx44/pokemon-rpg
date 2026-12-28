@@ -93,7 +93,7 @@ export const PHONE_APP_PLUGINS: PhoneAppPluginDescriptor[] = [
     icon: '🧩',
     section: 'local',
     status: 'active',
-    description: '可视化管理额外 DLC 角色与 DIY 自创宝可梦、招式、特性、道具，自动联动世界书、图鉴、通讯录与回合制实战。',
+    description: '可视化管理额外 DLC 角色与 DIY 自创宝可梦、招式、特性、道具，启用后注入世界书供剧情自然邂逅，结识后自动同步至通讯录。',
   },
   {
     id: 'arcade',
@@ -270,34 +270,50 @@ export function ensureSavePhone(save: GameSave): SavePhoneData {
     }
   }
 
-  // Sync enabled DLC / DIY characters into contacts automatically (and remove disabled ones if untouched)
+  // Sync metadata for enabled DLC / DIY characters ONLY when already met in story relationships
+  // or explicitly added by player; prune stale auto-injected DLC contacts & empty threads
   const enabledDiyChars = diyRegistry.listEnabledCharacters();
-  const enabledDiyIds = new Set(enabledDiyChars.map(c => c.id));
-  p.contacts = p.contacts.filter(c => !c.diyCharacterId || enabledDiyIds.has(c.diyCharacterId));
-  for (const ch of enabledDiyChars) {
-    const existing = p.contacts.find(c => c.diyCharacterId === ch.id || c.name === ch.name);
-    const relAff = rels[ch.name]?.affinity;
-    if (!existing) {
-      p.contacts.push({
-        id: `ct_diy_${ch.id}`,
-        name: ch.name,
-        roleTitle: ch.title.slice(0, 26),
-        region: ch.region,
-        lastSyncedAffinity: typeof relAff === 'number' ? relAff : (ch.defaultAffinity ?? 40),
-        diyCharacterId: ch.id,
-        isDlc: Boolean(ch.isDlc),
-        avatarDataUrl: ch.avatarDataUrl,
-        sampleLines: ch.sampleLines,
-      });
-    } else {
-      existing.diyCharacterId = ch.id;
-      existing.isDlc = Boolean(ch.isDlc);
-      existing.roleTitle = existing.roleTitle || ch.title.slice(0, 26);
-      existing.region = ch.region || existing.region;
-      if (ch.avatarDataUrl) existing.avatarDataUrl = ch.avatarDataUrl;
-      if (ch.sampleLines && ch.sampleLines.length > 0) existing.sampleLines = ch.sampleLines;
-      if (typeof relAff === 'number') existing.lastSyncedAffinity = relAff;
+  const enabledDiyById = new Map(enabledDiyChars.map(c => [c.id, c]));
+  const enabledDiyByName = new Map(enabledDiyChars.map(c => [c.name.trim(), c]));
+  const relNames = new Set(Object.keys(rels).map(k => k.trim()).filter(Boolean));
+
+  const removedContactIds = new Set<string>();
+  p.contacts = p.contacts.filter(c => {
+    if (!c.diyCharacterId) return true;
+    const ch = enabledDiyById.get(c.diyCharacterId);
+    if (!ch) {
+      removedContactIds.add(c.id);
+      return false;
     }
+    const metInStory = relNames.has(c.name.trim()) || relNames.has(ch.name.trim());
+    const hasMessages = p.chatThreads.some(th => th.memberIds.includes(c.id) && th.messages.length > 0);
+    const wasAutoInjected = c.id.startsWith('ct_diy_');
+    if (wasAutoInjected && !metInStory && !hasMessages) {
+      removedContactIds.add(c.id);
+      return false;
+    }
+    return true;
+  });
+
+  if (removedContactIds.size > 0) {
+    p.chatThreads = p.chatThreads.filter(
+      th => !(th.messages.length === 0 && th.memberIds.some(mid => removedContactIds.has(mid))),
+    );
+  }
+
+  for (const existing of p.contacts) {
+    const ch =
+      (existing.diyCharacterId ? enabledDiyById.get(existing.diyCharacterId) : undefined) ||
+      enabledDiyByName.get(existing.name.trim());
+    if (!ch) continue;
+    existing.diyCharacterId = ch.id;
+    existing.isDlc = Boolean(ch.isDlc);
+    existing.roleTitle = existing.roleTitle || ch.title.slice(0, 26);
+    existing.region = ch.region || existing.region;
+    if (ch.avatarDataUrl) existing.avatarDataUrl = ch.avatarDataUrl;
+    if (ch.sampleLines && ch.sampleLines.length > 0) existing.sampleLines = ch.sampleLines;
+    const relAff = rels[ch.name]?.affinity ?? rels[existing.name]?.affinity;
+    if (typeof relAff === 'number') existing.lastSyncedAffinity = relAff;
   }
   return p;
 }

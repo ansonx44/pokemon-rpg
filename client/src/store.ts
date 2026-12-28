@@ -2,16 +2,18 @@ import { create } from 'zustand';
 import type { BattleSnapshot, CustomUiConfig, CustomUiSavedSlot, GameSave, PokemonSpriteStyle, StoryPresetPack, UiTheme, UiThemeMode, UserPersonaProfile } from '@shared/types';
 import { DEFAULT_AI_CONFIG, DEFAULT_AI_PROFILES, DEFAULT_ILLUSTRATION_CONFIG, DEFAULT_JUDGE_AI_CONFIG, DEFAULT_UTAHA_PRESET } from '@shared/constants';
 import {
+  DEFAULT_SPRITE_SCALE,
   DEFAULT_SPRITE_STYLE,
   DEFAULT_STORY_FONT_SIZE,
   DEFAULT_UI_THEME,
   DEFAULT_UI_THEME_MODE,
+  normalizeSpriteScale,
   normalizeStoryFontSize,
 } from '@shared/ui-themes';
 import { api, type AppConfig, type BgmTrack, type SaveSummary } from './api';
 
 export type ActiveTab = 'opening' | 'story' | 'battle' | 'pokedex' | 'world' | 'worldbook' | 'ui' | 'settings';
-export type SettingsSubTab = 'ai' | 'illustration' | 'presets' | 'saves' | 'mobile';
+export type SettingsSubTab = 'ai' | 'illustration' | 'presets' | 'saves' | 'personas' | 'mobile';
 
 export interface BgmPlayRequest {
   query?: string;
@@ -55,6 +57,7 @@ interface AppStore {
   setTheme: (theme: UiTheme) => Promise<void>;
   setThemeMode: (themeMode: UiThemeMode) => Promise<void>;
   setSpriteStyle: (spriteStyle: PokemonSpriteStyle) => Promise<void>;
+  setSpriteScale: (scale: number, opts?: { persist?: boolean }) => Promise<void>;
   setStoryFontSize: (size: number, opts?: { persist?: boolean }) => Promise<void>;
   setBgmPlayerEnabled: (enabled: boolean) => Promise<void>;
   setCustomUi: (customUi: CustomUiConfig) => Promise<void>;
@@ -78,6 +81,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     theme: DEFAULT_UI_THEME,
     themeMode: DEFAULT_UI_THEME_MODE,
     spriteStyle: DEFAULT_SPRITE_STYLE,
+    spriteScale: DEFAULT_SPRITE_SCALE,
     storyFontSize: DEFAULT_STORY_FONT_SIZE,
     bgmPlayerEnabled: true,
     cheatMode: false,
@@ -182,6 +186,15 @@ export const useAppStore = create<AppStore>((set, get) => ({
   setSpriteStyle: async spriteStyle => {
     const next = await api.saveConfig({ spriteStyle });
     set({ config: next });
+  },
+
+  setSpriteScale: async (scale, opts) => {
+    const clamped = normalizeSpriteScale(scale);
+    set(s => ({ config: { ...s.config, spriteScale: clamped } }));
+    if (opts?.persist !== false) {
+      const next = await api.saveConfig({ spriteScale: clamped });
+      set({ config: next });
+    }
   },
 
   setStoryFontSize: async (size, opts) => {

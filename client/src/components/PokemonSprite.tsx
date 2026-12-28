@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { getPokemonSpriteCandidates } from '@shared/constants';
+import { normalizeSpriteScale } from '@shared/ui-themes';
+import { useAppStore } from '../store';
 
 let diySpriteCache: Record<string, string> | null = null;
 let diySpritePromise: Promise<Record<string, string>> | null = null;
@@ -46,6 +48,7 @@ interface Props {
   customSpriteUrl?: string;
   /** Visual magnification inside the clipped box (great for trimming transparent padding on Gen5 pixel sprites) */
   zoom?: number;
+  disableUserScale?: boolean;
 }
 
 export const PokemonSprite: React.FC<Props> = ({
@@ -59,7 +62,12 @@ export const PokemonSprite: React.FC<Props> = ({
   size,
   customSpriteUrl,
   zoom = 1,
+  disableUserScale = false,
 }) => {
+  const spriteScale = normalizeSpriteScale(useAppStore(s => s.config.spriteScale));
+  const rawScaleMul = disableUserScale ? 1 : spriteScale / 100;
+  const effMul = size && size <= 26 ? Math.min(rawScaleMul, 1.25) : rawScaleMul;
+  const effectiveSize = size ? Math.round(size * effMul) : undefined;
   const [, setCacheTick] = useState(0);
   useEffect(() => {
     ensureDiySpriteCache();
@@ -84,7 +92,7 @@ export const PokemonSprite: React.FC<Props> = ({
 
   const src = candidates[Math.min(stage, candidates.length - 1)] || '';
 
-  if (size && zoom !== 1) {
+  if (effectiveSize && zoom !== 1) {
     return (
       <span
         className={className}
@@ -92,8 +100,9 @@ export const PokemonSprite: React.FC<Props> = ({
           display: 'inline-flex',
           alignItems: 'center',
           justifyContent: 'center',
-          width: size,
-          height: size,
+          width: effectiveSize,
+          height: effectiveSize,
+          maxWidth: '100%',
           overflow: 'hidden',
           flexShrink: 0,
         }}
@@ -102,8 +111,9 @@ export const PokemonSprite: React.FC<Props> = ({
           src={src}
           alt={alt || speciesId}
           style={{
-            width: size,
-            height: size,
+            width: effectiveSize,
+            height: effectiveSize,
+            maxWidth: '100%',
             objectFit: 'contain',
             transform: `scale(${zoom})`,
             transformOrigin: 'center center',
@@ -123,14 +133,20 @@ export const PokemonSprite: React.FC<Props> = ({
       alt={alt || speciesId}
       className={className}
       style={
-        size
+        effectiveSize
           ? {
-              width: size,
-              height: size,
+              width: effectiveSize,
+              height: effectiveSize,
+              maxWidth: '100%',
               objectFit: 'contain',
               imageRendering: pixel ? 'pixelated' : 'auto',
             }
-          : { imageRendering: pixel ? 'pixelated' : 'auto' }
+          : {
+              imageRendering: pixel ? 'pixelated' : 'auto',
+              ...(rawScaleMul !== 1
+                ? { transform: `scale(${rawScaleMul})`, transformOrigin: 'center bottom' }
+                : {}),
+            }
       }
       onError={() => {
         setStage(s => (s + 1 < candidates.length ? s + 1 : s));

@@ -3438,3 +3438,15 @@ export function normalizeStoryFontSize(raw: unknown): number {
   }
   return DEFAULT_STORY_FONT_SIZE;
 }
+
+export const DEFAULT_SPRITE_SCALE = 100;
+export const MIN_SPRITE_SCALE = 75;
+export const MAX_SPRITE_SCALE = 160;
+
+export function normalizeSpriteScale(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const clamped = Math.max(MIN_SPRITE_SCALE, Math.min(MAX_SPRITE_SCALE, raw));
+    return Math.round(clamped / 5) * 5;
+  }
+  return DEFAULT_SPRITE_SCALE;
+}

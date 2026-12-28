@@ -21,6 +21,7 @@ import type {
   UtahaPresetConfig,
 } from '../../shared/types';
 import {
+  normalizeSpriteScale,
   normalizeStoryFontSize,
   normalizeUiAppearance,
 } from '../../shared/ui-themes';
@@ -119,6 +120,7 @@ export interface AppConfig {
   theme: UiTheme;
   themeMode: UiThemeMode;
   spriteStyle: PokemonSpriteStyle;
+  spriteScale: number;
   storyFontSize: number;
   bgmPlayerEnabled: boolean;
   customUi?: CustomUiConfig;
@@ -374,6 +376,7 @@ class DataStore {
       theme: appearance.theme,
       themeMode: appearance.themeMode,
       spriteStyle: appearance.spriteStyle,
+      spriteScale: normalizeSpriteScale(raw.spriteScale),
       storyFontSize: normalizeStoryFontSize(raw.storyFontSize),
       bgmPlayerEnabled: raw.bgmPlayerEnabled !== false,
       customUi: raw.customUi || undefined,
@@ -462,6 +465,7 @@ class DataStore {
       theme: appearance.theme,
       themeMode: appearance.themeMode,
       spriteStyle: appearance.spriteStyle,
+      spriteScale: normalizeSpriteScale(next.spriteScale ?? cur.spriteScale),
       storyFontSize: normalizeStoryFontSize(next.storyFontSize ?? cur.storyFontSize),
       bgmPlayerEnabled: next.bgmPlayerEnabled !== undefined ? Boolean(next.bgmPlayerEnabled) : cur.bgmPlayerEnabled,
       customUi: next.customUi !== undefined ? next.customUi : cur.customUi,

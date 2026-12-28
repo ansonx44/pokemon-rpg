@@ -281,6 +281,21 @@ export const StoryView: React.FC = () => {
   const feedRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const confirmTimerRef = useRef<number | null>(null);
+  const [isCompactMobile, setIsCompactMobile] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.innerWidth <= 820 || Boolean(window.matchMedia?.('(pointer: coarse)')?.matches)
+      : false,
+  );
+
+  useEffect(() => {
+    const update = () => {
+      setIsCompactMobile(
+        window.innerWidth <= 820 || Boolean(window.matchMedia?.('(pointer: coarse)')?.matches),
+      );
+    };
+    window.addEventListener('resize', update);
+    return () => window.removeEventListener('resize', update);
+  }, []);
 
   const isInActiveBattle = Boolean(battle && !battle.ended);
 
@@ -1227,12 +1242,16 @@ export const StoryView: React.FC = () => {
             value={input}
             onChange={e => setInput(e.target.value)}
             onKeyDown={e => {
-              if (e.key === 'Enter' && !e.shiftKey) {
+              if (!isCompactMobile && e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 handleSend();
               }
             }}
-            placeholder="输入你的行动或对话（Enter 发送，Shift+Enter 换行；触发战斗时将自动切入原版回合制引擎）..."
+            placeholder={
+              isCompactMobile
+                ? '输入你的行动或对话…（点右侧「行动」发送）'
+                : '输入你的行动或对话（Enter 发送，Shift+Enter 换行）'
+            }
             disabled={streaming}
           />
           <button
@@ -1828,32 +1847,96 @@ export const StoryView: React.FC = () => {
           );
         })()}
 
-        {hudSubTab === 'quests' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 9, fontSize: 12.5 }}>
-            <div className="card" style={{ padding: 11 }}>
-              <div style={{ fontWeight: 800, color: 'var(--gold)', marginBottom: 4 }}>
-                <ScrollText size={13} style={{ verticalAlign: 'middle' }} /> 主线考验
+        {hudSubTab === 'quests' && (() => {
+          const splitDisplayItems = (raw: string | string[] | undefined): string[] => {
+            if (!raw) return [];
+            const arr = Array.isArray(raw) ? raw : [raw];
+            const out: string[] = [];
+            for (const entry of arr) {
+              if (typeof entry !== 'string') continue;
+              for (const part of entry.split(/[;；\r\n]+/)) {
+                const clean = part.replace(/^[\s•·\-*]+/, '').trim();
+                if (clean) out.push(clean);
+              }
+            }
+            return out;
+          };
+          const sideItems = splitDisplayItems(state.quests.side);
+          const legendItems = splitDisplayItems(state.quests.legend);
+          const nearbyItems = splitDisplayItems(state.worldEvents.nearby);
+          const newsItems = splitDisplayItems(state.worldEvents.regionNews);
+          const areaItems = splitDisplayItems(state.worldEvents.areaEvents);
+          return (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 9, fontSize: 12.5 }}>
+              <div className="card" style={{ padding: 11 }}>
+                <div style={{ fontWeight: 800, color: 'var(--gold)', marginBottom: 4 }}>
+                  <ScrollText size={13} style={{ verticalAlign: 'middle' }} /> 主线考验
+                </div>
+                <div style={{ lineHeight: 1.55 }}>{state.quests.main || '暂无'}</div>
               </div>
-              <div>{state.quests.main || '暂无'}</div>
-            </div>
-            <div className="card" style={{ padding: 11 }}>
-              <div style={{ fontWeight: 800, color: 'var(--accent)', marginBottom: 4 }}>支线委托</div>
-              {state.quests.side.map((q, i) => (
-                <div key={i} style={{ marginBottom: 4 }}>• {q}</div>
-              ))}
-            </div>
-            <div className="card" style={{ padding: 11 }}>
-              <div style={{ fontWeight: 800, color: 'var(--purple)', marginBottom: 4 }}>传说与世界动态</div>
-              {state.quests.legend.map((q, i) => (
-                <div key={i} style={{ marginBottom: 4 }}>✦ {q}</div>
-              ))}
-              <div style={{ marginTop: 8, fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                <div>附近：{state.worldEvents.nearby}</div>
-                <div>新闻：{state.worldEvents.regionNews}</div>
+              <div className="card" style={{ padding: 11 }}>
+                <div style={{ fontWeight: 800, color: 'var(--accent)', marginBottom: 6 }}>支线委托</div>
+                {sideItems.length === 0 ? (
+                  <div style={{ color: 'var(--text-muted)' }}>暂无</div>
+                ) : (
+                  sideItems.map((q, i) => (
+                    <div key={i} style={{ marginBottom: i === sideItems.length - 1 ? 0 : 6, lineHeight: 1.55 }}>
+                      • {q}
+                    </div>
+                  ))
+                )}
+              </div>
+              <div className="card" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontWeight: 800, color: 'var(--purple)' }}>传说与世界动态</div>
+                {legendItems.length > 0 && (
+                  <div>
+                    {legendItems.map((q, i) => (
+                      <div key={i} style={{ marginBottom: i === legendItems.length - 1 ? 0 : 5, lineHeight: 1.55 }}>
+                        ✦ {q}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div>
+                    <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: 2 }}>附近动态</div>
+                    {nearbyItems.length === 0 ? (
+                      <div style={{ color: 'var(--text-muted)' }}>周边暂平静</div>
+                    ) : (
+                      nearbyItems.map((item, i) => (
+                        <div key={i} style={{ marginBottom: i === nearbyItems.length - 1 ? 0 : 4, lineHeight: 1.5 }}>
+                          • {item}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  <div>
+                    <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: 2 }}>地区新闻</div>
+                    {newsItems.length === 0 ? (
+                      <div style={{ color: 'var(--text-muted)' }}>暂无最新播报</div>
+                    ) : (
+                      newsItems.map((item, i) => (
+                        <div key={i} style={{ marginBottom: i === newsItems.length - 1 ? 0 : 4, lineHeight: 1.5 }}>
+                          📰 {item}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                  {areaItems.length > 0 && (
+                    <div>
+                      <div style={{ fontWeight: 800, color: 'var(--text-primary)', marginBottom: 2 }}>区域事件</div>
+                      {areaItems.map((item, i) => (
+                        <div key={i} style={{ marginBottom: i === areaItems.length - 1 ? 0 : 4, lineHeight: 1.5 }}>
+                          • {item}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         {hudSubTab === 'npc' && (
           <div className="card" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>

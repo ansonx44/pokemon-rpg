@@ -21,6 +21,7 @@ import {
   Download,
   Edit3,
   Smartphone,
+  User,
 } from 'lucide-react';
 import type {
   AiProfilesMap,
@@ -409,7 +410,10 @@ export const SettingsView: React.FC = () => {
               <Sliders size={14} /> 预设包管理 ({presetPacks.length})
             </button>
             <button className={`btn ${subTab === 'saves' ? 'btn-primary' : ''}`} onClick={() => setSubTab('saves')}>
-              <Save size={14} /> 存档与档案
+              <Save size={14} /> 本地存档
+            </button>
+            <button className={`btn ${subTab === 'personas' ? 'btn-primary' : ''}`} onClick={() => setSubTab('personas')}>
+              <User size={14} /> User 档案
             </button>
             <button className={`btn ${subTab === 'mobile' ? 'btn-primary' : ''}`} onClick={() => setSubTab('mobile')}>
               <Smartphone size={14} /> 手机与同步
@@ -447,9 +451,9 @@ export const SettingsView: React.FC = () => {
             </div>
 
             {/* Model input + Active Fetch Models button + Dropdown picker */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+            <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4, flexWrap: 'wrap', gap: 6 }}>
                   <label style={{ fontSize: 12, fontWeight: 700 }}>模型名称 (Model · 可主动获取或手填)</label>
                   <button
                     type="button"
@@ -518,7 +522,7 @@ export const SettingsView: React.FC = () => {
             </div>
 
             {activeProvider === 'vertex' && (
-              <div className="card" style={{ padding: 14, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div className="card mobile-stack-grid" style={{ padding: 14, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
                 <div>
                   <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>Vertex 模型家族</label>
                   <select className="select" value={currentAi.vertexModelFamily} onChange={e => patchCurrentAi({ vertexModelFamily: e.target.value as any })}>
@@ -651,7 +655,7 @@ export const SettingsView: React.FC = () => {
               </div>
 
               {(judgeAi.mode || (judgeAi.useSeparateModel ? 'separate' : 'disabled')) === 'separate' && (
-                <div style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 10 }}>
+                <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 10 }}>
                   <div>
                     <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>小 AI 接口（自动复用该接口已存凭证）</label>
                     <select
@@ -669,6 +673,7 @@ export const SettingsView: React.FC = () => {
                     <div style={{ display: 'flex', gap: 6 }}>
                       <input
                         className="input"
+                        style={{ flex: 1, minWidth: 0 }}
                         value={judgeAi.model}
                         onChange={e => patchJudgeAi({ model: e.target.value })}
                         placeholder="如 gemini-3-flash-preview / gpt-4.1-mini / claude-haiku-4-5"
@@ -1155,7 +1160,7 @@ export const SettingsView: React.FC = () => {
 
                     {isEditing && (
                       <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px 130px', gap: 8 }}>
+                        <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 120px 130px', gap: 8 }}>
                           <input
                             className="input"
                             value={blk.name}
@@ -1217,12 +1222,9 @@ export const SettingsView: React.FC = () => {
         )}
 
         {/* ==================== 3. SAVES & INDEPENDENT USER PERSONAS ==================== */}
-        {subTab === 'saves' && (() => {
-          const editingPersona = personas.find(p => p.id === selectedPersonaId) || personas[0] || null;
-          const boundPersonaId = currentSave?.personaId || activePersonaId;
-          return (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 14 }}>
-            {/* LEFT: Independent Game Saves */}
+        {subTab === 'saves' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            {/* Independent Game Saves */}
             <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                 <strong>💾 本地游戏存档 (data/saves)</strong>
@@ -1349,7 +1351,35 @@ export const SettingsView: React.FC = () => {
               ))}
             </div>
 
-            {/* RIGHT: Independent User Persona Profiles (Decoupled from Saves; No Identity/Aura Cheat Editing!) */}
+            {/* Hidden / Collapsible Developer & Cheat Mode Drawer at bottom of Saves tab */}
+            <details style={{ marginTop: 4, opacity: 0.85 }}>
+              <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--text-muted)', userSelect: 'none' }}>
+                🔧 高级调试选项（作弊模式：{config.cheatMode ? '已开启' : '关闭'}）
+              </summary>
+              <div className="card" style={{ marginTop: 8, padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  <strong style={{ color: 'var(--gold)' }}>作弊 / 自由试炼模式</strong>：开启后将解锁「图鉴直接将任意宝可梦编入队伍（含搭档/非法特性）」、「剧情与战斗页快捷挑战小霞/竹兰/帝牙卢卡/野外遭遇」以及「地图一键瞬移」。默认关闭以保持原汁原味冒险体验。
+                </div>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 800, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(config.cheatMode)}
+                    onChange={async e => {
+                      await updateConfig({ cheatMode: e.target.checked });
+                      showToast(e.target.checked ? '已开启作弊模式（图鉴加队 & 快捷试炼已解锁）' : '已关闭作弊模式，恢复正常冒险体验');
+                    }}
+                  />
+                  启用作弊模式
+                </label>
+              </div>
+            </details>
+          </div>
+        )}
+
+        {subTab === 'personas' && (() => {
+          const editingPersona = personas.find(p => p.id === selectedPersonaId) || personas[0] || null;
+          const boundPersonaId = currentSave?.personaId || activePersonaId;
+          return (
             <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 11 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <div>
@@ -1401,7 +1431,7 @@ export const SettingsView: React.FC = () => {
 
               {editingPersona && (
                 <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 9 }}>
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 8 }}>
+                  <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 110px', gap: 8 }}>
                     <div>
                       <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 3 }}>User 档名称 / 主角名</label>
                       <input
@@ -1504,30 +1534,6 @@ export const SettingsView: React.FC = () => {
                 </div>
               )}
             </div>
-
-            {/* Hidden / Collapsible Developer & Cheat Mode Drawer at bottom of Saves tab */}
-            <details style={{ gridColumn: '1 / -1', marginTop: 4, opacity: 0.85 }}>
-              <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--text-muted)', userSelect: 'none' }}>
-                🔧 高级调试选项（作弊模式：{config.cheatMode ? '已开启' : '关闭'}）
-              </summary>
-              <div className="card" style={{ marginTop: 8, padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  <strong style={{ color: 'var(--gold)' }}>作弊 / 自由试炼模式</strong>：开启后将解锁「图鉴直接将任意宝可梦编入队伍（含搭档/非法特性）」、「剧情与战斗页快捷挑战小霞/竹兰/帝牙卢卡/野外遭遇」以及「地图一键瞬移」。默认关闭以保持原汁原味冒险体验。
-                </div>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 800, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(config.cheatMode)}
-                    onChange={async e => {
-                      await updateConfig({ cheatMode: e.target.checked });
-                      showToast(e.target.checked ? '已开启作弊模式（图鉴加队 & 快捷试炼已解锁）' : '已关闭作弊模式，恢复正常冒险体验');
-                    }}
-                  />
-                  启用作弊模式
-                </label>
-              </div>
-            </details>
-          </div>
           );
         })()}
       </div>

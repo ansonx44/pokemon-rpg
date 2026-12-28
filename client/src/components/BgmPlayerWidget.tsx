@@ -79,7 +79,9 @@ function readBool(key: string, fallback: boolean): boolean {
 
 function readNum(key: string, fallback: number): number {
   try {
-    const v = Number(localStorage.getItem(key));
+    const raw = localStorage.getItem(key);
+    if (raw === null || raw.trim() === '') return fallback;
+    const v = Number(raw);
     if (Number.isFinite(v) && v >= 0 && v <= 1) return v;
   } catch {
     // ignore
@@ -172,7 +174,25 @@ export const BgmPlayerWidget: React.FC = () => {
   const [panelTab, setPanelTab] = useState<'candidates' | 'curated' | 'local'>('curated');
 
   const [volume, setVolume] = useState(() => readNum(LS_VOL, 0.35));
+  const lastNonZeroVolRef = useRef<number>(volume > 0 ? volume : 0.35);
   const [muted, setMuted] = useState(() => readBool(LS_MUTED, false));
+
+  useEffect(() => {
+    if (volume > 0) {
+      lastNonZeroVolRef.current = volume;
+    }
+  }, [volume]);
+
+  const toggleMute = useCallback(() => {
+    if (muted || volume === 0) {
+      setMuted(false);
+      if (volume <= 0) {
+        setVolume(lastNonZeroVolRef.current > 0 ? lastNonZeroVolRef.current : 0.35);
+      }
+    } else {
+      setMuted(true);
+    }
+  }, [muted, volume]);
   const [sfxEnabled, setSfxEnabled] = useState(() => sfx.isEnabled());
   const [sfxVolume, setSfxVolume] = useState(() => sfx.getVolume());
   const [autoFollow, setAutoFollow] = useState(() => readBool(LS_AUTO, true));
@@ -877,8 +897,8 @@ export const BgmPlayerWidget: React.FC = () => {
                     type="button"
                     className="btn"
                     style={{ padding: '4px 6px' }}
-                    title={muted ? '取消静音' : '静音'}
-                    onClick={() => setMuted(v => !v)}
+                    title={muted || volume === 0 ? '取消静音' : '静音'}
+                    onClick={toggleMute}
                   >
                     {muted || volume === 0 ? <VolumeX size={13} /> : <Volume2 size={13} />}
                   </button>
@@ -1148,8 +1168,8 @@ export const BgmPlayerWidget: React.FC = () => {
             <button
               type="button"
               className="bgm-mini-icon"
-              title={muted ? '取消静音' : '静音'}
-              onClick={() => setMuted(v => !v)}
+              title={muted || volume === 0 ? '取消静音' : '静音'}
+              onClick={toggleMute}
             >
               {muted || volume === 0 ? <VolumeX size={13} /> : <Volume2 size={13} />}
             </button>

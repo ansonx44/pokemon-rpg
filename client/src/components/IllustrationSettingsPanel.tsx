@@ -678,7 +678,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
         </div>
 
         {ill.separateLlmMode === 'provider_profile' && (
-          <div style={{ display: 'grid', gridTemplateColumns: '200px 1fr', gap: 10 }}>
+          <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '200px 1fr', gap: 10 }}>
             <div>
               <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>复用接口档案</label>
               <select
@@ -705,7 +705,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
         )}
 
         {ill.separateLlmMode === 'custom_openai' && (
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 220px', gap: 10 }}>
+          <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 220px', gap: 10 }}>
             <div>
               <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>Base URL（含 /v1）</label>
               <input
@@ -742,7 +742,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
           </div>
         )}
 
-        <div style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 12, alignItems: 'center' }}>
+        <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 12, alignItems: 'center' }}>
           <div>
             <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
               参考历史楼层数：{ill.historyDepth ?? 2} 层
@@ -893,7 +893,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
                 background: 'rgba(15, 23, 42, 0.04)',
               }}
             >
-              <div style={{ display: 'grid', gridTemplateColumns: '150px 1fr 1fr', gap: 8 }}>
+              <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '150px 1fr 1fr', gap: 8 }}>
                 <div>
                   <label style={{ fontSize: 11, fontWeight: 700, display: 'block', marginBottom: 3 }}>工具名模式</label>
                   <select
@@ -959,7 +959,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
                   </button>
                 </div>
                 {toolCfg.fields.map((f, fIdx) => (
-                  <div key={fIdx} style={{ display: 'grid', gridTemplateColumns: '160px 1fr 100px 28px', gap: 6, alignItems: 'center' }}>
+                  <div key={fIdx} className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '160px 1fr 100px 28px', gap: 6, alignItems: 'center' }}>
                     <input
                       className="input"
                       style={{ fontSize: 11.5 }}
@@ -1203,7 +1203,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
           </div>
 
           {/* Active preset name + description */}
-          <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: 8 }}>
+          <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: 8 }}>
             <div>
               <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 3 }}>当前预设名称</label>
               <input
@@ -1370,7 +1370,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
 
                   {isExpanded && (
                     <div style={{ marginTop: 9, paddingTop: 9, borderTop: '1px dashed var(--border-color)', display: 'flex', flexDirection: 'column', gap: 8 }}>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 130px 130px', gap: 8 }}>
+                      <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 130px 130px', gap: 8 }}>
                         <div>
                           <label style={{ fontSize: 11, fontWeight: 700, display: 'block', marginBottom: 3 }}>条目名称</label>
                           <input
@@ -1416,7 +1416,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
                       </div>
 
                       {entry.triggerMode === 'keyword' && (
-                        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                        <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                           <div>
                             <label style={{ fontSize: 11, fontWeight: 700, display: 'block', marginBottom: 3 }}>
                               OR 触发关键词（逗号分隔，正文命中任一即注入）
@@ -1507,7 +1507,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
           </div>
         )}
 
-        <div style={{ display: 'grid', gridTemplateColumns: '1.3fr 0.7fr', gap: 10 }}>
+        <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1.3fr 0.7fr', gap: 10 }}>
           <div>
             <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
               NovelAI Persistent API Token（仅保存于本地 data/config.json）
@@ -1515,12 +1515,13 @@ export const IllustrationSettingsPanel: React.FC = () => {
             <div style={{ display: 'flex', gap: 5 }}>
               <input
                 className="input"
+                style={{ flex: 1, minWidth: 0 }}
                 type={showNaiKey ? 'text' : 'password'}
                 value={ill.naiApiKey}
                 onChange={e => patchIll({ naiApiKey: e.target.value })}
                 placeholder="pst-xxxxxxxxxxxxxxxxxxxxxxxx..."
               />
-              <button type="button" className="btn" style={{ padding: '0 9px' }} onClick={() => setShowNaiKey(v => !v)}>
+              <button type="button" className="btn" style={{ padding: '0 9px', flexShrink: 0 }} onClick={() => setShowNaiKey(v => !v)}>
                 {showNaiKey ? <EyeOff size={14} /> : <Eye size={14} />}
               </button>
             </div>
@@ -1532,6 +1533,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
             <div style={{ display: 'flex', gap: 5 }}>
               <input
                 className="input"
+                style={{ flex: 1, minWidth: 0 }}
                 value={ill.naiBaseUrl}
                 onChange={e => patchIll({ naiBaseUrl: e.target.value })}
                 placeholder="https://image.novelai.net"
@@ -1798,7 +1800,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
           ))}
         </div>
 
-        <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: 10 }}>
+        <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: 10 }}>
           <div>
             <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>当前画风名称</label>
             <input
@@ -1896,7 +1898,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
         />
 
         {sampleResult && (
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(240px, 380px) 1fr', gap: 14, alignItems: 'start', marginTop: 4 }}>
+          <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(240px, 380px) 1fr', gap: 14, alignItems: 'start', marginTop: 4 }}>
             <img
               src={sampleResult.dataUrl}
               alt="NovelAI 画风测试样图"
