@@ -983,6 +983,19 @@ export interface PendingBattleTrigger {
   reason?: string;
 }
 
+export interface NearbyPokemonEntry {
+  id: string;
+  speciesId: string;
+  speciesNum?: number;
+  nameCn: string;
+  nameEn?: string;
+  count: number;
+  shiny: boolean;
+  status: string;
+  level?: number;
+  note?: string;
+}
+
 export interface TrainerStateSnapshot {
   trainer: {
     name: string;
@@ -1026,6 +1039,7 @@ export interface TrainerStateSnapshot {
     regionNews: string;
     areaEvents: string;
   };
+  nearbyPokemon?: NearbyPokemonEntry[];
 }
 
 export interface GameSave {

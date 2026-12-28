@@ -498,6 +498,11 @@ export const api = {
       `/api/saves/${encodeURIComponent(saveId)}/pokemon/${encodeURIComponent(uid)}/moves`,
       { method: 'PUT', body: JSON.stringify({ moves }) },
     ),
+  scanNearbyPokemon: (saveId: string) =>
+    req<{ save: GameSave; nearbyPokemon: any[] }>(
+      `/api/saves/${encodeURIComponent(saveId)}/nearby-pokemon/scan`,
+      { method: 'POST' },
+    ),
   toggleSaveBadge: (saveId: string, badgeId: string, owned: boolean) =>
     req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/badges/toggle`, {
       method: 'PUT',

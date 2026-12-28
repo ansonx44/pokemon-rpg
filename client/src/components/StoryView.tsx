@@ -318,6 +318,8 @@ export const StoryView: React.FC = () => {
   const [auraEditStats, setAuraEditStats] = useState<BattleStatKey[]>([]);
   const [boxModalOpen, setBoxModalOpen] = useState(false);
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
+  const [radarScanning, setRadarScanning] = useState(false);
+  const [radarOpen, setRadarOpen] = useState(true);
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [badgeModalOpen, setBadgeModalOpen] = useState(false);
   const [galleryModalOpen, setGalleryModalOpen] = useState(false);
@@ -1181,6 +1183,9 @@ export const StoryView: React.FC = () => {
               }}
             >
               <Backpack size={12} /> 状态/队伍 ({state.party.length}/6)
+              {(state.nearbyPokemon || []).some(p => p.shiny) && (
+                <span title="附近雷达探测到稀有闪光宝可梦！" style={{ marginLeft: 3 }}>✨</span>
+              )}
             </button>
           </div>
 
@@ -1740,6 +1745,151 @@ export const StoryView: React.FC = () => {
                     </span>
                   ) : null}
                 </button>
+              );
+            })()}
+
+            {/* Card 14.5 Nearby Wild Pokémon Radar */}
+            {(() => {
+              const nearbyList = state.nearbyPokemon || [];
+              const hasShiny = nearbyList.some(p => p.shiny);
+              const handleScanNearby = async () => {
+                if (radarScanning || !currentSave) return;
+                setRadarScanning(true);
+                sfx.play('click');
+                try {
+                  const res = await api.scanNearbyPokemon(currentSave.id);
+                  setCurrentSave(res.save);
+                  const foundShiny = (res.nearbyPokemon || []).some((p: any) => p.shiny);
+                  if (foundShiny) {
+                    sfx.play('medal');
+                    showToast('✨ 宝可雷达发出金色蜂鸣！附近探测到稀有闪光宝可梦！');
+                  } else {
+                    showToast(`📡 探测完成：在「${state.environment.location}」周边发现 ${res.nearbyPokemon.length} 种野生宝可梦`);
+                  }
+                } catch (err: any) {
+                  showToast(`雷达扫描失败：${err?.message || err}`);
+                } finally {
+                  setRadarScanning(false);
+                }
+              };
+
+              return (
+                <div className={`card nearby-radar-card ${hasShiny ? 'has-shiny' : ''}`}>
+                  <div className="nearby-radar-head">
+                    <button
+                      type="button"
+                      className="nearby-radar-toggle"
+                      onClick={() => setRadarOpen(v => !v)}
+                    >
+                      <span>📡 附近宝可梦</span>
+                      <span className="tag-badge" style={{ fontSize: 10, padding: '0 6px' }}>
+                        {nearbyList.length} 种{hasShiny ? ' · ✨闪光' : ''}
+                      </span>
+                      {radarOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '2px 7px', fontSize: 11 }}
+                      disabled={radarScanning}
+                      title="按当前地点生态与队伍等级本地扫描刷新（0 Token）"
+                      onClick={() => void handleScanNearby()}
+                    >
+                      <RotateCcw size={11} /> {radarScanning ? '扫描中' : '扫描'}
+                    </button>
+                  </div>
+
+                  {radarOpen && (
+                    <div className="nearby-radar-body">
+                      {nearbyList.length === 0 ? (
+                        <div className="nearby-radar-empty">
+                          <div>推进剧情时 AI 会自动更新附近野生生态，也可以点击右上角「扫描」立刻探测当前区域！</div>
+                        </div>
+                      ) : (
+                        nearbyList.map(mon => {
+                          const targetLv = mon.level || Math.max(5, Math.round(
+                            state.party.length > 0
+                              ? state.party.reduce((s, p) => s + (p.level || 5), 0) / state.party.length
+                              : 10,
+                          ));
+                          return (
+                            <div
+                              key={mon.id}
+                              className={`nearby-mon-row ${mon.shiny ? 'is-shiny' : ''}`}
+                            >
+                              <PokemonSprite
+                                speciesId={mon.speciesId}
+                                num={mon.speciesNum}
+                                shiny={mon.shiny}
+                                pixel={isPixel}
+                                size={42}
+                                zoom={isPixel ? 1.45 : 1.08}
+                              />
+                              <div className="nearby-mon-info">
+                                <div className="nearby-mon-title">
+                                  <span>
+                                    {mon.shiny ? '✨ ' : ''}
+                                    {mon.nameCn}
+                                  </span>
+                                  {mon.count > 1 && (
+                                    <span className="nearby-count-chip">×{mon.count}</span>
+                                  )}
+                                  {mon.level && (
+                                    <span className="nearby-lv-chip">Lv.{mon.level}</span>
+                                  )}
+                                </div>
+                                <div className="nearby-mon-sub">
+                                  <span className={mon.shiny ? 'story-hl-gold' : ''}>{mon.status || '普通'}</span>
+                                  {mon.note && <span> · {mon.note}</span>}
+                                </div>
+                              </div>
+                              <div className="nearby-mon-actions">
+                                <button
+                                  type="button"
+                                  className="btn"
+                                  style={{ padding: '2px 6px', fontSize: 10.5 }}
+                                  title="填入剧情输入框靠近观察或接触"
+                                  onClick={() => {
+                                    const desc = `我注意到附近的${mon.shiny ? '闪光' : ''}${mon.nameCn}${mon.count > 1 ? `群（约${mon.count}只）` : ''}，放轻脚步靠过去观察并试着接触。`;
+                                    setInput(desc);
+                                    setMobileHudOpen(false);
+                                    sfx.play('click');
+                                    window.setTimeout(() => composerRef.current?.focus(), 40);
+                                  }}
+                                >
+                                  遭遇
+                                </button>
+                                <button
+                                  type="button"
+                                  className="btn btn-danger"
+                                  style={{ padding: '2px 6px', fontSize: 10.5 }}
+                                  title="直接进入回合制野生对战与收服"
+                                  onClick={() => {
+                                    setMobileHudOpen(false);
+                                    sfx.play('battle_start');
+                                    void startQuickBattle({
+                                      presetBattle: 'wild',
+                                      kind: 'wild',
+                                      shiny: mon.shiny,
+                                      opponentName: `野生${mon.shiny ? '闪光' : ''}${mon.nameCn}`,
+                                      opponentTitle: state.environment.location,
+                                      speciesIds: [mon.speciesId],
+                                      levels: [targetLv],
+                                      fieldId: state.environment.fieldId,
+                                      reason: `在${state.environment.location}通过附近宝可梦雷达遭遇了${mon.shiny ? '稀有闪光' : '野生'}${mon.nameCn}`,
+                                    });
+                                  }}
+                                >
+                                  开战
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
               );
             })()}
           </div>

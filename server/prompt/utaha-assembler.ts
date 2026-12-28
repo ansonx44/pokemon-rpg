@@ -5,6 +5,7 @@ import type {
   BattleStatKey,
   BattleSummary,
   GameSave,
+  NearbyPokemonEntry,
   ParsedStoryMessage,
   PendingBattleTrigger,
   PokemonInstance,
@@ -628,6 +629,16 @@ function formatTrainerStateForPrompt(save: GameSave, lastBattle?: BattleSummary 
           .join(' / ')}${state.box.length > 18 ? ` …等共${state.box.length}只` : ''}`
       : '';
 
+  const nearbyMonLine =
+    Array.isArray(state.nearbyPokemon) && state.nearbyPokemon.length > 0
+      ? `附近野生宝可梦(${state.nearbyPokemon.length}种): ${state.nearbyPokemon
+          .map(
+            p =>
+              `${p.shiny ? '✨闪光' : ''}${p.nameCn}${p.count > 1 ? `×${p.count}` : ''}${p.level ? `(Lv.${p.level})` : ''}[${p.status || '普通'}]`,
+          )
+          .join('、')}`
+      : '';
+
   const awardReferenceBlock = buildAwardReferencePromptBlock(save);
 
   return [
@@ -643,6 +654,7 @@ function formatTrainerStateForPrompt(save: GameSave, lastBattle?: BattleSummary 
     `人际关系：${relLines.join('；') || '暂无'}`,
     `任务：主线[${state.quests.main || '暂无'}] | 支线[${state.quests.side.join('；') || '暂无'}] | 传说[${state.quests.legend.join('；') || '暂无'}]`,
     `世界事件：附近[${state.worldEvents.nearby || '平静'}] | 地区新闻[${state.worldEvents.regionNews || '无'}] | 区域动态[${state.worldEvents.areaEvents || '无'}]`,
+    nearbyMonLine,
     awardReferenceBlock ? `\n${awardReferenceBlock}` : '',
     lastBattle ? `\n<recent_battle_report>\n${lastBattle.narrativeBrief}\n</recent_battle_report>` : '',
     '</current_game_state>',
@@ -969,6 +981,16 @@ export interface StatePatchPayload {
   worldNearby?: string;
   worldNews?: string;
   worldArea?: string;
+  nearbyPokemon?: {
+    speciesId?: string;
+    nameCn?: string;
+    nameEn?: string;
+    count?: number;
+    shiny?: boolean;
+    status?: string;
+    level?: number;
+    note?: string;
+  }[];
   customAura?: {
     rank?: AuraRank;
     title: string;
@@ -1889,8 +1911,180 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
     }
   }
 
+  // Nearby wild Pokémon radar list (Card 14.5: refreshed by AI according to current scene)
+  if (Array.isArray(patch.nearbyPokemon)) {
+    store.load();
+    const cleaned: NearbyPokemonEntry[] = [];
+    for (let i = 0; i < patch.nearbyPokemon.length && cleaned.length < 8; i++) {
+      const entry = patch.nearbyPokemon[i];
+      if (!entry) continue;
+      const query = (entry.speciesId || entry.nameEn || entry.nameCn || '').trim();
+      if (!query) continue;
+      const sp = store.findSpecies(query);
+      if (!sp && !entry.nameCn?.trim()) continue;
+      const speciesId = sp?.id || String(entry.speciesId || entry.nameEn || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (!speciesId) continue;
+      cleaned.push({
+        id: `near_${i + 1}_${speciesId}`,
+        speciesId,
+        speciesNum: sp?.num,
+        nameCn: entry.nameCn?.trim() || sp?.nameCn || speciesId,
+        nameEn: entry.nameEn?.trim() || sp?.name.toLowerCase() || speciesId,
+        count: Math.max(1, Math.min(99, Math.round(Number(entry.count) || 1))),
+        shiny: Boolean(entry.shiny),
+        status: String(entry.status || '普通').trim().slice(0, 12) || '普通',
+        level:
+          typeof entry.level === 'number' && Number.isFinite(entry.level)
+            ? Math.max(1, Math.min(100, Math.round(entry.level)))
+            : undefined,
+        note: typeof entry.note === 'string' && entry.note.trim() ? entry.note.trim().slice(0, 40) : undefined,
+      });
+    }
+    next.nearbyPokemon = cleaned;
+  }
+
   // Sync Card 14.5 Wild Pokemon Totem Ascension (5 Wild Charms -> Slot #1 self Pokemon becomes Totem HP x2)
   syncWildTotemBossStatus(next);
 
   return next;
+}
+
+/**
+ * Safety net when the AI forgets to emit `"healParty": true` after a completed
+ * Pokémon Center / Nurse Joy / inn overnight rest scene in prose.
+ */
+export function autoHealPartyFromStoryIfMatched(
+  state: TrainerStateSnapshot,
+  ctx: { userInput?: string; prose?: string; patch?: StatePatchPayload },
+): boolean {
+  if (!state?.party || state.party.length === 0) return false;
+  const p = ctx.patch;
+  // Respect explicit AI healing / HP / status instructions
+  if (p?.healParty !== undefined) return false;
+  if (
+    Array.isArray(p?.partyUpdate) &&
+    p.partyUpdate.some(
+      u =>
+        u.fullHeal ||
+        u.cureStatus ||
+        typeof u.currentHp === 'number' ||
+        typeof u.hpDelta === 'number' ||
+        typeof u.hpPercent === 'number' ||
+        typeof u.status === 'string',
+    )
+  ) {
+    return false;
+  }
+
+  const user = String(ctx.userInput || '');
+  const prose = String(ctx.prose || '');
+  const loc = String(state.environment?.location || '');
+  const combinedCtx = `${user}\n${loc}\n${prose}`;
+
+  const isHealVenue = /宝可梦中心|精灵中心|乔伊|回复机|恢复机|治疗机|疗养|旅馆|露营过夜|住宿|休息一晚/.test(combinedCtx);
+  if (!isHealVenue) return false;
+
+  // Exclude negated / interrupted healing scenes
+  const negated = /还没(?:有)?(?:来得及|进行|完成)?(?:治疗|恢复|治好)|无法(?:治疗|恢复)|停电|暂未恢复|设备故障|暂停开放|排队等待/.test(prose);
+  if (negated) return false;
+
+  const confirmedHealed =
+    /(?:完全|全部|全都|重新|彻底|顺利)?(?:恢复|回复)(?:了)?(?:活力|精神|体力|健康|如初|满血|满状态|元气|正常)|已经痊愈|伤势(?:已经)?(?:痊愈|治愈|好转)|充满(?:了)?(?:活力|元气|精神)|元气满满|全员(?:恢复|痊愈|精神)|治疗(?:完成|结束|完毕)|恢复机器.{0,16}(?:光芒|提示音|叮|闪烁|完成)|叮叮.{0,8}恢复|精灵球.{0,18}(?:亮起|发出|光芒|恢复)|好好睡了一觉|一夜(?:安眠|好眠|休整)|第二天(?:清晨|早上|醒来)/.test(
+      prose,
+    );
+  if (!confirmedHealed) return false;
+
+  const cmdLv = state.trainer?.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
+  let changed = false;
+  for (const mon of state.party) {
+    if (typeof mon.maxHp !== 'number' || mon.maxHp <= 0) {
+      recalcMonHp(mon, cmdLv, false);
+    }
+    const maxHp = mon.maxHp || 1;
+    if ((mon.currentHp ?? maxHp) < maxHp || Boolean(mon.status)) {
+      mon.currentHp = maxHp;
+      mon.status = '';
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+const BIOME_TYPE_POOL: Record<string, string[]> = {
+  dense_forest: ['Grass', 'Bug', 'Poison', 'Fairy', 'Normal'],
+  wind_valley: ['Flying', 'Normal', 'Electric', 'Dragon'],
+  ice_rink: ['Ice', 'Water', 'Steel', 'Ghost'],
+  flooded_cave: ['Water', 'Rock', 'Ground', 'Poison'],
+  volcanic_crater: ['Fire', 'Rock', 'Ground', 'Dark'],
+  ancient_ruins: ['Psychic', 'Ghost', 'Rock', 'Ground', 'Steel'],
+  urban_street: ['Normal', 'Electric', 'Dark', 'Poison', 'Steel', 'Fairy'],
+  standard: ['Normal', 'Grass', 'Water', 'Fire', 'Bug', 'Flying'],
+};
+
+const NEARBY_BEHAVIORS = ['普通', '悠闲觅食', '警惕观望', '群居活动', '打盹休息', '追逐嬉戏', '巡逻领地', '好奇探头'];
+
+/** Local 0-Token Poké-Radar scan matching current region/field ecology & party level band */
+export function scanLocalNearbyPokemon(state: TrainerStateSnapshot): NearbyPokemonEntry[] {
+  store.load();
+  const fieldId = state.environment.fieldId || 'standard';
+  const locText = `${state.environment.region || ''} ${state.environment.location || ''}`;
+
+  let wantedTypes = BIOME_TYPE_POOL[fieldId] || BIOME_TYPE_POOL.standard;
+  if (/矿|洞|岩|山|窟|崖/.test(locText)) wantedTypes = ['Rock', 'Ground', 'Steel', 'Dark', 'Fighting'];
+  else if (/海|湖|港|湾|河|泉|岛|水/.test(locText)) wantedTypes = ['Water', 'Flying', 'Ice', 'Dragon'];
+  else if (/森|林|草|园|野|花/.test(locText)) wantedTypes = ['Grass', 'Bug', 'Fairy', 'Normal', 'Poison'];
+  else if (/塔|遗迹|庙|殿|墓|城/.test(locText)) wantedTypes = ['Ghost', 'Psychic', 'Rock', 'Steel', 'Dark'];
+  else if (/火山|炉|漠|砂/.test(locText)) wantedTypes = ['Fire', 'Ground', 'Rock'];
+  else if (/雪|冰|峰|冻/.test(locText)) wantedTypes = ['Ice', 'Water', 'Flying'];
+
+  const partyLevels = (state.party || []).map(p => p.level || 5).sort((a, b) => a - b);
+  const avgLv =
+    partyLevels.length > 0
+      ? partyLevels.reduce((s, n) => s + n, 0) / partyLevels.length
+      : Math.max(5, Math.min(35, state.trainer.commandLevel || 10));
+
+  const candidates = store.speciesList.filter(sp => {
+    if (!sp || sp.num <= 0 || sp.num > 1025) return false;
+    if (/mega|gmax|totem|alola|galar|hisui|paldea/i.test(sp.id) && sp.id.includes('-')) return false;
+    const bst =
+      (sp.baseStats?.hp || 0) +
+      (sp.baseStats?.atk || 0) +
+      (sp.baseStats?.def || 0) +
+      (sp.baseStats?.spa || 0) +
+      (sp.baseStats?.spd || 0) +
+      (sp.baseStats?.spe || 0);
+    // Avoid spawning legendaries/box-art mythicals on routine radar scans
+    if (bst > 540 || bst < 180) return false;
+    if (avgLv < 20 && bst > 430) return false;
+    return sp.types.some(t => wantedTypes.includes(t));
+  });
+
+  const pool = candidates.length >= 8 ? candidates : store.speciesList.filter(sp => sp.num >= 1 && sp.num <= 493);
+  const targetCount = 3 + Math.floor(Math.random() * 3); // 3~5 species
+  const picked = new Set<string>();
+  const out: NearbyPokemonEntry[] = [];
+  let guard = 0;
+
+  while (out.length < targetCount && guard < 80) {
+    guard++;
+    const sp = pool[Math.floor(Math.random() * pool.length)];
+    if (!sp || picked.has(sp.id)) continue;
+    picked.add(sp.id);
+    const shiny = Math.random() < 0.04; // Fun rare shiny blip!
+    const lvSpread = Math.floor(Math.random() * 7) - 3;
+    const level = Math.max(2, Math.min(100, Math.round(avgLv + lvSpread)));
+    const count = Math.random() < 0.25 ? 2 + Math.floor(Math.random() * 3) : 1;
+    out.push({
+      id: `scan_${Date.now().toString(36)}_${out.length + 1}_${sp.id}`,
+      speciesId: sp.id,
+      speciesNum: sp.num,
+      nameCn: sp.nameCn,
+      nameEn: sp.name.toLowerCase(),
+      count,
+      shiny,
+      status: shiny ? '✨稀有闪光现身' : count >= 2 ? '群居活动' : NEARBY_BEHAVIORS[Math.floor(Math.random() * NEARBY_BEHAVIORS.length)],
+      level,
+    });
+  }
+  return out;
 }

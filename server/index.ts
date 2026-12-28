@@ -107,11 +107,13 @@ import {
 import { fetchProviderModels, generateWithAi, type AiCompletionOptions, type ChatMessage } from './ai/providers';
 import {
   applyStatePatch,
+  autoHealPartyFromStoryIfMatched,
   buildStoryPromptMessages,
   inspectWorldbookEntries,
   parseAiStoryOutput,
   previewSystemPrompt,
   repairSaveMessagesIfNeeded,
+  scanLocalNearbyPokemon,
   syncWildTotemBossStatus,
 } from './prompt/utaha-assembler';
 import {
@@ -1830,6 +1832,15 @@ app.delete('/api/saves/:id/box/:uid', (req, res) => {
   res.json({ save: store.writeSave(save) });
 });
 
+app.post('/api/saves/:id/nearby-pokemon/scan', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const scanned = scanLocalNearbyPokemon(save.state);
+  save.state.nearbyPokemon = scanned;
+  const updated = store.writeSave(save);
+  res.json({ save: updated, nearbyPokemon: scanned });
+});
+
 app.put('/api/saves/:id/pokemon/:uid/moves', (req, res) => {
   const save = store.getSave(req.params.id);
   if (!save) return res.status(404).json({ error: '存档不存在' });
@@ -1953,6 +1964,11 @@ app.post('/api/story/turn', async (req, res) => {
       activePack.features.autoApplyTlPatch,
     );
     const updatedState = applyStatePatch(save.state, statePatch);
+    autoHealPartyFromStoryIfMatched(updatedState, {
+      userInput: userInput.trim(),
+      prose: parsed.prose,
+      patch: statePatch,
+    });
 
     const stateBeforeTurn = JSON.parse(JSON.stringify(save.state)) as TrainerStateSnapshot;
     const battleBeforeTurn = save.lastBattleSummary ? JSON.parse(JSON.stringify(save.lastBattleSummary)) : null;
@@ -2144,6 +2160,11 @@ app.post('/api/story/regenerate', async (req, res) => {
       activePack.features.autoApplyTlPatch,
     );
     const updatedState = applyStatePatch(baseState, statePatch);
+    autoHealPartyFromStoryIfMatched(updatedState, {
+      userInput,
+      prose: parsed.prose,
+      patch: statePatch,
+    });
 
     const isAbnormalFinish =
       result.finishReason && !/^(?:stop|end_turn)$/i.test(result.finishReason);
@@ -2284,7 +2305,7 @@ app.post('/api/battle/start', async (req, res) => {
         const wildPool = ['eevee', 'riolu', 'gible', 'ralts', 'dratini', 'scizor', 'zoroark', 'mimikyu', 'tinkaton'];
         const chosen = req.body?.speciesIds?.[0] || wildPool[Math.floor(Math.random() * wildPool.length)];
         const lv = req.body?.levels?.[0] || Math.max(5, baseLv - 2);
-        const isShiny = Math.random() < 0.15;
+        const isShiny = typeof req.body?.shiny === 'boolean' ? req.body.shiny : Math.random() < 0.15;
         config = {
           kind: 'wild',
           format: 'singles',
