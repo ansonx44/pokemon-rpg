@@ -15,6 +15,9 @@ import {
   Save,
   Trash2,
   RotateCcw,
+  Volume2,
+  VolumeX,
+  Music,
 } from 'lucide-react';
 import type {
   CustomUiColors,
@@ -25,16 +28,21 @@ import type {
   UiTheme,
 } from '@shared/types';
 import {
+  DEFAULT_STORY_FONT_SIZE,
   GENERATION_META,
+  MAX_STORY_FONT_SIZE,
+  MIN_STORY_FONT_SIZE,
   POKEMON_UI_THEMES,
   UI_PATTERN_OPTIONS,
   UI_STYLE_FAMILY_OPTIONS,
   createDefaultCustomUi,
   getUiThemeDef,
+  normalizeStoryFontSize,
   resolveActiveUiAppearance,
   type PokemonUiThemeDef,
 } from '@shared/ui-themes';
 import { useAppStore } from '../store';
+import { sfx } from '../utils/sfx';
 import { PokemonSprite } from './PokemonSprite';
 
 const PREVIEW_MONS = [
@@ -276,6 +284,8 @@ export const UiSettingsView: React.FC = () => {
     setTheme,
     setThemeMode,
     setSpriteStyle,
+    setStoryFontSize,
+    setBgmPlayerEnabled,
     setCustomUi,
     saveCustomUiSlots,
     showToast,
@@ -288,6 +298,7 @@ export const UiSettingsView: React.FC = () => {
   const [previewShiny, setPreviewShiny] = useState(false);
   const [previewBack, setPreviewBack] = useState(false);
   const [slotNameInput, setSlotNameInput] = useState('');
+  const [sfxEnabled, setSfxEnabled] = useState(() => sfx.isEnabled());
 
   const ui = useMemo(
     () =>
@@ -301,6 +312,9 @@ export const UiSettingsView: React.FC = () => {
   const activeDef = ui.themeDef;
   const isNight = config.themeMode === 'night';
   const usePixelSprite = config.spriteStyle === 'pixel';
+  const storyFontSize = normalizeStoryFontSize(config.storyFontSize);
+  const storyLineHeight = storyFontSize >= 18 ? 1.85 : 1.8;
+  const bgmPlayerEnabled = config.bgmPlayerEnabled !== false;
 
   const currentCustom: CustomUiConfig = useMemo(
     () => config.customUi || createDefaultCustomUi(config.theme),
@@ -402,7 +416,7 @@ export const UiSettingsView: React.FC = () => {
                 </span>
               </div>
               <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', marginTop: 4 }}>
-                当前基底：<strong style={{ color: 'var(--text-primary)' }}>{activeDef.nameCn}</strong> · {isNight ? '🌙 夜间风格' : '☀️ 日间风格'} · 图标：{usePixelSprite ? '👾 复古像素' : '🧊 3D 动图'}
+                当前基底：<strong style={{ color: 'var(--text-primary)' }}>{activeDef.nameCn}</strong> · {isNight ? '🌙 夜间风格' : '☀️ 日间风格'} · 图标：{usePixelSprite ? '👾 复古像素' : '🧊 3D 动图'} · 字号：{storyFontSize}px · 音乐盒：{bgmPlayerEnabled ? '开' : '关'}
               </div>
             </div>
             <button type="button" className="btn" style={{ padding: '5px 10px', fontSize: 12 }} onClick={handleRandomTheme}>
@@ -469,6 +483,175 @@ export const UiSettingsView: React.FC = () => {
                   onClick={() => setSpriteStyle('3d')}
                 >
                   <Box size={15} /> 3D 动图
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Story Prose Font Size Control (decoupled from theme) */}
+          <div className="ui-sprite-preview-box" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 11.5, fontWeight: 800, color: 'var(--text-secondary)' }}>
+                  剧情正文字体大小（独立于 UI 主题，实时生效）
+                </span>
+                <span className="tag-badge" style={{ fontSize: 11, padding: '1px 7px' }}>
+                  {storyFontSize}px
+                </span>
+              </div>
+              <button
+                type="button"
+                className={`btn ${storyFontSize !== DEFAULT_STORY_FONT_SIZE ? 'btn-gold' : ''}`}
+                style={{ padding: '2px 8px', fontSize: 11 }}
+                disabled={storyFontSize === DEFAULT_STORY_FONT_SIZE}
+                onClick={() => {
+                  sfx.play('click');
+                  void setStoryFontSize(DEFAULT_STORY_FONT_SIZE);
+                }}
+              >
+                <RotateCcw size={11} /> 恢复默认
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {[
+                { label: '小', size: 13 },
+                { label: '默认', size: 14.5 },
+                { label: '舒适', size: 16 },
+                { label: '大号', size: 18 },
+                { label: '特大', size: 21 },
+              ].map(preset => (
+                <button
+                  key={preset.size}
+                  type="button"
+                  className={`btn ${storyFontSize === preset.size ? 'btn-primary' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  onClick={() => {
+                    sfx.play('click');
+                    void setStoryFontSize(preset.size);
+                  }}
+                >
+                  {preset.label} {preset.size}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '3px 9px', fontSize: 12, fontWeight: 800 }}
+                disabled={storyFontSize <= MIN_STORY_FONT_SIZE}
+                onClick={() => {
+                  sfx.play('click');
+                  void setStoryFontSize(storyFontSize - 0.5);
+                }}
+              >
+                A-
+              </button>
+              <input
+                type="range"
+                min={MIN_STORY_FONT_SIZE}
+                max={MAX_STORY_FONT_SIZE}
+                step={0.5}
+                value={storyFontSize}
+                onChange={e => void setStoryFontSize(Number(e.target.value), { persist: false })}
+                onMouseUp={e => void setStoryFontSize(Number((e.target as HTMLInputElement).value), { persist: true })}
+                onTouchEnd={e => void setStoryFontSize(Number((e.target as HTMLInputElement).value), { persist: true })}
+                onKeyUp={e => void setStoryFontSize(Number((e.target as HTMLInputElement).value), { persist: true })}
+                style={{ flex: 1, accentColor: 'var(--accent)', cursor: 'pointer' }}
+                aria-label="剧情正文字体大小"
+              />
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '3px 9px', fontSize: 12, fontWeight: 800 }}
+                disabled={storyFontSize >= MAX_STORY_FONT_SIZE}
+                onClick={() => {
+                  sfx.play('click');
+                  void setStoryFontSize(storyFontSize + 0.5);
+                }}
+              >
+                A+
+              </button>
+            </div>
+
+            <div
+              className="msg-prose"
+              style={{
+                padding: '8px 11px',
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--bg-card)',
+                border: '1px solid var(--border-color)',
+                fontSize: storyFontSize,
+                lineHeight: storyLineHeight,
+                color: 'var(--text-primary)',
+              }}
+            >
+              <p>微风掠过常磐森林的树梢，肩头的皮卡丘竖起耳朵，朝前方草丛轻快地叫了一声。</p>
+              <p>「准备好了吗？今天的目标，是挑战尼比道馆。」</p>
+            </div>
+          </div>
+
+          {/* Audio & Floating BGM Player Toggle Row */}
+          <div className="ui-toggle-grid">
+            <div className="ui-toggle-group">
+              <div className="ui-toggle-label">正文音乐播放器（洛托姆音乐盒）</div>
+              <div className="ui-seg-row">
+                <button
+                  type="button"
+                  className={`btn ${bgmPlayerEnabled ? 'btn-primary' : ''}`}
+                  style={{ flex: 1, padding: '7px 10px', fontSize: 12.5 }}
+                  onClick={async () => {
+                    sfx.play('click');
+                    await setBgmPlayerEnabled(true);
+                    showToast('🎵 已启用正文音乐播放器与楼层 BGM 点歌按钮');
+                  }}
+                >
+                  <Music size={15} /> 已启用
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${!bgmPlayerEnabled ? 'btn-primary' : ''}`}
+                  style={{ flex: 1, padding: '7px 10px', fontSize: 12.5 }}
+                  onClick={async () => {
+                    sfx.play('click');
+                    await setBgmPlayerEnabled(false);
+                    showToast('🔇 已关闭正文音乐播放器（已隐藏工具栏与楼层点歌按钮，停止自动切歌）');
+                  }}
+                >
+                  <VolumeX size={15} /> 已关闭
+                </button>
+              </div>
+            </div>
+
+            <div className="ui-toggle-group">
+              <div className="ui-toggle-label">掌机交互音效（WebAudio · 独立于音乐盒）</div>
+              <div className="ui-seg-row">
+                <button
+                  type="button"
+                  className={`btn ${sfxEnabled ? 'btn-primary' : ''}`}
+                  style={{ flex: 1, padding: '7px 10px', fontSize: 12.5 }}
+                  onClick={() => {
+                    sfx.setEnabled(true);
+                    setSfxEnabled(true);
+                    sfx.play('confirm');
+                    showToast('🔊 已开启掌机交互音效');
+                  }}
+                >
+                  <Volume2 size={15} /> 已开启
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${!sfxEnabled ? 'btn-primary' : ''}`}
+                  style={{ flex: 1, padding: '7px 10px', fontSize: 12.5 }}
+                  onClick={() => {
+                    sfx.setEnabled(false);
+                    setSfxEnabled(false);
+                    showToast('🔇 已静音掌机交互音效');
+                  }}
+                >
+                  <VolumeX size={15} /> 已静音
                 </button>
               </div>
             </div>

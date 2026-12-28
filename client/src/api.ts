@@ -46,6 +46,8 @@ export interface AppConfig {
   theme: UiTheme;
   themeMode: UiThemeMode;
   spriteStyle: PokemonSpriteStyle;
+  storyFontSize: number;
+  bgmPlayerEnabled: boolean;
   customUi?: CustomUiConfig;
   customUiSlots?: CustomUiSavedSlot[];
   cheatMode: boolean;

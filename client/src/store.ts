@@ -1,7 +1,13 @@
 import { create } from 'zustand';
 import type { BattleSnapshot, CustomUiConfig, CustomUiSavedSlot, GameSave, PokemonSpriteStyle, StoryPresetPack, UiTheme, UiThemeMode, UserPersonaProfile } from '@shared/types';
 import { DEFAULT_AI_CONFIG, DEFAULT_AI_PROFILES, DEFAULT_ILLUSTRATION_CONFIG, DEFAULT_JUDGE_AI_CONFIG, DEFAULT_UTAHA_PRESET } from '@shared/constants';
-import { DEFAULT_SPRITE_STYLE, DEFAULT_UI_THEME, DEFAULT_UI_THEME_MODE } from '@shared/ui-themes';
+import {
+  DEFAULT_SPRITE_STYLE,
+  DEFAULT_STORY_FONT_SIZE,
+  DEFAULT_UI_THEME,
+  DEFAULT_UI_THEME_MODE,
+  normalizeStoryFontSize,
+} from '@shared/ui-themes';
 import { api, type AppConfig, type BgmTrack, type SaveSummary } from './api';
 
 export type ActiveTab = 'opening' | 'story' | 'battle' | 'pokedex' | 'world' | 'worldbook' | 'ui' | 'settings';
@@ -46,6 +52,8 @@ interface AppStore {
   setTheme: (theme: UiTheme) => Promise<void>;
   setThemeMode: (themeMode: UiThemeMode) => Promise<void>;
   setSpriteStyle: (spriteStyle: PokemonSpriteStyle) => Promise<void>;
+  setStoryFontSize: (size: number, opts?: { persist?: boolean }) => Promise<void>;
+  setBgmPlayerEnabled: (enabled: boolean) => Promise<void>;
   setCustomUi: (customUi: CustomUiConfig) => Promise<void>;
   saveCustomUiSlots: (slots: CustomUiSavedSlot[]) => Promise<void>;
   updateConfig: (patch: Partial<AppConfig>) => Promise<AppConfig>;
@@ -66,6 +74,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
     theme: DEFAULT_UI_THEME,
     themeMode: DEFAULT_UI_THEME_MODE,
     spriteStyle: DEFAULT_SPRITE_STYLE,
+    storyFontSize: DEFAULT_STORY_FONT_SIZE,
+    bgmPlayerEnabled: true,
     cheatMode: false,
     battleAiMode: 'auto',
     battleAiEngineId: 'builtin_tactical_v2',
@@ -92,7 +102,8 @@ export const useAppStore = create<AppStore>((set, get) => ({
   bgmRequest: null,
 
   setTab: tab => set({ tab }),
-  requestBgm: (query, opts) =>
+  requestBgm: (query, opts) => {
+    if (get().config.bgmPlayerEnabled === false) return;
     set({
       bgmRequest: {
         query: query || undefined,
@@ -104,9 +115,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
         auto: opts?.auto,
         seq: Date.now() + Math.random(),
       },
-    }),
-  requestBgmTrack: track =>
-    set({ bgmRequest: { track, seq: Date.now() + Math.random() } }),
+    });
+  },
+  requestBgmTrack: track => {
+    if (get().config.bgmPlayerEnabled === false) return;
+    set({ bgmRequest: { track, seq: Date.now() + Math.random() } });
+  },
   clearBgmRequest: () => set({ bgmRequest: null }),
 
   showToast: msg => {
@@ -162,6 +176,24 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   setSpriteStyle: async spriteStyle => {
     const next = await api.saveConfig({ spriteStyle });
+    set({ config: next });
+  },
+
+  setStoryFontSize: async (size, opts) => {
+    const clamped = normalizeStoryFontSize(size);
+    set(s => ({ config: { ...s.config, storyFontSize: clamped } }));
+    if (opts?.persist !== false) {
+      const next = await api.saveConfig({ storyFontSize: clamped });
+      set({ config: next });
+    }
+  },
+
+  setBgmPlayerEnabled: async enabled => {
+    set(s => ({
+      config: { ...s.config, bgmPlayerEnabled: enabled },
+      ...(enabled ? {} : { bgmRequest: null }),
+    }));
+    const next = await api.saveConfig({ bgmPlayerEnabled: enabled });
     set({ config: next });
   },
 

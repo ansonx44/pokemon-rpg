@@ -3426,3 +3426,15 @@ export function resolveActiveUiAppearance(opts: {
     cssVars,
   };
 }
+
+export const DEFAULT_STORY_FONT_SIZE = 14.5;
+export const MIN_STORY_FONT_SIZE = 12;
+export const MAX_STORY_FONT_SIZE = 26;
+
+export function normalizeStoryFontSize(raw: unknown): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    const clamped = Math.max(MIN_STORY_FONT_SIZE, Math.min(MAX_STORY_FONT_SIZE, raw));
+    return Math.round(clamped * 2) / 2;
+  }
+  return DEFAULT_STORY_FONT_SIZE;
+}

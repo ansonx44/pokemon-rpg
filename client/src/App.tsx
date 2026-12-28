@@ -14,7 +14,7 @@ import {
   Box,
 } from 'lucide-react';
 import { isAiProviderConfigured } from '@shared/constants';
-import { resolveActiveUiAppearance } from '@shared/ui-themes';
+import { normalizeStoryFontSize, resolveActiveUiAppearance } from '@shared/ui-themes';
 import { useAppStore, type ActiveTab } from './store';
 import { OpeningCreatorView } from './components/OpeningCreatorView';
 import { StoryView } from './components/StoryView';
@@ -58,7 +58,14 @@ export const App: React.FC = () => {
   const isRetro = ui.isRetro;
   const isNight = config.themeMode === 'night';
   const usePixelSprite = config.spriteStyle === 'pixel';
-  const themeVars = ui.cssVars as React.CSSProperties;
+  const storyFontSize = normalizeStoryFontSize(config.storyFontSize);
+  const storyLineHeight = storyFontSize >= 18 ? 1.85 : 1.8;
+  const bgmPlayerEnabled = config.bgmPlayerEnabled !== false;
+  const themeVars = {
+    ...ui.cssVars,
+    '--story-font-size': `${storyFontSize}px`,
+    '--story-line-height': String(storyLineHeight),
+  } as React.CSSProperties;
 
   const mainAiReady = isAiProviderConfigured(config.ai);
   const showStartupAiModal = !loading && !mainAiReady && !aiPromptDismissed && tab !== 'settings' && tab !== 'ui';
@@ -209,7 +216,7 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {!loading && <BgmPlayerWidget />}
+      {!loading && bgmPlayerEnabled && <BgmPlayerWidget />}
 
       {toast && (
         <div

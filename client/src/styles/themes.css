@@ -556,8 +556,8 @@ body {
   border: var(--border-width) solid var(--border-color);
   background: var(--bg-card);
   box-shadow: var(--shadow-card);
-  line-height: 1.8;
-  font-size: 14.5px;
+  line-height: var(--story-line-height, 1.8);
+  font-size: var(--story-font-size, 14.5px);
 }
 
 .msg-bubble.user {
@@ -584,7 +584,7 @@ body {
 }
 
 .msg-prose p {
-  margin: 0 0 11px 0;
+  margin: 0 0 0.78em 0;
 }
 .msg-prose p:last-child {
   margin-bottom: 0;

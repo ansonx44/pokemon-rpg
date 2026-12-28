@@ -45,6 +45,12 @@ import {
   resolveTrainerAuras,
 } from '@shared/constants';
 import type { AuraHookType, AuraRank, BattleStatKey, GameSave, ParsedStoryMessage, PokedexMove, PokemonInstance, StatKey, StoryIllustrationItem } from '@shared/types';
+import {
+  DEFAULT_STORY_FONT_SIZE,
+  MAX_STORY_FONT_SIZE,
+  MIN_STORY_FONT_SIZE,
+  normalizeStoryFontSize,
+} from '@shared/ui-themes';
 import { api } from '../api';
 import { useAppStore } from '../store';
 import { PokemonSprite } from './PokemonSprite';
@@ -232,6 +238,7 @@ export const StoryView: React.FC = () => {
     startQuickBattle,
     showToast,
     setTab,
+    setStoryFontSize,
     pendingOpeningPrompt,
     setPendingOpeningPrompt,
     pendingStoryDraft,
@@ -495,6 +502,8 @@ export const StoryView: React.FC = () => {
   const latestAssistantMsg = [...currentSave.messages].reverse().find(m => m.role === 'assistant');
   const latestBgm = latestAssistantMsg?.bgm?.trim() || '';
   const latestFloorEnv = latestAssistantMsg?.stateSnapshot?.environment || state.environment;
+  const storyFontSize = normalizeStoryFontSize(config.storyFontSize);
+  const bgmPlayerEnabled = config.bgmPlayerEnabled !== false;
 
   const toggleBlock = (key: string) =>
     setExpandedBlocks(prev => ({ ...prev, [key]: !prev[key] }));
@@ -734,7 +743,7 @@ export const StoryView: React.FC = () => {
       <div key={m.id} className="msg-bubble assistant">
         {/* Top meta chips: BGM / Drafting + Floor Actions (Regenerate / Delete) */}
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 10, alignItems: 'center' }}>
-          {m.bgm ? (
+          {bgmPlayerEnabled && (m.bgm ? (
             <button
               type="button"
               className="tag-badge bgm-chip-btn"
@@ -764,7 +773,7 @@ export const StoryView: React.FC = () => {
             >
               <Music size={12} /> 地点配乐: {m.stateSnapshot.environment.location} ▶
             </button>
-          ) : null}
+          ) : null)}
           {m.drafting && (
             <button className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => toggleBlock(draftKey)}>
               思考推演 {expandedBlocks[draftKey] ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
@@ -1040,21 +1049,64 @@ export const StoryView: React.FC = () => {
             <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               {state.environment.date} {state.environment.time} · {state.environment.weather}
             </span>
-            <button
-              type="button"
-              className="btn bgm-toolbar-btn"
-              style={{ padding: '3px 9px', fontSize: 12, color: 'var(--accent)' }}
-              title={latestBgm ? '点击播放当前楼层宝可梦 BGM' : `点击播放「${latestFloorEnv.location}」对应的宝可梦官方 OST`}
-              onClick={() =>
-                useAppStore.getState().requestBgm(latestBgm, {
-                  region: latestFloorEnv.region,
-                  location: latestFloorEnv.location,
-                  time: latestFloorEnv.time,
-                })
-              }
+            {bgmPlayerEnabled && (
+              <button
+                type="button"
+                className="btn bgm-toolbar-btn"
+                style={{ padding: '3px 9px', fontSize: 12, color: 'var(--accent)' }}
+                title={latestBgm ? '点击播放当前楼层宝可梦 BGM' : `点击播放「${latestFloorEnv.location}」对应的宝可梦官方 OST`}
+                onClick={() =>
+                  useAppStore.getState().requestBgm(latestBgm, {
+                    region: latestFloorEnv.region,
+                    location: latestFloorEnv.location,
+                    time: latestFloorEnv.time,
+                  })
+                }
+              >
+                <Music size={12} /> {latestBgm || `${latestFloorEnv.location} OST`} ▶
+              </button>
+            )}
+            <div
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}
+              title="快捷调整剧情正文字体大小"
             >
-              <Music size={12} /> {latestBgm || `${latestFloorEnv.location} OST`} ▶
-            </button>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '3px 7px', fontSize: 11.5, fontWeight: 800 }}
+                disabled={storyFontSize <= MIN_STORY_FONT_SIZE}
+                onClick={() => {
+                  sfx.play('click');
+                  void setStoryFontSize(storyFontSize - 1);
+                }}
+              >
+                A-
+              </button>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '3px 7px', fontSize: 11.5, minWidth: 46 }}
+                title={`点击恢复默认正文字号 ${DEFAULT_STORY_FONT_SIZE}px`}
+                onClick={() => {
+                  sfx.play('click');
+                  void setStoryFontSize(DEFAULT_STORY_FONT_SIZE);
+                }}
+              >
+                {storyFontSize}px
+              </button>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '3px 7px', fontSize: 11.5, fontWeight: 800 }}
+                disabled={storyFontSize >= MAX_STORY_FONT_SIZE}
+                onClick={() => {
+                  sfx.play('click');
+                  void setStoryFontSize(storyFontSize + 1);
+                }}
+              >
+                A+
+              </button>
+            </div>
           </div>
 
           {config.cheatMode && (

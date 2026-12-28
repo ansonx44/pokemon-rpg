@@ -21,6 +21,7 @@ import type {
   UtahaPresetConfig,
 } from '../../shared/types';
 import {
+  normalizeStoryFontSize,
   normalizeUiAppearance,
 } from '../../shared/ui-themes';
 import { diyRegistry } from './diy-registry';
@@ -118,6 +119,8 @@ export interface AppConfig {
   theme: UiTheme;
   themeMode: UiThemeMode;
   spriteStyle: PokemonSpriteStyle;
+  storyFontSize: number;
+  bgmPlayerEnabled: boolean;
   customUi?: CustomUiConfig;
   customUiSlots?: CustomUiSavedSlot[];
   cheatMode: boolean;
@@ -371,6 +374,8 @@ class DataStore {
       theme: appearance.theme,
       themeMode: appearance.themeMode,
       spriteStyle: appearance.spriteStyle,
+      storyFontSize: normalizeStoryFontSize(raw.storyFontSize),
+      bgmPlayerEnabled: raw.bgmPlayerEnabled !== false,
       customUi: raw.customUi || undefined,
       customUiSlots: Array.isArray(raw.customUiSlots) ? raw.customUiSlots : [],
       cheatMode: Boolean(raw.cheatMode),
@@ -457,6 +462,8 @@ class DataStore {
       theme: appearance.theme,
       themeMode: appearance.themeMode,
       spriteStyle: appearance.spriteStyle,
+      storyFontSize: normalizeStoryFontSize(next.storyFontSize ?? cur.storyFontSize),
+      bgmPlayerEnabled: next.bgmPlayerEnabled !== undefined ? Boolean(next.bgmPlayerEnabled) : cur.bgmPlayerEnabled,
       customUi: next.customUi !== undefined ? next.customUi : cur.customUi,
       customUiSlots: next.customUiSlots !== undefined ? next.customUiSlots : cur.customUiSlots || [],
       cheatMode: next.cheatMode ?? cur.cheatMode,
