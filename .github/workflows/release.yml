@@ -200,12 +200,14 @@ jobs:
           - 点击游戏顶栏 **「检查更新 → 一键原地更新」**，自动拉取轻量 \`*-patch-*.zip\` 热更包完成原地升级重启。
           EOF
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Release $TAG already exists, uploading assets..."
-            gh release upload "$TAG" dist-release/* --clobber
+            gh release upload "$TAG" dist-release/* --repo "$GITHUB_REPOSITORY" --clobber
           else
             echo "Creating release $TAG..."
             gh release create "$TAG" dist-release/* \
+              --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
               --title "宝可梦RPG · ${TAG}" \
               --notes-file release-body.md \
               --generate-notes
