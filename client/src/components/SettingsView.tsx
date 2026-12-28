@@ -17,6 +17,9 @@ import {
   Plug,
   Image as ImageIcon,
   X,
+  Copy,
+  Download,
+  Edit3,
 } from 'lucide-react';
 import type {
   AiProfilesMap,
@@ -33,6 +36,7 @@ import { BATTLE_AI_DIFFICULTY_META, BATTLE_AI_DIFFICULTY_ORDER, DEFAULT_JUDGE_AI
 import { api } from '../api';
 import { useAppStore } from '../store';
 import { IllustrationSettingsPanel } from './IllustrationSettingsPanel';
+import { sfx } from '../utils/sfx';
 
 const PROVIDER_META: Record<AiProviderType, { label: string; hint: string; defaultBase: string }> = {
   openai: {
@@ -111,6 +115,9 @@ export const SettingsView: React.FC = () => {
   const [previewText, setPreviewText] = useState<string | null>(null);
   const [stripOnImport, setStripOnImport] = useState(true);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const saveImportRef = useRef<HTMLInputElement>(null);
+  const [renamingSaveId, setRenamingSaveId] = useState<string | null>(null);
+  const [renameSaveDraft, setRenameSaveDraft] = useState('');
 
   const autoSaveTimer = useRef<number | null>(null);
   const latestStateRef = useRef({ activeProvider, profiles, judgeAi });
@@ -305,7 +312,70 @@ export const SettingsView: React.FC = () => {
         setTab('opening');
       }
     }
+    sfx.play('click');
     showToast('已删除存档');
+  };
+
+  const handleCommitRenameSave = async (id: string) => {
+    const trimmed = renameSaveDraft.trim();
+    if (!trimmed) {
+      setRenamingSaveId(null);
+      return;
+    }
+    try {
+      const updated = await api.renameSave(id, trimmed);
+      await refreshSaves();
+      if (currentSave?.id === id) setCurrentSave(updated);
+      setRenamingSaveId(null);
+      sfx.play('confirm');
+      showToast(`已将存档重命名为「${updated.name}」`);
+    } catch (err: any) {
+      showToast(`重命名失败：${err?.message || err}`);
+    }
+  };
+
+  const handleDuplicateSave = async (id: string) => {
+    try {
+      const cloned = await api.duplicateSave(id);
+      await refreshSaves();
+      sfx.play('confirm');
+      showToast(`✅ 已另存分支备份「${cloned.name}」`);
+    } catch (err: any) {
+      showToast(`复制分支失败：${err?.message || err}`);
+    }
+  };
+
+  const handleExportSave = async (id: string) => {
+    try {
+      const data = await api.exportSave(id);
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const safeName = (data.save?.name || id).replace(/[\\/:*?"<>|]/g, '_');
+      a.download = `宝可梦RPG存档_${safeName}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      sfx.play('confirm');
+      showToast(`已导出存档「${data.save?.name || id}」为 JSON 文件`);
+    } catch (err: any) {
+      showToast(`导出失败：${err?.message || err}`);
+    }
+  };
+
+  const handleImportSaveFile = async (file: File) => {
+    try {
+      const parsed = JSON.parse(await file.text());
+      const imported = await api.importSave(parsed);
+      await refreshSaves();
+      await loadSave(imported.id);
+      sfx.play('confirm');
+      showToast(`✅ 已导入并切换至存档「${imported.name}」！`);
+    } catch (err: any) {
+      showToast(`导入存档失败：${err?.message || err}`);
+    }
   };
 
   const providerModels = fetchedModels[activeProvider] || [];
@@ -1138,14 +1208,36 @@ export const SettingsView: React.FC = () => {
             {/* LEFT: Independent Game Saves */}
             <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                <strong>💾 本地游戏存档 (E:\pokemonRPG\data\saves)</strong>
-                <button className="btn btn-primary" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => setTab('opening')}>
-                  <PlusCircle size={13} /> 自定义开局建新档
-                </button>
+                <strong>💾 本地游戏存档 (data/saves)</strong>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <input
+                    ref={saveImportRef}
+                    type="file"
+                    accept=".json"
+                    style={{ display: 'none' }}
+                    onChange={async e => {
+                      const f = e.target.files?.[0];
+                      if (f) await handleImportSaveFile(f);
+                      e.target.value = '';
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '5px 9px', fontSize: 12 }}
+                    title="从导出的 JSON 文件导入恢复存档"
+                    onClick={() => saveImportRef.current?.click()}
+                  >
+                    <Upload size={13} /> 导入 JSON
+                  </button>
+                  <button className="btn btn-primary" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => setTab('opening')}>
+                    <PlusCircle size={13} /> 自定义开局建新档
+                  </button>
+                </div>
               </div>
               {saves.length === 0 && (
                 <div style={{ fontSize: 12.5, color: 'var(--text-muted)', padding: 12 }}>
-                  暂无存档，请点击右上角「自定义开局」创建你的专属旅途！
+                  暂无存档，请点击右上角「自定义开局」创建你的专属旅途，或导入 JSON 备份档！
                 </div>
               )}
               {saves.map(s => (
@@ -1157,24 +1249,78 @@ export const SettingsView: React.FC = () => {
                     display: 'flex',
                     justifyContent: 'space-between',
                     alignItems: 'center',
+                    gap: 8,
+                    flexWrap: 'wrap',
                     borderColor: currentSave?.id === s.id ? 'var(--accent)' : undefined,
                   }}
                 >
-                  <div>
-                    <div style={{ fontWeight: 800, fontSize: 13.5 }}>
-                      {s.name} {currentSave?.id === s.id ? '（当前）' : ''}
-                    </div>
+                  <div style={{ flex: 1, minWidth: 160 }}>
+                    {renamingSaveId === s.id ? (
+                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                        <input
+                          className="input"
+                          style={{ padding: '3px 7px', fontSize: 12.5 }}
+                          value={renameSaveDraft}
+                          autoFocus
+                          onChange={e => setRenameSaveDraft(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter') void handleCommitRenameSave(s.id);
+                            else if (e.key === 'Escape') setRenamingSaveId(null);
+                          }}
+                        />
+                        <button type="button" className="btn btn-primary" style={{ padding: '3px 8px', fontSize: 11 }} onClick={() => handleCommitRenameSave(s.id)}>
+                          保存
+                        </button>
+                        <button type="button" className="btn" style={{ padding: '3px 7px', fontSize: 11 }} onClick={() => setRenamingSaveId(null)}>
+                          取消
+                        </button>
+                      </div>
+                    ) : (
+                      <div style={{ fontWeight: 800, fontSize: 13.5 }}>
+                        {s.name} {currentSave?.id === s.id ? '（当前）' : ''}
+                      </div>
+                    )}
                     <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
                       {s.trainerName} · {s.location} · 队伍 {s.partyCount} 只
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                     {currentSave?.id !== s.id && (
-                      <button className="btn" style={{ padding: '4px 9px', fontSize: 12 }} onClick={() => loadSave(s.id)}>
+                      <button className="btn btn-primary" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => { sfx.play('confirm'); loadSave(s.id); }}>
                         切换
                       </button>
                     )}
-                    <button className="btn" style={{ padding: '4px 7px' }} onClick={() => handleDeleteSave(s.id)}>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '4px 7px' }}
+                      title="重命名存档"
+                      onClick={() => {
+                        setRenamingSaveId(s.id);
+                        setRenameSaveDraft(s.name);
+                      }}
+                    >
+                      <Edit3 size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '4px 7px' }}
+                      title="复制一份分支备份存档"
+                      onClick={() => handleDuplicateSave(s.id)}
+                    >
+                      <Copy size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '4px 7px' }}
+                      title="导出为 JSON 备份"
+                      onClick={() => handleExportSave(s.id)}
+                    >
+                      <Download size={13} />
+                    </button>
+                    <button className="btn" style={{ padding: '4px 7px', color: 'var(--danger)' }} title="删除存档" onClick={() => handleDeleteSave(s.id)}>
                       <Trash2 size={13} />
                     </button>
                   </div>

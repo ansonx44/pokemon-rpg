@@ -24,8 +24,14 @@ import type {
   AuraHookType,
   AuraRank,
   BattleAiDifficulty,
+  DiyAbilityEffectType,
+  DiyAbilityEntry,
   DiyCharacterEntry,
   DiyCharacterPokemonSpec,
+  DiyItemEffectType,
+  DiyItemEntry,
+  DiyMoveEffectType,
+  DiyMoveEntry,
   DiyRegistryData,
   DiySpeciesEntry,
 } from '@shared/types';
@@ -102,6 +108,88 @@ function makeEmptySpeciesDraft(): Partial<DiySpeciesEntry> {
   };
 }
 
+const DIY_MOVE_EFFECT_OPTIONS: { id: DiyMoveEffectType; label: string }[] = [
+  { id: 'none', label: '无额外特效' },
+  { id: 'burn', label: '附加灼伤' },
+  { id: 'paralyze', label: '附加麻痹' },
+  { id: 'poison', label: '附加剧毒' },
+  { id: 'sleep', label: '附加催眠' },
+  { id: 'freeze', label: '附加冰冻' },
+  { id: 'drain_half', label: '吸取造成伤害的 50% 回复 HP' },
+  { id: 'recoil_quarter', label: '反伤造成伤害的 25%' },
+  { id: 'boost_atk_1', label: '自身物攻 +1 阶' },
+  { id: 'boost_spa_1', label: '自身特攻 +1 阶' },
+  { id: 'boost_spe_1', label: '自身速度 +1 阶' },
+  { id: 'boost_all_1', label: '自身全能力 +1 阶' },
+  { id: 'heal_half', label: '回复自身 50% 最大 HP' },
+];
+
+const DIY_ABILITY_EFFECT_OPTIONS: { id: DiyAbilityEffectType; label: string; defaultVal?: number }[] = [
+  { id: 'none', label: '纯叙事特性（无数值改动）' },
+  { id: 'power_boost', label: '全攻击招式威力倍率（如 1.2）', defaultVal: 1.2 },
+  { id: 'stab_boost', label: '本系招式额外增幅（如 1.25）', defaultVal: 1.25 },
+  { id: 'damage_reduction', label: '所受直接伤害减免比例（如 0.15=减伤15%）', defaultVal: 0.15 },
+  { id: 'speed_boost', label: '常驻速度倍率（如 1.3）', defaultVal: 1.3 },
+  { id: 'end_turn_heal', label: '回合末自动回血比例（如 0.08=8%HP）', defaultVal: 0.08 },
+  { id: 'entry_atk_up', label: '登场自动物攻 +1 阶' },
+  { id: 'entry_spa_up', label: '登场自动特攻 +1 阶' },
+  { id: 'entry_def_up', label: '登场自动物防 +1 阶' },
+  { id: 'contact_recoil', label: '受击反伤对手最大 HP 比例（如 0.125=1/8）', defaultVal: 0.125 },
+];
+
+const DIY_ITEM_EFFECT_OPTIONS: { id: DiyItemEffectType; label: string; defaultVal?: number }[] = [
+  { id: 'none', label: '纯剧情道具（无战斗数值）' },
+  { id: 'power_boost', label: '携带增伤倍率（如 1.2）', defaultVal: 1.2 },
+  { id: 'damage_reduction', label: '携带减伤比例（如 0.15=减伤15%）', defaultVal: 0.15 },
+  { id: 'speed_boost', label: '携带速度倍率（如 1.3）', defaultVal: 1.3 },
+  { id: 'end_turn_heal', label: '回合末回血比例（如 0.0625=1/16）', defaultVal: 0.0625 },
+  { id: 'focus_survive', label: '满血受到致命伤时保留 1 HP（限1次）' },
+];
+
+function makeEmptyMoveDraft(): Partial<DiyMoveEntry> {
+  return {
+    id: '',
+    nameCn: '',
+    nameEn: '',
+    type: 'Dragon',
+    category: 'Special',
+    basePower: 95,
+    accuracy: 100,
+    pp: 15,
+    priority: 0,
+    effectType: 'none',
+    effectChance: 30,
+    descCn: '',
+    enabled: true,
+  };
+}
+
+function makeEmptyAbilityDraft(): Partial<DiyAbilityEntry> {
+  return {
+    id: '',
+    nameCn: '',
+    nameEn: '',
+    effectType: 'power_boost',
+    effectValue: 1.2,
+    descCn: '',
+    enabled: true,
+  };
+}
+
+function makeEmptyItemDraft(): Partial<DiyItemEntry> {
+  return {
+    id: '',
+    nameCn: '',
+    nameEn: '',
+    category: 'held',
+    price: 4000,
+    effectType: 'power_boost',
+    effectValue: 1.2,
+    descCn: '',
+    enabled: true,
+  };
+}
+
 export const DiyWorkshopPanel: React.FC<Props> = ({
   diyData,
   isPixel,
@@ -110,7 +198,7 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
   onClosePhone,
   showToast,
 }) => {
-  const [subTab, setSubTab] = useState<'characters' | 'species' | 'bundle'>('characters');
+  const [subTab, setSubTab] = useState<'characters' | 'species' | 'moves' | 'abilities' | 'items' | 'bundle'>('characters');
   const [busy, setBusy] = useState(false);
 
   // Character editor state
@@ -138,6 +226,14 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
   const [spAbilitiesText, setSpAbilitiesText] = useState('torrent');
   const [spLearnsetText, setSpLearnsetText] = useState('surf, icebeam, protect, quickattack, recover');
 
+  // DIY Moves / Abilities / Items editor state
+  const [editingMoveOpen, setEditingMoveOpen] = useState(false);
+  const [moveDraft, setMoveDraft] = useState<Partial<DiyMoveEntry>>(makeEmptyMoveDraft());
+  const [editingAbilityOpen, setEditingAbilityOpen] = useState(false);
+  const [abilityDraft, setAbilityDraft] = useState<Partial<DiyAbilityEntry>>(makeEmptyAbilityDraft());
+  const [editingItemOpen, setEditingItemOpen] = useState(false);
+  const [itemDraft, setItemDraft] = useState<Partial<DiyItemEntry>>(makeEmptyItemDraft());
+
   const bundleImportRef = useRef<HTMLInputElement>(null);
   const stWorldImportRef = useRef<HTMLInputElement>(null);
   const charAvatarInputRef = useRef<HTMLInputElement>(null);
@@ -145,6 +241,9 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
 
   const characters = diyData?.characters || [];
   const speciesList = diyData?.species || [];
+  const movesList = diyData?.moves || [];
+  const abilitiesList = diyData?.abilities || [];
+  const itemsList = diyData?.items || [];
 
   const openEditCharacter = (ch?: DiyCharacterEntry) => {
     if (ch) {
@@ -327,7 +426,7 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
             style={{ fontSize: 12, padding: '5px 10px' }}
             onClick={() => setSubTab('characters')}
           >
-            <Users size={13} /> DLC / DIY 角色 ({characters.length})
+            <Users size={13} /> 角色 ({characters.length})
           </button>
           <button
             type="button"
@@ -335,7 +434,31 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
             style={{ fontSize: 12, padding: '5px 10px' }}
             onClick={() => setSubTab('species')}
           >
-            <Sparkles size={13} /> DIY 宝可梦 ({speciesList.length})
+            <Sparkles size={13} /> 宝可梦 ({speciesList.length})
+          </button>
+          <button
+            type="button"
+            className={`btn ${subTab === 'moves' ? 'btn-primary' : ''}`}
+            style={{ fontSize: 12, padding: '5px 10px' }}
+            onClick={() => setSubTab('moves')}
+          >
+            <Swords size={13} /> 招式 ({movesList.length})
+          </button>
+          <button
+            type="button"
+            className={`btn ${subTab === 'abilities' ? 'btn-primary' : ''}`}
+            style={{ fontSize: 12, padding: '5px 10px' }}
+            onClick={() => setSubTab('abilities')}
+          >
+            ✨ 特性 ({abilitiesList.length})
+          </button>
+          <button
+            type="button"
+            className={`btn ${subTab === 'items' ? 'btn-primary' : ''}`}
+            style={{ fontSize: 12, padding: '5px 10px' }}
+            onClick={() => setSubTab('items')}
+          >
+            🎒 道具 ({itemsList.length})
           </button>
           <button
             type="button"
@@ -343,7 +466,7 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
             style={{ fontSize: 12, padding: '5px 10px' }}
             onClick={() => setSubTab('bundle')}
           >
-            <Download size={13} /> 导入 / 导出包
+            <Download size={13} /> 导入/导出
           </button>
         </div>
       </div>
@@ -1126,6 +1249,431 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
       )}
 
       {/* ==================== TAB 3: BUNDLE IMPORT / EXPORT ==================== */}
+      {/* ==================== TAB 3: DIY MOVES ==================== */}
+      {subTab === 'moves' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              自创招式会自动同步进 <strong>图鉴招式库 · 世界书 · 回合制实战引擎</strong>（按真实属性/威力/特效生效）
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ fontSize: 12, padding: '5px 10px' }}
+              onClick={() => {
+                setMoveDraft(makeEmptyMoveDraft());
+                setEditingMoveOpen(true);
+              }}
+            >
+              <Plus size={13} /> 新建 DIY 招式
+            </button>
+          </div>
+
+          {editingMoveOpen && (
+            <div className="card" style={{ padding: 14, borderColor: 'var(--accent)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: 13.5 }}>{moveDraft.id ? `编辑招式：${moveDraft.nameCn}` : '新建原创 DIY 招式'}</strong>
+                <button type="button" className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={() => setEditingMoveOpen(false)}>取消</button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
+                <label style={{ fontSize: 11.5 }}>
+                  中文招式名 *
+                  <input className="input" value={moveDraft.nameCn || ''} onChange={e => setMoveDraft(d => ({ ...d, nameCn: e.target.value }))} placeholder="如：星穹裂空斩" />
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  英文 ID（留空自动生成）
+                  <input className="input" value={moveDraft.id || ''} onChange={e => setMoveDraft(d => ({ ...d, id: e.target.value }))} placeholder="如：starlightslash" />
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  属性
+                  <select className="select" value={moveDraft.type || 'Dragon'} onChange={e => setMoveDraft(d => ({ ...d, type: e.target.value }))}>
+                    {ALL_TYPES.map(t => <option key={t} value={t}>{TYPE_CN[t]} ({t})</option>)}
+                  </select>
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  分类
+                  <select className="select" value={moveDraft.category || 'Special'} onChange={e => setMoveDraft(d => ({ ...d, category: e.target.value as any }))}>
+                    <option value="Physical">物理</option>
+                    <option value="Special">特殊</option>
+                    <option value="Status">变化</option>
+                  </select>
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  威力 (0~250)
+                  <input className="input" type="number" min={0} max={250} value={moveDraft.category === 'Status' ? 0 : (moveDraft.basePower ?? 90)} disabled={moveDraft.category === 'Status'} onChange={e => setMoveDraft(d => ({ ...d, basePower: Number(e.target.value) }))} />
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  命中率 (0=必中)
+                  <input className="input" type="number" min={0} max={100} value={moveDraft.accuracy === true ? 0 : Number(moveDraft.accuracy ?? 100)} onChange={e => { const v = Number(e.target.value); setMoveDraft(d => ({ ...d, accuracy: v <= 0 ? true : v })); }} />
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  先制度 (-6~+6)
+                  <input className="input" type="number" min={-6} max={6} value={moveDraft.priority ?? 0} onChange={e => setMoveDraft(d => ({ ...d, priority: Number(e.target.value) }))} />
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  PP
+                  <input className="input" type="number" min={1} max={40} value={moveDraft.pp ?? 15} onChange={e => setMoveDraft(d => ({ ...d, pp: Number(e.target.value) }))} />
+                </label>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 8 }}>
+                <label style={{ fontSize: 11.5 }}>
+                  战斗附加特效
+                  <select className="select" value={moveDraft.effectType || 'none'} onChange={e => setMoveDraft(d => ({ ...d, effectType: e.target.value as DiyMoveEffectType }))}>
+                    {DIY_MOVE_EFFECT_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+                  </select>
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  触发概率 (%)
+                  <input className="input" type="number" min={1} max={100} value={moveDraft.effectChance ?? 30} onChange={e => setMoveDraft(d => ({ ...d, effectChance: Number(e.target.value) }))} />
+                </label>
+              </div>
+              <label style={{ fontSize: 11.5 }}>
+                招式描述（供战斗提示与剧情 AI 参考）
+                <textarea className="textarea" rows={2} value={moveDraft.descCn || ''} onChange={e => setMoveDraft(d => ({ ...d, descCn: e.target.value }))} placeholder="描述招式的光影演出与机制效果..." />
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (!moveDraft.nameCn?.trim()) { showToast('请先填写招式中文名'); return; }
+                    setBusy(true);
+                    try {
+                      const res = await api.saveDiyMove(moveDraft);
+                      onRegistryUpdated(res.registry);
+                      setEditingMoveOpen(false);
+                      showToast(`✅ 已保存 DIY 招式「${res.entry.nameCn}」（ID: ${res.entry.id}）`);
+                    } catch (err: any) {
+                      showToast(`保存失败：${err?.message || err}`);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  保存招式
+                </button>
+              </div>
+            </div>
+          )}
+
+          {movesList.length === 0 ? (
+            <div className="card" style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>
+              还没有自创招式，点击右上角「新建 DIY 招式」创建后即可直接给宝可梦或 DIY 角色配置并带入战斗！
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 9 }}>
+              {movesList.map(mv => (
+                <div key={mv.id} className="card" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <strong style={{ fontSize: 13.5 }}>{mv.nameCn}</strong>
+                    <span className="type-pill" style={{ background: TYPE_COLORS[mv.type] || '#64748b', fontSize: 10.5 }}>
+                      {TYPE_CN[mv.type] || mv.type} · {mv.category === 'Physical' ? '物理' : mv.category === 'Special' ? '特殊' : '变化'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                    ID: <code>{mv.id}</code> · 威力 {mv.basePower} · 命中 {mv.accuracy === true ? '必中' : `${mv.accuracy}%`}
+                    {mv.priority ? ` · 先制 ${mv.priority > 0 ? `+${mv.priority}` : mv.priority}` : ''}
+                  </div>
+                  {mv.effectType && mv.effectType !== 'none' && (
+                    <div style={{ fontSize: 11, color: 'var(--accent)' }}>
+                      特效：{DIY_MOVE_EFFECT_OPTIONS.find(o => o.id === mv.effectType)?.label}（{mv.effectChance ?? 30}%）
+                    </div>
+                  )}
+                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.4 }}>{mv.descCn}</div>
+                  <div style={{ display: 'flex', gap: 6, marginTop: 'auto' }}>
+                    <button type="button" className="btn" style={{ flex: 1, fontSize: 11, padding: '3px 7px' }} onClick={() => { setMoveDraft({ ...mv }); setEditingMoveOpen(true); }}>
+                      <Edit3 size={11} /> 编辑
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ fontSize: 11, padding: '3px 7px', color: 'var(--danger)' }}
+                      onClick={async () => {
+                        const res = await api.deleteDiyMove(mv.id);
+                        onRegistryUpdated(res.registry);
+                        showToast(`已删除 DIY 招式「${mv.nameCn}」`);
+                      }}
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== TAB 4: DIY ABILITIES ==================== */}
+      {subTab === 'abilities' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              自创特性可在 DIY 宝可梦/角色与自定义开局中填选，进入战斗时按设定钩子自动触发！
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ fontSize: 12, padding: '5px 10px' }}
+              onClick={() => {
+                setAbilityDraft(makeEmptyAbilityDraft());
+                setEditingAbilityOpen(true);
+              }}
+            >
+              <Plus size={13} /> 新建 DIY 特性
+            </button>
+          </div>
+
+          {editingAbilityOpen && (
+            <div className="card" style={{ padding: 14, borderColor: 'var(--accent)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: 13.5 }}>{abilityDraft.id ? `编辑特性：${abilityDraft.nameCn}` : '新建原创 DIY 特性'}</strong>
+                <button type="button" className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={() => setEditingAbilityOpen(false)}>取消</button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+                <label style={{ fontSize: 11.5 }}>
+                  中文特性名 *
+                  <input className="input" value={abilityDraft.nameCn || ''} onChange={e => setAbilityDraft(d => ({ ...d, nameCn: e.target.value }))} placeholder="如：星辉共鸣" />
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  英文 ID（留空自动生成）
+                  <input className="input" value={abilityDraft.id || ''} onChange={e => setAbilityDraft(d => ({ ...d, id: e.target.value }))} placeholder="如：starresonance" />
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  战斗触发效果
+                  <select
+                    className="select"
+                    value={abilityDraft.effectType || 'none'}
+                    onChange={e => {
+                      const eff = e.target.value as DiyAbilityEffectType;
+                      const defVal = DIY_ABILITY_EFFECT_OPTIONS.find(o => o.id === eff)?.defaultVal;
+                      setAbilityDraft(d => ({ ...d, effectType: eff, effectValue: defVal }));
+                    }}
+                  >
+                    {DIY_ABILITY_EFFECT_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+                  </select>
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  数值参数（倍率或比例）
+                  <input className="input" type="number" step={0.05} value={abilityDraft.effectValue ?? ''} onChange={e => setAbilityDraft(d => ({ ...d, effectValue: e.target.value ? Number(e.target.value) : undefined }))} placeholder="如 1.2 或 0.15" />
+                </label>
+              </div>
+              <label style={{ fontSize: 11.5 }}>
+                特性说明
+                <textarea className="textarea" rows={2} value={abilityDraft.descCn || ''} onChange={e => setAbilityDraft(d => ({ ...d, descCn: e.target.value }))} placeholder="简述该特性在剧情与对战中的设定..." />
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (!abilityDraft.nameCn?.trim()) { showToast('请先填写特性中文名'); return; }
+                    setBusy(true);
+                    try {
+                      const res = await api.saveDiyAbility(abilityDraft);
+                      onRegistryUpdated(res.registry);
+                      setEditingAbilityOpen(false);
+                      showToast(`✅ 已保存 DIY 特性「${res.entry.nameCn}」（ID: ${res.entry.id}）`);
+                    } catch (err: any) {
+                      showToast(`保存失败：${err?.message || err}`);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  保存特性
+                </button>
+              </div>
+            </div>
+          )}
+
+          {abilitiesList.length === 0 ? (
+            <div className="card" style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>
+              还没有自创特性，点击右上角「新建 DIY 特性」即可创建。
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 9 }}>
+              {abilitiesList.map(ab => (
+                <div key={ab.id} className="card" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <strong style={{ fontSize: 13.5 }}>✨ {ab.nameCn}</strong>
+                    <code style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{ab.id}</code>
+                  </div>
+                  {ab.effectType && ab.effectType !== 'none' && (
+                    <div style={{ fontSize: 11, color: 'var(--accent)' }}>
+                      实战钩子：{DIY_ABILITY_EFFECT_OPTIONS.find(o => o.id === ab.effectType)?.label}
+                      {ab.effectValue !== undefined ? ` (${ab.effectValue})` : ''}
+                    </div>
+                  )}
+                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.4 }}>{ab.descCn}</div>
+                  <div style={{ display: 'flex', gap: 6, marginTop: 'auto' }}>
+                    <button type="button" className="btn" style={{ flex: 1, fontSize: 11, padding: '3px 7px' }} onClick={() => { setAbilityDraft({ ...ab }); setEditingAbilityOpen(true); }}>
+                      <Edit3 size={11} /> 编辑
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ fontSize: 11, padding: '3px 7px', color: 'var(--danger)' }}
+                      onClick={async () => {
+                        const res = await api.deleteDiyAbility(ab.id);
+                        onRegistryUpdated(res.registry);
+                        showToast(`已删除 DIY 特性「${ab.nameCn}」`);
+                      }}
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== TAB 5: DIY ITEMS ==================== */}
+      {subTab === 'items' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              自创道具会自动同步进 <strong>道具检索 · 世界书 · 回合制实战引擎</strong>（宝可梦携带上场即生效！）
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ fontSize: 12, padding: '5px 10px' }}
+              onClick={() => {
+                setItemDraft(makeEmptyItemDraft());
+                setEditingItemOpen(true);
+              }}
+            >
+              <Plus size={13} /> 新建 DIY 道具
+            </button>
+          </div>
+
+          {editingItemOpen && (
+            <div className="card" style={{ padding: 14, borderColor: 'var(--accent)', display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: 13.5 }}>{itemDraft.id ? `编辑道具：${itemDraft.nameCn}` : '新建原创 DIY 道具'}</strong>
+                <button type="button" className="btn" style={{ fontSize: 11, padding: '2px 8px' }} onClick={() => setEditingItemOpen(false)}>取消</button>
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 8 }}>
+                <label style={{ fontSize: 11.5 }}>
+                  中文道具名 *
+                  <input className="input" value={itemDraft.nameCn || ''} onChange={e => setItemDraft(d => ({ ...d, nameCn: e.target.value }))} placeholder="如：苍穹晶核" />
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  英文 ID（留空自动生成）
+                  <input className="input" value={itemDraft.id || ''} onChange={e => setItemDraft(d => ({ ...d, id: e.target.value }))} placeholder="如：skycore" />
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  分类
+                  <select className="select" value={itemDraft.category || 'held'} onChange={e => setItemDraft(d => ({ ...d, category: e.target.value }))}>
+                    <option value="held">携带道具</option>
+                    <option value="berry">树果</option>
+                    <option value="mega">Mega/进化石</option>
+                    <option value="key">关键/剧情道具</option>
+                  </select>
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  参考售价 (₽)
+                  <input className="input" type="number" min={0} step={100} value={itemDraft.price ?? 4000} onChange={e => setItemDraft(d => ({ ...d, price: Number(e.target.value) }))} />
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  携带战斗效果
+                  <select
+                    className="select"
+                    value={itemDraft.effectType || 'none'}
+                    onChange={e => {
+                      const eff = e.target.value as DiyItemEffectType;
+                      const defVal = DIY_ITEM_EFFECT_OPTIONS.find(o => o.id === eff)?.defaultVal;
+                      setItemDraft(d => ({ ...d, effectType: eff, effectValue: defVal }));
+                    }}
+                  >
+                    {DIY_ITEM_EFFECT_OPTIONS.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+                  </select>
+                </label>
+                <label style={{ fontSize: 11.5 }}>
+                  数值参数
+                  <input className="input" type="number" step={0.05} value={itemDraft.effectValue ?? ''} onChange={e => setItemDraft(d => ({ ...d, effectValue: e.target.value ? Number(e.target.value) : undefined }))} placeholder="如 1.2 或 0.0625" />
+                </label>
+              </div>
+              <label style={{ fontSize: 11.5 }}>
+                道具描述
+                <textarea className="textarea" rows={2} value={itemDraft.descCn || ''} onChange={e => setItemDraft(d => ({ ...d, descCn: e.target.value }))} placeholder="描述道具来历与效果..." />
+              </label>
+              <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (!itemDraft.nameCn?.trim()) { showToast('请先填写道具中文名'); return; }
+                    setBusy(true);
+                    try {
+                      const res = await api.saveDiyItem(itemDraft);
+                      onRegistryUpdated(res.registry);
+                      setEditingItemOpen(false);
+                      showToast(`✅ 已保存 DIY 道具「${res.entry.nameCn}」（ID: ${res.entry.id}）`);
+                    } catch (err: any) {
+                      showToast(`保存失败：${err?.message || err}`);
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  保存道具
+                </button>
+              </div>
+            </div>
+          )}
+
+          {itemsList.length === 0 ? (
+            <div className="card" style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)' }}>
+              还没有自创道具，点击右上角「新建 DIY 道具」即可创建。
+            </div>
+          ) : (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 9 }}>
+              {itemsList.map(it => (
+                <div key={it.id} className="card" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                    <strong style={{ fontSize: 13.5 }}>🎒 {it.nameCn}</strong>
+                    <span className="tag-badge" style={{ fontSize: 10.5 }}>₽{it.price ?? 0}</span>
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>ID: <code>{it.id}</code> · 分类：{it.category}</div>
+                  {it.effectType && it.effectType !== 'none' && (
+                    <div style={{ fontSize: 11, color: 'var(--accent)' }}>
+                      实战效果：{DIY_ITEM_EFFECT_OPTIONS.find(o => o.id === it.effectType)?.label}
+                      {it.effectValue !== undefined ? ` (${it.effectValue})` : ''}
+                    </div>
+                  )}
+                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.4 }}>{it.descCn}</div>
+                  <div style={{ display: 'flex', gap: 6, marginTop: 'auto' }}>
+                    <button type="button" className="btn" style={{ flex: 1, fontSize: 11, padding: '3px 7px' }} onClick={() => { setItemDraft({ ...it }); setEditingItemOpen(true); }}>
+                      <Edit3 size={11} /> 编辑
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ fontSize: 11, padding: '3px 7px', color: 'var(--danger)' }}
+                      onClick={async () => {
+                        const res = await api.deleteDiyItem(it.id);
+                        onRegistryUpdated(res.registry);
+                        showToast(`已删除 DIY 道具「${it.nameCn}」`);
+                      }}
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== TAB 6: IMPORT / EXPORT BUNDLE ==================== */}
       {subTab === 'bundle' && (
         <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>

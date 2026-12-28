@@ -412,44 +412,34 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                   </button>
                 ))}
 
-              {/* Reserved Plugin Extension Slots */}
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--text-muted)', marginBottom: 8 }}>
-                  🔌 预留扩展插件插槽（DIY / DLC 工坊已正式上线至上方主功能区！）
+              {/* Reserved plugin slots intentionally hidden until enabled */}
+              {meta.plugins.some(p => p.section === 'reserved') && (
+                <div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: 8 }}>
+                    {meta.plugins
+                      .filter(p => p.section === 'reserved')
+                      .map(p => (
+                        <button
+                          key={p.id}
+                          type="button"
+                          className="card"
+                          onClick={() => {
+                            if (p.id === 'diy') setActiveApp('diy');
+                          }}
+                          style={{
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            color: 'var(--text-primary)',
+                            padding: 11,
+                          }}
+                        >
+                          <div style={{ fontWeight: 800, fontSize: 13 }}>{p.icon} {p.title}</div>
+                          <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>{p.subtitle}</div>
+                        </button>
+                      ))}
+                  </div>
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: 8 }}>
-                  {meta.plugins
-                    .filter(p => p.section === 'reserved')
-                    .map(p => (
-                      <button
-                        key={p.id}
-                        type="button"
-                        className="card"
-                        onClick={() => {
-                          if (p.id === 'diy') setActiveApp('diy');
-                          else showToast(`【${p.title}】已预留插件扩展槽，后续版本可直接挂载启用！`);
-                        }}
-                        style={{
-                          cursor: 'pointer',
-                          textAlign: 'left',
-                          color: 'var(--text-primary)',
-                          padding: 11,
-                          opacity: p.id === 'diy' ? 0.95 : 0.72,
-                          borderStyle: 'dashed',
-                        }}
-                      >
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                          <span style={{ fontSize: 20 }}>{p.icon}</span>
-                          <span className="tag-badge" style={{ fontSize: 10 }}>
-                            {p.id === 'diy' ? 'API就绪' : '预留插槽'}
-                          </span>
-                        </div>
-                        <div style={{ fontWeight: 800, fontSize: 13, marginTop: 4 }}>{p.title}</div>
-                        <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>{p.subtitle}</div>
-                      </button>
-                    ))}
-                </div>
-              </div>
+              )}
             </div>
           ) : activeApp === 'forum' ? (
             /* ==================== 1. POKEMON FORUM (SAFE + 91) ==================== */

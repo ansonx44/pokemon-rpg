@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import { api, type BgmResolvePayload, type BgmTrack } from '../api';
 import { useAppStore } from '../store';
+import { sfx } from '../utils/sfx';
 
 const LS_VOL = 'pokemon_rpg_bgm_vol';
 const LS_MUTED = 'pokemon_rpg_bgm_muted';
@@ -90,6 +91,8 @@ export const BgmPlayerWidget: React.FC = () => {
 
   const [volume, setVolume] = useState(() => readNum(LS_VOL, 0.35));
   const [muted, setMuted] = useState(() => readBool(LS_MUTED, false));
+  const [sfxEnabled, setSfxEnabled] = useState(() => sfx.isEnabled());
+  const [sfxVolume, setSfxVolume] = useState(() => sfx.getVolume());
   const [autoFollow, setAutoFollow] = useState(() => readBool(LS_AUTO, true));
   const [pokemonOnly, setPokemonOnly] = useState(() => readBool(LS_PKM_ONLY, true));
   const [loop, setLoop] = useState(() => readBool(LS_LOOP, true));
@@ -630,7 +633,44 @@ export const BgmPlayerWidget: React.FC = () => {
                       setVolume(v);
                       if (v > 0 && muted) setMuted(false);
                     }}
-                    aria-label="音量"
+                    aria-label="BGM 音量"
+                  />
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 6, paddingTop: 6, borderTop: '1px dashed var(--border-color)', fontSize: 11.5 }}>
+                <button
+                  type="button"
+                  className={`btn ${sfxEnabled ? 'btn-primary' : ''}`}
+                  style={{ padding: '2px 8px', fontSize: 11 }}
+                  onClick={() => {
+                    const next = !sfxEnabled;
+                    setSfxEnabled(next);
+                    sfx.setEnabled(next);
+                    if (next) sfx.play('confirm');
+                  }}
+                >
+                  {sfxEnabled ? '🔔 战斗/UI音效：开' : '🔕 战斗/UI音效：关'}
+                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, maxWidth: 165 }}>
+                  <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>音效</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={sfxEnabled ? sfxVolume : 0}
+                    onChange={e => {
+                      const v = Number(e.target.value);
+                      setSfxVolume(v);
+                      sfx.setVolume(v);
+                      if (v > 0 && !sfxEnabled) {
+                        setSfxEnabled(true);
+                        sfx.setEnabled(true);
+                      }
+                    }}
+                    onMouseUp={() => sfx.play('click')}
+                    style={{ flex: 1 }}
+                    aria-label="音效音量"
                   />
                 </div>
               </div>

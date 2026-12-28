@@ -1,6 +1,7 @@
 import { Dex } from '@pkmn/sim';
 import type { PokemonInstance } from '../../shared/types';
 import { store } from '../data/store';
+import { diyRegistry } from '../data/diy-registry';
 import { evaluateD100Check, rollInt } from '../dice';
 
 /** Resolve a move ID, English name, or Chinese name (including AI formats like "撞击:一般:物理" or "藤鞭(Vine Whip)") into a canonical move ID */
@@ -15,6 +16,9 @@ export function normalizeMoveId(raw: string): string | null {
     if (!t) return null;
     const cleanId = t.toLowerCase().replace(/[^a-z0-9]/g, '');
     if (cleanId && store.movesById[cleanId]) return cleanId;
+
+    const diyHit = diyRegistry.getMoveEntry(t);
+    if (diyHit) return diyHit.id;
 
     const byCnExact = Object.values(store.movesById).find(m => m.nameCn === t);
     if (byCnExact) return byCnExact.id;

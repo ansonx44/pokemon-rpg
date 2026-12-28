@@ -271,17 +271,17 @@ class DataStore {
 
   getMoveCn(moveId: string): string {
     const id = moveId.toLowerCase().replace(/[^a-z0-9]/g, '');
-    return this.movesById[id]?.nameCn || moveId;
+    return this.movesById[id]?.nameCn || diyRegistry.getMoveEntry(moveId)?.nameCn || moveId;
   }
 
   getAbilityCn(abilityId: string): string {
     const id = abilityId.toLowerCase().replace(/[^a-z0-9]/g, '');
-    return this.abilitiesById[id]?.nameCn || abilityId;
+    return this.abilitiesById[id]?.nameCn || diyRegistry.getAbilityEntry(abilityId)?.nameCn || abilityId;
   }
 
   getItemCn(itemId: string): string {
     const id = itemId.toLowerCase().replace(/[^a-z0-9]/g, '');
-    return this.itemsById[id]?.nameCn || itemId;
+    return this.itemsById[id]?.nameCn || diyRegistry.getItemEntry(itemId)?.nameCn || itemId;
   }
 
   getConfig(): AppConfig {

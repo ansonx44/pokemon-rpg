@@ -857,10 +857,12 @@ export interface BattleSummary {
 export interface BattleSnapshot {
   battleId: string;
   kind: BattleKind;
+  format: 'singles' | 'doubles';
   turn: number;
   ended: boolean;
   winner?: BattleSummary['winner'];
   awaitingForceSwitch: boolean;
+  awaitingForceSwitchSlots?: number[];
   field: DynamicFieldSpec;
   weather: string;
   terrain: string;
@@ -871,6 +873,7 @@ export interface BattleSnapshot {
   playerMechanicsLimit: number;
   playerAura?: AuraSpec | null;
   playerActive: ActiveMonView;
+  playerActiveSlots?: ActiveMonView[];
   playerBench: ActiveMonView[];
   opponentName: string;
   opponentTitle: string;
@@ -889,6 +892,7 @@ export interface BattleSnapshot {
   opponentAura?: AuraSpec | null;
   opponentBossAura?: AuraSpec | null;
   opponentActive: ActiveMonView;
+  opponentActiveSlots?: ActiveMonView[];
   opponentBench: ActiveMonView[];
   canCatch: boolean;
   canRun: boolean;
@@ -907,10 +911,21 @@ export interface BattleSnapshot {
   newlyUnlockedMedals?: { id: string; nameCn: string; reason: string }[];
 }
 
-export interface BattlePlayerAction {
-  type: 'move' | 'switch' | 'ball' | 'item' | 'run';
+export interface BattlePlayerSlotAction {
+  slot: number; // 0 = left active, 1 = right active
+  type: 'move' | 'switch' | 'pass';
   moveIndex?: number; // 0..3
   switchIndex?: number; // 0..5 in playerTeam
+  target?: number; // Showdown target: 1=foe left, 2=foe right, -1=ally left, -2=ally right
+  mechanic?: 'none' | 'mega' | 'zmove' | 'dynamax' | 'tera';
+  teraType?: string;
+}
+
+export interface BattlePlayerAction {
+  type: 'move' | 'switch' | 'ball' | 'item' | 'run' | 'doubles_turn';
+  moveIndex?: number; // 0..3
+  switchIndex?: number; // 0..5 in playerTeam
+  target?: number;
   mechanic?: 'none' | 'mega' | 'zmove' | 'dynamax' | 'tera';
   teraType?: string;
   bond?: BondCommandType;
@@ -919,6 +934,7 @@ export interface BattlePlayerAction {
   enableEnemyPhysics?: boolean;
   itemId?: string;
   targetSlot?: number;
+  slotActions?: BattlePlayerSlotAction[];
 }
 
 export interface StoryActionOption {
@@ -955,6 +971,7 @@ export interface ParsedStoryMessage {
 
 export interface PendingBattleTrigger {
   kind: BattleKind;
+  format?: 'singles' | 'doubles';
   opponentName: string;
   opponentTitle?: string;
   fieldId?: DynamicFieldId;
@@ -1095,33 +1112,80 @@ export interface DiySpeciesEntry {
   createdAt: string;
 }
 
+export type DiyMoveEffectType =
+  | 'none'
+  | 'burn'
+  | 'paralyze'
+  | 'poison'
+  | 'sleep'
+  | 'freeze'
+  | 'drain_half'
+  | 'recoil_quarter'
+  | 'boost_atk_1'
+  | 'boost_spa_1'
+  | 'boost_spe_1'
+  | 'boost_all_1'
+  | 'heal_half';
+
 export interface DiyMoveEntry {
   id: string;
   nameCn: string;
+  nameEn?: string;
   type: string;
   category: 'Physical' | 'Special' | 'Status';
   basePower: number;
   accuracy: number | true;
   pp: number;
   priority?: number;
+  effectType?: DiyMoveEffectType;
+  effectChance?: number; // 1..100
   descCn: string;
+  enabled?: boolean;
   createdAt: string;
 }
+
+export type DiyAbilityEffectType =
+  | 'none'
+  | 'power_boost'
+  | 'stab_boost'
+  | 'damage_reduction'
+  | 'speed_boost'
+  | 'end_turn_heal'
+  | 'entry_atk_up'
+  | 'entry_spa_up'
+  | 'entry_def_up'
+  | 'contact_recoil';
 
 export interface DiyAbilityEntry {
   id: string;
   nameCn: string;
+  nameEn?: string;
+  effectType?: DiyAbilityEffectType;
+  effectValue?: number;
   descCn: string;
+  enabled?: boolean;
   createdAt: string;
 }
+
+export type DiyItemEffectType =
+  | 'none'
+  | 'power_boost'
+  | 'damage_reduction'
+  | 'speed_boost'
+  | 'end_turn_heal'
+  | 'focus_survive';
 
 export interface DiyItemEntry {
   id: string;
   nameCn: string;
+  nameEn?: string;
   category: string;
   price?: number;
+  effectType?: DiyItemEffectType;
+  effectValue?: number;
   descCn: string;
   iconDataUrl?: string;
+  enabled?: boolean;
   createdAt: string;
 }
 

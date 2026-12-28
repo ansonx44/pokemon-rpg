@@ -29,6 +29,7 @@ import type {
   ActiveMonView,
   BattleAiDifficulty,
   BattleAiMode,
+  BattlePlayerSlotAction,
   BattleTurnStep,
   BondCommandType,
   DamageBreakdownReport,
@@ -38,6 +39,7 @@ import { api } from '../api';
 import { useAppStore } from '../store';
 import { PokemonSprite } from './PokemonSprite';
 import { ItemIcon } from './ItemIcon';
+import { sfx } from '../utils/sfx';
 
 const ALL_TYPES = Object.keys(TYPE_CN).filter(t => t !== 'Stellar');
 
@@ -77,6 +79,10 @@ export const BattleView: React.FC = () => {
   const [physicsText, setPhysicsText] = useState('');
   const [enableEnemyPhysics, setEnableEnemyPhysics] = useState<boolean>(Boolean(config.judgeAi?.enableEnemyPhysics));
   const [trialAiMode, setTrialAiMode] = useState<BattleAiMode>(config.battleAiMode || 'auto');
+  const [trialFormat, setTrialFormat] = useState<'singles' | 'doubles'>('singles');
+  const [doublesCursor, setDoublesCursor] = useState<0 | 1>(0);
+  const [doublesTarget, setDoublesTarget] = useState<number>(1);
+  const [doublesPending, setDoublesPending] = useState<BattlePlayerSlotAction[]>([]);
   const [judgingPhysics, setJudgingPhysics] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -102,11 +108,56 @@ export const BattleView: React.FC = () => {
     if (battle?.awaitingForceSwitch && !isPlaying) setSubMenu('switch');
   }, [battle?.awaitingForceSwitch, isPlaying]);
 
-  // Advance cinematic turn playback step by step
+  // Reset doubles slot cursor whenever a new battle or turn arrives
+  useEffect(() => {
+    if (!battle || battle.format !== 'doubles') {
+      setDoublesCursor(0);
+      setDoublesPending([]);
+      return;
+    }
+    const pSlots = battle.playerActiveSlots || [];
+    const firstAliveIdx = pSlots.findIndex(m => m && !m.fainted);
+    setDoublesCursor(firstAliveIdx === 1 ? 1 : 0);
+    setDoublesPending([]);
+    const oSlots = battle.opponentActiveSlots || [];
+    const firstAliveFoe = oSlots.findIndex(m => m && !m.fainted);
+    setDoublesTarget(firstAliveFoe >= 0 ? firstAliveFoe + 1 : 1);
+  }, [battle?.battleId, battle?.turn, battle?.awaitingForceSwitch]);
+
+  // Advance cinematic turn playback step by step + synchronized handheld SFX
   useEffect(() => {
     if (!isPlaying) return;
     const step = playbackQueue[playbackIdx];
     if (step) {
+      if (step.kind === 'move_announce') {
+        const sub = step.subText || '';
+        sfx.play(sub.includes('物理') ? 'move_physical' : sub.includes('变化') ? 'move_status' : 'move_special');
+      } else if (step.kind === 'move_hit') {
+        if (step.missed || step.effectiveness === 0) sfx.play('miss');
+        else if (step.isCrit) sfx.play('hit_crit');
+        else if ((step.effectiveness ?? 1) >= 2) sfx.play('hit_super');
+        else if ((step.effectiveness ?? 1) < 1) sfx.play('hit_weak');
+        else sfx.play('hit_normal');
+      } else if (step.kind === 'mechanic') {
+        sfx.play('mechanic');
+      } else if (step.kind === 'aura' || step.kind === 'bond' || step.kind === 'physics') {
+        sfx.play('aura');
+      } else if (step.kind === 'ball_throw') {
+        sfx.play('ball_throw');
+      } else if (step.kind === 'ball_shake') {
+        sfx.play('ball_shake');
+      } else if (step.kind === 'catch') {
+        sfx.play(step.ballCaught ? 'catch_success' : 'catch_fail');
+      } else if (step.kind === 'item_use' || step.kind === 'item') {
+        sfx.play('heal');
+      } else if (step.kind === 'faint') {
+        sfx.play('faint');
+      } else if (step.kind === 'status') {
+        sfx.play((step.bannerText || '').includes('下降') ? 'stat_down' : 'stat_up');
+      } else if (step.kind === 'result') {
+        sfx.play(battle?.winner === 'player' || battle?.winner === 'caught' ? 'victory' : 'defeat');
+      }
+
       if ((step.kind === 'switch' || step.kind === 'mechanic') && step.switchedMon) {
         const nextMon = step.switchedMon;
         if (step.actorSide === 'player') {
@@ -171,7 +222,25 @@ export const BattleView: React.FC = () => {
                 <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
                   🔧 <strong>作弊 / 自由试炼模式已开启</strong>：可选定任意 AI 强度档位直接测试本地战术引擎与 14.5 规则：
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'inline-flex', gap: 4 }}>
+                    <button
+                      type="button"
+                      className={`btn ${trialFormat === 'singles' ? 'btn-primary' : ''}`}
+                      style={{ padding: '4px 9px', fontSize: 12 }}
+                      onClick={() => { sfx.play('click'); setTrialFormat('singles'); }}
+                    >
+                      ⚔️ 单打 1v1
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${trialFormat === 'doubles' ? 'btn-gold' : ''}`}
+                      style={{ padding: '4px 9px', fontSize: 12 }}
+                      onClick={() => { sfx.play('click'); setTrialFormat('doubles'); }}
+                    >
+                      ⚔️⚔️ 双打 2v2
+                    </button>
+                  </div>
                   <span style={{ fontSize: 12, fontWeight: 700 }}>🧠 试炼 AI 强度：</span>
                   <select
                     className="select"
@@ -197,7 +266,7 @@ export const BattleView: React.FC = () => {
                   </div>
                   <button
                     className="btn btn-primary"
-                    onClick={() => startQuickBattle({ presetBattle: 'misty', ...(trialAiMode !== 'auto' ? { aiDifficulty: trialAiMode } : {}) })}
+                    onClick={() => { sfx.play('battle_start'); startQuickBattle({ presetBattle: 'misty', format: trialFormat, ...(trialAiMode !== 'auto' ? { aiDifficulty: trialAiMode } : {}) }); }}
                   >
                     <Swords size={15} /> 开始道馆挑战
                   </button>
@@ -210,7 +279,7 @@ export const BattleView: React.FC = () => {
                   </div>
                   <button
                     className="btn btn-gold"
-                    onClick={() => startQuickBattle({ presetBattle: 'cynthia', ...(trialAiMode !== 'auto' ? { aiDifficulty: trialAiMode } : {}) })}
+                    onClick={() => { sfx.play('battle_start'); startQuickBattle({ presetBattle: 'cynthia', format: trialFormat, ...(trialAiMode !== 'auto' ? { aiDifficulty: trialAiMode } : {}) }); }}
                   >
                     <Crown size={15} /> 挑战冠军竹兰
                   </button>
@@ -268,6 +337,7 @@ export const BattleView: React.FC = () => {
       });
       setBattle(next);
       if (next.newlyUnlockedMedals && next.newlyUnlockedMedals.length > 0) {
+        sfx.play('medal');
         showToast(`🏆 达成里程碑解锁奖章：${next.newlyUnlockedMedals.map(m => m.nameCn).join('、')}！`);
       }
       setSelectedMechanic('none');
@@ -479,6 +549,35 @@ export const BattleView: React.FC = () => {
   const hideOppForBall =
     activeStep?.kind === 'ball_shake' || (activeStep?.kind === 'catch' && activeStep.ballCaught);
 
+  const isDoubles = battle.format === 'doubles' && (battle.playerActiveSlots?.length || 0) >= 2;
+  const pSlots = isDoubles ? (battle.playerActiveSlots || [pMon]) : [pMon];
+  const oSlots = isDoubles ? (battle.opponentActiveSlots || [oMon]) : [oMon];
+  const cmdMon = isDoubles ? (pSlots[doublesCursor] || pMon) : pMon;
+  const activeUids = new Set(pSlots.filter(m => m && !m.fainted).map(m => m.uid));
+
+  const submitDoublesSlotAction = (slotAct: BattlePlayerSlotAction) => {
+    sfx.play('click');
+    const nextList = [...doublesPending.filter(x => x.slot !== slotAct.slot), slotAct];
+    // Find if slot 1 still needs an order
+    const otherSlot: 0 | 1 = slotAct.slot === 0 ? 1 : 0;
+    const otherMon = pSlots[otherSlot];
+    const otherNeedsOrder =
+      Boolean(otherMon && !otherMon.fainted) && !nextList.some(x => x.slot === otherSlot);
+    if (otherNeedsOrder) {
+      setDoublesPending(nextList);
+      setDoublesCursor(otherSlot);
+      setSelectedMechanic('none');
+      setSubMenu('moves');
+    } else {
+      setDoublesPending([]);
+      setDoublesCursor(0);
+      void doAction({
+        type: 'doubles_turn',
+        slotActions: nextList,
+      });
+    }
+  };
+
   const ballsInBag = Object.entries(battle.bagItems).filter(([k, v]) => v > 0 && BAG_ITEM_CATALOG[k]?.category === 'ball');
   const medsInBag = Object.entries(battle.bagItems).filter(([k, v]) => v > 0 && (BAG_ITEM_CATALOG[k]?.category === 'medicine' || BAG_ITEM_CATALOG[k]?.category === 'status'));
 
@@ -490,6 +589,11 @@ export const BattleView: React.FC = () => {
         <div className="card" style={{ padding: '10px 14px', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
             <span className="tag-badge">第 {battle.turn} 回合</span>
+            {isDoubles && (
+              <span className="tag-badge" style={{ background: 'var(--gold)', color: '#111', fontWeight: 900 }}>
+                ⚔️⚔️ 2v2 双打
+              </span>
+            )}
             <span className="tag-badge">场地：{battle.field.nameCn}</span>
             {battle.opponentStyleLabel && (
               <span className="tag-badge" title={battle.opponentTactic || battle.opponentStyleLabel}>
@@ -590,67 +694,166 @@ export const BattleView: React.FC = () => {
 
         {/* Battle Visual Stage */}
         <div className="battle-arena">
-          {/* Opponent Row */}
-          <div className="arena-row">
-            {renderMonHud(oMon, `${battle.opponentName}`, 'opponent')}
-            <div className="sprite-stage-slot">
-              {activeStep?.kind === 'move_hit' && activeStep.targetSide === 'opponent' && (
-                <div
-                  key={activeStep.id}
-                  className={`floating-dmg ${activeStep.missed ? 'miss' : activeStep.isCrit ? 'crit' : ''}`}
-                >
-                  {activeStep.missed ? 'MISS!' : activeStep.effectiveness === 0 ? '无效' : `-${activeStep.damageAmount ?? 0}`}
-                </div>
-              )}
-              {(activeStep?.kind === 'ball_throw' || activeStep?.kind === 'ball_shake' || (activeStep?.kind === 'catch' && activeStep.ballCaught)) && (
-                <div
-                  key={activeStep.id}
-                  className={`pokeball-fx ${activeStep.ballId || 'pokeball'} ${
-                    activeStep.kind === 'ball_throw' ? 'throw' : activeStep.kind === 'ball_shake' ? 'shake' : 'caught'
-                  }`}
-                />
-              )}
-              {!hideOppForBall && (
-                <PokemonSprite
-                  speciesId={oMon.speciesId}
-                  num={oMon.speciesNum}
-                  shiny={oMon.shiny}
-                  pixel={isPixel}
-                  className={`battle-sprite ${p2Anim}`}
-                  alt={oMon.nameCn}
-                />
-              )}
-            </div>
-          </div>
+          {isDoubles ? (
+            <>
+              {/* 2v2 Doubles Opponent Row */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                {oSlots.map((slotMon, sIdx) => {
+                  const targetNum = sIdx + 1;
+                  const isTargeted = doublesTarget === targetNum && !slotMon.fainted;
+                  return (
+                    <div
+                      key={`opp_slot_${slotMon.uid}_${sIdx}`}
+                      onClick={() => {
+                        if (!slotMon.fainted) {
+                          sfx.play('click');
+                          setDoublesTarget(targetNum);
+                        }
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: 8,
+                        borderRadius: 10,
+                        cursor: slotMon.fainted ? 'default' : 'pointer',
+                        border: isTargeted ? '2px solid var(--danger)' : '1px dashed var(--border-color)',
+                        background: isTargeted ? 'rgba(239,68,68,0.12)' : 'rgba(0,0,0,0.08)',
+                        opacity: slotMon.fainted ? 0.45 : 1,
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 10.5, fontWeight: 800, color: isTargeted ? 'var(--danger)' : 'var(--text-muted)', marginBottom: 3 }}>
+                          对手 {targetNum}号位 {isTargeted ? '🎯 已瞄准' : slotMon.fainted ? '(濒死)' : '(点击切换目标)'}
+                        </div>
+                        {renderMonHud(slotMon, `${battle.opponentName}`, 'opponent')}
+                      </div>
+                      <PokemonSprite
+                        speciesId={slotMon.speciesId}
+                        num={slotMon.speciesNum}
+                        shiny={slotMon.shiny}
+                        pixel={isPixel}
+                        size={86}
+                        alt={slotMon.nameCn}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
 
-          {/* Player Row */}
-          <div className="arena-row bottom">
-            <div className="sprite-stage-slot">
-              {activeStep?.kind === 'move_hit' && activeStep.targetSide === 'player' && (
-                <div
-                  key={activeStep.id}
-                  className={`floating-dmg ${activeStep.missed ? 'miss' : activeStep.isCrit ? 'crit' : ''}`}
-                >
-                  {activeStep.missed ? 'MISS!' : activeStep.effectiveness === 0 ? '无效' : `-${activeStep.damageAmount ?? 0}`}
+              {/* 2v2 Doubles Player Row */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 6 }}>
+                {pSlots.map((slotMon, sIdx) => {
+                  const isCommanding = doublesCursor === sIdx && !slotMon.fainted;
+                  const pendingAct = doublesPending.find(x => x.slot === sIdx);
+                  return (
+                    <div
+                      key={`ply_slot_${slotMon.uid}_${sIdx}`}
+                      onClick={() => {
+                        if (!slotMon.fainted && !battle.awaitingForceSwitch) {
+                          sfx.play('click');
+                          setDoublesCursor(sIdx as 0 | 1);
+                        }
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: 8,
+                        borderRadius: 10,
+                        cursor: slotMon.fainted ? 'default' : 'pointer',
+                        border: isCommanding ? '2px solid var(--accent)' : '1px solid var(--border-color)',
+                        background: isCommanding ? 'rgba(59,130,246,0.12)' : 'rgba(0,0,0,0.06)',
+                        opacity: slotMon.fainted ? 0.45 : 1,
+                      }}
+                    >
+                      <PokemonSprite
+                        speciesId={slotMon.speciesId}
+                        num={slotMon.speciesNum}
+                        shiny={slotMon.shiny}
+                        back
+                        pixel={isPixel}
+                        size={86}
+                        alt={slotMon.nameCn}
+                      />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 10.5, fontWeight: 800, color: isCommanding ? 'var(--accent)' : 'var(--text-muted)', marginBottom: 3 }}>
+                          我方 {sIdx + 1}号位 {isCommanding ? '⚡ 指挥中' : pendingAct ? '✓ 已就绪' : slotMon.fainted ? '(濒死)' : ''}
+                        </div>
+                        {renderMonHud(slotMon, `${battle.playerName}`, 'player')}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Opponent Row */}
+              <div className="arena-row">
+                {renderMonHud(oMon, `${battle.opponentName}`, 'opponent')}
+                <div className="sprite-stage-slot">
+                  {activeStep?.kind === 'move_hit' && activeStep.targetSide === 'opponent' && (
+                    <div
+                      key={activeStep.id}
+                      className={`floating-dmg ${activeStep.missed ? 'miss' : activeStep.isCrit ? 'crit' : ''}`}
+                    >
+                      {activeStep.missed ? 'MISS!' : activeStep.effectiveness === 0 ? '无效' : `-${activeStep.damageAmount ?? 0}`}
+                    </div>
+                  )}
+                  {(activeStep?.kind === 'ball_throw' || activeStep?.kind === 'ball_shake' || (activeStep?.kind === 'catch' && activeStep.ballCaught)) && (
+                    <div
+                      key={activeStep.id}
+                      className={`pokeball-fx ${activeStep.ballId || 'pokeball'} ${
+                        activeStep.kind === 'ball_throw' ? 'throw' : activeStep.kind === 'ball_shake' ? 'shake' : 'caught'
+                      }`}
+                    />
+                  )}
+                  {!hideOppForBall && (
+                    <PokemonSprite
+                      speciesId={oMon.speciesId}
+                      num={oMon.speciesNum}
+                      shiny={oMon.shiny}
+                      pixel={isPixel}
+                      className={`battle-sprite ${p2Anim}`}
+                      alt={oMon.nameCn}
+                    />
+                  )}
                 </div>
-              )}
-              {activeStep?.kind === 'item_use' && (
-                <div key={activeStep.id} className="floating-dmg heal">
-                  {activeStep.healAmount && activeStep.healAmount > 0 ? `+${activeStep.healAmount} HP` : '状态治愈!'}
+              </div>
+
+              {/* Player Row */}
+              <div className="arena-row bottom">
+                <div className="sprite-stage-slot">
+                  {activeStep?.kind === 'move_hit' && activeStep.targetSide === 'player' && (
+                    <div
+                      key={activeStep.id}
+                      className={`floating-dmg ${activeStep.missed ? 'miss' : activeStep.isCrit ? 'crit' : ''}`}
+                    >
+                      {activeStep.missed ? 'MISS!' : activeStep.effectiveness === 0 ? '无效' : `-${activeStep.damageAmount ?? 0}`}
+                    </div>
+                  )}
+                  {activeStep?.kind === 'item_use' && (
+                    <div key={activeStep.id} className="floating-dmg heal">
+                      {activeStep.healAmount && activeStep.healAmount > 0 ? `+${activeStep.healAmount} HP` : '状态治愈!'}
+                    </div>
+                  )}
+                  <PokemonSprite
+                    speciesId={pMon.speciesId}
+                    num={pMon.speciesNum}
+                    shiny={pMon.shiny}
+                    back
+                    pixel={isPixel}
+                    className={`battle-sprite ${p1Anim}`}
+                    alt={pMon.nameCn}
+                  />
                 </div>
-              )}
-              <PokemonSprite
-                speciesId={pMon.speciesId}
-                num={pMon.speciesNum}
-                shiny={pMon.shiny}
-                back
-                pixel={isPixel}
-                className={`battle-sprite ${p1Anim}`}
-                alt={pMon.nameCn}
-              />
-            </div>
-            {renderMonHud(pMon, `${battle.playerName}`, 'player')}
-          </div>
+                {renderMonHud(pMon, `${battle.playerName}`, 'player')}
+              </div>
+            </>
+          )}
 
           {/* Live Step-by-Step Cinematic Dialog Banner */}
           <div
@@ -912,8 +1115,32 @@ export const BattleView: React.FC = () => {
                   )}
                 </div>
 
+                {isDoubles && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '6px 10px', borderRadius: 'var(--radius-sm)', background: 'rgba(59,130,246,0.1)', border: '1px solid var(--accent)', fontSize: 12 }}>
+                    <div>
+                      <strong>⚡ 正在指挥我方 {doublesCursor + 1}号位：{cmdMon.nameCn}</strong>
+                      <span style={{ marginLeft: 8, color: 'var(--text-secondary)' }}>
+                        → 攻击目标：<strong>对手 {doublesTarget}号位（{oSlots[doublesTarget - 1]?.nameCn || '对手'}）</strong>（点击上方敌方卡片切换目标）
+                      </span>
+                    </div>
+                    {doublesPending.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '2px 8px', fontSize: 11 }}
+                        onClick={() => {
+                          setDoublesPending([]);
+                          setDoublesCursor(0);
+                        }}
+                      >
+                        重选 1号位
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <div className="moves-grid">
-                  {pMon.moves.map((mv, idx) => {
+                  {cmdMon.moves.map((mv, idx) => {
                     const effBadge =
                       mv.effectiveness === undefined
                         ? null
@@ -932,18 +1159,29 @@ export const BattleView: React.FC = () => {
                         key={mv.id + idx}
                         className="move-btn"
                         disabled={busy || isPlaying || mv.disabled}
-                        onClick={() =>
-                          doAction({
-                            type: 'move',
-                            moveIndex: idx,
-                            mechanic: selectedMechanic,
-                            teraType: selectedMechanic === 'tera' ? teraType : undefined,
-                            bond: selectedBond,
-                            physicsPreset: physicsPreset !== 'none' ? physicsPreset : undefined,
-                            physicsText: physicsText.trim() || undefined,
-                            enableEnemyPhysics,
-                          })
-                        }
+                        onClick={() => {
+                          if (isDoubles) {
+                            submitDoublesSlotAction({
+                              slot: doublesCursor,
+                              type: 'move',
+                              moveIndex: idx,
+                              target: doublesTarget,
+                              mechanic: selectedMechanic,
+                              teraType: selectedMechanic === 'tera' ? teraType : undefined,
+                            });
+                          } else {
+                            doAction({
+                              type: 'move',
+                              moveIndex: idx,
+                              mechanic: selectedMechanic,
+                              teraType: selectedMechanic === 'tera' ? teraType : undefined,
+                              bond: selectedBond,
+                              physicsPreset: physicsPreset !== 'none' ? physicsPreset : undefined,
+                              physicsText: physicsText.trim() || undefined,
+                              enableEnemyPhysics,
+                            });
+                          }
+                        }}
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                           <span style={{ fontWeight: 900, fontSize: 14 }}>{mv.nameCn}</span>
@@ -977,7 +1215,7 @@ export const BattleView: React.FC = () => {
             {subMenu === 'switch' && (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 8 }}>
                 {battle.playerBench.map((mon, idx) => {
-                  const isCurrent = mon.uid === pMon.uid;
+                  const isCurrent = isDoubles ? activeUids.has(mon.uid) : mon.uid === pMon.uid;
                   return (
                     <button
                       key={mon.uid}
@@ -985,8 +1223,16 @@ export const BattleView: React.FC = () => {
                       style={{ justifyContent: 'flex-start', padding: 10, textAlign: 'left' }}
                       disabled={busy || isPlaying || mon.fainted || isCurrent}
                       onClick={() => {
-                        doAction({ type: 'switch', switchIndex: idx });
-                        setSubMenu('moves');
+                        if (isDoubles && !battle.awaitingForceSwitch) {
+                          submitDoublesSlotAction({
+                            slot: doublesCursor,
+                            type: 'switch',
+                            switchIndex: idx,
+                          });
+                        } else {
+                          doAction({ type: 'switch', switchIndex: idx });
+                          setSubMenu('moves');
+                        }
                       }}
                     >
                       <PokemonSprite speciesId={mon.speciesId} num={mon.speciesNum} shiny={mon.shiny} pixel={isPixel} size={42} />

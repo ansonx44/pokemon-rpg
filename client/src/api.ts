@@ -12,7 +12,10 @@ import type {
   Chatu8ToolCallConfig,
   CustomUiConfig,
   CustomUiSavedSlot,
+  DiyAbilityEntry,
   DiyCharacterEntry,
+  DiyItemEntry,
+  DiyMoveEntry,
   DiyRegistryData,
   DiySpeciesEntry,
   GameSave,
@@ -187,6 +190,23 @@ export const api = {
     req<GameSave>('/api/saves', { method: 'POST', body: JSON.stringify(save) }),
   deleteSave: (id: string) =>
     req<{ ok: boolean }>(`/api/saves/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  renameSave: (id: string, name: string) =>
+    req<GameSave>(`/api/saves/${encodeURIComponent(id)}/rename`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name }),
+    }),
+  duplicateSave: (id: string, name?: string) =>
+    req<GameSave>(`/api/saves/${encodeURIComponent(id)}/duplicate`, {
+      method: 'POST',
+      body: JSON.stringify({ name }),
+    }),
+  exportSave: (id: string) =>
+    req<{ format: string; exportedAt: string; save: GameSave }>(`/api/saves/${encodeURIComponent(id)}/export`),
+  importSave: (payload: { save?: GameSave; name?: string; overwrite?: boolean } | GameSave) =>
+    req<GameSave>('/api/saves/import', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   // Independent User Persona Profiles
   listPersonas: () =>
@@ -540,6 +560,33 @@ export const api = {
     }),
   deleteDiySpecies: (id: string) =>
     req<{ registry: DiyRegistryData }>(`/api/diy/species/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  saveDiyMove: (entry: Partial<DiyMoveEntry>) =>
+    req<{ registry: DiyRegistryData; entry: DiyMoveEntry }>('/api/diy/moves', {
+      method: 'POST',
+      body: JSON.stringify(entry),
+    }),
+  deleteDiyMove: (id: string) =>
+    req<{ registry: DiyRegistryData }>(`/api/diy/moves/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  saveDiyAbility: (entry: Partial<DiyAbilityEntry>) =>
+    req<{ registry: DiyRegistryData; entry: DiyAbilityEntry }>('/api/diy/abilities', {
+      method: 'POST',
+      body: JSON.stringify(entry),
+    }),
+  deleteDiyAbility: (id: string) =>
+    req<{ registry: DiyRegistryData }>(`/api/diy/abilities/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+  saveDiyItem: (entry: Partial<DiyItemEntry>) =>
+    req<{ registry: DiyRegistryData; entry: DiyItemEntry }>('/api/diy/items', {
+      method: 'POST',
+      body: JSON.stringify(entry),
+    }),
+  deleteDiyItem: (id: string) =>
+    req<{ registry: DiyRegistryData }>(`/api/diy/items/${encodeURIComponent(id)}`, {
       method: 'DELETE',
     }),
   parseSillyTavernWorldbook: (rawJson: unknown) =>

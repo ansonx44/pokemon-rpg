@@ -24,6 +24,8 @@ import {
 } from '../shared/constants';
 import { DATA_DIR, store } from './data/store';
 import { ModdedPokemonBattle, activeBattles, calculatePokemonStatsSummary } from './battle/modded-engine';
+import { buildOfficialTrainerBattleSetup, computeTrimmedPartyLevel } from './battle/trainer-builder';
+import { OFFICIAL_TRAINER_ROSTER, TRAINER_BATTLE_STYLES } from '../shared/trainers-roster';
 import { evaluateLocalPhysicsPreset, type PhysicsJudgeContext } from './battle/physics-judge';
 import { getSpeciesFullLearnset } from './battle/move-pool';
 import { checkGithubUpdate, getUpdateProgress, startInPlaceUpdate } from './update-checker';
@@ -488,7 +490,34 @@ app.get('/api/arena/meta', (_req, res) => {
       movesCount: Object.keys(store.movesById).length,
       abilitiesCount: Object.keys(store.abilitiesById).length,
       itemsCount: Object.keys(store.itemsById).length,
+      trainersCount: OFFICIAL_TRAINER_ROSTER.length,
     },
+    trainerStyles: TRAINER_BATTLE_STYLES,
+    officialTrainers: OFFICIAL_TRAINER_ROSTER.map(t => {
+      const styleMeta = TRAINER_BATTLE_STYLES[t.style];
+      const aceSpec = t.team.find(m => m.ace) || t.team[t.team.length - 1];
+      const aceSp = aceSpec ? store.findSpecies(aceSpec.speciesId) : undefined;
+      return {
+        id: t.id,
+        name: t.name,
+        title: t.title,
+        region: t.region,
+        cityCn: t.cityCn,
+        kind: t.kind,
+        specialtyType: t.specialtyType,
+        specialtyTypeCn: TYPE_CN[t.specialtyType] || t.specialtyType,
+        style: t.style,
+        styleLabel: `${styleMeta.icon} ${styleMeta.labelCn}`,
+        tacticCn: t.tacticCn,
+        fieldId: t.fieldId,
+        fieldNameCn: DYNAMIC_FIELDS[t.fieldId]?.nameCn || '标准场地',
+        mechanic: t.mechanic,
+        teamCount: t.team.length,
+        aceSpeciesId: aceSpec?.speciesId || 'pikachu',
+        aceSpeciesNum: aceSp?.num || 25,
+        aceNameCn: aceSp?.nameCn || aceSpec?.speciesId || '',
+      };
+    }),
   });
 });
 
@@ -639,7 +668,8 @@ app.post('/api/arena/random-team', (req, res) => {
 app.post('/api/arena/battle/start', (req, res) => {
   try {
     const body = req.body || {};
-    const mode = String(body.mode || 'preset'); // 'preset' | 'custom_enemy' | 'random_3' | 'random_6'
+    const mode = String(body.mode || 'preset'); // 'preset' | 'official_trainer' | 'custom_enemy' | 'random_3' | 'random_6'
+    const battleFormat: 'singles' | 'doubles' = body.format === 'doubles' ? 'doubles' : 'singles';
     const presetBoss = String(body.presetBoss || 'cynthia');
     const explicitDiff = body.aiDifficulty as BattleAiDifficulty | undefined;
     const fieldId = (body.fieldId as DynamicFieldId) || 'standard';
@@ -664,6 +694,10 @@ app.post('/api/arena/battle/start', (req, res) => {
     let opponentName = '对手训练家';
     let opponentTitle = '自定义对手';
     let opponentTactic = '全能博弈';
+    let opponentStyle: BattleConfig['opponentStyle'];
+    let opponentStyleLabel: string | undefined;
+    let opponentTrainerId: string | undefined;
+    let opponentBossAura: BattleConfig['opponentBossAura'] = null;
     let kind: BattleKind = 'champion';
     let opponentTeam: PokemonInstance[] = [];
     let opponentAura = pureVanilla
@@ -675,9 +709,32 @@ app.post('/api/arena/battle/start', (req, res) => {
     let canCatch = false;
     let canRun = true;
 
-    const avgPlayerLv = Math.max(10, Math.round(playerTeam.reduce((s, p) => s + p.level, 0) / playerTeam.length));
+    const avgPlayerLv = computeTrimmedPartyLevel(playerTeam);
 
-    if (mode === 'custom_enemy' && Array.isArray(body.enemyTeam) && body.enemyTeam.length > 0) {
+    if (mode === 'official_trainer' && body.officialTrainerId) {
+      const profile = OFFICIAL_TRAINER_ROSTER.find(t => t.id === String(body.officialTrainerId));
+      if (!profile) {
+        return res.status(404).json({ error: `未找到官方训练家：${body.officialTrainerId}` });
+      }
+      const built = buildOfficialTrainerBattleSetup(profile, {
+        playerCommandLevel: 100,
+        playerBaseLevel: avgPlayerLv,
+        playerParty: playerTeam,
+        playerPartyLevel: avgPlayerLv,
+        overrideFieldId: fieldId !== 'standard' ? fieldId : undefined,
+      });
+      kind = built.kind;
+      opponentName = built.opponentName;
+      opponentTitle = built.opponentTitle;
+      opponentTactic = built.opponentTactic;
+      opponentStyle = built.opponentStyle;
+      opponentStyleLabel = built.opponentStyleLabel;
+      opponentTrainerId = built.opponentTrainerId;
+      opponentTeam = built.opponentTeam;
+      if (!pureVanilla && !opponentAura) opponentAura = built.opponentAura;
+      if (!pureVanilla) opponentBossAura = built.opponentBossAura;
+      resolvedField = built.fieldId;
+    } else if (mode === 'custom_enemy' && Array.isArray(body.enemyTeam) && body.enemyTeam.length > 0) {
       opponentTeam = body.enemyTeam
         .slice(0, 6)
         .map((m: Partial<PokemonInstance>) => createArenaPokemon(m.speciesId || 'garchomp', Number(m.level) || avgPlayerLv, m));
@@ -760,7 +817,7 @@ app.post('/api/arena/battle/start', (req, res) => {
 
     const cfg: BattleConfig = {
       kind,
-      format: 'singles',
+      format: battleFormat,
       allowNoPP: true,
       allowMultiMechanics: true,
       playerName: String(body.playerName || '测试训练家'),
@@ -773,8 +830,12 @@ app.post('/api/arena/battle/start', (req, res) => {
       opponentName,
       opponentTitle,
       opponentTactic,
+      opponentStyle,
+      opponentStyleLabel,
+      opponentTrainerId,
       opponentTeam,
       opponentAura,
+      opponentBossAura,
       opponentMechanicsLimit: kind === 'wild' ? 0 : pureVanilla ? Math.min(1, oppMechLimit) : oppMechLimit,
       fieldId: resolvedField,
       canCatch,

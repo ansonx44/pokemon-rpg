@@ -12,6 +12,27 @@ import type {
 } from '@shared/types';
 import type { BattleAiDifficultySpec } from '@shared/constants';
 
+export interface ArenaOfficialTrainerMeta {
+  id: string;
+  name: string;
+  title: string;
+  region: string;
+  cityCn: string;
+  kind: string;
+  specialtyType: string;
+  specialtyTypeCn: string;
+  style: string;
+  styleLabel: string;
+  tacticCn: string;
+  fieldId: string;
+  fieldNameCn: string;
+  mechanic: string;
+  teamCount: number;
+  aceSpeciesId: string;
+  aceSpeciesNum: number;
+  aceNameCn: string;
+}
+
 export interface ArenaMetaResponse {
   difficulties: BattleAiDifficultySpec[];
   auras: AuraSpec[];
@@ -25,7 +46,9 @@ export interface ArenaMetaResponse {
     movesCount: number;
     abilitiesCount: number;
     itemsCount: number;
+    trainersCount?: number;
   };
+  officialTrainers?: ArenaOfficialTrainerMeta[];
 }
 
 export interface ArenaSavedTeam {

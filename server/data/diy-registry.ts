@@ -137,6 +137,81 @@ function normalizeSpecies(raw: Partial<DiySpeciesEntry>): DiySpeciesEntry {
   };
 }
 
+function normalizeMove(raw: Partial<DiyMoveEntry>): DiyMoveEntry {
+  const nameCn = String(raw.nameCn || '未命名DIY招式').trim();
+  const safeId =
+    String(raw.id || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '') || `diymv${Date.now().toString(36)}`;
+  const category: DiyMoveEntry['category'] =
+    raw.category === 'Physical' || raw.category === 'Special' || raw.category === 'Status'
+      ? raw.category
+      : 'Special';
+  const basePower = category === 'Status' ? 0 : Math.max(10, Math.min(250, Math.round(Number(raw.basePower) || 80)));
+  const accuracy =
+    raw.accuracy === true || Number(raw.accuracy) <= 0
+      ? true
+      : Math.max(30, Math.min(100, Math.round(Number(raw.accuracy) || 100)));
+  return {
+    id: safeId,
+    nameCn,
+    nameEn: String(raw.nameEn || safeId).trim(),
+    type: String(raw.type || 'Normal').trim() || 'Normal',
+    category,
+    basePower,
+    accuracy,
+    pp: Math.max(1, Math.min(40, Math.round(Number(raw.pp) || 15))),
+    priority: Math.max(-6, Math.min(6, Math.round(Number(raw.priority) || 0))),
+    effectType: raw.effectType || 'none',
+    effectChance: Math.max(1, Math.min(100, Math.round(Number(raw.effectChance) || (category === 'Status' ? 100 : 30)))),
+    descCn: String(raw.descCn || '通过 DIY 创意工坊自创的原创招式。').trim(),
+    enabled: raw.enabled !== false,
+    createdAt: raw.createdAt || new Date().toISOString(),
+  };
+}
+
+function normalizeAbility(raw: Partial<DiyAbilityEntry>): DiyAbilityEntry {
+  const nameCn = String(raw.nameCn || '未命名DIY特性').trim();
+  const safeId =
+    String(raw.id || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '') || `diyab${Date.now().toString(36)}`;
+  return {
+    id: safeId,
+    nameCn,
+    nameEn: String(raw.nameEn || safeId).trim(),
+    effectType: raw.effectType || 'none',
+    effectValue: raw.effectValue !== undefined ? Number(raw.effectValue) : undefined,
+    descCn: String(raw.descCn || '通过 DIY 创意工坊自创的原创特性。').trim(),
+    enabled: raw.enabled !== false,
+    createdAt: raw.createdAt || new Date().toISOString(),
+  };
+}
+
+function normalizeItem(raw: Partial<DiyItemEntry>): DiyItemEntry {
+  const nameCn = String(raw.nameCn || '未命名DIY道具').trim();
+  const safeId =
+    String(raw.id || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '') || `diyit${Date.now().toString(36)}`;
+  return {
+    id: safeId,
+    nameCn,
+    nameEn: String(raw.nameEn || safeId).trim(),
+    category: String(raw.category || 'held').trim() || 'held',
+    price: Math.max(0, Math.round(Number(raw.price) || 3000)),
+    effectType: raw.effectType || 'none',
+    effectValue: raw.effectValue !== undefined ? Number(raw.effectValue) : undefined,
+    descCn: String(raw.descCn || '通过 DIY 创意工坊自创的原创携带道具。').trim(),
+    iconDataUrl: raw.iconDataUrl ? String(raw.iconDataUrl).trim() : undefined,
+    enabled: raw.enabled !== false,
+    createdAt: raw.createdAt || new Date().toISOString(),
+  };
+}
+
 export function diySpeciesToPokedexSpecies(entry: DiySpeciesEntry, index = 0): PokedexSpecies {
   const bs = entry.baseStats;
   const bst = bs.hp + bs.atk + bs.def + bs.spa + bs.spd + bs.spe;
@@ -251,9 +326,9 @@ class DiyRegistryService {
         updatedAt: raw.updatedAt || new Date().toISOString(),
         characters: Array.isArray(raw.characters) ? raw.characters.map((c: any) => normalizeCharacter(c)) : [],
         species: Array.isArray(raw.species) ? raw.species.map((s: any) => normalizeSpecies(s)) : [],
-        moves: Array.isArray(raw.moves) ? raw.moves : [],
-        abilities: Array.isArray(raw.abilities) ? raw.abilities : [],
-        items: Array.isArray(raw.items) ? raw.items : [],
+        moves: Array.isArray(raw.moves) ? raw.moves.map((m: any) => normalizeMove(m)) : [],
+        abilities: Array.isArray(raw.abilities) ? raw.abilities.map((a: any) => normalizeAbility(a)) : [],
+        items: Array.isArray(raw.items) ? raw.items.map((it: any) => normalizeItem(it)) : [],
       };
     } catch {
       return emptyRegistry();
@@ -267,9 +342,9 @@ class DiyRegistryService {
       updatedAt: new Date().toISOString(),
       characters: Array.isArray(data.characters) ? data.characters.map(c => normalizeCharacter(c)) : cur.characters,
       species: Array.isArray(data.species) ? data.species.map(s => normalizeSpecies(s)) : cur.species,
-      moves: Array.isArray(data.moves) ? data.moves : cur.moves,
-      abilities: Array.isArray(data.abilities) ? data.abilities : cur.abilities,
-      items: Array.isArray(data.items) ? data.items : cur.items,
+      moves: Array.isArray(data.moves) ? data.moves.map(m => normalizeMove(m)) : cur.moves,
+      abilities: Array.isArray(data.abilities) ? data.abilities.map(a => normalizeAbility(a)) : cur.abilities,
+      items: Array.isArray(data.items) ? data.items.map(it => normalizeItem(it)) : cur.items,
     };
     fs.mkdirSync(getDiyDir(), { recursive: true });
     fs.writeFileSync(getDiyRegistryPath(), JSON.stringify(merged, null, 2), 'utf-8');
@@ -375,6 +450,96 @@ class DiyRegistryService {
     return this.saveRegistry({ species: cur.species.filter(s => s.id !== id) });
   }
 
+  // ---------- DIY Moves ----------
+  listEnabledMoves(): DiyMoveEntry[] {
+    return this.getRegistry().moves.filter(m => m.enabled !== false);
+  }
+
+  getMoveEntry(query: string): DiyMoveEntry | undefined {
+    const q = String(query || '').trim();
+    if (!q) return undefined;
+    const id = q.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return this.listEnabledMoves().find(
+      m => m.id === id || m.id === q.toLowerCase() || m.nameCn === q || (m.nameEn && m.nameEn.toLowerCase() === q.toLowerCase()),
+    );
+  }
+
+  upsertMove(input: Partial<DiyMoveEntry>): { registry: DiyRegistryData; entry: DiyMoveEntry } {
+    const cur = this.getRegistry();
+    const entry = normalizeMove(input);
+    const idx = cur.moves.findIndex(m => m.id === entry.id);
+    const next = [...cur.moves];
+    if (idx >= 0) next[idx] = { ...entry, createdAt: cur.moves[idx].createdAt || entry.createdAt };
+    else next.unshift(entry);
+    const saved = this.saveRegistry({ moves: next });
+    return { registry: saved, entry: saved.moves.find(m => m.id === entry.id) || entry };
+  }
+
+  deleteMove(id: string): DiyRegistryData {
+    const cur = this.getRegistry();
+    return this.saveRegistry({ moves: cur.moves.filter(m => m.id !== id) });
+  }
+
+  // ---------- DIY Abilities ----------
+  listEnabledAbilities(): DiyAbilityEntry[] {
+    return this.getRegistry().abilities.filter(a => a.enabled !== false);
+  }
+
+  getAbilityEntry(query: string): DiyAbilityEntry | undefined {
+    const q = String(query || '').trim();
+    if (!q) return undefined;
+    const id = q.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return this.listEnabledAbilities().find(
+      a => a.id === id || a.id === q.toLowerCase() || a.nameCn === q || (a.nameEn && a.nameEn.toLowerCase() === q.toLowerCase()),
+    );
+  }
+
+  upsertAbility(input: Partial<DiyAbilityEntry>): { registry: DiyRegistryData; entry: DiyAbilityEntry } {
+    const cur = this.getRegistry();
+    const entry = normalizeAbility(input);
+    const idx = cur.abilities.findIndex(a => a.id === entry.id);
+    const next = [...cur.abilities];
+    if (idx >= 0) next[idx] = { ...entry, createdAt: cur.abilities[idx].createdAt || entry.createdAt };
+    else next.unshift(entry);
+    const saved = this.saveRegistry({ abilities: next });
+    return { registry: saved, entry: saved.abilities.find(a => a.id === entry.id) || entry };
+  }
+
+  deleteAbility(id: string): DiyRegistryData {
+    const cur = this.getRegistry();
+    return this.saveRegistry({ abilities: cur.abilities.filter(a => a.id !== id) });
+  }
+
+  // ---------- DIY Items ----------
+  listEnabledItems(): DiyItemEntry[] {
+    return this.getRegistry().items.filter(it => it.enabled !== false);
+  }
+
+  getItemEntry(query: string): DiyItemEntry | undefined {
+    const q = String(query || '').trim();
+    if (!q) return undefined;
+    const id = q.toLowerCase().replace(/[^a-z0-9]/g, '');
+    return this.listEnabledItems().find(
+      it => it.id === id || it.id === q.toLowerCase() || it.nameCn === q || (it.nameEn && it.nameEn.toLowerCase() === q.toLowerCase()),
+    );
+  }
+
+  upsertItem(input: Partial<DiyItemEntry>): { registry: DiyRegistryData; entry: DiyItemEntry } {
+    const cur = this.getRegistry();
+    const entry = normalizeItem(input);
+    const idx = cur.items.findIndex(it => it.id === entry.id);
+    const next = [...cur.items];
+    if (idx >= 0) next[idx] = { ...entry, createdAt: cur.items[idx].createdAt || entry.createdAt };
+    else next.unshift(entry);
+    const saved = this.saveRegistry({ items: next });
+    return { registry: saved, entry: saved.items.find(it => it.id === entry.id) || entry };
+  }
+
+  deleteItem(id: string): DiyRegistryData {
+    const cur = this.getRegistry();
+    return this.saveRegistry({ items: cur.items.filter(it => it.id !== id) });
+  }
+
   importBundle(bundle: Partial<DiyRegistryData>): {
     registry: DiyRegistryData;
     added: { characters: number; species: number; moves: number; abilities: number; items: number };
@@ -400,9 +565,9 @@ class DiyRegistryService {
 
     const ch = mergeById<DiyCharacterEntry>(cur.characters, bundle.characters, c => normalizeCharacter(c));
     const sp = mergeById<DiySpeciesEntry>(cur.species, bundle.species, s => normalizeSpecies(s));
-    const mv = mergeById<DiyMoveEntry>(cur.moves, bundle.moves);
-    const ab = mergeById<DiyAbilityEntry>(cur.abilities, bundle.abilities);
-    const it = mergeById<DiyItemEntry>(cur.items, bundle.items);
+    const mv = mergeById<DiyMoveEntry>(cur.moves, bundle.moves, m => normalizeMove(m));
+    const ab = mergeById<DiyAbilityEntry>(cur.abilities, bundle.abilities, a => normalizeAbility(a));
+    const it = mergeById<DiyItemEntry>(cur.items, bundle.items, x => normalizeItem(x));
 
     const saved = this.saveRegistry({
       characters: ch.list,

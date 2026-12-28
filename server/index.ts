@@ -851,7 +851,25 @@ app.get('/api/pokedex/moves', (req, res) => {
   const category = String(req.query.category || '').trim();
   const offset = Math.max(0, Number(req.query.offset || 0));
   const limit = Math.min(200, Math.max(1, Number(req.query.limit || 60)));
-  let list = Object.values(store.movesById);
+  let list = [
+    ...diyRegistry.listEnabledMoves().map((m, idx) => ({
+      id: m.id,
+      num: 9001 + idx,
+      name: m.nameEn || m.id,
+      nameCn: m.nameCn,
+      type: m.type,
+      typeCn: TYPE_CN[m.type] || m.type,
+      category: m.category,
+      categoryCn: m.category === 'Physical' ? '物理' : m.category === 'Special' ? '特殊' : '变化',
+      basePower: m.basePower,
+      accuracy: m.accuracy,
+      pp: m.pp,
+      priority: m.priority || 0,
+      descCn: `[DIY] ${m.descCn}`,
+      isDiy: true,
+    })),
+    ...Object.values(store.movesById),
+  ];
   if (type) list = list.filter(m => m.type === type || m.typeCn === type);
   if (category) list = list.filter(m => m.category === category || m.categoryCn === category);
   if (q) {
@@ -871,7 +889,17 @@ app.get('/api/pokedex/abilities', (req, res) => {
   const q = String(req.query.q || '').trim().toLowerCase();
   const offset = Math.max(0, Number(req.query.offset || 0));
   const limit = Math.min(200, Math.max(1, Number(req.query.limit || 60)));
-  let list = Object.values(store.abilitiesById);
+  let list = [
+    ...diyRegistry.listEnabledAbilities().map((a, idx) => ({
+      id: a.id,
+      num: 9001 + idx,
+      name: a.nameEn || a.id,
+      nameCn: a.nameCn,
+      descCn: `[DIY] ${a.descCn}`,
+      isDiy: true,
+    })),
+    ...Object.values(store.abilitiesById),
+  ];
   if (q) {
     list = list.filter(
       a =>
@@ -890,7 +918,21 @@ app.get('/api/pokedex/items', (req, res) => {
   const kind = String(req.query.kind || '').trim(); // all | ball | berry | mega | held
   const offset = Math.max(0, Number(req.query.offset || 0));
   const limit = Math.min(200, Math.max(1, Number(req.query.limit || 60)));
-  let list = Object.values(store.itemsById);
+  let list = [
+    ...diyRegistry.listEnabledItems().map((it, idx) => ({
+      id: it.id,
+      num: 9001 + idx,
+      name: it.nameEn || it.id,
+      nameCn: it.nameCn,
+      descCn: `[DIY] ${it.descCn}`,
+      isPokeball: it.category === 'ball',
+      isBerry: it.category === 'berry',
+      megaStone: it.category === 'mega' ? it.nameCn : undefined,
+      zMove: undefined,
+      isDiy: true,
+    })),
+    ...Object.values(store.itemsById),
+  ];
   if (kind === 'ball') list = list.filter(it => it.isPokeball);
   else if (kind === 'berry') list = list.filter(it => it.isBerry);
   else if (kind === 'mega') list = list.filter(it => Boolean(it.megaStone || it.zMove));
@@ -986,9 +1028,66 @@ app.post('/api/saves', (req, res) => {
     messages: body.messages || [],
     lastBattleSummary: body.lastBattleSummary || null,
     seenSpecies: body.seenSpecies ?? existing?.seenSpecies,
+    battleWins: body.battleWins ?? existing?.battleWins,
+    visitedRegions: body.visitedRegions ?? existing?.visitedRegions,
     phone: body.phone ?? existing?.phone,
   });
   res.json(saved);
+});
+
+app.patch('/api/saves/:id/rename', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const nextName = String(req.body?.name || '').trim();
+  if (!nextName) return res.status(400).json({ error: '存档名称不能为空' });
+  const updated = store.writeSave({
+    ...save,
+    name: nextName.slice(0, 60),
+  });
+  res.json(updated);
+});
+
+app.post('/api/saves/:id/duplicate', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const customName = String(req.body?.name || '').trim();
+  const clone: GameSave = JSON.parse(JSON.stringify(save));
+  clone.id = `save_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+  clone.name = customName || `${save.name}（分支备份）`;
+  clone.updatedAt = new Date().toISOString();
+  const saved = store.writeSave(clone);
+  res.json(saved);
+});
+
+app.get('/api/saves/:id/export', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  res.json({
+    format: 'pokemon-rpg-save-v1',
+    exportedAt: new Date().toISOString(),
+    save,
+  });
+});
+
+app.post('/api/saves/import', (req, res) => {
+  try {
+    const raw = req.body?.save || req.body;
+    if (!raw || !raw.state || !raw.state.trainer || !Array.isArray(raw.state.party)) {
+      return res.status(400).json({ error: '无效的存档 JSON 格式（缺少 state / trainer / party 字段）' });
+    }
+    const imported: GameSave = JSON.parse(JSON.stringify(raw));
+    const overwrite = Boolean(req.body?.overwrite && imported.id && store.getSave(imported.id));
+    if (!overwrite) {
+      imported.id = `save_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`;
+    }
+    imported.name = String(req.body?.name || imported.name || '导入存档').trim().slice(0, 60);
+    imported.updatedAt = new Date().toISOString();
+    if (!Array.isArray(imported.messages)) imported.messages = [];
+    const saved = store.writeSave(imported);
+    res.json(saved);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
 });
 
 app.delete('/api/saves/:id', (req, res) => {
@@ -1897,11 +1996,12 @@ app.post('/api/battle/start', async (req, res) => {
       const globalAiMode = appCfg.battleAiMode || 'auto';
       const savedCommandLevel = save ? Math.max(0, Math.min(100, Number(save.state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL))) : null;
       const baseLv = Math.max(12, ...playerTeam.map(p => p.level));
+      const requestedFormat: 'singles' | 'doubles' = req.body?.format === 'doubles' ? 'doubles' : 'singles';
 
       if (presetBattle === 'cynthia') {
         config = {
           kind: 'champion',
-          format: 'singles',
+          format: requestedFormat,
           allowNoPP: true,
           allowMultiMechanics: true,
           playerName: save?.state.trainer.name || '训练家',
@@ -2019,7 +2119,7 @@ app.post('/api/battle/start', async (req, res) => {
             (globalAiMode !== 'auto' ? globalAiMode : matchedDiyChar.aiDifficulty || resolveBattleAiDifficulty(battleKind, 'auto'));
           config = {
             kind: battleKind,
-            format: 'singles',
+            format: requestedFormat,
             allowNoPP: true,
             allowMultiMechanics: true,
             playerName: save?.state.trainer.name || '训练家',
@@ -2067,9 +2167,15 @@ app.post('/api/battle/start', async (req, res) => {
             overrideTactic: req.body?.opponentTactic,
             overrideAuraId: req.body?.auraId,
           });
+          const isSignatureDoubles =
+            matchedOfficial.id === 'gym_hoenn_tate_liza' || matchedOfficial.id === 'gym_galar_raihan';
+          const officialFormat: 'singles' | 'doubles' =
+            req.body?.format === 'doubles' || (req.body?.format !== 'singles' && isSignatureDoubles && playerTeam.length >= 2)
+              ? 'doubles'
+              : 'singles';
           config = {
             kind: built.kind,
-            format: 'singles',
+            format: officialFormat,
             allowNoPP: true,
             allowMultiMechanics: true,
             playerName: save?.state.trainer.name || '训练家',
@@ -2118,7 +2224,7 @@ app.post('/api/battle/start', async (req, res) => {
                 : 2;
         config = {
           kind: battleKind,
-          format: 'singles',
+          format: requestedFormat,
           allowNoPP: true,
           allowMultiMechanics: true,
           playerName: save?.state.trainer.name || '训练家',
@@ -2409,6 +2515,42 @@ app.delete('/api/diy/species/:id', (req, res) => {
   res.json({ registry: diyRegistry.deleteSpecies(req.params.id) });
 });
 
+app.post('/api/diy/moves', (req, res) => {
+  try {
+    res.json(diyRegistry.upsertMove(req.body || {}));
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.delete('/api/diy/moves/:id', (req, res) => {
+  res.json({ registry: diyRegistry.deleteMove(req.params.id) });
+});
+
+app.post('/api/diy/abilities', (req, res) => {
+  try {
+    res.json(diyRegistry.upsertAbility(req.body || {}));
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.delete('/api/diy/abilities/:id', (req, res) => {
+  res.json({ registry: diyRegistry.deleteAbility(req.params.id) });
+});
+
+app.post('/api/diy/items', (req, res) => {
+  try {
+    res.json(diyRegistry.upsertItem(req.body || {}));
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.delete('/api/diy/items/:id', (req, res) => {
+  res.json({ registry: diyRegistry.deleteItem(req.params.id) });
+});
+
 app.post('/api/diy/parse-st-worldbook', (req, res) => {
   try {
     const entries = parseSillyTavernWorldbookEntries(req.body || {});
@@ -2436,7 +2578,7 @@ app.get('/api/diy/export', (_req, res) => {
 // ---------- Card 14.5 Phone Suite (小手机) Endpoints ----------
 app.get('/api/phone/meta', (_req, res) => {
   res.json({
-    plugins: PHONE_APP_PLUGINS,
+    plugins: PHONE_APP_PLUGINS.filter(p => p.status !== 'reserved'),
     forumBoards: FORUM_BOARDS,
     shopCatalog: DEVON_SHOP_CATALOG,
     pastureBiomes: PASTURE_BIOMES,

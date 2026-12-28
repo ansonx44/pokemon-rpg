@@ -396,11 +396,59 @@ export function inspectWorldbookEntries(
     };
   });
 
+  const diyMoveEntries = diyRegistry.listEnabledMoves().map(mv => ({
+    id: `diy_mv_${mv.id}`,
+    comment: `【DIY招式】${mv.nameCn}`,
+    keys: [mv.nameCn, mv.nameEn || mv.id, mv.id].filter(Boolean),
+    content: `【DIY 原创招式】${mv.nameCn}（${mv.id}）\n属性：${mv.type} | 分类：${mv.category} | 威力：${mv.basePower} | 命中：${mv.accuracy === true ? '必中' : `${mv.accuracy}%`} | 先制度：${mv.priority || 0}\n效果说明：${mv.descCn}`,
+    constant: false,
+    enabled: true,
+    order: 156,
+    position: 0,
+    category: 'move',
+    hasEjs: false,
+    _id: `diy_mv_${mv.id}`,
+    _isCustom: true,
+  }));
+
+  const diyAbilityEntries = diyRegistry.listEnabledAbilities().map(ab => ({
+    id: `diy_ab_${ab.id}`,
+    comment: `【DIY特性】${ab.nameCn}`,
+    keys: [ab.nameCn, ab.nameEn || ab.id, ab.id].filter(Boolean),
+    content: `【DIY 原创特性】${ab.nameCn}（${ab.id}）\n效果说明：${ab.descCn}`,
+    constant: false,
+    enabled: true,
+    order: 157,
+    position: 0,
+    category: 'ability',
+    hasEjs: false,
+    _id: `diy_ab_${ab.id}`,
+    _isCustom: true,
+  }));
+
+  const diyItemEntries = diyRegistry.listEnabledItems().map(it => ({
+    id: `diy_it_${it.id}`,
+    comment: `【DIY道具】${it.nameCn}`,
+    keys: [it.nameCn, it.nameEn || it.id, it.id].filter(Boolean),
+    content: `【DIY 原创道具】${it.nameCn}（${it.id}）\n分类：${it.category} | 价格：₽${it.price || 0}\n效果说明：${it.descCn}`,
+    constant: false,
+    enabled: true,
+    order: 158,
+    position: 0,
+    category: 'item',
+    hasEjs: false,
+    _id: `diy_it_${it.id}`,
+    _isCustom: true,
+  }));
+
   const allSource = [
     ...store.worldbookEntries.map(e => ({ ...e, _id: String(e.id), _isCustom: false })),
     ...ovState.customEntries.map(e => ({ ...e, _id: String(e.id), _isCustom: true })),
     ...diyCharEntries,
     ...diySpeciesEntries,
+    ...diyMoveEntries,
+    ...diyAbilityEntries,
+    ...diyItemEntries,
   ];
 
   let enabledCount = 0;

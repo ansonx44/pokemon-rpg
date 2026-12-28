@@ -89,11 +89,11 @@ export const PHONE_APP_PLUGINS: PhoneAppPluginDescriptor[] = [
   {
     id: 'diy',
     title: 'DIY / DLC 工坊',
-    subtitle: '原创角色 · DLC 扩展 · 自创宝可梦',
+    subtitle: '原创角色 · 宝可梦 · 招式 · 特性 · 道具',
     icon: '🧩',
     section: 'local',
     status: 'active',
-    description: '可视化管理额外 DLC 角色（自动联动世界书、通讯录与回合制对战）与 DIY 自创宝可梦，支持导入酒馆世界书 JSON 与打包分享。',
+    description: '可视化管理额外 DLC 角色与 DIY 自创宝可梦、招式、特性、道具，自动联动世界书、图鉴、通讯录与回合制实战。',
   },
   {
     id: 'arcade',

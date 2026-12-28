@@ -64,6 +64,8 @@ import { BadgeCaseModal, BadgeIcon, HonorMedalIcon } from './BadgeCaseModal';
 import { ItemIcon, ensureItemMeta, getItemCategoryCn } from './ItemIcon';
 import { RegionMapViewer } from './RegionMapViewer';
 import { StoryIllustrationCard } from './StoryIllustrationCard';
+import { IllustrationGalleryModal } from './IllustrationGalleryModal';
+import { sfx } from '../utils/sfx';
 
 function normalizeAnchorForMatch(text: string): string {
   return String(text || '')
@@ -257,6 +259,7 @@ export const StoryView: React.FC = () => {
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [badgeModalOpen, setBadgeModalOpen] = useState(false);
+  const [galleryModalOpen, setGalleryModalOpen] = useState(false);
   const [hudBadgeView, setHudBadgeView] = useState<string | null>(null);
   const [illLoadingByMsg, setIllLoadingByMsg] = useState<Record<string, string>>({});
   const [bagCategoryFilter, setBagCategoryFilter] = useState('全部');
@@ -615,6 +618,7 @@ export const StoryView: React.FC = () => {
         setStreamThought('');
         setStreamText('');
         if (newlyUnlockedMedals && newlyUnlockedMedals.length > 0) {
+          sfx.play('medal');
           showToast(`🏆 达成里程碑解锁奖章：${newlyUnlockedMedals.map(m => m.nameCn).join('、')}！`);
         }
         maybeAutoTriggerIllustration(save, aiMessage);
@@ -670,6 +674,7 @@ export const StoryView: React.FC = () => {
         setStreamThought('');
         setStreamText('');
         if (newlyUnlockedMedals && newlyUnlockedMedals.length > 0) {
+          sfx.play('medal');
           showToast(`🏆 已重新生成，并解锁奖章：${newlyUnlockedMedals.map(m => m.nameCn).join('、')}！`);
         } else {
           showToast('已重新生成该楼剧情！');
@@ -966,17 +971,19 @@ export const StoryView: React.FC = () => {
             </div>
             <button
               className="btn btn-danger"
-              onClick={() =>
+              onClick={() => {
+                sfx.play('battle_start');
                 startQuickBattle({
                   kind: m.battleTrigger!.kind,
+                  format: m.battleTrigger!.format,
                   opponentName: m.battleTrigger!.opponentName,
                   opponentTitle: m.battleTrigger!.opponentTitle,
                   fieldId: m.battleTrigger!.fieldId,
                   speciesIds: m.battleTrigger!.speciesIds,
                   levels: m.battleTrigger!.levels,
                   auraId: m.battleTrigger!.auraId,
-                })
-              }
+                });
+              }}
             >
               <Swords size={15} /> 进入战斗！
             </button>
@@ -1011,6 +1018,25 @@ export const StoryView: React.FC = () => {
             >
               <BookMarked size={12} color="var(--gold)" /> 世界书
             </button>
+            {Boolean(config.illustration?.enabled) && (
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '4px 9px', fontSize: 12 }}
+                title="查看当前存档所有楼层的旅途插图相册"
+                onClick={() => {
+                  sfx.play('click');
+                  setGalleryModalOpen(true);
+                }}
+              >
+                🖼️ 插图总览 (
+                {(currentSave.messages || []).reduce(
+                  (acc, msg) => acc + (msg.illustrations?.filter(x => Boolean(x.imageUrl)).length || 0),
+                  0,
+                )}
+                )
+              </button>
+            )}
             <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
               {state.environment.date} {state.environment.time} · {state.environment.weather}
             </span>
@@ -1831,6 +1857,15 @@ export const StoryView: React.FC = () => {
           inBattle={isInActiveBattle}
           onClose={() => setPhoneModalOpen(false)}
           onSaveUpdated={updated => setCurrentSave(updated)}
+          showToast={showToast}
+        />
+      )}
+
+      {galleryModalOpen && Boolean(config.illustration?.enabled) && (
+        <IllustrationGalleryModal
+          save={currentSave}
+          onSaveUpdated={updated => setCurrentSave(updated)}
+          onClose={() => setGalleryModalOpen(false)}
           showToast={showToast}
         />
       )}

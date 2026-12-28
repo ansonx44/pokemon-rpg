@@ -29,6 +29,7 @@ import {
 import type {
   ActiveMonView,
   BattleAiDifficulty,
+  BattlePlayerSlotAction,
   BattleSnapshot,
   BattleTurnStep,
   BondCommandType,
@@ -40,6 +41,7 @@ import type {
 import { PokemonSprite } from '../components/PokemonSprite';
 import { ItemIcon } from '../components/ItemIcon';
 import { arenaApi, type ArenaMetaResponse } from './arena-api';
+import { sfx } from '../utils/sfx';
 
 const ALL_TYPES = Object.keys(TYPE_CN).filter(t => t !== 'Stellar');
 
@@ -87,10 +89,21 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
   showToast,
 }) => {
   // Battle setup options
-  const [battleMode, setBattleMode] = useState<'preset' | 'custom_enemy' | 'random_3' | 'random_6'>(
-    defaultCustomEnemy ? 'custom_enemy' : 'preset',
+  const [battleMode, setBattleMode] = useState<'preset' | 'official_trainer' | 'custom_enemy' | 'random_3' | 'random_6'>(
+    defaultCustomEnemy ? 'custom_enemy' : 'official_trainer',
   );
   const [presetBoss, setPresetBoss] = useState<'cynthia' | 'misty' | 'dialga' | 'wild'>('cynthia');
+  const [officialTrainerId, setOfficialTrainerId] = useState<string>(
+    () => meta.officialTrainers?.find(t => t.id === 'champ_sinnoh_cynthia')?.id || meta.officialTrainers?.[0]?.id || '',
+  );
+  const [trainerRegionFilter, setTrainerRegionFilter] = useState<string>('全部');
+  const [trainerKindFilter, setTrainerKindFilter] = useState<string>('all');
+  const [trainerSearch, setTrainerSearch] = useState<string>('');
+  const [battleFormat, setBattleFormat] = useState<'singles' | 'doubles'>('singles');
+  const [sfxOn, setSfxOn] = useState<boolean>(() => sfx.isEnabled());
+  const [doublesCursor, setDoublesCursor] = useState<0 | 1>(0);
+  const [doublesTarget, setDoublesTarget] = useState<number>(1);
+  const [doublesPending, setDoublesPending] = useState<BattlePlayerSlotAction[]>([]);
   const [selectedDiff, setSelectedDiff] = useState<'auto' | BattleAiDifficulty>('auto');
   const [pureVanilla, setPureVanilla] = useState(false);
   const [fieldId, setFieldId] = useState<DynamicFieldId>('standard');
@@ -143,9 +156,43 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
   }, [battle?.playerActive?.uid]);
 
   useEffect(() => {
+    if (!battle || battle.format !== 'doubles') {
+      setDoublesCursor(0);
+      setDoublesPending([]);
+      return;
+    }
+    const pSlots = battle.playerActiveSlots || [];
+    const firstAliveIdx = pSlots.findIndex(m => m && !m.fainted);
+    setDoublesCursor(firstAliveIdx === 1 ? 1 : 0);
+    setDoublesPending([]);
+    const oSlots = battle.opponentActiveSlots || [];
+    const firstAliveFoe = oSlots.findIndex(m => m && !m.fainted);
+    setDoublesTarget(firstAliveFoe >= 0 ? firstAliveFoe + 1 : 1);
+  }, [battle?.battleId, battle?.turn, battle?.awaitingForceSwitch]);
+
+  useEffect(() => {
     if (!isPlaying) return;
     const step = playbackQueue[playbackIdx];
     if (step) {
+      if (step.kind === 'move_announce') {
+        const sub = step.subText || '';
+        sfx.play(sub.includes('物理') ? 'move_physical' : sub.includes('变化') ? 'move_status' : 'move_special');
+      } else if (step.kind === 'move_hit') {
+        if (step.missed || step.effectiveness === 0) sfx.play('miss');
+        else if (step.isCrit) sfx.play('hit_crit');
+        else if ((step.effectiveness ?? 1) >= 2) sfx.play('hit_super');
+        else if ((step.effectiveness ?? 1) < 1) sfx.play('hit_weak');
+        else sfx.play('hit_normal');
+      } else if (step.kind === 'mechanic') sfx.play('mechanic');
+      else if (step.kind === 'aura' || step.kind === 'bond' || step.kind === 'physics') sfx.play('aura');
+      else if (step.kind === 'ball_throw') sfx.play('ball_throw');
+      else if (step.kind === 'ball_shake') sfx.play('ball_shake');
+      else if (step.kind === 'catch') sfx.play(step.ballCaught ? 'catch_success' : 'catch_fail');
+      else if (step.kind === 'item_use' || step.kind === 'item') sfx.play('heal');
+      else if (step.kind === 'faint') sfx.play('faint');
+      else if (step.kind === 'status') sfx.play((step.bannerText || '').includes('下降') ? 'stat_down' : 'stat_up');
+      else if (step.kind === 'result') sfx.play(battle?.winner === 'player' || battle?.winner === 'caught' ? 'victory' : 'defeat');
+
       if ((step.kind === 'switch' || step.kind === 'mechanic') && step.switchedMon) {
         const nextMon = step.switchedMon;
         if (step.actorSide === 'player') {
@@ -191,9 +238,12 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
     if (busy) return;
     setBusy(true);
     try {
+      sfx.play('battle_start');
       const payload: Record<string, unknown> = overridePayload || {
         mode: battleMode,
+        format: battleFormat,
         presetBoss,
+        officialTrainerId: battleMode === 'official_trainer' ? officialTrainerId : undefined,
         playerTeam,
         enemyTeam,
         aiDifficulty: selectedDiff === 'auto' ? undefined : selectedDiff,
@@ -344,7 +394,154 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
 
           {/* Step 2: Select Opponent Source */}
           <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <strong style={{ fontSize: 14.5 }}>⚔️ 第 2 步：选择对战目标</strong>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <strong style={{ fontSize: 14.5 }}>⚔️ 第 2 步：选择对战目标</strong>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className={`btn ${battleMode === 'official_trainer' ? 'btn-gold' : ''}`}
+                  style={{ fontSize: 12, padding: '4px 10px' }}
+                  onClick={() => { sfx.play('click'); setBattleMode('official_trainer'); }}
+                >
+                  🏛️ 全九世代官方角色 ({meta.officialTrainers?.length || 0}位)
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${battleMode === 'preset' ? 'btn-primary' : ''}`}
+                  style={{ fontSize: 12, padding: '4px 10px' }}
+                  onClick={() => { sfx.play('click'); setBattleMode('preset'); }}
+                >
+                  ⭐ 经典 Boss / 神兽 / 野外
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${battleMode === 'random_3' ? 'btn-primary' : ''}`}
+                  style={{ fontSize: 12, padding: '4px 10px' }}
+                  onClick={() => { sfx.play('click'); setBattleMode('random_3'); }}
+                >
+                  🎲 随机 3v3
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${battleMode === 'random_6' ? 'btn-primary' : ''}`}
+                  style={{ fontSize: 12, padding: '4px 10px' }}
+                  onClick={() => { sfx.play('click'); setBattleMode('random_6'); }}
+                >
+                  🎲 随机 6v6
+                </button>
+                <button
+                  type="button"
+                  className={`btn ${battleMode === 'custom_enemy' ? 'btn-primary' : ''}`}
+                  style={{ fontSize: 12, padding: '4px 10px' }}
+                  onClick={() => { sfx.play('click'); setBattleMode('custom_enemy'); }}
+                >
+                  🎯 自定义敌方 ({enemyTeam.length}只)
+                </button>
+              </div>
+            </div>
+
+            {battleMode === 'official_trainer' && meta.officialTrainers && meta.officialTrainers.length > 0 && (() => {
+              const regions = ['全部', ...Array.from(new Set(meta.officialTrainers.map(t => t.region)))];
+              const q = trainerSearch.trim().toLowerCase();
+              const filteredTrainers = meta.officialTrainers.filter(t => {
+                if (trainerRegionFilter !== '全部' && t.region !== trainerRegionFilter) return false;
+                if (trainerKindFilter === 'gym' && t.kind !== 'gym') return false;
+                if (trainerKindFilter === 'e4' && t.kind !== 'e4') return false;
+                if (trainerKindFilter === 'champion' && t.kind !== 'champion') return false;
+                if (trainerKindFilter === 'frontier' && !t.id.startsWith('frontier_')) return false;
+                if (q && !(t.name.toLowerCase().includes(q) || t.title.toLowerCase().includes(q) || t.cityCn.toLowerCase().includes(q) || t.aceNameCn.toLowerCase().includes(q) || t.specialtyTypeCn.includes(q))) {
+                  return false;
+                }
+                return true;
+              });
+              return (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+                    {regions.map(reg => (
+                      <button
+                        key={reg}
+                        type="button"
+                        className={`btn ${trainerRegionFilter === reg ? 'btn-gold' : ''}`}
+                        style={{ padding: '2px 8px', fontSize: 11.5 }}
+                        onClick={() => setTrainerRegionFilter(reg)}
+                      >
+                        {reg}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    {[
+                      ['all', '全部身份'],
+                      ['gym', '🏛️ 道馆/巡礼'],
+                      ['e4', '🔥 四天王'],
+                      ['champion', '👑 冠军/传奇'],
+                      ['frontier', '🗼 开拓首脑'],
+                    ].map(([k, lbl]) => (
+                      <button
+                        key={k}
+                        type="button"
+                        className={`btn ${trainerKindFilter === k ? 'btn-primary' : ''}`}
+                        style={{ padding: '3px 8px', fontSize: 11 }}
+                        onClick={() => setTrainerKindFilter(k)}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                    <input
+                      className="input"
+                      style={{ flex: 1, minWidth: 180, padding: '4px 8px', fontSize: 12 }}
+                      placeholder="搜索馆主/天王/冠军名、城镇、属性或王牌宝可梦..."
+                      value={trainerSearch}
+                      onChange={e => setTrainerSearch(e.target.value)}
+                    />
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(225px, 1fr))', gap: 8, maxHeight: 290, overflowY: 'auto', paddingRight: 4 }}>
+                    {filteredTrainers.map(tr => {
+                      const isSel = officialTrainerId === tr.id;
+                      return (
+                        <button
+                          key={tr.id}
+                          type="button"
+                          className="card"
+                          onClick={() => {
+                            sfx.play('click');
+                            setOfficialTrainerId(tr.id);
+                          }}
+                          style={{
+                            textAlign: 'left',
+                            padding: 9,
+                            cursor: 'pointer',
+                            color: 'var(--text-primary)',
+                            borderWidth: isSel ? 2 : 1,
+                            borderColor: isSel ? 'var(--gold)' : undefined,
+                            background: isSel ? 'rgba(250,204,21,0.12)' : undefined,
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                          }}
+                        >
+                          <PokemonSprite speciesId={tr.aceSpeciesId} num={tr.aceSpeciesNum} size={42} pixel={isPixel} />
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontWeight: 900, fontSize: 13, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                              <span>{tr.name}</span>
+                              <span className="tag-badge" style={{ fontSize: 9.5 }}>{tr.region}</span>
+                            </div>
+                            <div style={{ fontSize: 10.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                              {tr.title}
+                            </div>
+                            <div style={{ fontSize: 10.5, color: 'var(--accent)', marginTop: 2 }}>
+                              {tr.styleLabel} · 王牌 {tr.aceNameCn}
+                            </div>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
+
+            {battleMode !== 'official_trainer' && (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 10 }}>
               {[
                 {
@@ -431,16 +628,37 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                 );
               })}
             </div>
+            )}
           </div>
 
           {/* Step 3: Rules & 14.5 Mod Options + Start CTA */}
           <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <strong style={{ fontSize: 14.5 }}>⚙️ 第 3 步：规则与环境微调（可切换纯原版 / 14.5 魔改全开）</strong>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 800, cursor: 'pointer', color: 'var(--gold)' }}>
-                <input type="checkbox" checked={pureVanilla} onChange={e => setPureVanilla(e.target.checked)} />
-                纯原版竞技模式（关闭气场、单机制上限 1 次）
-              </label>
+              <strong style={{ fontSize: 14.5 }}>⚙️ 第 3 步：规则与环境微调（支持单打/2v2双打 · 纯原版/14.5魔改）</strong>
+              <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+                <div style={{ display: 'inline-flex', gap: 4 }}>
+                  <button
+                    type="button"
+                    className={`btn ${battleFormat === 'singles' ? 'btn-primary' : ''}`}
+                    style={{ padding: '3px 9px', fontSize: 12 }}
+                    onClick={() => { sfx.play('click'); setBattleFormat('singles'); }}
+                  >
+                    ⚔️ 单打 1v1
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn ${battleFormat === 'doubles' ? 'btn-gold' : ''}`}
+                    style={{ padding: '3px 9px', fontSize: 12 }}
+                    onClick={() => { sfx.play('click'); setBattleFormat('doubles'); }}
+                  >
+                    ⚔️⚔️ 双打 2v2
+                  </button>
+                </div>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 800, cursor: 'pointer', color: 'var(--gold)' }}>
+                  <input type="checkbox" checked={pureVanilla} onChange={e => setPureVanilla(e.target.checked)} />
+                  纯原版竞技模式（关闭气场、单机制上限 1 次）
+                </label>
+              </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
@@ -677,6 +895,30 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
   const hideOppForBall =
     activeStep?.kind === 'ball_shake' || (activeStep?.kind === 'catch' && activeStep.ballCaught);
 
+  const isDoubles = battle.format === 'doubles' && (battle.playerActiveSlots?.length || 0) >= 2;
+  const pSlots = isDoubles ? (battle.playerActiveSlots || [pMon]) : [pMon];
+  const oSlots = isDoubles ? (battle.opponentActiveSlots || [oMon]) : [oMon];
+  const cmdMon = isDoubles ? (pSlots[doublesCursor] || pMon) : pMon;
+  const activeUids = new Set(pSlots.filter(m => m && !m.fainted).map(m => m.uid));
+
+  const submitDoublesSlotAction = (slotAct: BattlePlayerSlotAction) => {
+    sfx.play('click');
+    const nextList = [...doublesPending.filter(x => x.slot !== slotAct.slot), slotAct];
+    const otherSlot: 0 | 1 = slotAct.slot === 0 ? 1 : 0;
+    const otherMon = pSlots[otherSlot];
+    const otherNeedsOrder = Boolean(otherMon && !otherMon.fainted) && !nextList.some(x => x.slot === otherSlot);
+    if (otherNeedsOrder) {
+      setDoublesPending(nextList);
+      setDoublesCursor(otherSlot);
+      setSelectedMechanic('none');
+      setSubMenu('moves');
+    } else {
+      setDoublesPending([]);
+      setDoublesCursor(0);
+      void doAction({ type: 'doubles_turn', slotActions: nextList });
+    }
+  };
+
   const ballsInBag = Object.entries(battle.bagItems).filter(([k, v]) => v > 0 && BAG_ITEM_CATALOG[k]?.category === 'ball');
   const medsInBag = Object.entries(battle.bagItems).filter(
     ([k, v]) => v > 0 && (BAG_ITEM_CATALOG[k]?.category === 'medicine' || BAG_ITEM_CATALOG[k]?.category === 'status'),
@@ -690,7 +932,17 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
         <div className="card" style={{ padding: '10px 14px', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
             <span className="tag-badge">第 {battle.turn} 回合</span>
+            {isDoubles && (
+              <span className="tag-badge" style={{ background: 'var(--gold)', color: '#111', fontWeight: 900 }}>
+                ⚔️⚔️ 2v2 双打
+              </span>
+            )}
             <span className="tag-badge">场地：{battle.field.nameCn}</span>
+            {battle.opponentStyleLabel && (
+              <span className="tag-badge" title={battle.opponentTactic || battle.opponentStyleLabel}>
+                风格：{battle.opponentStyleLabel}
+              </span>
+            )}
             <span className="tag-badge">我方机制：{battle.playerMechanicsLimit - battle.playerMechanicsUsed}/{battle.playerMechanicsLimit}</span>
             <span className="tag-badge">敌方机制：{battle.opponentMechanicsLimit - battle.opponentMechanicsUsed}/{battle.opponentMechanicsLimit}</span>
             <label
@@ -747,6 +999,20 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
             <button
               type="button"
               className="btn"
+              style={{ padding: '4px 8px', fontSize: 11.5 }}
+              title="切换掌机战斗音效"
+              onClick={() => {
+                const next = !sfxOn;
+                setSfxOn(next);
+                sfx.setEnabled(next);
+                if (next) sfx.play('confirm');
+              }}
+            >
+              {sfxOn ? '🔔 音效开' : '🔕 静音'}
+            </button>
+            <button
+              type="button"
+              className="btn"
               style={{ padding: '4px 9px', fontSize: 11.5 }}
               onClick={() => {
                 arenaApi.closeBattle(battle.battleId).catch(() => {});
@@ -787,45 +1053,126 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
 
         {/* Battle Visual Stage */}
         <div className="battle-arena">
-          <div className="arena-row">
-            {renderMonHud(oMon, `${battle.opponentName}`, 'opponent')}
-            <div className="sprite-stage-slot">
-              {activeStep?.kind === 'move_hit' && activeStep.targetSide === 'opponent' && (
-                <div className={`floating-dmg ${activeStep.missed ? 'miss' : activeStep.effectiveness && activeStep.effectiveness >= 2 ? 'se' : ''}`}>
-                  {activeStep.missed ? 'MISS!' : activeStep.effectiveness === 0 ? '无效!' : `-${activeStep.damageAmount} HP`}
-                </div>
-              )}
-              {(activeStep?.kind === 'ball_throw' || activeStep?.kind === 'ball_shake' || (activeStep?.kind === 'catch' && activeStep.ballCaught)) && (
-                <div className={`pokeball-fx ${activeStep.kind === 'ball_throw' ? 'throw' : activeStep.kind === 'ball_shake' ? 'shake' : 'caught'}`}>
-                  <ItemIcon itemId={activeStep.ballId || 'ultraball'} size={36} />
-                </div>
-              )}
-              {!hideOppForBall && (
-                <div className={oSpriteAnim} style={{ transform: oMon.isDynamax ? 'scale(1.24)' : undefined, transition: 'transform 0.3s' }}>
-                  <PokemonSprite speciesId={oMon.speciesId} num={oMon.speciesNum} alt={oMon.nameCn} shiny={oMon.shiny} size={114} pixel={isPixel} />
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="arena-row bottom">
-            <div className="sprite-stage-slot">
-              {activeStep?.kind === 'move_hit' && activeStep.targetSide === 'player' && (
-                <div className={`floating-dmg ${activeStep.missed ? 'miss' : activeStep.effectiveness && activeStep.effectiveness >= 2 ? 'se' : ''}`}>
-                  {activeStep.missed ? 'MISS!' : activeStep.effectiveness === 0 ? '无效!' : `-${activeStep.damageAmount} HP`}
-                </div>
-              )}
-              {activeStep?.kind === 'item_use' && (
-                <div className="floating-dmg heal">
-                  {activeStep.healAmount && activeStep.healAmount > 0 ? `+${activeStep.healAmount} HP` : '状态恢复!'}
-                </div>
-              )}
-              <div className={pSpriteAnim} style={{ transform: pMon.isDynamax ? 'scale(1.24)' : undefined, transition: 'transform 0.3s' }}>
-                <PokemonSprite speciesId={pMon.speciesId} num={pMon.speciesNum} alt={pMon.nameCn} shiny={pMon.shiny} back size={118} pixel={isPixel} />
+          {isDoubles ? (
+            <>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                {oSlots.map((slotMon, sIdx) => {
+                  const targetNum = sIdx + 1;
+                  const isTargeted = doublesTarget === targetNum && !slotMon.fainted;
+                  return (
+                    <div
+                      key={`arena_opp_${slotMon.uid}_${sIdx}`}
+                      onClick={() => {
+                        if (!slotMon.fainted) {
+                          sfx.play('click');
+                          setDoublesTarget(targetNum);
+                        }
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: 8,
+                        borderRadius: 10,
+                        cursor: slotMon.fainted ? 'default' : 'pointer',
+                        border: isTargeted ? '2px solid var(--danger)' : '1px dashed var(--border-color)',
+                        background: isTargeted ? 'rgba(239,68,68,0.12)' : 'rgba(0,0,0,0.08)',
+                        opacity: slotMon.fainted ? 0.45 : 1,
+                      }}
+                    >
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 10.5, fontWeight: 800, color: isTargeted ? 'var(--danger)' : 'var(--text-muted)', marginBottom: 3 }}>
+                          对手 {targetNum}号位 {isTargeted ? '🎯 已瞄准' : slotMon.fainted ? '(濒死)' : '(点击选目标)'}
+                        </div>
+                        {renderMonHud(slotMon, `${battle.opponentName}`, 'opponent')}
+                      </div>
+                      <PokemonSprite speciesId={slotMon.speciesId} num={slotMon.speciesNum} alt={slotMon.nameCn} shiny={slotMon.shiny} size={86} pixel={isPixel} />
+                    </div>
+                  );
+                })}
               </div>
-            </div>
-            {renderMonHud(pMon, `${battle.playerName}`, 'player')}
-          </div>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 6 }}>
+                {pSlots.map((slotMon, sIdx) => {
+                  const isCommanding = doublesCursor === sIdx && !slotMon.fainted;
+                  const pendingAct = doublesPending.find(x => x.slot === sIdx);
+                  return (
+                    <div
+                      key={`arena_ply_${slotMon.uid}_${sIdx}`}
+                      onClick={() => {
+                        if (!slotMon.fainted && !battle.awaitingForceSwitch) {
+                          sfx.play('click');
+                          setDoublesCursor(sIdx as 0 | 1);
+                        }
+                      }}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 8,
+                        padding: 8,
+                        borderRadius: 10,
+                        cursor: slotMon.fainted ? 'default' : 'pointer',
+                        border: isCommanding ? '2px solid var(--accent)' : '1px solid var(--border-color)',
+                        background: isCommanding ? 'rgba(59,130,246,0.12)' : 'rgba(0,0,0,0.06)',
+                        opacity: slotMon.fainted ? 0.45 : 1,
+                      }}
+                    >
+                      <PokemonSprite speciesId={slotMon.speciesId} num={slotMon.speciesNum} alt={slotMon.nameCn} shiny={slotMon.shiny} back size={86} pixel={isPixel} />
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ fontSize: 10.5, fontWeight: 800, color: isCommanding ? 'var(--accent)' : 'var(--text-muted)', marginBottom: 3 }}>
+                          我方 {sIdx + 1}号位 {isCommanding ? '⚡ 指挥中' : pendingAct ? '✓ 已就绪' : slotMon.fainted ? '(濒死)' : ''}
+                        </div>
+                        {renderMonHud(slotMon, `${battle.playerName}`, 'player')}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="arena-row">
+                {renderMonHud(oMon, `${battle.opponentName}`, 'opponent')}
+                <div className="sprite-stage-slot">
+                  {activeStep?.kind === 'move_hit' && activeStep.targetSide === 'opponent' && (
+                    <div className={`floating-dmg ${activeStep.missed ? 'miss' : activeStep.effectiveness && activeStep.effectiveness >= 2 ? 'se' : ''}`}>
+                      {activeStep.missed ? 'MISS!' : activeStep.effectiveness === 0 ? '无效!' : `-${activeStep.damageAmount} HP`}
+                    </div>
+                  )}
+                  {(activeStep?.kind === 'ball_throw' || activeStep?.kind === 'ball_shake' || (activeStep?.kind === 'catch' && activeStep.ballCaught)) && (
+                    <div className={`pokeball-fx ${activeStep.kind === 'ball_throw' ? 'throw' : activeStep.kind === 'ball_shake' ? 'shake' : 'caught'}`}>
+                      <ItemIcon itemId={activeStep.ballId || 'ultraball'} size={36} />
+                    </div>
+                  )}
+                  {!hideOppForBall && (
+                    <div className={oSpriteAnim} style={{ transform: oMon.isDynamax ? 'scale(1.24)' : undefined, transition: 'transform 0.3s' }}>
+                      <PokemonSprite speciesId={oMon.speciesId} num={oMon.speciesNum} alt={oMon.nameCn} shiny={oMon.shiny} size={114} pixel={isPixel} />
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="arena-row bottom">
+                <div className="sprite-stage-slot">
+                  {activeStep?.kind === 'move_hit' && activeStep.targetSide === 'player' && (
+                    <div className={`floating-dmg ${activeStep.missed ? 'miss' : activeStep.effectiveness && activeStep.effectiveness >= 2 ? 'se' : ''}`}>
+                      {activeStep.missed ? 'MISS!' : activeStep.effectiveness === 0 ? '无效!' : `-${activeStep.damageAmount} HP`}
+                    </div>
+                  )}
+                  {activeStep?.kind === 'item_use' && (
+                    <div className="floating-dmg heal">
+                      {activeStep.healAmount && activeStep.healAmount > 0 ? `+${activeStep.healAmount} HP` : '状态恢复!'}
+                    </div>
+                  )}
+                  <div className={pSpriteAnim} style={{ transform: pMon.isDynamax ? 'scale(1.24)' : undefined, transition: 'transform 0.3s' }}>
+                    <PokemonSprite speciesId={pMon.speciesId} num={pMon.speciesNum} alt={pMon.nameCn} shiny={pMon.shiny} back size={118} pixel={isPixel} />
+                  </div>
+                </div>
+                {renderMonHud(pMon, `${battle.playerName}`, 'player')}
+              </div>
+            </>
+          )}
 
           <div className="stage-banner">
             <div style={{ flex: 1 }}>
@@ -1000,8 +1347,24 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                   ))}
                 </div>
 
+                {isDoubles && (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '6px 10px', borderRadius: 'var(--radius-sm)', background: 'rgba(59,130,246,0.1)', border: '1px solid var(--accent)', fontSize: 12 }}>
+                    <div>
+                      <strong>⚡ 正在指挥我方 {doublesCursor + 1}号位：{cmdMon.nameCn}</strong>
+                      <span style={{ marginLeft: 8, color: 'var(--text-secondary)' }}>
+                        → 攻击目标：<strong>对手 {doublesTarget}号位（{oSlots[doublesTarget - 1]?.nameCn || '对手'}）</strong>
+                      </span>
+                    </div>
+                    {doublesPending.length > 0 && (
+                      <button type="button" className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => { setDoublesPending([]); setDoublesCursor(0); }}>
+                        重选 1号位
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <div className="move-grid">
-                  {pMon.moves.map((mv, idx) => {
+                  {cmdMon.moves.map((mv, idx) => {
                     const eff = mv.effectiveness ?? 1;
                     const effColor = eff >= 2 ? '#22c55e' : eff === 0 ? '#ef4444' : eff < 1 ? '#f59e0b' : 'var(--text-secondary)';
                     return (
@@ -1011,16 +1374,27 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                         className="move-btn"
                         disabled={busy || isPlaying || mv.disabled}
                         style={{ borderColor: TYPE_COLORS[mv.type] || 'var(--border-color)' }}
-                        onClick={() =>
-                          doAction({
-                            type: 'move',
-                            moveIndex: idx,
-                            mechanic: selectedMechanic,
-                            teraType: selectedMechanic === 'tera' ? teraType : undefined,
-                            bond: selectedBond,
-                            physicsPreset,
-                          })
-                        }
+                        onClick={() => {
+                          if (isDoubles) {
+                            submitDoublesSlotAction({
+                              slot: doublesCursor,
+                              type: 'move',
+                              moveIndex: idx,
+                              target: doublesTarget,
+                              mechanic: selectedMechanic,
+                              teraType: selectedMechanic === 'tera' ? teraType : undefined,
+                            });
+                          } else {
+                            doAction({
+                              type: 'move',
+                              moveIndex: idx,
+                              mechanic: selectedMechanic,
+                              teraType: selectedMechanic === 'tera' ? teraType : undefined,
+                              bond: selectedBond,
+                              physicsPreset,
+                            });
+                          }
+                        }}
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
                           <strong style={{ fontSize: 14 }}>{mv.nameCn}</strong>
@@ -1045,7 +1419,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
             {subMenu === 'switch' && (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(195px, 1fr))', gap: 8 }}>
                 {battle.playerBench.map(mon => {
-                  const isCurrent = mon.uid === pMon.uid;
+                  const isCurrent = isDoubles ? activeUids.has(mon.uid) : mon.uid === pMon.uid;
                   return (
                     <button
                       key={mon.uid}
@@ -1053,7 +1427,13 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                       className="btn"
                       disabled={busy || isPlaying || mon.fainted || isCurrent}
                       style={{ justifyContent: 'flex-start', padding: '8px 10px' }}
-                      onClick={() => doAction({ type: 'switch', switchIndex: mon.slot })}
+                      onClick={() => {
+                        if (isDoubles && !battle.awaitingForceSwitch) {
+                          submitDoublesSlotAction({ slot: doublesCursor, type: 'switch', switchIndex: mon.slot });
+                        } else {
+                          doAction({ type: 'switch', switchIndex: mon.slot });
+                        }
+                      }}
                     >
                       <PokemonSprite speciesId={mon.speciesId} num={mon.speciesNum} alt={mon.nameCn} size={36} pixel={isPixel} />
                       <div style={{ textAlign: 'left', flex: 1 }}>
