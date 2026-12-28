@@ -243,12 +243,19 @@ export const StoryView: React.FC = () => {
     setPendingOpeningPrompt,
     pendingStoryDraft,
     setPendingStoryDraft,
+    storyGen,
+    illLoadingByMsg,
+    sendStoryTurn,
+    regenerateStoryMessage,
+    runIllustrationForMessage,
+    syncCurrentSaveFromServer,
   } = useAppStore();
   const [input, setInput] = useState('');
-  const [streaming, setStreaming] = useState(false);
-  const [streamThought, setStreamThought] = useState('');
-  const [streamText, setStreamText] = useState('');
-  const [pendingUserText, setPendingUserText] = useState<string | null>(null);
+  const isStreamingThisSave = storyGen.streaming && storyGen.saveId === currentSave?.id;
+  const streaming = storyGen.streaming;
+  const streamThought = isStreamingThisSave ? storyGen.streamThought : '';
+  const streamText = isStreamingThisSave ? storyGen.streamText : '';
+  const pendingUserText = isStreamingThisSave ? storyGen.pendingUserText : null;
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editingMsgDraft, setEditingMsgDraft] = useState('');
   const [savingEditMsg, setSavingEditMsg] = useState(false);
@@ -273,7 +280,6 @@ export const StoryView: React.FC = () => {
   const [badgeModalOpen, setBadgeModalOpen] = useState(false);
   const [galleryModalOpen, setGalleryModalOpen] = useState(false);
   const [hudBadgeView, setHudBadgeView] = useState<string | null>(null);
-  const [illLoadingByMsg, setIllLoadingByMsg] = useState<Record<string, string>>({});
   const [bagCategoryFilter, setBagCategoryFilter] = useState('全部');
   const [activeBagTmKey, setActiveBagTmKey] = useState<string | null>(null);
   const [itemMetaReady, setItemMetaReady] = useState(false);
@@ -525,93 +531,18 @@ export const StoryView: React.FC = () => {
   const storyFontSize = normalizeStoryFontSize(config.storyFontSize);
   const bgmPlayerEnabled = config.bgmPlayerEnabled !== false;
 
+  useEffect(() => {
+    const onVisChange = () => {
+      if (document.visibilityState === 'visible') {
+        void syncCurrentSaveFromServer();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    return () => document.removeEventListener('visibilitychange', onVisChange);
+  }, [syncCurrentSaveFromServer]);
+
   const toggleBlock = (key: string) =>
     setExpandedBlocks(prev => ({ ...prev, [key]: !prev[key] }));
-
-  const runIllustrationForMessage = async (
-    saveId: string,
-    messageId: string,
-    opts?: {
-      illustrationId?: string;
-      mode?: 'auto' | 'reroll_image' | 'reroll_prompt_and_image';
-      customPrompt?: string;
-      styleId?: string;
-      statusText?: string;
-      silentError?: boolean;
-    },
-  ) => {
-    const illCfg = useAppStore.getState().config.illustration;
-    if (!illCfg?.naiApiKey?.trim()) {
-      if (!opts?.silentError) {
-        showToast('请先在【AI与预设 → 剧情插图 (NAI)】填入 NovelAI API Token！');
-      }
-      return;
-    }
-    const mode = opts?.mode || 'auto';
-    const plannedCount = Math.max(1, Math.min(6, Math.round(illCfg.maxImagesPerTurn || 1)));
-    const statusLabel =
-      opts?.statusText ||
-      (mode === 'reroll_prompt_and_image'
-        ? opts?.illustrationId
-          ? '正在由独立 LLM 重新构思该张画面并送 NovelAI 重绘……'
-          : `正在由独立 LLM 为本楼规划 ${plannedCount} 张剧情插图与挂载点，并依次送 NovelAI 绘制……`
-        : '正在通过 NovelAI 绘制剧情插画，请稍候……');
-    setIllLoadingByMsg(prev => ({ ...prev, [messageId]: statusLabel }));
-    try {
-      const res = await api.generateStoryIllustration({
-        saveId,
-        messageId,
-        illustrationId: opts?.illustrationId,
-        mode,
-        customPrompt: opts?.customPrompt,
-        styleId: opts?.styleId,
-      });
-      setCurrentSave(res.save);
-      if (!opts?.silentError) {
-        const cnt = res.illustrations?.length || 1;
-        showToast(
-          cnt > 1
-            ? `已生成 ${cnt} 张剧情插图！（${res.illustration.styleName || 'NovelAI'}）`
-            : `剧情插图已生成！（${res.illustration.styleName || 'NovelAI'}）`,
-        );
-      }
-    } catch (err: any) {
-      showToast(`剧情插图失败：${err?.message || err}`);
-    } finally {
-      setIllLoadingByMsg(prev => {
-        const next = { ...prev };
-        delete next[messageId];
-        return next;
-      });
-    }
-  };
-
-  const maybeAutoTriggerIllustration = (updatedSave: GameSave, aiMsg?: ParsedStoryMessage | null) => {
-    const illCfg = useAppStore.getState().config.illustration;
-    if (!illCfg?.enabled || !illCfg.autoGenerate || !illCfg.naiApiKey?.trim() || !aiMsg?.id) return;
-
-    if (illCfg.promptMode === 'main_llm') {
-      const pendingItems = (aiMsg.illustrations || []).filter(i => i.status === 'pending' && i.scenePrompt);
-      if (pendingItems.length === 0) return;
-      void (async () => {
-        for (let i = 0; i < pendingItems.length; i++) {
-          const item = pendingItems[i];
-          await runIllustrationForMessage(updatedSave.id, aiMsg.id, {
-            illustrationId: item.id,
-            mode: 'auto',
-            statusText: `⚡ 正在用主 LLM 场景提示词绘制插图 (${i + 1}/${pendingItems.length})……`,
-            silentError: true,
-          });
-        }
-      })();
-    } else {
-      void runIllustrationForMessage(updatedSave.id, aiMsg.id, {
-        mode: 'reroll_prompt_and_image',
-        statusText: '🧠 独立 LLM 正在挑选本层画面并生成 NovelAI 插画……',
-        silentError: true,
-      });
-    }
-  };
 
   const handleDeleteIllustration = async (messageId: string, illId: string) => {
     if (!currentSave) return;
@@ -627,41 +558,14 @@ export const StoryView: React.FC = () => {
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText ?? input).trim();
     if (!text || streaming) return;
-    if (!config.ai.apiKey && config.ai.provider !== 'vertex') {
-      showToast('请先在【AI与预设】页签填写你的 API Key 与模型名！');
-      setTab('settings');
-      return;
-    }
     if (!overrideText) setInput('');
     setConfirmKey(null);
     setEditingMsgId(null);
-    setPendingUserText(text);
-    setStreaming(true);
-    setStreamThought('');
-    setStreamText('');
 
-    await api.streamStoryTurn(currentSave.id, text, {
-      onThought: delta => setStreamThought(prev => prev + delta),
-      onText: delta => setStreamText(prev => prev + delta),
-      onDone: ({ save, aiMessage, newlyUnlockedMedals }) => {
-        setCurrentSave(save);
-        setPendingUserText(null);
-        setStreaming(false);
-        setStreamThought('');
-        setStreamText('');
-        if (newlyUnlockedMedals && newlyUnlockedMedals.length > 0) {
-          sfx.play('medal');
-          showToast(`🏆 达成里程碑解锁奖章：${newlyUnlockedMedals.map(m => m.nameCn).join('、')}！`);
-        }
-        maybeAutoTriggerIllustration(save, aiMessage);
-      },
-      onError: msg => {
-        setPendingUserText(null);
-        setInput(prev => (prev.trim() ? prev : text));
-        showToast(`AI 生成失败：${msg}（已为你保留刚才的输入）`);
-        setStreaming(false);
-      },
-    });
+    const res = await sendStoryTurn(text);
+    if (!res.ok && res.error && res.error !== '未配置 API Key') {
+      setInput(prev => (prev.trim() ? prev : text));
+    }
   };
 
   const beginEditMessage = (m: ParsedStoryMessage) => {
@@ -717,11 +621,6 @@ export const StoryView: React.FC = () => {
 
   const handleRegenerateMessage = async (m: ParsedStoryMessage, idx: number) => {
     if (!currentSave || streaming) return;
-    if (!config.ai.apiKey && config.ai.provider !== 'vertex') {
-      showToast('请先在【AI与预设】页签填写你的 API Key 与模型名！');
-      setTab('settings');
-      return;
-    }
     const isLatest = idx === currentSave.messages.length - 1;
     const key = `regen_${m.id}`;
     if (!isLatest && confirmKey !== key) {
@@ -730,31 +629,7 @@ export const StoryView: React.FC = () => {
     }
     setConfirmKey(null);
     setEditingMsgId(null);
-    setStreaming(true);
-    setStreamThought('');
-    setStreamText('');
-
-    await api.streamRegenerateStoryMessage(currentSave.id, m.id, {
-      onThought: delta => setStreamThought(prev => prev + delta),
-      onText: delta => setStreamText(prev => prev + delta),
-      onDone: ({ save, aiMessage, newlyUnlockedMedals }) => {
-        setCurrentSave(save);
-        setStreaming(false);
-        setStreamThought('');
-        setStreamText('');
-        if (newlyUnlockedMedals && newlyUnlockedMedals.length > 0) {
-          sfx.play('medal');
-          showToast(`🏆 已重新生成，并解锁奖章：${newlyUnlockedMedals.map(m => m.nameCn).join('、')}！`);
-        } else {
-          showToast('已重新生成该楼剧情！');
-        }
-        maybeAutoTriggerIllustration(save, aiMessage);
-      },
-      onError: msg => {
-        showToast(`重新生成失败：${msg}`);
-        setStreaming(false);
-      },
-    });
+    await regenerateStoryMessage(m.id);
   };
 
   const renderMessage = (m: ParsedStoryMessage, idx: number) => {
@@ -1348,10 +1223,13 @@ export const StoryView: React.FC = () => {
             </div>
           )}
 
-          {streaming && (
+          {isStreamingThisSave && (
             <div className="msg-bubble assistant">
-              <div style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 700, marginBottom: 6 }}>
+              <div style={{ fontSize: 12, color: 'var(--accent)', fontWeight: 700, marginBottom: 4 }}>
                 ✦ AI 导演正在执笔中……（{config.ai.provider.toUpperCase()} / {config.ai.model}）
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 8 }}>
+                🛡️ 后台保活运行中：切换页面或切到其他应用也会继续生成并自动保存
               </div>
               {streamThought && (
                 <div

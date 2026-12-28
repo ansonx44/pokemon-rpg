@@ -53,6 +53,7 @@ export const App: React.FC = () => {
     init,
     loading,
     battle,
+    storyGen,
     toast,
     showToast,
   } = useAppStore();
@@ -158,6 +159,17 @@ export const App: React.FC = () => {
                     height: 7,
                     borderRadius: '50%',
                     background: '#ef4444',
+                    display: 'inline-block',
+                  }}
+                />
+              )}
+              {item.id === 'story' && storyGen.streaming && tab !== 'story' && (
+                <span
+                  style={{
+                    width: 7,
+                    height: 7,
+                    borderRadius: '50%',
+                    background: 'var(--accent)',
                     display: 'inline-block',
                   }}
                 />
@@ -285,7 +297,7 @@ export const App: React.FC = () => {
         {[
           { id: 'opening' as ActiveTab, label: '开局', icon: <Sparkles size={18} /> },
           { id: 'battle' as ActiveTab, label: '战斗', icon: <Swords size={18} />, dot: Boolean(battle && !battle.ended) },
-          { id: 'story' as ActiveTab, label: '剧情', icon: <BookOpen size={18} /> },
+          { id: 'story' as ActiveTab, label: '剧情', icon: <BookOpen size={18} />, dotColor: storyGen.streaming && tab !== 'story' ? 'var(--accent)' : undefined },
           { id: 'pokedex' as ActiveTab, label: '图鉴', icon: <Database size={18} /> },
         ].map(item => (
           <button
@@ -299,7 +311,7 @@ export const App: React.FC = () => {
           >
             <span style={{ position: 'relative', display: 'inline-flex' }}>
               {item.icon}
-              {item.dot && (
+              {(item.dot || item.dotColor) && (
                 <span
                   style={{
                     position: 'absolute',
@@ -308,7 +320,7 @@ export const App: React.FC = () => {
                     width: 7,
                     height: 7,
                     borderRadius: '50%',
-                    background: '#ef4444',
+                    background: item.dotColor || '#ef4444',
                   }}
                 />
               )}
