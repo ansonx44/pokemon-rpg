@@ -427,7 +427,7 @@ export const App: React.FC = () => {
 
       {toast && (
         <div
-          className="card"
+          className="card app-toast"
           style={{
             position: 'fixed',
             bottom: 22,

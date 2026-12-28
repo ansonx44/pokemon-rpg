@@ -880,10 +880,14 @@ export const SettingsView: React.FC = () => {
                   type="file"
                   accept=".json"
                   style={{ display: 'none' }}
-                  onChange={e => {
-                    const f = e.target.files?.[0];
-                    if (f) handleImportStFile(f);
-                    e.target.value = '';
+                  onChange={async e => {
+                    const inputEl = e.currentTarget;
+                    const f = inputEl.files?.[0];
+                    try {
+                      if (f) await handleImportStFile(f);
+                    } finally {
+                      inputEl.value = '';
+                    }
                   }}
                 />
                 <label style={{ fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
@@ -1099,8 +1103,8 @@ export const SettingsView: React.FC = () => {
                 const isEditing = editingBlockId === blk.id;
                 return (
                   <div key={blk.id} className="card" style={{ padding: 10, opacity: blk.enabled ? 1 : 0.65 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                      <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', flex: 1, minWidth: 0 }}>
+                    <div className="preset-block-row">
+                      <label className="preset-block-title-wrap">
                         <input
                           type="checkbox"
                           checked={blk.enabled}
@@ -1111,39 +1115,41 @@ export const SettingsView: React.FC = () => {
                             persistPack({ ...editingPack, blocks: nextBlocks });
                           }}
                         />
-                        <strong style={{ fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{blk.name}</strong>
-                        <span className="tag-badge" style={{ fontSize: 10, flexShrink: 0 }}>
+                        <strong className="preset-block-title">{blk.name}</strong>
+                      </label>
+                      <div className="preset-block-meta-actions">
+                        <span className="tag-badge preset-block-meta">
                           {blk.placement === 'after_history' ? '历史后' : '历史前'} · {blk.role} · {blk.content.length}字
                         </span>
-                      </label>
-                      <div style={{ display: 'flex', gap: 4 }}>
-                        <button className="btn" style={{ padding: '3px 6px' }} disabled={idx === 0} onClick={() => moveBlock(idx, -1)}>
-                          <ArrowUp size={12} />
-                        </button>
-                        <button className="btn" style={{ padding: '3px 6px' }} disabled={idx === editingPack.blocks.length - 1} onClick={() => moveBlock(idx, 1)}>
-                          <ArrowDown size={12} />
-                        </button>
-                        <button
-                          className="btn"
-                          style={{ padding: '3px 8px', fontSize: 11.5 }}
-                          onClick={() => setEditingBlockId(isEditing ? null : blk.id)}
-                        >
-                          {isEditing ? '收起' : '编辑'}
-                        </button>
-                        {blk.id !== 'engine_core_division' && (
+                        <div className="preset-block-btns">
+                          <button className="btn" style={{ padding: '3px 6px' }} disabled={idx === 0} onClick={() => moveBlock(idx, -1)}>
+                            <ArrowUp size={12} />
+                          </button>
+                          <button className="btn" style={{ padding: '3px 6px' }} disabled={idx === editingPack.blocks.length - 1} onClick={() => moveBlock(idx, 1)}>
+                            <ArrowDown size={12} />
+                          </button>
                           <button
                             className="btn"
-                            style={{ padding: '3px 6px' }}
-                            onClick={() =>
-                              persistPack({
-                                ...editingPack,
-                                blocks: editingPack.blocks.filter(b => b.id !== blk.id),
-                              })
-                            }
+                            style={{ padding: '3px 8px', fontSize: 11.5 }}
+                            onClick={() => setEditingBlockId(isEditing ? null : blk.id)}
                           >
-                            <Trash2 size={12} />
+                            {isEditing ? '收起' : '编辑'}
                           </button>
-                        )}
+                          {blk.id !== 'engine_core_division' && (
+                            <button
+                              className="btn"
+                              style={{ padding: '3px 6px' }}
+                              onClick={() =>
+                                persistPack({
+                                  ...editingPack,
+                                  blocks: editingPack.blocks.filter(b => b.id !== blk.id),
+                                })
+                              }
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
 
@@ -1227,9 +1233,13 @@ export const SettingsView: React.FC = () => {
                     accept=".json"
                     style={{ display: 'none' }}
                     onChange={async e => {
-                      const f = e.target.files?.[0];
-                      if (f) await handleImportSaveFile(f);
-                      e.target.value = '';
+                      const inputEl = e.currentTarget;
+                      const f = inputEl.files?.[0];
+                      try {
+                        if (f) await handleImportSaveFile(f);
+                      } finally {
+                        inputEl.value = '';
+                      }
                     }}
                   />
                   <button

@@ -790,10 +790,14 @@ export const IllustrationSettingsPanel: React.FC = () => {
                 type="file"
                 accept=".json,application/json"
                 style={{ display: 'none' }}
-                onChange={e => {
-                  const f = e.target.files?.[0];
-                  if (f) void handleImportToolConfigFile(f);
-                  e.target.value = '';
+                onChange={async e => {
+                  const inputEl = e.currentTarget;
+                  const f = inputEl.files?.[0];
+                  try {
+                    if (f) await handleImportToolConfigFile(f);
+                  } finally {
+                    inputEl.value = '';
+                  }
                 }}
               />
               <button type="button" className="btn" style={{ padding: '3px 8px', fontSize: 11 }} onClick={handleExportToolConfig}>
@@ -1117,10 +1121,14 @@ export const IllustrationSettingsPanel: React.FC = () => {
                 type="file"
                 accept=".json,application/json"
                 style={{ display: 'none' }}
-                onChange={e => {
-                  const f = e.target.files?.[0];
-                  if (f) void handleImportChatu8PresetFile(f);
-                  e.target.value = '';
+                onChange={async e => {
+                  const inputEl = e.currentTarget;
+                  const f = inputEl.files?.[0];
+                  try {
+                    if (f) await handleImportChatu8PresetFile(f);
+                  } finally {
+                    inputEl.value = '';
+                  }
                 }}
               />
               <button type="button" className="btn" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={handleExportContextPreset}>
@@ -1752,10 +1760,14 @@ export const IllustrationSettingsPanel: React.FC = () => {
               type="file"
               accept=".json,application/json"
               style={{ display: 'none' }}
-              onChange={e => {
-                const f = e.target.files?.[0];
-                if (f) handleImportStyles(f);
-                e.target.value = '';
+              onChange={async e => {
+                const inputEl = e.currentTarget;
+                const f = inputEl.files?.[0];
+                try {
+                  if (f) await handleImportStyles(f);
+                } finally {
+                  inputEl.value = '';
+                }
               }}
             />
             {styles.length > 1 && (

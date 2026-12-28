@@ -181,17 +181,51 @@ export const MobileSyncPanel: React.FC = () => {
     }
   };
 
+  const readFileAsUtf8 = async (file: File): Promise<string> => {
+    let text = '';
+    try {
+      text = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => reject(reader.error || new Error('FileReader 读取失败'));
+        reader.readAsText(file, 'utf-8');
+      });
+    } catch {
+      text = '';
+    }
+    if (!text) {
+      try {
+        text = await file.text();
+      } catch {
+        text = '';
+      }
+    }
+    text = text.replace(/^\uFEFF/, '');
+    if (!text.trim()) {
+      throw new Error(`读取到的文件内容为空（${file.name || '未命名文件'}，${file.size || 0} 字节），请确认文件已完整下载到手机本地后重试`);
+    }
+    return text;
+  };
+
   const handleImportBundleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
     if (!file) return;
     setImportBusy(true);
     try {
-      const parsed = JSON.parse(await file.text()) as SyncBundleV1;
+      const rawText = await readFileAsUtf8(file);
+      const parsed = JSON.parse(rawText) as SyncBundleV1;
+      const effectiveApplyOpts: SyncExportOptions = {
+        ...opts,
+        includePrivatePresets: opts.includePrivatePresets || Boolean(parsed.privatePresets),
+        includeApiKeys: opts.includeApiKeys || Boolean(parsed.apiKeys),
+        includeIllustrations:
+          opts.includeIllustrations || Boolean(parsed.illustrations && Object.keys(parsed.illustrations).length > 0),
+      };
       const report = await api.importSyncBundle({
         bundle: parsed,
         strategy,
-        applyOptions: opts,
+        applyOptions: effectiveApplyOpts,
       });
       setLastReport(report);
       await afterSyncRefresh();
@@ -201,6 +235,7 @@ export const MobileSyncPanel: React.FC = () => {
     } catch (err: any) {
       showToast(`导入同步包失败：${err?.message || err}`);
     } finally {
+      inputEl.value = '';
       setImportBusy(false);
     }
   };
@@ -462,7 +497,7 @@ export const MobileSyncPanel: React.FC = () => {
           <input
             ref={importInputRef}
             type="file"
-            accept=".json,application/json"
+            accept=".json,application/json,text/plain,*/*"
             style={{ display: 'none' }}
             onChange={handleImportBundleFile}
           />

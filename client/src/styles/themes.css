@@ -4280,6 +4280,47 @@ body {
   border: 1px solid var(--border-color);
 }
 
+.preset-block-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.preset-block-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+}
+
+.preset-block-title {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preset-block-meta-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.preset-block-meta {
+  font-size: 10px;
+  flex-shrink: 0;
+}
+
+.preset-block-btns {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
 @media (max-width: 980px) {
   .mobile-hud-toggle-btn {
     display: inline-flex;
@@ -4497,5 +4538,35 @@ body {
   .bgm-dock {
     bottom: calc(66px + env(safe-area-inset-bottom, 0px)) !important;
     right: 10px !important;
+  }
+
+  .app-toast {
+    bottom: calc(70px + env(safe-area-inset-bottom, 0px)) !important;
+    max-width: 92vw;
+    text-align: center;
+  }
+
+  .preset-block-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .preset-block-title-wrap {
+    align-items: flex-start;
+  }
+
+  .preset-block-title {
+    white-space: normal;
+    word-break: break-word;
+    overflow: visible;
+    text-overflow: clip;
+    line-height: 1.45;
+  }
+
+  .preset-block-meta-actions {
+    justify-content: space-between;
+    flex-wrap: wrap;
+    width: 100%;
   }
 }

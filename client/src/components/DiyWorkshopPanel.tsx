@@ -902,10 +902,14 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
                           type="file"
                           accept="image/*"
                           style={{ display: 'none' }}
-                          onChange={e => {
-                            const f = e.target.files?.[0];
-                            if (f) void handleQuickUploadCharAvatar(ch, f);
-                            e.target.value = '';
+                          onChange={async e => {
+                            const inputEl = e.currentTarget;
+                            const f = inputEl.files?.[0];
+                            try {
+                              if (f) await handleQuickUploadCharAvatar(ch, f);
+                            } finally {
+                              inputEl.value = '';
+                            }
                           }}
                         />
                       </label>
