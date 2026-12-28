@@ -1,6 +1,8 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronDown,
+  ChevronUp,
   Compass,
   Crosshair,
   Eye,
@@ -10,6 +12,7 @@ import {
   Navigation,
   Plus,
   RotateCcw,
+  Search,
   X,
 } from 'lucide-react';
 import { api } from '../api';
@@ -226,20 +229,62 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
   const [labelSize, setLabelSize] = useState(11);
   const [selectedSpot, setSelectedSpot] = useState<MapSpot | null>(null);
   const [selectedSpecialStage, setSelectedSpecialStage] = useState<SpecialStageShortcut | null>(null);
+  const [specialStagesOpen, setSpecialStagesOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth > 720 : true,
+  );
+  const [pickerCat, setPickerCat] = useState<'town' | 'road' | 'special'>('town');
+  const [pickerQuery, setPickerQuery] = useState('');
   const pendingSpotJumpRef = useRef<MapSpot | null>(null);
   const [imgFallback, setImgFallback] = useState(false);
 
-  // Pan & zoom transform state
-  const [scale, setScale] = useState(1);
-  const [tx, setTx] = useState(0);
-  const [ty, setTy] = useState(0);
-  const draggingRef = useRef<{ active: boolean; sx: number; sy: number; ox: number; oy: number }>({
-    active: false,
-    sx: 0,
-    sy: 0,
-    ox: 0,
-    oy: 0,
-  });
+  // Pan & zoom transform state + boundary clamping + multi-touch pinch
+  const [viewTransform, setViewTransform] = useState({ scale: 1, tx: 0, ty: 0 });
+  const [isInteracting, setIsInteracting] = useState(false);
+  const transformRef = useRef({ scale: 1, tx: 0, ty: 0 });
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const pointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const panAnchorRef = useRef<{ x: number; y: number; tx: number; ty: number; moved: boolean } | null>(null);
+  const pinchAnchorRef = useRef<{
+    dist: number;
+    scale: number;
+    tx: number;
+    ty: number;
+    midX: number;
+    midY: number;
+  } | null>(null);
+  const suppressSpotClickRef = useRef(false);
+
+  const clampTransform = useCallback((rawScale: number, rawTx: number, rawTy: number) => {
+    const nextScale = Math.max(1, Math.min(4.5, Number(rawScale.toFixed(3))));
+    if (nextScale <= 1.01) {
+      return { scale: 1, tx: 0, ty: 0 };
+    }
+    const vp = viewportRef.current;
+    const img = imgRef.current;
+    const vpW = vp?.clientWidth || 360;
+    const vpH = vp?.clientHeight || 360;
+    const imgW = img?.clientWidth || vpW;
+    const imgH = img?.clientHeight || vpH;
+    const maxX = Math.max(0, (imgW * nextScale - vpW) / 2 + 24);
+    const maxY = Math.max(0, (imgH * nextScale - vpH) / 2 + 24);
+    return {
+      scale: nextScale,
+      tx: Math.max(-maxX, Math.min(maxX, rawTx)),
+      ty: Math.max(-maxY, Math.min(maxY, rawTy)),
+    };
+  }, []);
+
+  const applyTransform = useCallback(
+    (rawScale: number, rawTx: number, rawTy: number) => {
+      const clamped = clampTransform(rawScale, rawTx, rawTy);
+      transformRef.current = clamped;
+      setViewTransform(clamped);
+    },
+    [clampTransform],
+  );
+
+  const { scale, tx, ty } = viewTransform;
 
   const curRegionRaw = currentSave?.state.environment.region || '';
   const curLocationRaw = currentSave?.state.environment.location || '';
@@ -281,17 +326,46 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
 
   // Reset transform when switching region/island
   useEffect(() => {
-    setScale(1);
-    setTx(0);
-    setTy(0);
+    const reset = { scale: 1, tx: 0, ty: 0 };
+    transformRef.current = reset;
+    setViewTransform(reset);
+    setIsInteracting(false);
+    pointersRef.current.clear();
+    panAnchorRef.current = null;
+    pinchAnchorRef.current = null;
     setImgFallback(false);
+    setPickerQuery('');
     if (pendingSpotJumpRef.current) {
       setSelectedSpot(pendingSpotJumpRef.current);
+      setPickerCat(pendingSpotJumpRef.current.cat);
       pendingSpotJumpRef.current = null;
     } else {
       setSelectedSpot(null);
     }
   }, [activeRegion, subIslandIdx]);
+
+  // Native non-passive wheel zoom anchored at cursor position
+  useEffect(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = el.getBoundingClientRect();
+      const fx = e.clientX - rect.left - rect.width / 2;
+      const fy = e.clientY - rect.top - rect.height / 2;
+      const prev = transformRef.current;
+      const factor = e.deltaY < 0 ? 1.18 : 0.85;
+      const nextScale = Math.max(1, Math.min(4.5, prev.scale * factor));
+      const localX = (fx - prev.tx) / prev.scale;
+      const localY = (fy - prev.ty) / prev.scale;
+      const nextTx = fx - localX * nextScale;
+      const nextTy = fy - localY * nextScale;
+      applyTransform(nextScale, nextTx, nextTy);
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [applyTransform, maps.length]);
 
   // Determine if current player location matches a spot in the current map view
   const detectedPlayerLocation = useMemo(() => {
@@ -330,6 +404,21 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
     return collectSpots(activeMap);
   }, [activeMap, activeIsland]);
 
+  const spotCounts = useMemo(() => {
+    const counts = { town: 0, road: 0, special: 0 };
+    for (const sp of currentViewSpots) counts[sp.cat] += 1;
+    return counts;
+  }, [currentViewSpots]);
+
+  const pickerSpots = useMemo(() => {
+    const q = pickerQuery.trim().toLowerCase();
+    return currentViewSpots.filter(sp => {
+      if (sp.cat !== pickerCat) return false;
+      if (!q) return true;
+      return `${sp.name} ${sp.alias || ''}`.toLowerCase().includes(q);
+    });
+  }, [currentViewSpots, pickerCat, pickerQuery]);
+
   const visibleSpots = useMemo(() => {
     if (!showSpots) return [];
     return currentViewSpots.filter(sp => catFilter[sp.cat]);
@@ -340,14 +429,159 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
     ? `${imgFallback ? RAW_BASE : CDN_BASE}${encodeURI(currentImgPath)}`
     : '';
 
-  const resetView = () => {
-    setScale(1);
-    setTx(0);
-    setTy(0);
+  const resetView = useCallback(() => {
+    setIsInteracting(false);
+    applyTransform(1, 0, 0);
+  }, [applyTransform]);
+
+  const adjustZoom = useCallback(
+    (factor: number) => {
+      const prev = transformRef.current;
+      const nextScale = Math.max(1, Math.min(4.5, prev.scale * factor));
+      const ratio = nextScale / prev.scale;
+      applyTransform(nextScale, prev.tx * ratio, prev.ty * ratio);
+    },
+    [applyTransform],
+  );
+
+  const focusOnSpot = useCallback(
+    (sp: MapSpot) => {
+      const img = imgRef.current;
+      const vp = viewportRef.current;
+      const imgW = img?.clientWidth || vp?.clientWidth || 360;
+      const imgH = img?.clientHeight || vp?.clientHeight || 360;
+      const targetScale = Math.max(transformRef.current.scale, 2.2);
+      const dx = ((sp.x - 50) / 100) * imgW;
+      const dy = ((sp.y - 50) / 100) * imgH;
+      setIsInteracting(false);
+      applyTransform(targetScale, -dx * targetScale, -dy * targetScale);
+    },
+    [applyTransform],
+  );
+
+  const handleSelectFromPicker = (sp: MapSpot) => {
+    setShowSpots(true);
+    setCatFilter(f => (f[sp.cat] ? f : { ...f, [sp.cat]: true }));
+    setSelectedSpot(sp);
+    focusOnSpot(sp);
   };
 
-  const adjustZoom = (factor: number) => {
-    setScale(s => Math.max(0.85, Math.min(5, Number((s * factor).toFixed(2)))));
+  const syncPointersToAnchors = () => {
+    const pts = Array.from(pointersRef.current.values());
+    const cur = transformRef.current;
+    if (pts.length >= 2) {
+      const [p1, p2] = pts;
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
+      pinchAnchorRef.current = {
+        dist,
+        scale: cur.scale,
+        tx: cur.tx,
+        ty: cur.ty,
+        midX: (p1.x + p2.x) / 2,
+        midY: (p1.y + p2.y) / 2,
+      };
+      panAnchorRef.current = null;
+      setIsInteracting(true);
+    } else if (pts.length === 1) {
+      pinchAnchorRef.current = null;
+      panAnchorRef.current = {
+        x: pts[0].x,
+        y: pts[0].y,
+        tx: cur.tx,
+        ty: cur.ty,
+        moved: false,
+      };
+    } else {
+      pinchAnchorRef.current = null;
+      panAnchorRef.current = null;
+      setIsInteracting(false);
+    }
+  };
+
+  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('.region-map-popover')) return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pointersRef.current.size >= 2) {
+      suppressSpotClickRef.current = true;
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    syncPointersToAnchors();
+  };
+
+  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!pointersRef.current.has(e.pointerId)) return;
+    pointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const pts = Array.from(pointersRef.current.values());
+
+    if (pts.length >= 2 && pinchAnchorRef.current && viewportRef.current) {
+      e.preventDefault();
+      const [p1, p2] = pts;
+      const dist = Math.hypot(p2.x - p1.x, p2.y - p1.y) || 1;
+      const curMidX = (p1.x + p2.x) / 2;
+      const curMidY = (p1.y + p2.y) / 2;
+      const rect = viewportRef.current.getBoundingClientRect();
+      const anchor = pinchAnchorRef.current;
+
+      const fx1 = anchor.midX - rect.left - rect.width / 2;
+      const fy1 = anchor.midY - rect.top - rect.height / 2;
+      const fx2 = curMidX - rect.left - rect.width / 2;
+      const fy2 = curMidY - rect.top - rect.height / 2;
+
+      const nextScale = Math.max(1, Math.min(4.5, anchor.scale * (dist / anchor.dist)));
+      const localX = (fx1 - anchor.tx) / anchor.scale;
+      const localY = (fy1 - anchor.ty) / anchor.scale;
+      const nextTx = fx2 - localX * nextScale;
+      const nextTy = fy2 - localY * nextScale;
+
+      suppressSpotClickRef.current = true;
+      applyTransform(nextScale, nextTx, nextTy);
+      return;
+    }
+
+    if (pts.length === 1 && panAnchorRef.current) {
+      const dx = e.clientX - panAnchorRef.current.x;
+      const dy = e.clientY - panAnchorRef.current.y;
+      if (!panAnchorRef.current.moved) {
+        if (Math.hypot(dx, dy) <= 6) return;
+        panAnchorRef.current.moved = true;
+        suppressSpotClickRef.current = true;
+        setIsInteracting(true);
+        try {
+          e.currentTarget.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
+      }
+      e.preventDefault();
+      applyTransform(
+        transformRef.current.scale,
+        panAnchorRef.current.tx + dx,
+        panAnchorRef.current.ty + dy,
+      );
+    }
+  };
+
+  const handleViewportPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    const hadMove = Boolean(panAnchorRef.current?.moved || pinchAnchorRef.current);
+    pointersRef.current.delete(e.pointerId);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+    syncPointersToAnchors();
+    if (hadMove && pointersRef.current.size === 0) {
+      window.setTimeout(() => {
+        suppressSpotClickRef.current = false;
+      }, 90);
+    }
   };
 
   const handlePlanTravel = (spotName: string) => {
@@ -490,32 +724,43 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
           )}
         </div>
 
-        {/* Movie & Spin-off Special Stage Quick Bar */}
+        {/* Movie & Spin-off Special Stage Quick Bar (collapsible on mobile to give map room) */}
         <div
           style={{
             display: 'flex',
-            alignItems: 'center',
-            gap: 5,
-            flexWrap: 'wrap',
+            flexDirection: 'column',
+            gap: 6,
             paddingTop: 6,
             borderTop: '1px dashed var(--border-color)',
           }}
         >
-          <span style={{ fontSize: 11.5, fontWeight: 800, color: 'var(--accent)', marginRight: 2 }}>
-            🎬 剧场版与特殊舞台速达：
-          </span>
-          {SPECIAL_STAGE_SHORTCUTS.map(st => (
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
             <button
-              key={st.id}
               type="button"
-              className={`btn ${selectedSpecialStage?.id === st.id ? 'btn-gold' : ''}`}
-              style={{ padding: '2px 8px', fontSize: 11 }}
-              title={st.desc}
-              onClick={() => handleJumpSpecialStage(st)}
+              className="btn"
+              style={{ padding: '2px 8px', fontSize: 11.5, fontWeight: 800, color: 'var(--accent)' }}
+              onClick={() => setSpecialStagesOpen(v => !v)}
             >
-              {st.icon} {st.label}
+              🎬 剧场版与特殊舞台速达 ({SPECIAL_STAGE_SHORTCUTS.length})
+              {specialStagesOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
             </button>
-          ))}
+          </div>
+          {specialStagesOpen && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+              {SPECIAL_STAGE_SHORTCUTS.map(st => (
+                <button
+                  key={st.id}
+                  type="button"
+                  className={`btn ${selectedSpecialStage?.id === st.id ? 'btn-gold' : ''}`}
+                  style={{ padding: '2px 8px', fontSize: 11 }}
+                  title={st.desc}
+                  onClick={() => handleJumpSpecialStage(st)}
+                >
+                  {st.icon} {st.label}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {selectedSpecialStage && (
@@ -595,7 +840,7 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
                   style={{ padding: '3px 8px', fontSize: 11.5 }}
                   onClick={() => setCatFilter(f => ({ ...f, town: !f.town }))}
                 >
-                  🏙 城镇
+                  🏙 城镇 ({spotCounts.town})
                 </button>
                 <button
                   type="button"
@@ -603,7 +848,7 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
                   style={{ padding: '3px 8px', fontSize: 11.5 }}
                   onClick={() => setCatFilter(f => ({ ...f, road: !f.road }))}
                 >
-                  🛣 道路
+                  🛣 道路 ({spotCounts.road})
                 </button>
                 <button
                   type="button"
@@ -611,7 +856,7 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
                   style={{ padding: '3px 8px', fontSize: 11.5 }}
                   onClick={() => setCatFilter(f => ({ ...f, special: !f.special }))}
                 >
-                  ✨ 特殊地点
+                  ✨ 特殊地点 ({spotCounts.special})
                 </button>
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 4, fontSize: 11, color: 'var(--text-secondary)' }}>
                   字号
@@ -645,31 +890,26 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
         </div>
       </div>
 
-      {/* Interactive Pannable / Zoomable Map Stage */}
+      {/* Interactive Pannable / Pinch-Zoomable Map Stage */}
       <div
-        className="region-map-viewport"
-        style={{ height: compact ? 'min(58vh, 520px)' : 'min(66vh, 620px)' }}
-        onWheel={e => {
-          e.preventDefault();
-          adjustZoom(e.deltaY < 0 ? 1.15 : 0.87);
-        }}
-        onPointerDown={e => {
-          if ((e.target as HTMLElement).closest('button, .region-map-spot, .region-map-island, .region-map-popover')) return;
-          draggingRef.current = { active: true, sx: e.clientX, sy: e.clientY, ox: tx, oy: ty };
-          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-        }}
-        onPointerMove={e => {
-          if (!draggingRef.current.active) return;
-          setTx(draggingRef.current.ox + (e.clientX - draggingRef.current.sx));
-          setTy(draggingRef.current.oy + (e.clientY - draggingRef.current.sy));
-        }}
-        onPointerUp={() => {
-          draggingRef.current.active = false;
+        ref={viewportRef}
+        className={`region-map-viewport ${isInteracting ? 'is-interacting' : ''}`}
+        style={{ height: compact ? 'min(50vh, 420px)' : 'min(58vh, 540px)' }}
+        onPointerDown={handleViewportPointerDown}
+        onPointerMove={handleViewportPointerMove}
+        onPointerUp={handleViewportPointerUp}
+        onPointerCancel={handleViewportPointerUp}
+        onClickCapture={e => {
+          if (suppressSpotClickRef.current && !(e.target as HTMLElement).closest('.region-map-popover')) {
+            e.preventDefault();
+            e.stopPropagation();
+            suppressSpotClickRef.current = false;
+          }
         }}
         onDoubleClick={resetView}
       >
         <div
-          className="region-map-canvas"
+          className={`region-map-canvas ${isInteracting ? 'is-interacting' : ''}`}
           style={{
             transform: `translate(${tx}px, ${ty}px) scale(${scale})`,
           }}
@@ -677,10 +917,13 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
           <div className="region-map-stage">
             {currentImgUrl ? (
               <img
+                ref={imgRef}
                 src={currentImgUrl}
                 alt={activeIsland?.name || activeMap?.name}
                 className="region-map-img"
+                style={{ maxHeight: compact ? 'min(50vh, 420px)' : 'min(58vh, 540px)' }}
                 draggable={false}
+                onLoad={() => applyTransform(transformRef.current.scale, transformRef.current.tx, transformRef.current.ty)}
                 onError={() => {
                   if (!imgFallback) setImgFallback(true);
                 }}
@@ -732,6 +975,7 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
                   onClick={e => {
                     e.stopPropagation();
                     setSelectedSpot(sp);
+                    setPickerCat(sp.cat);
                   }}
                 >
                   {sp.name}
@@ -802,6 +1046,96 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
         )}
       </div>
 
+      {/* Original Card-style Spot Selector Panel: Town / Road / Special Location */}
+      {currentViewSpots.length > 0 && (
+        <div className="card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+              {(
+                [
+                  ['town', '🏙 城镇', spotCounts.town],
+                  ['road', '🛣 道路', spotCounts.road],
+                  ['special', '✨ 特殊地点', spotCounts.special],
+                ] as const
+              ).map(([cat, label, cnt]) => (
+                <button
+                  key={cat}
+                  type="button"
+                  className={`btn ${pickerCat === cat ? 'btn-primary' : ''}`}
+                  style={{ padding: '4px 10px', fontSize: 12, fontWeight: 800 }}
+                  onClick={() => setPickerCat(cat)}
+                >
+                  {label} ({cnt})
+                </button>
+              ))}
+              {!activeIsland &&
+                activeMap?.islands?.map((is, idx) => (
+                  <button
+                    key={`sub_${is.name}`}
+                    type="button"
+                    className="btn"
+                    style={{ padding: '4px 9px', fontSize: 11.5 }}
+                    onClick={() => {
+                      if (is.img) setSubIslandIdx(idx);
+                      else handleSelectFromPicker({ name: is.name, x: is.x, y: is.y, cat: 'special' });
+                    }}
+                  >
+                    <Compass size={11} /> {is.name}{is.img ? ' ▸' : ''}
+                  </button>
+                ))}
+            </div>
+
+            <div style={{ position: 'relative', minWidth: 150, flex: '1 1 160px', maxWidth: 260 }}>
+              <Search size={13} style={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)', opacity: 0.6 }} />
+              <input
+                className="input"
+                style={{ paddingLeft: 26, paddingTop: 4, paddingBottom: 4, fontSize: 12 }}
+                value={pickerQuery}
+                onChange={e => setPickerQuery(e.target.value)}
+                placeholder="搜地点名或别名…"
+              />
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: 5,
+              maxHeight: 160,
+              overflowY: 'auto',
+              paddingRight: 2,
+            }}
+          >
+            {pickerSpots.length === 0 ? (
+              <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '6px 2px' }}>
+                当前分类下没有匹配的地点。
+              </div>
+            ) : (
+              pickerSpots.map(sp => {
+                const isHere =
+                  detectedPlayerLocation.spot &&
+                  detectedPlayerLocation.islandIdx === (activeIsland ? subIslandIdx : -1) &&
+                  normLoc(detectedPlayerLocation.spot.name) === normLoc(sp.name);
+                const isSel = selectedSpot?.name === sp.name && selectedSpot?.cat === sp.cat;
+                return (
+                  <button
+                    key={`pick_${sp.cat}_${sp.name}_${sp.x}_${sp.y}`}
+                    type="button"
+                    className={`btn ${isSel ? 'btn-gold' : isHere ? 'btn-primary' : ''}`}
+                    style={{ padding: '4px 9px', fontSize: 11.5 }}
+                    onClick={() => handleSelectFromPicker(sp)}
+                  >
+                    {isHere ? '📍 ' : ''}
+                    {sp.name}
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
       {/* Bottom Status & Hint Footer */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, fontSize: 12, color: 'var(--text-secondary)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -821,7 +1155,7 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
           </span>
         </div>
         <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-          鼠标拖拽平移 · 滚轮缩放 · 双击复位 · 点击任意地标可规划前往
+          单指拖拽平移 · 双指捏合/滚轮缩放 · 双击复位 · 下方可按城镇/道路/特殊地点快速点选定位
         </span>
       </div>
     </div>

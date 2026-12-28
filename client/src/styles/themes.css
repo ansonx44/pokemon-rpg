@@ -1737,10 +1737,13 @@ body {
   background: radial-gradient(circle at center, rgba(15, 23, 42, 0.75), rgba(2, 6, 23, 0.94));
   cursor: grab;
   user-select: none;
+  touch-action: none;
+  overscroll-behavior: contain;
   display: flex;
   align-items: center;
   justify-content: center;
 }
+.region-map-viewport.is-interacting,
 .region-map-viewport:active {
   cursor: grabbing;
 }
@@ -1753,25 +1756,31 @@ body {
 
 .region-map-canvas {
   transform-origin: center center;
-  transition: transform 0.06s linear;
+  transition: transform 0.16s ease-out;
   display: flex;
   align-items: center;
   justify-content: center;
+  width: 100%;
+  height: 100%;
+}
+.region-map-canvas.is-interacting {
+  transition: none;
 }
 
 .region-map-stage {
   position: relative;
   display: inline-block;
+  max-width: 100%;
+  max-height: 100%;
   line-height: 0;
 }
 
 .region-map-img {
   display: block;
-  max-width: min(860px, 82vw);
-  max-height: 58vh;
+  max-width: 100%;
+  max-height: 100%;
   width: auto;
   height: auto;
-  object-fit: contain;
   pointer-events: none;
 }
 
