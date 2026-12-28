@@ -237,19 +237,32 @@ function isV4OrV5Model(model: NaiModelId): boolean {
 }
 
 function normalizeNaiBaseUrl(baseUrl?: string): string {
-  const clean = String(baseUrl || DEFAULT_ILLUSTRATION_CONFIG.naiBaseUrl).trim().replace(/\/+$/, '');
-  return clean || 'https://image.novelai.net';
+  let clean = String(baseUrl || DEFAULT_ILLUSTRATION_CONFIG.naiBaseUrl).trim().replace(/\/+$/, '');
+  if (!clean) return 'https://image.novelai.net';
+  if (!/^https?:\/\//i.test(clean)) {
+    clean = `https://${clean}`;
+  }
+  return clean;
+}
+
+function isLegacyApiNovelAiHost(base: string): boolean {
+  try {
+    return new URL(base).hostname.toLowerCase() === 'api.novelai.net';
+  } catch {
+    return /^https?:\/\/api\.novelai\.net(?:\/|$)/i.test(base);
+  }
 }
 
 function buildNaiGenerateUrl(baseUrl?: string): string {
   const base = normalizeNaiBaseUrl(baseUrl);
+  if (isLegacyApiNovelAiHost(base)) return 'https://image.novelai.net/ai/generate-image';
   if (/\/ai\/generate-image$/i.test(base)) return base;
   return `${base}/ai/generate-image`;
 }
 
 function buildNaiSubscriptionUrl(baseUrl?: string): string {
   const base = normalizeNaiBaseUrl(baseUrl);
-  if (/image\.novelai\.net/i.test(base)) return 'https://api.novelai.net/user/subscription';
+  if (isLegacyApiNovelAiHost(base)) return 'https://image.novelai.net/user/subscription';
   return `${base.replace(/\/ai\/generate-image$/i, '')}/user/subscription`;
 }
 

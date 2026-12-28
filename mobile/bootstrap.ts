@@ -67,7 +67,9 @@ async function nativeHttpFallback(url: string, init?: RequestInit): Promise<Resp
   }
 
   const wantsBinary =
-    /image\.novelai\.net|music\.126\.net|qqmusic\.qq\.com|enls\.eu|\.(mp3|ogg|flac|m4a|wav)(\?|$)|audio/i.test(url);
+    /\/ai\/(generate-image|augment-image|upscale)|music\.126\.net|qqmusic\.qq\.com|enls\.eu|\.(mp3|ogg|flac|m4a|wav|png|jpg|jpeg|webp|zip)(\?|$)|audio/i.test(
+      url,
+    );
   const res = await CapacitorHttp.request({
     url,
     method,
@@ -86,6 +88,10 @@ async function nativeHttpFallback(url: string, init?: RequestInit): Promise<Resp
   }
 
   if (wantsBinary && typeof res.data === 'string') {
+    const trimmed = res.data.trim();
+    if ((res.status || 200) >= 400 && trimmed.startsWith('{')) {
+      return new Response(res.data, { status: res.status || 400, headers: resHeaders });
+    }
     const bytes = base64ToUint8Array(res.data);
     return new Response(bytes.buffer as ArrayBuffer, { status: res.status || 200, headers: resHeaders });
   }
