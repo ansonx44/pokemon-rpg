@@ -23,6 +23,7 @@ import type {
   JudgeAiConfig,
   LanShareStatus,
   OpeningConfig,
+  ParsedStoryMessage,
   PastureBiomeId,
   PastureFacilityId,
   PhoneForumBoardId,
@@ -487,6 +488,11 @@ export const api = {
     req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/messages/${encodeURIComponent(msgId)}`, {
       method: 'DELETE',
     }),
+  editStoryMessage: (saveId: string, msgId: string, content: string) =>
+    req<{ save: GameSave; message: ParsedStoryMessage }>(
+      `/api/saves/${encodeURIComponent(saveId)}/messages/${encodeURIComponent(msgId)}`,
+      { method: 'PATCH', body: JSON.stringify({ content }) },
+    ),
   updatePokemonMoves: (saveId: string, uid: string, moves: string[]) =>
     req<{ save: GameSave; activeMoves: string[]; learnedMoves: string[] }>(
       `/api/saves/${encodeURIComponent(saveId)}/pokemon/${encodeURIComponent(uid)}/moves`,

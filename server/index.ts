@@ -1979,6 +1979,30 @@ app.delete('/api/saves/:id/messages/:msgId', (req, res) => {
   res.json({ save: updated });
 });
 
+// Edit a story message floor (both user input and assistant prose) and persist for future LLM context
+app.patch('/api/saves/:id/messages/:msgId', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const idx = save.messages.findIndex(m => m.id === req.params.msgId);
+  if (idx < 0) return res.status(404).json({ error: '未找到该楼层消息' });
+
+  const clean = typeof req.body?.content === 'string' ? req.body.content.trim() : '';
+  if (!clean) return res.status(400).json({ error: '修改内容不能为空' });
+
+  const target = save.messages[idx];
+  const nextMsg = {
+    ...target,
+    prose: clean,
+    rawText: clean,
+  };
+  const nextMessages = save.messages.map((m, i) => (i === idx ? nextMsg : m));
+  const updated = store.writeSave({
+    ...save,
+    messages: nextMessages,
+  });
+  res.json({ save: updated, message: nextMsg });
+});
+
 // Regenerate a story floor via SSE (supports latest or earlier AI floor, or trailing user floor)
 app.post('/api/story/regenerate', async (req, res) => {
   const { saveId, messageId } = req.body as { saveId: string; messageId: string };

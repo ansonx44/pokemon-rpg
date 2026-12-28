@@ -248,6 +248,10 @@ export const StoryView: React.FC = () => {
   const [streaming, setStreaming] = useState(false);
   const [streamThought, setStreamThought] = useState('');
   const [streamText, setStreamText] = useState('');
+  const [pendingUserText, setPendingUserText] = useState<string | null>(null);
+  const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
+  const [editingMsgDraft, setEditingMsgDraft] = useState('');
+  const [savingEditMsg, setSavingEditMsg] = useState(false);
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
   const [hudSubTab, setHudSubTab] = useState<'party' | 'bag' | 'quests' | 'npc'>('party');
   const [mobileHudOpen, setMobileHudOpen] = useState(false);
@@ -470,7 +474,7 @@ export const StoryView: React.FC = () => {
     if (feedRef.current) {
       feedRef.current.scrollTop = feedRef.current.scrollHeight;
     }
-  }, [currentSave?.messages.length, streamText, streamThought]);
+  }, [currentSave?.messages.length, pendingUserText, streamText, streamThought]);
 
   // Auto-dispatch opening config to AI right after creating a custom opening save
   useEffect(() => {
@@ -630,6 +634,8 @@ export const StoryView: React.FC = () => {
     }
     if (!overrideText) setInput('');
     setConfirmKey(null);
+    setEditingMsgId(null);
+    setPendingUserText(text);
     setStreaming(true);
     setStreamThought('');
     setStreamText('');
@@ -639,6 +645,7 @@ export const StoryView: React.FC = () => {
       onText: delta => setStreamText(prev => prev + delta),
       onDone: ({ save, aiMessage, newlyUnlockedMedals }) => {
         setCurrentSave(save);
+        setPendingUserText(null);
         setStreaming(false);
         setStreamThought('');
         setStreamText('');
@@ -649,10 +656,45 @@ export const StoryView: React.FC = () => {
         maybeAutoTriggerIllustration(save, aiMessage);
       },
       onError: msg => {
-        showToast(`AI 生成失败：${msg}`);
+        setPendingUserText(null);
+        setInput(prev => (prev.trim() ? prev : text));
+        showToast(`AI 生成失败：${msg}（已为你保留刚才的输入）`);
         setStreaming(false);
       },
     });
+  };
+
+  const beginEditMessage = (m: ParsedStoryMessage) => {
+    if (streaming) return;
+    setConfirmKey(null);
+    setEditingMsgId(m.id);
+    setEditingMsgDraft(m.prose || m.rawText || '');
+  };
+
+  const cancelEditMessage = () => {
+    setEditingMsgId(null);
+    setEditingMsgDraft('');
+  };
+
+  const handleSaveEditMessage = async (msgId: string) => {
+    if (!currentSave || savingEditMsg) return;
+    const clean = editingMsgDraft.trim();
+    if (!clean) {
+      showToast('修改内容不能为空');
+      return;
+    }
+    setSavingEditMsg(true);
+    try {
+      const res = await api.editStoryMessage(currentSave.id, msgId, clean);
+      setCurrentSave(res.save);
+      setEditingMsgId(null);
+      setEditingMsgDraft('');
+      showToast('✅ 已保存修改（将同步用于后续剧情上下文）');
+    } catch (err: any) {
+      showToast(`保存修改失败：${err?.message || err}`);
+    } finally {
+      setSavingEditMsg(false);
+    }
   };
 
   const handleDeleteMessage = async (msgId: string) => {
@@ -663,6 +705,7 @@ export const StoryView: React.FC = () => {
       return;
     }
     setConfirmKey(null);
+    if (editingMsgId === msgId) cancelEditMessage();
     try {
       const res = await api.deleteStoryMessage(currentSave.id, msgId);
       setCurrentSave(res.save);
@@ -686,6 +729,7 @@ export const StoryView: React.FC = () => {
       return;
     }
     setConfirmKey(null);
+    setEditingMsgId(null);
     setStreaming(true);
     setStreamThought('');
     setStreamText('');
@@ -717,15 +761,25 @@ export const StoryView: React.FC = () => {
     const isLatest = idx === currentSave.messages.length - 1;
     const delConfirming = confirmKey === `del_${m.id}`;
     const regenConfirming = confirmKey === `regen_${m.id}`;
+    const isEditingThis = editingMsgId === m.id;
 
     if (m.role === 'user') {
       return (
         <div key={m.id} className="msg-bubble user">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
               {state.trainer.name} · 行动输入
             </span>
             <div className="floor-actions">
+              <button
+                type="button"
+                className={`btn floor-action-btn ${isEditingThis ? 'btn-primary' : ''}`}
+                disabled={streaming || savingEditMsg}
+                title={isEditingThis ? '取消编辑' : '修改这条玩家输入'}
+                onClick={() => (isEditingThis ? cancelEditMessage() : beginEditMessage(m))}
+              >
+                <Edit3 size={11} /> {isEditingThis ? '取消修改' : '修改'}
+              </button>
               {isLatest && (
                 <button
                   type="button"
@@ -748,7 +802,42 @@ export const StoryView: React.FC = () => {
               </button>
             </div>
           </div>
-          <div>{m.prose}</div>
+          {isEditingThis ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+              <textarea
+                className="textarea"
+                rows={4}
+                autoFocus
+                style={{
+                  fontSize: 'var(--story-font-size, 14.5px)',
+                  lineHeight: 'var(--story-line-height, 1.8)',
+                }}
+                value={editingMsgDraft}
+                onChange={e => setEditingMsgDraft(e.target.value)}
+                onKeyDown={e => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleSaveEditMessage(m.id);
+                  }
+                }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+                <button type="button" className="btn" disabled={savingEditMsg} onClick={cancelEditMessage}>
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={savingEditMsg || !editingMsgDraft.trim()}
+                  onClick={() => void handleSaveEditMessage(m.id)}
+                >
+                  <Save size={13} /> {savingEditMsg ? '保存中...' : '保存修改'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.prose || m.rawText}</div>
+          )}
         </div>
       );
     }
@@ -811,6 +900,15 @@ export const StoryView: React.FC = () => {
                 <ImageIcon size={11} /> {illLoadingByMsg[m.id] ? '绘图中...' : '插图'}
               </button>
             )}
+            <button
+              type="button"
+              className={`btn floor-action-btn ${isEditingThis ? 'btn-primary' : ''}`}
+              disabled={streaming || savingEditMsg}
+              title={isEditingThis ? '取消编辑' : '修改这一楼的 AI 输出正文'}
+              onClick={() => (isEditingThis ? cancelEditMessage() : beginEditMessage(m))}
+            >
+              <Edit3 size={11} /> {isEditingThis ? '取消修改' : '修改'}
+            </button>
             <button
               type="button"
               className={`btn floor-action-btn ${regenConfirming ? 'btn-gold' : ''}`}
@@ -899,7 +997,40 @@ export const StoryView: React.FC = () => {
             void handleDeleteIllustration(msgId, illId);
           };
 
-          return (
+          return isEditingThis ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 10 }}>
+              <textarea
+                className="textarea"
+                rows={10}
+                autoFocus
+                style={{
+                  fontSize: 'var(--story-font-size, 14.5px)',
+                  lineHeight: 'var(--story-line-height, 1.8)',
+                }}
+                value={editingMsgDraft}
+                onChange={e => setEditingMsgDraft(e.target.value)}
+                onKeyDown={e => {
+                  if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleSaveEditMessage(m.id);
+                  }
+                }}
+              />
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6, flexWrap: 'wrap' }}>
+                <button type="button" className="btn" disabled={savingEditMsg} onClick={cancelEditMessage}>
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={savingEditMsg || !editingMsgDraft.trim()}
+                  onClick={() => void handleSaveEditMessage(m.id)}
+                >
+                  <Save size={13} /> {savingEditMsg ? '保存中...' : '保存修改'}
+                </button>
+              </div>
+            </div>
+          ) : (
             <>
               <div className="msg-prose">
                 {paragraphs.map((para, pIdx) => {
@@ -1205,6 +1336,17 @@ export const StoryView: React.FC = () => {
             </div>
           )}
           {currentSave.messages.map((m, idx) => renderMessage(m, idx))}
+
+          {pendingUserText && (
+            <div className="msg-bubble user">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  {state.trainer.name} · 行动输入（发送中…）
+                </span>
+              </div>
+              <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{pendingUserText}</div>
+            </div>
+          )}
 
           {streaming && (
             <div className="msg-bubble assistant">

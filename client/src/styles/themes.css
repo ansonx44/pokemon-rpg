@@ -565,6 +565,7 @@ body {
   align-self: flex-end;
   max-width: 78%;
   background: var(--user-bubble-bg);
+  color: var(--text-primary);
   border-color: var(--border-strong);
 }
 
@@ -598,6 +599,13 @@ body {
   display: flex;
   gap: 10px;
   align-items: flex-end;
+  flex-shrink: 0;
+}
+.story-composer .textarea {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-primary);
+  -webkit-text-fill-color: var(--text-primary);
 }
 
 .hud-sidebar {
@@ -1424,6 +1432,7 @@ body {
 .floor-actions {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 5px;
   margin-left: auto;
 }
