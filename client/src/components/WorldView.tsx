@@ -80,7 +80,7 @@ export const WorldView: React.FC = () => {
       <div style={{ maxWidth: 1280, margin: '0 auto' }}>
         <div className="page-canvas-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
           <div>
-            <h2 style={{ margin: 0, color: 'var(--text-on-app)' }}>🗺️ 全地区 · 全人物 · 全势力百科（清洗自 14.5 完整世界书）</h2>
+            <h2 style={{ margin: 0, color: 'var(--text-on-app)' }}>🗺️ 全地区 · 全人物 · 全势力百科（清洗自 完整世界书）</h2>
             <div style={{ fontSize: 12.5, color: 'var(--text-on-app-secondary)' }}>
               已自动剔除 ACU 存档残留 · 共收录 {regions.length} 大地区、{specialLocations.length} 处特别地标、{characters.length} 位原作人物与 {factions.length} 大势力
             </div>

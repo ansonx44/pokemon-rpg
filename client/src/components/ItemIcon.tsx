@@ -5,7 +5,7 @@ import { api } from '../api';
 const CDN_BASE = 'https://cdn.jsdelivr.net/gh/xianjiu0926/Pokemon@main/';
 const RAW_BASE = 'https://raw.githubusercontent.com/xianjiu0926/Pokemon/main/';
 
-/** Special Key / Mechanic Device icons directly from Card 14.5 HUD repo */
+/** Special Key / Mechanic Device icons directly from Card HUD repo */
 const SPECIAL_ITEM_UI_PATH: Record<string, string> = {
   'Mega手镯': 'UI/ui/Mega手镯.png',
   'mega手镯': 'UI/ui/Mega手镯.png',

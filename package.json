@@ -1,6 +1,6 @@
 {
   "name": "pokemon-rpg",
-  "version": "1.6.22",
+  "version": "1.7.0",
   "description": "宝可梦RPG - 跨端独立宝可梦 AI 剧情 RPG 与全图鉴魔改回合制对战引擎（Windows 桌面版 + Android 离线 APK）",
   "author": "ansonx44",
   "repository": {
@@ -82,6 +82,7 @@
     "fflate": "^0.8.4",
     "google-auth-library": "^9.15.1",
     "lucide-react": "^0.511.0",
+    "opencc-js": "^1.4.2",
     "qrcode": "^1.5.4",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",

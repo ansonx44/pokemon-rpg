@@ -159,7 +159,7 @@ export const WorldbookView: React.FC = () => {
       const next = await api.deleteOrRevertWorldbookEntry(entry.id, currentSave?.id);
       setData(next);
       setEditing(false);
-      showToast(entry.isCustom ? `已删除自定义条目「${entry.comment}」` : `已恢复「${entry.comment}」为原卡默认`);
+      showToast(entry.isCustom ? `已删除自定义条目「${entry.comment}」` : `已恢复「${entry.comment}」为默认`);
     } catch (err: any) {
       showToast(`操作失败：${err?.message || err}`);
     }
@@ -205,7 +205,7 @@ export const WorldbookView: React.FC = () => {
       const next = await api.resetWorldbookOverrides(currentSave?.id, appliedProbe);
       setData(next);
       setEditing(false);
-      showToast('已恢复全部世界书为原卡 14.5 默认配置');
+      showToast('已恢复全部世界书为默认配置');
     } catch (err: any) {
       showToast(`重置失败：${err?.message || err}`);
     }
@@ -228,7 +228,7 @@ export const WorldbookView: React.FC = () => {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <BookMarked size={18} color="var(--accent)" />
-              <strong style={{ fontSize: 16 }}>世界书观察器（原卡 14.5 全条目 + 实时触发检视）</strong>
+              <strong style={{ fontSize: 16 }}>世界书观察器（全条目 + 实时触发检视）</strong>
               {data && (
                 <span className="tag-badge" style={{ fontSize: 11.5, color: 'var(--success)', borderColor: 'var(--success)' }}>
                   本轮实注 {data.injectedCount} 条 · 约 {data.injectedChars.toLocaleString()} 字（~{data.injectedTokens.toLocaleString()} tok）
@@ -251,7 +251,7 @@ export const WorldbookView: React.FC = () => {
               type="button"
               className="btn"
               style={{ padding: '6px 10px', fontSize: 12 }}
-              title="清除所有自定义开关与覆写，恢复原卡默认状态"
+              title="清除所有自定义开关与覆写，恢复默认状态"
               onClick={handleResetAll}
             >
               <RotateCcw size={13} /> 恢复默认
@@ -495,7 +495,7 @@ export const WorldbookView: React.FC = () => {
                   <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 4 }}>
                     排序 Order: {selectedEntry.order} · 清理后 {selectedEntry.cleanedChars} 字（约 {selectedEntry.estimatedTokens} tok）
                     {selectedEntry.rawChars !== selectedEntry.cleanedChars && ` · 原文 ${selectedEntry.rawChars} 字`}
-                    {selectedEntry.hasEjs && ' · 含原卡 EJS（已自动清理标签）'}
+                    {selectedEntry.hasEjs && ' · 含 EJS（已自动清理标签）'}
                   </div>
                 </div>
 
@@ -555,7 +555,7 @@ export const WorldbookView: React.FC = () => {
               {selectedEntry.strippedReason && (
                 <div className="wb-strip-notice">
                   <ShieldOff size={14} style={{ flexShrink: 0 }} />
-                  <span>{selectedEntry.strippedReason}（下方仍可切换「原卡原文」查阅原设定）</span>
+                  <span>{selectedEntry.strippedReason}（下方仍可切换「原文」查阅原设定）</span>
                 </div>
               )}
 
@@ -631,13 +631,13 @@ export const WorldbookView: React.FC = () => {
                         style={{ padding: '3px 10px', fontSize: 11.5 }}
                         onClick={() => setViewSourceMode('raw')}
                       >
-                        <Sparkles size={12} /> 原卡 14.5 原文
+                        <Sparkles size={12} /> 原文
                       </button>
                     </div>
                   </div>
                   <pre className="wb-content-pre">
                     {viewSourceMode === 'cleaned'
-                      ? selectedEntry.cleanedContent || '（清理后正文为空；可切换「原卡 14.5 原文」查看原始内容）'
+                      ? selectedEntry.cleanedContent || '（清理后正文为空；可切换「原文」查看原始内容）'
                       : selectedEntry.rawContent || '（原文为空）'}
                   </pre>
                 </>

@@ -308,7 +308,7 @@ export const TypeChartCalculatorTab: React.FC = () => {
       <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
           <strong style={{ fontSize: 14, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-            <Shield size={16} color="var(--accent)" /> 属性克制交互计算器（原卡同款攻防双视角）
+            <Shield size={16} color="var(--accent)" /> 属性克制交互计算器
           </strong>
           <div style={{ display: 'flex', gap: 6 }}>
             <button type="button" className={`btn ${mode === 'def' ? 'btn-primary' : ''}`} style={{ padding: '5px 12px', fontSize: 12 }} onClick={() => setMode('def')}>

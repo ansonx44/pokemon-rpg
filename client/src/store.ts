@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { BattleSnapshot, CustomUiConfig, CustomUiSavedSlot, GameSave, PokemonSpriteStyle, StoryPresetPack, UiTheme, UiThemeMode, UserPersonaProfile } from '@shared/types';
+import type { AppLanguage, BattleSnapshot, CustomUiConfig, CustomUiSavedSlot, GameSave, PokemonSpriteStyle, StoryPresetPack, UiTheme, UiThemeMode, UserPersonaProfile } from '@shared/types';
 import { DEFAULT_AI_CONFIG, DEFAULT_AI_PROFILES, DEFAULT_ILLUSTRATION_CONFIG, DEFAULT_JUDGE_AI_CONFIG, DEFAULT_UTAHA_PRESET } from '@shared/constants';
 import {
   DEFAULT_SPRITE_SCALE,
@@ -88,6 +88,7 @@ interface AppStore {
   setSpriteScale: (scale: number, opts?: { persist?: boolean }) => Promise<void>;
   setStoryFontSize: (size: number, opts?: { persist?: boolean }) => Promise<void>;
   setBgmPlayerEnabled: (enabled: boolean) => Promise<void>;
+  setLanguage: (language: AppLanguage) => Promise<void>;
   setCustomUi: (customUi: CustomUiConfig) => Promise<void>;
   saveCustomUiSlots: (slots: CustomUiSavedSlot[]) => Promise<void>;
   updateConfig: (patch: Partial<AppConfig>) => Promise<AppConfig>;
@@ -116,6 +117,10 @@ export const useAppStore = create<AppStore>((set, get) => ({
     spriteScale: DEFAULT_SPRITE_SCALE,
     storyFontSize: DEFAULT_STORY_FONT_SIZE,
     bgmPlayerEnabled: true,
+    language:
+      typeof window !== 'undefined' && window.localStorage.getItem('pokemon_rpg_lang') === 'zh-TW'
+        ? 'zh-TW'
+        : 'zh-CN',
     cheatMode: false,
     battleAiMode: 'auto',
     battleAiEngineId: 'builtin_tactical_v2',
@@ -246,6 +251,18 @@ export const useAppStore = create<AppStore>((set, get) => ({
       ...(enabled ? {} : { bgmRequest: null }),
     }));
     const next = await api.saveConfig({ bgmPlayerEnabled: enabled });
+    set({ config: next });
+  },
+
+  setLanguage: async language => {
+    const lang: AppLanguage = language === 'zh-TW' ? 'zh-TW' : 'zh-CN';
+    try {
+      window.localStorage.setItem('pokemon_rpg_lang', lang);
+    } catch {
+      // ignore
+    }
+    set(s => ({ config: { ...s.config, language: lang } }));
+    const next = await api.saveConfig({ language: lang });
     set({ config: next });
   },
 

@@ -898,7 +898,7 @@ export const OpeningCreatorView: React.FC = () => {
     const auraLine =
       auraMode === 'ai_auto'
         ? `留空（请结合主角人设、身份与开局契机由 AI 自然生成 1 个【${expectedAiAuraRank}级】初始气场${
-            expectedAiAuraRank === 'C' ? '，严格遵循原卡 C 级仅含①单一招牌效果、无②能力加成规范' : ''
+            expectedAiAuraRank === 'C' ? '，严格遵循 C 级仅含①单一招牌效果、无②能力加成规范' : ''
           }，并通过 <state_patch> 的 customAura 写回）`
         : auraMode === 'preset'
           ? `[${presetAuraObj?.rank || 'C'}级] ${presetAuraObj?.title || auraId}（${presetAuraObj?.description || ''}）`
@@ -1055,7 +1055,7 @@ export const OpeningCreatorView: React.FC = () => {
         <div className="card" style={{ padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <div>
             <div style={{ fontSize: 11.5, color: 'var(--accent)', fontWeight: 800 }}>POKEMON OPENING CREATOR v14.5 · STANDALONE</div>
-            <h2 style={{ margin: '2px 0 4px' }}>🎒 自定义开局创建器（继承原卡 14.5 全配置）</h2>
+            <h2 style={{ margin: '2px 0 4px' }}>🎒 自定义开局创建器（继承全配置）</h2>
             <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
               全地区全城市自由选择或手填 · 全世代 1416 宝可梦精细配招/性格/特性/IV/EV · 不强塞默认开局，一切由你定义！
             </div>
@@ -1065,7 +1065,7 @@ export const OpeningCreatorView: React.FC = () => {
               type="button"
               className="btn btn-gold"
               style={{ padding: '6px 10px', fontSize: 12 }}
-              title="播放原卡 14.5 同款红绿蓝无缝循环开局主题曲"
+              title="播放同款红绿蓝无缝循环开局主题曲"
               onClick={() =>
                 useAppStore.getState().requestBgmTrack({
                   id: 'enls_rby_opening',
@@ -1098,7 +1098,7 @@ export const OpeningCreatorView: React.FC = () => {
           </div>
         </div>
 
-        {/* STEP 0: Credits & Guide (Original Card 14.5 Full Credits + 8-Section Guide + Standalone Note) */}
+        {/* STEP 0: Credits & Guide (Original Card Full Credits + 8-Section Guide + Standalone Note) */}
         {step === 0 && (
           <div className="card guide-box" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div className="guide-standalone-banner">
@@ -1109,7 +1109,7 @@ export const OpeningCreatorView: React.FC = () => {
             <div className="thanks-box">
               <div className="thanks-title">📜 制作与共创致谢</div>
               <div className="thanks-author-note">
-                原卡作者：<strong>飞仙儿</strong>（原角色卡发布于类脑子站，二改需要授权。喜欢的话点赞、回复支持一下，不然都没动力了。）
+                作者：<strong>飞仙儿</strong>（原角色卡发布于类脑子站，二改需要授权。喜欢的话点赞、回复支持一下，不然都没动力了。）
               </div>
               <div className="thanks-content">
                 <p>
@@ -1298,7 +1298,7 @@ export const OpeningCreatorView: React.FC = () => {
 
             <div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                <label style={{ fontSize: 12, fontWeight: 700 }}>主线身份（原卡 8 大类 17 种身份，或自定义手填）*</label>
+                <label style={{ fontSize: 12, fontWeight: 700 }}>主线身份（8 大类 17 种身份，或自定义手填）*</label>
                 <button
                   type="button"
                   className={`btn ${useCustomIdentity ? 'btn-gold' : ''}`}
@@ -1511,7 +1511,7 @@ export const OpeningCreatorView: React.FC = () => {
               {auraMode === 'ai_auto' && (
                 <div style={{ fontSize: 12, color: 'var(--accent)' }}>
                   ✦ 当前留空：开局后将由 AI 结合主角人设与身份自然觉醒 <strong>{expectedAiAuraRank} 级</strong> 初始气场
-                  {expectedAiAuraRank === 'C' ? '（严格遵循原卡 C 级仅含①单效果规范）' : ''}
+                  {expectedAiAuraRank === 'C' ? '（严格遵循 C 级仅含①单效果规范）' : ''}
                   ，自动记入气场库并实时生效！
                 </div>
               )}
@@ -1567,7 +1567,7 @@ export const OpeningCreatorView: React.FC = () => {
                   </div>
                   <div style={{ gridColumn: '1 / -1' }}>
                     <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 3 }}>
-                      气场效果描述（按原卡 14.5 规范填写「① 触发时机 + 精确量化效果」，全队生效）
+                      气场效果描述（按规范填写「① 触发时机 + 精确量化效果」，全队生效）
                     </label>
                     <input
                       className="input"
@@ -1605,7 +1605,7 @@ export const OpeningCreatorView: React.FC = () => {
                   当前身份初始{previewIdProfile.commandLabel}等级：Lv.{startCmdLv}（搭档自动定档：{startPartnerTierLabel}）
                 </strong>
                 <div>
-                  按原卡 14.5 身份定级自动分配（常规新手 Lv.15 起步覆盖首馆 ｜ 馆主 Lv.65 持8徽章 ｜ 天王 Lv.75 ｜ 冠军 Lv.90），后续随{previewIdProfile.approvalNoun}按递减公式成长（&lt;30 +10 ｜ 30~49 +7 ｜ 50~69 +4 ｜ ≥70 +2，上限 100）。
+                  按身份定级自动分配（常规新手 Lv.15 起步覆盖首馆 ｜ 馆主 Lv.65 持8徽章 ｜ 天王 Lv.75 ｜ 冠军 Lv.90），后续随{previewIdProfile.approvalNoun}按递减公式成长（&lt;30 +10 ｜ 30~49 +7 ｜ 50~69 +4 ｜ ≥70 +2，上限 100）。
                 </div>
               </div>
             </div>

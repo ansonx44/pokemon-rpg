@@ -47,7 +47,7 @@ export function normalizeMoveId(raw: string): string | null {
   const direct = tryLookup(trimmed);
   if (direct) return direct;
 
-  // 2. Strip Card 14.5 colon notation "招式:属性:分类" (half-width or full-width colon)
+  // 2. Strip Card colon notation "招式:属性:分类" (half-width or full-width colon)
   if (/[:：]/.test(trimmed)) {
     const head = trimmed.split(/[:：]/)[0];
     const hit = tryLookup(head);
@@ -498,7 +498,7 @@ export function isLegacyHmBagKey(bagKey: string): boolean {
 }
 
 /**
- * Parse Card 14.5 TM bag item key such as "技能机·铁尾", "技能机：十万伏特", "TM·Earthquake", "招式学习器·龙爪"
+ * Parse Card TM bag item key such as "技能机·铁尾", "技能机：十万伏特", "TM·Earthquake", "招式学习器·龙爪"
  * (Also recognizes retired HM prefixes so callers can normalize them into regular TMs or strip empty HM shells.)
  */
 export function parseTmBagKey(bagKey: string): { isTm: boolean; isLegacyHm?: boolean; moveId?: string; moveNameCn?: string } {

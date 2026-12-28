@@ -32,6 +32,7 @@ import { UiSettingsView } from './components/UiSettingsView';
 import { SettingsView } from './components/SettingsView';
 import { UpdateCheckButton } from './components/UpdateCheckButton';
 import { BgmPlayerWidget } from './components/BgmPlayerWidget';
+import { applyAppLanguageToDom, stopAppLanguageObserver } from './utils/tradChinese';
 
 const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
   { id: 'opening', label: '自定义开局', icon: <Sparkles size={15} /> },
@@ -51,6 +52,7 @@ export const App: React.FC = () => {
     config,
     setThemeMode,
     setSpriteStyle,
+    setLanguage,
     init,
     loading,
     battleEnded,
@@ -67,6 +69,7 @@ export const App: React.FC = () => {
       config: s.config,
       setThemeMode: s.setThemeMode,
       setSpriteStyle: s.setSpriteStyle,
+      setLanguage: s.setLanguage,
       init: s.init,
       loading: s.loading,
       hasBattle: Boolean(s.battle),
@@ -131,6 +134,14 @@ export const App: React.FC = () => {
   const storyLineHeight = storyFontSize >= 18 ? 1.85 : 1.8;
   const spriteScale = normalizeSpriteScale(config.spriteScale);
   const bgmPlayerEnabled = config.bgmPlayerEnabled !== false;
+  const isTraditional = config.language === 'zh-TW';
+
+  useEffect(() => {
+    applyAppLanguageToDom(isTraditional ? 'zh-TW' : 'zh-CN');
+    return () => {
+      if (isTraditional) stopAppLanguageObserver();
+    };
+  }, [isTraditional]);
   const themeVars = {
     ...ui.cssVars,
     '--story-font-size': `${storyFontSize}px`,
@@ -214,6 +225,16 @@ export const App: React.FC = () => {
           <UpdateCheckButton apiBase="/api/update" showToast={showToast} compactOnMobile />
           <button
             type="button"
+            className="theme-toggle desktop-only-action"
+            data-no-tconv="1"
+            title={isTraditional ? '目前：繁體中文（點擊切換為簡體中文）' : '当前：简体中文（点击切换为繁體中文）'}
+            onClick={() => void setLanguage(isTraditional ? 'zh-CN' : 'zh-TW')}
+          >
+            <span style={{ fontWeight: 900, fontSize: 11.5 }}>{isTraditional ? '繁' : '简'}</span>
+            <span>{isTraditional ? '繁體' : '简体'}</span>
+          </button>
+          <button
+            type="button"
             className="theme-toggle"
             title={`当前：${isNight ? '夜间风格' : '日间风格'}（点击一键切换昼夜风格）`}
             onClick={() => setThemeMode(isNight ? 'day' : 'night')}
@@ -248,7 +269,7 @@ export const App: React.FC = () => {
 
       <main className="main-body">
         {loading ? (
-          <div style={{ margin: 'auto', fontSize: 15 }}>正在载入全国 1025+ 宝可梦数据与 14.5 世界观……</div>
+          <div style={{ margin: 'auto', fontSize: 15 }}>正在载入全国 1025+ 宝可梦数据与冒险世界观……</div>
         ) : (
           <>
             {tab === 'opening' && <OpeningCreatorView />}
@@ -407,6 +428,14 @@ export const App: React.FC = () => {
                 onClick={() => void setThemeMode(isNight ? 'day' : 'night')}
               >
                 {isNight ? <Moon size={15} /> : <Sun size={15} />} {isNight ? '夜间风格' : '日间风格'}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                data-no-tconv="1"
+                onClick={() => void setLanguage(isTraditional ? 'zh-CN' : 'zh-TW')}
+              >
+                {isTraditional ? '繁體中文 → 简体' : '简体中文 → 繁體'}
               </button>
               <button
                 type="button"

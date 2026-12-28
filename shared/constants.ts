@@ -331,7 +331,7 @@ export const DYNAMIC_FIELDS: Record<string, DynamicFieldSpec> = {
     id: 'standard',
     nameCn: '标准对战场地',
     description: '平整开阔的联盟标准对战场，无额外环境干扰。',
-    rules: ['按标准 9 世代与 14.5 特色规则结算'],
+    rules: ['按标准 9 世代与 特色规则结算'],
   },
   dense_forest: {
     id: 'dense_forest',
@@ -734,7 +734,7 @@ export function getPokemonFallbackSpriteUrl(num: number, shiny?: boolean): strin
 export const DEFAULT_START_COMMAND_LEVEL = 15;
 
 /**
- * Card 14.5 official command-level progression rules (initial = 15 so first gym Lv.12~15 is covered, cap = 100):
+ * Card official command-level progression rules (initial = 15 so first gym Lv.12~15 is covered, cap = 100):
  * - Earning 1 approval (徽章/缎带/学徽/育成章/奖章/勋章/徽记/护符):
  *     <30 -> +10 | 30~49 -> +7 | 50~69 -> +4 | >=70 -> +2
  * - League placement: top8 -> +3 | top4 -> +5 | champion -> +8
@@ -767,7 +767,7 @@ export function applyCard145DeedBonus(currentCmd: number, upgrade: 'A' | 'S' | '
 }
 
 /**
- * Card 14.5 partner BST tier derived from trainer's commandLevel:
+ * Card partner BST tier derived from trainer's commandLevel:
  * <=28 -> iv31 (满IV) | 29~43 -> elite (510) | 44~54 -> gym (540) | 55~69 -> e4 (570) | 70~100 -> champion (600)
  */
 export function getPartnerTierByCommandLevel(commandLevel: number): PartnerTier {
@@ -798,7 +798,7 @@ export function getRainbowRocketPhaseByCmd(commandLevel: number): string {
 }
 
 /**
- * Determine starting commandLevel based on Card 14.5 opening identity tier:
+ * Determine starting commandLevel based on Card opening identity tier:
  * - 冠军 -> 90 (Champion tier 600+40, holds 8 regional badges)
  * - 天王 -> 75 (Elite Four tier Lv.75, holds 8 regional badges)
  * - 馆主 -> 65 (Gym Leader full-power Lv.65, holds 8 regional badges)
@@ -812,7 +812,7 @@ export function getStartingCommandLevelByIdentity(identityKey: string, customIde
   return DEFAULT_START_COMMAND_LEVEL;
 }
 
-/** Expected rank when AI auto-generates an opening aura (standard starters strictly start at C-rank per Card 14.5) */
+/** Expected rank when AI auto-generates an opening aura (standard starters strictly start at C-rank per ) */
 export function getDefaultAiAuraRankByIdentity(identityKey: string, customIdentity?: string): 'C' | 'B' | 'A' | 'S' {
   const full = `${identityKey || ''} ${customIdentity || ''}`.trim();
   if (/冠军/.test(full)) return 'S';
@@ -833,7 +833,7 @@ export interface AuraRankRuleSpec {
   deedScope: string;
 }
 
-/** Card 14.5 Official <Pokemon_Aura> Tier Specification */
+/** Card Official <Pokemon_Aura> Tier Specification */
 export const AURA_RANK_SPECS: Record<AuraRank, AuraRankRuleSpec> = {
   C: {
     rank: 'C',
@@ -979,7 +979,7 @@ export function inferAuraHookFromText(title: string, description: string, rank: 
 }
 
 /**
- * Normalize any AuraSpec strictly to Card 14.5 <Pokemon_Aura> rules:
+ * Normalize any AuraSpec strictly to Card <Pokemon_Aura> rules:
  * - C-rank: strictly 1 hook, NO ② statMultipliers, multiplier clamped <= 1.25
  * - B-rank: 1 hook, at most 1 stat x1.2
  * - A-rank: up to 2 hooks, up to 2 stats x1.2
@@ -1074,7 +1074,7 @@ export function formatAuraBreakdown(rawAura: AuraSpec): {
   return { normalized, rankMeta, effect1Tags, effect2Text, hasExplicitNumbersInDesc };
 }
 
-/** Resolve unlocked aura list & currently active aura for a trainer (backwards-compatible + auto-normalized to 14.5 spec) */
+/** Resolve unlocked aura list & currently active aura for a trainer (backwards-compatible + auto-normalized to spec) */
 export function resolveTrainerAuras(trainer: {
   auraId?: string;
   customAura?: AuraSpec | null;
@@ -1180,7 +1180,7 @@ export const BATTLE_AI_DIFFICULTY_META: Record<BattleAiDifficulty, BattleAiDiffi
     label: 'Lv.6 冠军 / 神兽大师',
     shortLabel: 'Lv.6 冠军',
     color: '#ef4444',
-    summary: '全深度 2 层博弈搜索 + 极低失误率 + 14.5 气场/护盾/多机制协同调度，全面计算斩杀与读换反制。',
+    summary: '全深度 2 层博弈搜索 + 极低失误率 + 气场/护盾/多机制协同调度，全面计算斩杀与读换反制。',
   },
 };
 

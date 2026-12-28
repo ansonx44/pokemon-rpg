@@ -29,7 +29,7 @@ export function rollDice(sides = 100, count = 1): { rolls: number[]; total: numb
   return { rolls, total, sides: s };
 }
 
-/** Evaluate a standard Card 14.5 D100 check (1~5 crit success, 96~100 crit fail) */
+/** Evaluate a standard Card D100 check (1~5 crit success, 96~100 crit fail) */
 export function evaluateD100Check(threshold: number, forcedRoll?: number): {
   roll: number;
   threshold: number;
@@ -90,7 +90,7 @@ export function rollRandomNature(): string {
 
 /**
  * Built-in true 1d100 potential roll for Pokémon IVs.
- * - Partners automatically get 6V (31 all) per Card 14.5 partner rule.
+ * - Partners automatically get 6V (31 all) per Card partner rule.
  * - Non-partner Pokémon (including fresh starter Pokémon & wild catches) roll 1d100 potential:
  *   1~45: natural 0..31 | 46~75: 2V floor | 76~90: 3V floor | 91~97: 4V floor | 98~99: 5V floor | 100: 6V
  * - Boss/Shiny/Legendary guarantees at least 3V floor (Roll min 76).

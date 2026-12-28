@@ -37,6 +37,7 @@ import { buildAwardReferencePromptBlock } from '../../shared/medal-evaluator';
 import { resolveIdentityUiProfile } from '../../shared/identity-ui';
 import { store } from '../data/store';
 import { diyRegistry } from '../data/diy-registry';
+import { getNearbyEcologyHintForPrompt, scanEcologyNearbyPokemon } from '../data/nearby-encounters';
 import type { ChatMessage } from '../ai/providers';
 import { sanitizePromptForStandalone } from './preset-manager';
 import { StMacroContext } from './macro-eval';
@@ -54,7 +55,7 @@ function applyUserMacros(text: string, userName: string): string {
 }
 
 /**
- * Safely evaluate SillyTavern Card 14.5 EJS conditional blocks (<%_ ... _%> / <% ... %>)
+ * Safely evaluate SillyTavern Card EJS conditional blocks (<%_ ... _%> / <% ... %>)
  * against the active GameSave state so multi-route entries (<身份主线>, <彩虹火箭队>, <联盟大会>,
  * <坂木>, <小智>) inject ONLY the branch matching the player's current identity & progression!
  */
@@ -69,7 +70,7 @@ export function evaluateWorldbookEjs(
   const rawIdentity = String(state?.trainer?.identity || '训练家').trim();
   const idProfile = resolveIdentityUiProfile(rawIdentity, state?.trainer?.origin);
 
-  // Enhance Card 14.5 <身份主线> org check so custom orgs & 宝可梦巡护员 also activate the [{组织名}] branch
+  // Enhance Card <身份主线> org check so custom orgs & 宝可梦巡护员 also activate the [{组织名}] branch
   let prepared = template;
   if (comment.includes('身份主线')) {
     prepared = prepared.replace(
@@ -161,7 +162,7 @@ export function evaluateWorldbookEjs(
 }
 
 /**
- * Card 14.5 Wild Pokemon Totem Sync:
+ * Card Wild Pokemon Totem Sync:
  * When a wild-Pokemon save collects >= 5 Wild Charms (护符), slot #1 self Pokemon automatically
  * ascends to Totem (霸主, battle & summary HP x2). Returns true if state was mutated.
  */
@@ -212,7 +213,7 @@ function cleanWorldbookBody(
         .replace(/<Dice_Sequence>/gi, '<builtin_dice_sequence>')
         .replace(/六维实战值照<Pokemon_Interactive_Battle_System>[^\n]*/g, '所有检定骰子必须严格按序取自本回合 <builtin_dice_sequence> 内置真随机骰子序列。');
     } else if (comment.includes('华丽大赛')) {
-      // Preserve 100% of Card 14.5 Contest scoring, 100-point Showdown, 3 Judges & Audience rules,
+      // Preserve 100% of Card Contest scoring, 100-point Showdown, 3 Judges & Audience rules,
       // while replacing stale SillyTavern battle-engine / MVU references with standalone equivalents.
       body = body
         .replace(/<Dice_Sequence>/gi, '<builtin_dice_sequence>')
@@ -229,7 +230,7 @@ function cleanWorldbookBody(
           '直接按以下华丽大赛情境面板格式在正文中呈现',
         );
     } else if (comment.includes('赛事通则')) {
-      // Preserve Card 14.5 racing/surfing/water-race formulas, track obstacles, event & audience dice,
+      // Preserve Card racing/surfing/water-race formulas, track obstacles, event & audience dice,
       // while replacing stale SillyTavern battle-engine / Step A-F / MVU references with standalone equivalents.
       body = body
         .replace(/<Dice_Sequence>/gi, '<builtin_dice_sequence>')
@@ -638,6 +639,7 @@ function formatTrainerStateForPrompt(save: GameSave, lastBattle?: BattleSummary 
           )
           .join('、')}`
       : '';
+  const ecologyHintLine = getNearbyEcologyHintForPrompt(state);
 
   const awardReferenceBlock = buildAwardReferencePromptBlock(save);
 
@@ -645,7 +647,7 @@ function formatTrainerStateForPrompt(save: GameSave, lastBattle?: BattleSummary 
     personaText ? `<user_persona>\n以下是玩家自由填写的独立主角人设 / 档案信息（必须严格尊重并融入叙事与 NPC 交互）：\n${personaHeader}${personaText}\n</user_persona>` : '',
     '<current_game_state>',
     `训练家：${state.trainer.name} | 身份：${state.trainer.identity || '训练家'} | 出身：${state.trainer.origin || ''} | 活力：${state.trainer.vitality}/${state.trainer.maxVitality} | 金钱：₽${state.trainer.money} | 声望：${state.trainer.reputation} (${state.trainer.reputationTitle})`,
-    `可命令等级：${cmdLv}/100（原卡14.5成长标尺 → 搭档自动定档:${partnerTierLabel}｜彩虹火箭队:${rrPhase}｜NPC道具:${npcItemRule}｜Lv>${cmdLv}且亲密<120不服从）`,
+    `可命令等级：${cmdLv}/100`,
     `气场：${auraDesc} | 认可/徽章：${state.trainer.badges.join('、') || '无'} | 服装：${state.trainer.outfit || '旅行常服'}`,
     `当前位置：${state.environment.region} · ${state.environment.location} | 日期时间：${state.environment.date} ${state.environment.time} | 天气：${state.environment.weather}`,
     `同行队伍：\n${partyLines.join('\n')}`,
@@ -655,6 +657,7 @@ function formatTrainerStateForPrompt(save: GameSave, lastBattle?: BattleSummary 
     `任务：主线[${state.quests.main || '暂无'}] | 支线[${state.quests.side.join('；') || '暂无'}] | 传说[${state.quests.legend.join('；') || '暂无'}]`,
     `世界事件：附近[${state.worldEvents.nearby || '平静'}] | 地区新闻[${state.worldEvents.regionNews || '无'}] | 区域动态[${state.worldEvents.areaEvents || '无'}]`,
     nearbyMonLine,
+    ecologyHintLine,
     awardReferenceBlock ? `\n${awardReferenceBlock}` : '',
     lastBattle ? `\n<recent_battle_report>\n${lastBattle.narrativeBrief}\n</recent_battle_report>` : '',
     '</current_game_state>',
@@ -790,6 +793,18 @@ export function buildStoryPromptMessages(
       tail.content = `${tail.content}\n\n${illInstr}`;
     } else {
       messages.push({ role: 'system', content: illInstr });
+    }
+  }
+
+  // 7. Traditional Chinese output directive when language === 'zh-TW'
+  if (store.getConfig().language === 'zh-TW') {
+    const twInstr =
+      '【語言要求】：玩家目前使用繁體中文模式，請全程使用自然流暢的繁體中文撰寫故事正文、角色對話、選項、任務與狀態說明（`<state_patch>` / `<battle_trigger>` 的 JSON 鍵名與英文 ID 維持原樣）。';
+    const tail = messages[messages.length - 1];
+    if (tail && tail.role === 'system') {
+      tail.content = `${tail.content}\n\n${twInstr}`;
+    } else {
+      messages.push({ role: 'system', content: twInstr });
     }
   }
 
@@ -1222,7 +1237,7 @@ export function parseAiStoryOutput(
   working = summaryRes.rest;
   const bgmRes = extractTagTolerant(working, 'bgm');
   working = bgmRes.rest;
-  // Also tolerate Card 14.5 bare trailing `🎵 曲名 | 作曲家` line when no <bgm> tag was emitted
+  // Also tolerate Card bare trailing `🎵 曲名 | 作曲家` line when no <bgm> tag was emitted
   let extractedBgm = bgmRes.content;
   if (!extractedBgm) {
     const bareMusicLine = working.match(/(?:^|\n)[ \t]*🎵[ \t]*([^\n<]{2,80})[ \t]*(?=\n|$)/);
@@ -1511,7 +1526,7 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
     const { list: existingAuras } = resolveTrainerAuras(next.trainer);
     let rank: AuraRank = ca.rank === 'C' || ca.rank === 'B' || ca.rank === 'A' || ca.rank === 'S' ? ca.rank : 'C';
 
-    // Guardrail per Card 14.5: if a regular rookie starter (0 badges, cmd<=20, not Gym/E4/Champion)
+    // Guardrail per : if a regular rookie starter (0 badges, cmd<=20, not Gym/E4/Champion)
     // awakens their very first opening aura via AI, cap it cleanly at C-rank!
     const isStarterOpeningAura =
       existingAuras.length === 0 &&
@@ -1911,7 +1926,7 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
     }
   }
 
-  // Nearby wild Pokémon radar list (Card 14.5: refreshed by AI according to current scene)
+  // Nearby wild Pokémon radar list (: refreshed by AI according to current scene)
   if (Array.isArray(patch.nearbyPokemon)) {
     store.load();
     const cleaned: NearbyPokemonEntry[] = [];
@@ -1943,7 +1958,7 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
     next.nearbyPokemon = cleaned;
   }
 
-  // Sync Card 14.5 Wild Pokemon Totem Ascension (5 Wild Charms -> Slot #1 self Pokemon becomes Totem HP x2)
+  // Sync Card Wild Pokemon Totem Ascension (5 Wild Charms -> Slot #1 self Pokemon becomes Totem HP x2)
   syncWildTotemBossStatus(next);
 
   return next;
@@ -2010,81 +2025,7 @@ export function autoHealPartyFromStoryIfMatched(
   return changed;
 }
 
-const BIOME_TYPE_POOL: Record<string, string[]> = {
-  dense_forest: ['Grass', 'Bug', 'Poison', 'Fairy', 'Normal'],
-  wind_valley: ['Flying', 'Normal', 'Electric', 'Dragon'],
-  ice_rink: ['Ice', 'Water', 'Steel', 'Ghost'],
-  flooded_cave: ['Water', 'Rock', 'Ground', 'Poison'],
-  volcanic_crater: ['Fire', 'Rock', 'Ground', 'Dark'],
-  ancient_ruins: ['Psychic', 'Ghost', 'Rock', 'Ground', 'Steel'],
-  urban_street: ['Normal', 'Electric', 'Dark', 'Poison', 'Steel', 'Fairy'],
-  standard: ['Normal', 'Grass', 'Water', 'Fire', 'Bug', 'Flying'],
-};
-
-const NEARBY_BEHAVIORS = ['普通', '悠闲觅食', '警惕观望', '群居活动', '打盹休息', '追逐嬉戏', '巡逻领地', '好奇探头'];
-
-/** Local 0-Token Poké-Radar scan matching current region/field ecology & party level band */
+/** Local 0-Token ecology-accurate Poké-Radar scan matching canon spawns, biome exclusions & party level band */
 export function scanLocalNearbyPokemon(state: TrainerStateSnapshot): NearbyPokemonEntry[] {
-  store.load();
-  const fieldId = state.environment.fieldId || 'standard';
-  const locText = `${state.environment.region || ''} ${state.environment.location || ''}`;
-
-  let wantedTypes = BIOME_TYPE_POOL[fieldId] || BIOME_TYPE_POOL.standard;
-  if (/矿|洞|岩|山|窟|崖/.test(locText)) wantedTypes = ['Rock', 'Ground', 'Steel', 'Dark', 'Fighting'];
-  else if (/海|湖|港|湾|河|泉|岛|水/.test(locText)) wantedTypes = ['Water', 'Flying', 'Ice', 'Dragon'];
-  else if (/森|林|草|园|野|花/.test(locText)) wantedTypes = ['Grass', 'Bug', 'Fairy', 'Normal', 'Poison'];
-  else if (/塔|遗迹|庙|殿|墓|城/.test(locText)) wantedTypes = ['Ghost', 'Psychic', 'Rock', 'Steel', 'Dark'];
-  else if (/火山|炉|漠|砂/.test(locText)) wantedTypes = ['Fire', 'Ground', 'Rock'];
-  else if (/雪|冰|峰|冻/.test(locText)) wantedTypes = ['Ice', 'Water', 'Flying'];
-
-  const partyLevels = (state.party || []).map(p => p.level || 5).sort((a, b) => a - b);
-  const avgLv =
-    partyLevels.length > 0
-      ? partyLevels.reduce((s, n) => s + n, 0) / partyLevels.length
-      : Math.max(5, Math.min(35, state.trainer.commandLevel || 10));
-
-  const candidates = store.speciesList.filter(sp => {
-    if (!sp || sp.num <= 0 || sp.num > 1025) return false;
-    if (/mega|gmax|totem|alola|galar|hisui|paldea/i.test(sp.id) && sp.id.includes('-')) return false;
-    const bst =
-      (sp.baseStats?.hp || 0) +
-      (sp.baseStats?.atk || 0) +
-      (sp.baseStats?.def || 0) +
-      (sp.baseStats?.spa || 0) +
-      (sp.baseStats?.spd || 0) +
-      (sp.baseStats?.spe || 0);
-    // Avoid spawning legendaries/box-art mythicals on routine radar scans
-    if (bst > 540 || bst < 180) return false;
-    if (avgLv < 20 && bst > 430) return false;
-    return sp.types.some(t => wantedTypes.includes(t));
-  });
-
-  const pool = candidates.length >= 8 ? candidates : store.speciesList.filter(sp => sp.num >= 1 && sp.num <= 493);
-  const targetCount = 3 + Math.floor(Math.random() * 3); // 3~5 species
-  const picked = new Set<string>();
-  const out: NearbyPokemonEntry[] = [];
-  let guard = 0;
-
-  while (out.length < targetCount && guard < 80) {
-    guard++;
-    const sp = pool[Math.floor(Math.random() * pool.length)];
-    if (!sp || picked.has(sp.id)) continue;
-    picked.add(sp.id);
-    const shiny = Math.random() < 0.04; // Fun rare shiny blip!
-    const lvSpread = Math.floor(Math.random() * 7) - 3;
-    const level = Math.max(2, Math.min(100, Math.round(avgLv + lvSpread)));
-    const count = Math.random() < 0.25 ? 2 + Math.floor(Math.random() * 3) : 1;
-    out.push({
-      id: `scan_${Date.now().toString(36)}_${out.length + 1}_${sp.id}`,
-      speciesId: sp.id,
-      speciesNum: sp.num,
-      nameCn: sp.nameCn,
-      nameEn: sp.name.toLowerCase(),
-      count,
-      shiny,
-      status: shiny ? '✨稀有闪光现身' : count >= 2 ? '群居活动' : NEARBY_BEHAVIORS[Math.floor(Math.random() * NEARBY_BEHAVIORS.length)],
-      level,
-    });
-  }
-  return out;
+  return scanEcologyNearbyPokemon(state);
 }

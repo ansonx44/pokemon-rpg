@@ -291,6 +291,7 @@ export const UiSettingsView: React.FC = () => {
     setSpriteScale,
     setStoryFontSize,
     setBgmPlayerEnabled,
+    setLanguage,
     setCustomUi,
     saveCustomUiSlots,
     showToast,
@@ -321,6 +322,7 @@ export const UiSettingsView: React.FC = () => {
   const storyFontSize = normalizeStoryFontSize(config.storyFontSize);
   const storyLineHeight = storyFontSize >= 18 ? 1.85 : 1.8;
   const bgmPlayerEnabled = config.bgmPlayerEnabled !== false;
+  const isTraditional = config.language === 'zh-TW';
 
   const currentCustom: CustomUiConfig = useMemo(
     () => config.customUi || createDefaultCustomUi(config.theme),
@@ -444,6 +446,40 @@ export const UiSettingsView: React.FC = () => {
                   {activeDef.architectureNote}
                 </>
               )}
+            </div>
+          </div>
+
+          {/* Language Mode Toggle (Simplified / Traditional Chinese) */}
+          <div className="ui-toggle-group" style={{ marginBottom: 10 }}>
+            <div className="ui-toggle-label">界面与 AI 剧情语言（离线简繁转换 + 术语校对）</div>
+            <div className="ui-seg-row" data-no-tconv="1">
+              <button
+                type="button"
+                className={`btn ${!isTraditional ? 'btn-primary' : ''}`}
+                style={{ flex: 1, padding: '7px 10px', fontSize: 12.5 }}
+                onClick={async () => {
+                  sfx.play('click');
+                  await setLanguage('zh-CN');
+                  showToast('已切换为简体中文模式');
+                }}
+              >
+                简体中文
+              </button>
+              <button
+                type="button"
+                className={`btn ${isTraditional ? 'btn-primary' : ''}`}
+                style={{ flex: 1, padding: '7px 10px', fontSize: 12.5 }}
+                onClick={async () => {
+                  sfx.play('click');
+                  await setLanguage('zh-TW');
+                  showToast('已切換為繁體中文模式（AI 劇情與論壇亦將以繁體輸出）');
+                }}
+              >
+                繁體中文
+              </button>
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4 }}>
+              开启繁体后，全界面、图鉴、战斗、小手机即时转为繁体中文，并通知 AI 使用繁体中文撰写剧情与论坛内容。
             </div>
           </div>
 

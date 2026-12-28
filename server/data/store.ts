@@ -4,6 +4,7 @@ import type {
   AiProfilesMap,
   AiProviderConfig,
   AiProviderType,
+  AppLanguage,
   BattleAiMode,
   CustomUiConfig,
   CustomUiSavedSlot,
@@ -123,6 +124,7 @@ export interface AppConfig {
   spriteScale: number;
   storyFontSize: number;
   bgmPlayerEnabled: boolean;
+  language: AppLanguage;
   customUi?: CustomUiConfig;
   customUiSlots?: CustomUiSavedSlot[];
   cheatMode: boolean;
@@ -403,6 +405,7 @@ class DataStore {
       spriteScale: normalizeSpriteScale(raw.spriteScale),
       storyFontSize: normalizeStoryFontSize(raw.storyFontSize),
       bgmPlayerEnabled: raw.bgmPlayerEnabled !== false,
+      language: raw.language === 'zh-TW' ? 'zh-TW' : 'zh-CN',
       customUi: raw.customUi || undefined,
       customUiSlots: Array.isArray(raw.customUiSlots) ? raw.customUiSlots : [],
       cheatMode: Boolean(raw.cheatMode),
@@ -492,6 +495,10 @@ class DataStore {
       spriteScale: normalizeSpriteScale(next.spriteScale ?? cur.spriteScale),
       storyFontSize: normalizeStoryFontSize(next.storyFontSize ?? cur.storyFontSize),
       bgmPlayerEnabled: next.bgmPlayerEnabled !== undefined ? Boolean(next.bgmPlayerEnabled) : cur.bgmPlayerEnabled,
+      language:
+        next.language === 'zh-TW' || next.language === 'zh-CN'
+          ? next.language
+          : cur.language,
       customUi: next.customUi !== undefined ? next.customUi : cur.customUi,
       customUiSlots: next.customUiSlots !== undefined ? next.customUiSlots : cur.customUiSlots || [],
       cheatMode: next.cheatMode ?? cur.cheatMode,

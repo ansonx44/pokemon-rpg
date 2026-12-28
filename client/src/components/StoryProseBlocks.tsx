@@ -67,7 +67,7 @@ function stripLeadingQuote(line: string): { content: string; nested: boolean } {
 }
 
 /**
- * Gently rescues single-line collapsed Card 14.5 blockquote text (e.g. from older models or
+ * Gently rescues single-line collapsed Card blockquote text (e.g. from older models or
  * prose that lost newlines before `> ` or `>>` separators) without disturbing normal prose.
  */
 function rescueCollapsedQuoteLines(raw: string): string {
@@ -198,7 +198,7 @@ function isTableSeparator(line: string): boolean {
 }
 
 /**
- * Splits story prose into ordered semantic Card 14.5 & Markdown blocks.
+ * Splits story prose into ordered semantic Card & Markdown blocks.
  * Each block retains `rawText` so inline illustration anchoring continues working accurately.
  */
 export function splitProseToLogicalBlocks(prose: string): ProseBlock[] {
@@ -275,7 +275,7 @@ export function splitProseToLogicalBlocks(prose: string): ProseBlock[] {
       continue;
     }
 
-    // 5. Standalone Card 14.5 bracket-header block (even if model forgot leading `>`)
+    // 5. Standalone Card bracket-header block (even if model forgot leading `>`)
     if (STANDALONE_CARD_HEAD_RE.test(trimmed)) {
       const cardLines: string[] = [line];
       i++;

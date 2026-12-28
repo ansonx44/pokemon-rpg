@@ -235,7 +235,7 @@ function calcStat(base: number, iv: number, ev: number, level: number, isHp: boo
 
 /**
  * Compute exact battle-consistent stats & base stat breakdown for a PokemonInstance
- * (including Card 14.5 partner tier BST boost & automatic 6V IV31 when isPartner).
+ * (including Card partner tier BST boost & automatic 6V IV31 when isPartner).
  */
 export function calculatePokemonStatsSummary(mon: PokemonInstance, commandLevel = 15) {
   store.load();
@@ -273,7 +273,7 @@ export function calculatePokemonStatsSummary(mon: PokemonInstance, commandLevel 
   const natMod = NATURE_MODS[mon.nature] || {};
   const level = Math.max(1, Math.min(100, mon.level || 1));
   let computedHp = calcStat(effectiveBase.hp, effectiveIvs.hp, evs.hp, level, true, 1);
-  // Card 14.5 Boss / Alpha / Totem / Legendary HP x2 (consistent with battle engine)
+  // Card Boss / Alpha / Totem / Legendary HP x2 (consistent with battle engine)
   if (mon.bossKind && mon.bossKind !== 'none') {
     computedHp *= 2;
   }
@@ -396,7 +396,7 @@ export class ModdedPokemonBattle {
     this.battle.setPlayer('p1', { name: config.playerName || '训练家', team: Teams.pack(p1Sets) });
     this.battle.setPlayer('p2', { name: config.opponentName || '对手', team: Teams.pack(p2Sets) });
 
-    // Attach 14.5 metadata & apply partner stats + boss HPx2 + aura stat multipliers
+    // Attach metadata & apply partner stats + boss HPx2 + aura stat multipliers
     this.attachTeamMeta(this.battle.p1, config.playerTeam, [config.playerAura]);
     this.attachTeamMeta(this.battle.p2, config.opponentTeam, [config.opponentAura, config.opponentBossAura]);
 
@@ -569,7 +569,7 @@ export class ModdedPokemonBattle {
     const src = meta.source;
     const base = (meta.diyBaseStats ? { ...meta.diyBaseStats } : { ...simMon.species.baseStats }) as StatsBlock;
 
-    // 1. Partner BST breakthrough (Card 14.5 rule: player partner tier dynamically follows commandLevel!)
+    // 1. Partner BST breakthrough (Card rule: player partner tier dynamically follows commandLevel!)
     let effectiveTier: PartnerTier = src.partnerTier;
     if (src.isPartner && simMon.side?.id === 'p1') {
       const tierOrder: PartnerTier[] = ['none', 'iv31', 'elite', 'gym', 'e4', 'champion'];
@@ -590,7 +590,7 @@ export class ModdedPokemonBattle {
       }
     }
 
-    // 3. Support IV > 31 (14.5 training breakthrough)
+    // 3. Support IV > 31 (training breakthrough)
     const ivs = src.ivs || { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 };
     const evs = src.evs || { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
     const nat = NATURE_MODS[src.nature] || {};
@@ -801,7 +801,7 @@ export class ModdedPokemonBattle {
         });
         this.highlights.push(`${this.displayName(mon)} 发动超级进化`);
       } else {
-        // 14.5 Unofficial Universal Mega!
+        // Unofficial Universal Mega!
         const spec = meta.source.unofficialMegaSpec || buildUnofficialMegaSpec(
           store.findSpecies(mon.species.id)?.nameCn || mon.name,
           [...mon.types],
@@ -887,7 +887,7 @@ export class ModdedPokemonBattle {
     return null;
   }
 
-  /** Apply 14.5 Step B-1 Bond Command before turn execution */
+  /** Apply Step B-1 Bond Command before turn execution */
   private applyBondCommand(mon: SimPokemon, cmd: BondCommandType) {
     const meta = this.metaBySim.get(mon);
     if (!meta || meta.bondUsed) return;
@@ -1006,7 +1006,7 @@ export class ModdedPokemonBattle {
       return this.getSnapshot();
     }
 
-    // Handle Pokeball Throw (Latest-appearance era rules per ball + 14.5 D-2 catch check)
+    // Handle Pokeball Throw (Latest-appearance era rules per ball + D-2 catch check)
     if (action.type === 'ball') {
       if (!this.config.canCatch || !p2Act || p2Act.fainted) {
         this.pushLog('catch', '无法对训练家的宝可梦使用精灵球！');
@@ -1227,7 +1227,7 @@ export class ModdedPokemonBattle {
       if (triggered === 'zmove') playerZBoost = true;
     }
 
-    // Disobedience check (14.5 rule: Lv > commandLevel && happiness < 120)
+    // Disobedience check (rule: Lv > commandLevel && happiness < 120)
     let playerChoice = 'default';
     if (action.type === 'switch' && typeof action.switchIndex === 'number') {
       // Check Koga aura trap if player is badly poisoned
@@ -1241,7 +1241,7 @@ export class ModdedPokemonBattle {
       }
     } else if (action.type === 'move') {
       const p1Meta = p1Act ? this.metaBySim.get(p1Act) : undefined;
-      // Card 14.5 rule: Lv > commandLevel && happiness < 120 -> disobeys and acts on its own
+      // Card rule: Lv > commandLevel && happiness < 120 -> disobeys and acts on its own
       if (
         p1Act &&
         p1Meta &&
@@ -1260,7 +1260,7 @@ export class ModdedPokemonBattle {
     // 3. Commit opponent's pre-locked mechanic & choice
     const { choice: oppChoice, usedZ: oppZBoost } = this.commitOpponentAction(oppDecision);
 
-    // Snapshot HPs & boosts before Sim resolves turn so our 14.5 hooks can adjust/post-process cleanly
+    // Snapshot HPs & boosts before Sim resolves turn so our hooks can adjust/post-process cleanly
     const p1PreHp = p1Act?.hp ?? 0;
     const p2PreHp = p2Act?.hp ?? 0;
     this.trackedHp = {
@@ -1325,7 +1325,7 @@ export class ModdedPokemonBattle {
         });
       }
 
-      // 14.5 Move Clash ("招式对抗 / 正面对波") direct branch
+      // Move Clash ("招式对抗 / 正面对波") direct branch
       if (activePhysics.isMoveClash && p1Act && p2Act && !p1Act.fainted && !p2Act.fainted) {
         const clashed = this.tryExecuteMoveClashTurn(
           p1Act,
@@ -1468,7 +1468,7 @@ export class ModdedPokemonBattle {
       this.applyEntryHooks(p2.active[0], p2, p1, this.getSideAuras(p2), true);
     }
 
-    // Apply 14.5 post-hit hooks (Bond dodge/standup, Boss 2/3 & 1/3 Shield, Auras, Dynamic Field)
+    // Apply post-hit hooks (Bond dodge/standup, Boss 2/3 & 1/3 Shield, Auras, Dynamic Field)
     this.applyPostTurnModHooks(turnRawLogs, p1PreHp, p2PreHp, p1PreBoosts, p2PreBoosts);
 
     // Handle auto opponent force-switch if opponent fainted
@@ -1864,7 +1864,7 @@ export class ModdedPokemonBattle {
       }
     }
 
-    // 6. Optional 14.5 No-PP rule: refill PP each turn
+    // 6. Optional No-PP rule: refill PP each turn
     if (this.config.allowNoPP) {
       for (const side of [p1, p2]) {
         for (const mon of side.pokemon) {
@@ -2704,7 +2704,7 @@ export class ModdedPokemonBattle {
         if (!m || m.isMega || m.isDynamax || m.terastallized) return false;
         const baseId = this.battle.dex.toID(mon.species.baseSpecies);
         const hasOfficial = [`${baseId}mega`, `${baseId}megax`, `${baseId}megay`].some(c => this.battle.dex.species.get(c).exists);
-        // Official Mega always eligible; 14.5 Unofficial Universal Mega reserved for partners / aces
+        // Official Mega always eligible; Unofficial Universal Mega reserved for partners / aces
         return hasOfficial || Boolean(m.source.isPartner || m.source.unofficialMegaSpec);
       },
     };
@@ -2988,7 +2988,7 @@ export class ModdedPokemonBattle {
             mults.push({ label: '击中要害', factor: '×1.5', detail: '无视攻降与防升' });
           }
 
-          // 14.5 Mechanics / Z / Dynamax / Bond / Aura
+          // Mechanics / Z / Dynamax / Bond / Aura
           if ((activeMove.attackerSide === 'player' && this.turnTempFlags.p1Z) || (activeMove.attackerSide === 'opponent' && this.turnTempFlags.p2Z)) {
             mults.push({ label: 'Z招式爆发', factor: '×1.65' });
           } else if (atkMeta?.isDynamax) {
@@ -3222,7 +3222,7 @@ export class ModdedPokemonBattle {
     if (!foeMeta || foeMeta.expSettled) return;
     foeMeta.expSettled = true;
 
-    // 14.5 Step F-1 EXP formula: foeLv * 18 * (trainer 1.5 / wild 1.0)
+    // Step F-1 EXP formula: foeLv * 18 * (trainer 1.5 / wild 1.0)
     const mult = this.config.kind === 'wild' ? 1.0 : 1.5;
     const basePool = Math.round(foe.level * 18 * mult);
 

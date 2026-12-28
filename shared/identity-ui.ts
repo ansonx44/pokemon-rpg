@@ -1,4 +1,4 @@
-// Unified Identity, Organization & Pokemon-Self UI Adaptation Layer (Card 14.5 All-Route Support)
+// Unified Identity, Organization & Pokemon-Self UI Adaptation Layer (Card All-Route Support)
 
 export type RouteKind =
   | 'trainer'

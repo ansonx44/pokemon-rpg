@@ -1,5 +1,5 @@
-// Complete Card 14.5 9-Region (80 Official Badges) + All-Route Honor Medals (85 Medals) Catalog & Smart Matching Engine
-// Auto-synced from xianjiu0926/Pokemon badges.json + badge-rules.json + Card 14.5 multi-route recognition system
+// Complete Card 9-Region (80 Official Badges) + All-Route Honor Medals (85 Medals) Catalog & Smart Matching Engine
+// Auto-synced from xianjiu0926/Pokemon badges.json + badge-rules.json + Card multi-route recognition system
 import {
   ALL_HONOR_MEDALS,
   BADGE_GALLERY_TABS,

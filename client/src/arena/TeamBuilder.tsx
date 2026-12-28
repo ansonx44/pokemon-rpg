@@ -702,7 +702,7 @@ export const TeamBuilder: React.FC<TeamBuilderProps> = ({
                             checked={selectedMon.bossKind === 'legendary'}
                             onChange={e => patchSelected({ bossKind: e.target.checked ? 'legendary' : 'none' })}
                           />
-                          🛡️ 14.5 神兽锁血破盾(HP×2)
+                          🛡️ 神兽锁血破盾(HP×2)
                         </label>
                       )}
                     </div>
@@ -785,7 +785,7 @@ export const TeamBuilder: React.FC<TeamBuilderProps> = ({
                 </div>
 
                 <div>
-                  <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>14.5 搭档种族突破档</label>
+                  <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>搭档种族突破档</label>
                   <select
                     className="select"
                     value={selectedMon.isPartner ? selectedMon.partnerTier : 'none'}
@@ -813,7 +813,7 @@ export const TeamBuilder: React.FC<TeamBuilderProps> = ({
                       onClick={() => setUnlockIllegalAbility(v => !v)}
                     >
                       {unlockIllegalAbility ? <Unlock size={11} /> : <Lock size={11} />}
-                      {unlockIllegalAbility ? '已解锁全特性(含非法)' : '🔓 选14.5非法特性'}
+                      {unlockIllegalAbility ? '已解锁全特性(含非法)' : '🔓 选非法特性'}
                     </button>
                   </div>
                   {!unlockIllegalAbility ? (

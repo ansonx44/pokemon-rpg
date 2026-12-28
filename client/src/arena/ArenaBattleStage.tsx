@@ -54,7 +54,7 @@ const BOND_OPTIONS: { id: BondCommandType; label: string; desc: string }[] = [
 ];
 
 const PHYSICS_PRESET_OPTIONS: { id: PhysicsPresetId; label: string; desc: string }[] = [
-  { id: 'clash', label: '⚔️ 正面对波', desc: '14.5 招式对抗：与对手攻击正面碰撞，强方直接贯通无伤' },
+  { id: 'clash', label: '⚔️ 正面对波', desc: '招式对抗：与对手攻击正面碰撞，强方直接贯通无伤' },
   { id: 'dive_momentum', label: '🦅 借势俯冲', desc: '借场地高低差俯冲强攻（D100 成功伤×1.25）' },
   { id: 'cover_dodge', label: '🧱 地形掩体', desc: '利用场地掩体缓冲（D100 成功受击×0.65 / 大成功闪避）' },
   { id: 'weakpoint_strike', label: '🎯 瞄准弱点', desc: '精准打击要害部位（D100 成功伤×1.35 + 破防）' },
@@ -565,7 +565,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                   mode: 'preset' as const,
                   boss: 'dialga' as const,
                   title: '⏳ 传说神兽 · 帝牙卢卡',
-                  desc: '14.5 神兽 HP×2 + 两阶段锁血破盾 + 时光复活 · 可测试破盾与投球收服（默认 Lv.6）',
+                  desc: '神兽 HP×2 + 两阶段锁血破盾 + 时光复活 · 可测试破盾与投球收服（默认 Lv.6）',
                   color: 'var(--danger)',
                 },
                 {
@@ -631,10 +631,10 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
             )}
           </div>
 
-          {/* Step 3: Rules & 14.5 Mod Options + Start CTA */}
+          {/* Step 3: Rules & Mod Options + Start CTA */}
           <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <strong style={{ fontSize: 14.5 }}>⚙️ 第 3 步：规则与环境微调（支持单打/2v2双打 · 纯原版/14.5魔改）</strong>
+              <strong style={{ fontSize: 14.5 }}>⚙️ 第 3 步：规则与环境微调（支持单打/2v2双打 · 纯原版/魔改）</strong>
               <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
                 <div style={{ display: 'inline-flex', gap: 4 }}>
                   <button
@@ -694,7 +694,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                   <option value={0}>0 次（禁用 Mega/Z/极巨/太晶）</option>
                   <option value={1}>1 次（单机制标准）</option>
                   <option value={2}>2 次（双机制共存）</option>
-                  <option value={3}>3 次（14.5 爽战）</option>
+                  <option value={3}>3 次（爽战）</option>
                   <option value={4}>4 次（四机制拉满）</option>
                 </select>
               </div>
@@ -1312,7 +1312,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
               <>
                 <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center', fontSize: 11.5 }}>
                   <span style={{ color: 'var(--text-secondary)', fontWeight: 700 }}>
-                    <Zap size={12} /> 14.5 羁绊指令：
+                    <Zap size={12} /> 羁绊指令：
                   </span>
                   {BOND_OPTIONS.map(b => (
                     <button

@@ -2,6 +2,7 @@ import type {
   AiProfilesMap,
   AiProviderConfig,
   AiProviderType,
+  AppLanguage,
   BattleAiDifficulty,
   BattleAiEngineInfo,
   BattleAiMode,
@@ -55,6 +56,7 @@ export interface AppConfig {
   spriteScale?: number;
   storyFontSize: number;
   bgmPlayerEnabled: boolean;
+  language?: AppLanguage;
   customUi?: CustomUiConfig;
   customUiSlots?: CustomUiSavedSlot[];
   cheatMode: boolean;
@@ -307,7 +309,7 @@ export const api = {
       body: JSON.stringify({ personaId }),
     }),
 
-  // Card 14.5 Unlocked Aura Roster Switching
+  // Card Unlocked Aura Roster Switching
   setActiveAura: (saveId: string, auraId: string) =>
     req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/aura/active`, {
       method: 'PUT',
@@ -682,7 +684,7 @@ export const api = {
       added: { characters: number; species: number; moves: number; abilities: number; items: number };
     }>('/api/diy/import', { method: 'POST', body: JSON.stringify(bundle) }),
 
-  // Card 14.5 Phone Suite (小手机)
+  // Card Phone Suite (小手机)
   getPhoneMeta: () => req<any>('/api/phone/meta'),
   getSavePhone: (saveId: string) =>
     req<{ save: GameSave; phone: SavePhoneData; home: HomeStoredPokemon[] }>(

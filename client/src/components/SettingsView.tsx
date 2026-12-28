@@ -1021,7 +1021,7 @@ export const SettingsView: React.FC = () => {
                 {(
                   [
                     ['stripLegacyBattleRules', '🧹 严格剥离旧战斗计算/骰子/MVU残留（强烈建议开启）'],
-                    ['injectCleanWorldbook', '🌍 动态注入清洗后的 14.5 地区/人物世界书'],
+                    ['injectCleanWorldbook', '🌍 动态注入清洗后的 地区/人物世界书'],
                     ['enableNewSummary', '🏷 启用 10 轮外自动压缩为场记摘要（联动「新摘要」块）'],
                     ['enableSpecialStatusFemale', '👾 启用在场女性 NPC 专属状态栏（联动「特殊状态栏」块）'],
                     ['autoApplyTlPatch', '🛠️ 自动静默应用 <tl_patch> 文字自校与精修'],

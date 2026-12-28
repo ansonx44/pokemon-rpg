@@ -116,7 +116,7 @@ export function evaluateLocalPhysicsPreset(ctx: PhysicsJudgeContext): PhysicsVer
       forceDodge: false,
       selfRecoilPercent: 0,
       narration: `${ctx.playerMon.nameCn} 不闪不避，迎着对手的攻势倾力释放【${ctx.moveNameCn}】正面碰撞！`,
-      reason: '触发 14.5 招式对抗规则：双方威力直接比拼，差≤20%僵持互吃反冲，差>20%强方贯通！',
+      reason: '触发 招式对抗规则：双方威力直接比拼，差≤20%僵持互吃反冲，差>20%强方贯通！',
     };
   }
 

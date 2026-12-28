@@ -544,7 +544,7 @@ export interface PokemonInstance {
   ballId: string;
   happiness: number;
   teraType: string;
-  // Card 14.5 custom mechanics
+  // Card custom mechanics
   isPartner: boolean;
   partnerTier: PartnerTier;
   partnerFocus: StatKey[];
@@ -554,7 +554,7 @@ export interface PokemonInstance {
   currentHp?: number;
   maxHp?: number;
   status?: '' | 'par' | 'brn' | 'psn' | 'tox' | 'slp' | 'frz';
-  // Card 14.5 PC Box placement & boarding note
+  // Card PC Box placement & boarding note
   boxIndex?: number; // 0-based box page index
   boxSlot?: number; // 0..29 slot inside box page
   boxNote?: string; // e.g. "山梨研究所后院" / "生态保护区" / "野外旅行中"
@@ -1012,7 +1012,7 @@ export interface TrainerStateSnapshot {
     auraMode?: AuraMode;
     auraId: string;
     customAura?: AuraSpec | null;
-    auras?: AuraSpec[]; // Card 14.5 unlocked aura roster (e.g. 3 slots recorded as journey progresses)
+    auras?: AuraSpec[]; // Card unlocked aura roster (e.g. 3 slots recorded as journey progresses)
     activeAuraId?: string; // Currently equipped aura ID from trainer.auras
     outfit: string;
   };
@@ -1054,7 +1054,7 @@ export interface GameSave {
   seenSpecies?: number[]; // National dex numbers encountered in battle/story
   battleWins?: number; // Cumulative victorious battles (for auto-unlockable milestones)
   visitedRegions?: string[]; // Distinct regions visited across the journey
-  phone?: SavePhoneData; // Card 14.5 Phone Suite persistent save data
+  phone?: SavePhoneData; // Card Phone Suite persistent save data
 }
 
 // ============================================================================
@@ -1216,7 +1216,7 @@ export interface DiyRegistryData {
 }
 
 // ============================================================================
-// Card 14.5 Phone Suite (小手机) & Extensible App Plugin Protocol
+// Card Phone Suite (小手机) & Extensible App Plugin Protocol
 // ============================================================================
 export type PhoneAppSlotId =
   | 'forum'
@@ -1543,6 +1543,8 @@ export interface SyncExportOptions {
 
 export type SyncConflictStrategy = 'latest' | 'keep_both' | 'overwrite_local';
 
+export type AppLanguage = 'zh-CN' | 'zh-TW';
+
 export interface SyncUiPrefs {
   theme: UiTheme;
   themeMode: UiThemeMode;
@@ -1550,6 +1552,7 @@ export interface SyncUiPrefs {
   spriteScale?: number;
   storyFontSize: number;
   bgmPlayerEnabled: boolean;
+  language?: AppLanguage;
   customUi?: CustomUiConfig;
   customUiSlots?: CustomUiSavedSlot[];
   cheatMode: boolean;

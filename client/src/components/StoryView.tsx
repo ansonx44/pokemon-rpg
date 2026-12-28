@@ -1088,7 +1088,7 @@ export const StoryView: React.FC = () => {
               type="button"
               className="btn"
               style={{ padding: '4px 9px', fontSize: 12 }}
-              title="查看原卡 14.5 全部世界书条目及当前存档本回合实际触发的设定"
+              title="查看全部世界书条目及当前存档本回合实际触发的设定"
               onClick={() => setTab('worldbook')}
             >
               <BookMarked size={12} color="var(--gold)" /> 世界书
@@ -1401,7 +1401,7 @@ export const StoryView: React.FC = () => {
             <span
               className="tag-badge"
               style={{ flexShrink: 0 }}
-              title={`原卡14.5${idProfile.commandLabel}等级（上限100）｜当前搭档定档：${partnerTierLabel}｜每得1枚认可 <30:+10 / 30~49:+7 / 50~69:+4 / ≥70:+2`}
+              title={`${idProfile.commandLabel}等级（上限100）｜当前搭档定档：${partnerTierLabel}｜每得1枚认可 <30:+10 / 30~49:+7 / 50~69:+4 / ≥70:+2`}
             >
               {idProfile.commandLabel} Lv.{cmdLv} · {partnerTierLabel}
             </span>
@@ -1445,7 +1445,7 @@ export const StoryView: React.FC = () => {
               type="button"
               className="btn"
               style={{ padding: '2px 7px', fontSize: 10.5, flexShrink: 0 }}
-              title="查看已获得的全部气场并切换当前战斗生效的气场（原卡 14.5 气场槽位）"
+              title="查看已获得的全部气场并切换当前战斗生效的气场"
               onClick={() => setAuraModalOpen(true)}
             >
               气场({unlockedAuras.length})
@@ -1471,7 +1471,7 @@ export const StoryView: React.FC = () => {
             </button>
           </div>
 
-          {/* Card 14.5 All-Route Badge & Honor Case Strip */}
+          {/* Card All-Route Badge & Honor Case Strip */}
           {(() => {
             if (!isHonorSlide) {
               const grp = BADGE_REGION_GROUPS.find(g => g.region === activeGymRegion) || BADGE_REGION_GROUPS[0];
@@ -1662,7 +1662,7 @@ export const StoryView: React.FC = () => {
                           <span
                             className="self-mon-pill"
                             style={{ borderColor: '#f59e0b', background: 'rgba(245, 158, 11, 0.16)', color: 'var(--text-primary)' }}
-                            title="原卡 14.5 荒野霸主加成：实战 HP×2"
+                            title="荒野霸主加成：实战 HP×2"
                           >
                             👑 霸主
                           </span>
@@ -1748,7 +1748,7 @@ export const StoryView: React.FC = () => {
               );
             })()}
 
-            {/* Card 14.5 Nearby Wild Pokémon Radar */}
+            {/* Card Nearby Wild Pokémon Radar */}
             {(() => {
               const nearbyList = state.nearbyPokemon || [];
               const hasShiny = nearbyList.some(p => p.shiny);
@@ -2169,7 +2169,7 @@ export const StoryView: React.FC = () => {
         </div>
       )}
 
-      {/* Card 14.5 PC Box Modal (Non-Battle Mobile/Pokedex Remote Access) */}
+      {/* Card PC Box Modal (Non-Battle Mobile/Pokedex Remote Access) */}
       {boxModalOpen && (
         <BoxModal
           save={currentSave}
@@ -2182,7 +2182,7 @@ export const StoryView: React.FC = () => {
         />
       )}
 
-      {/* Card 14.5 All-Route Badge & Honor Medal Case Modal (6 Galleries, 165 Items) */}
+      {/* Card All-Route Badge & Honor Medal Case Modal (6 Galleries, 165 Items) */}
       {badgeModalOpen && (() => {
         const curProfile = resolveIdentityUiProfile(state.trainer.identity, state.trainer.origin);
         const modalInitCat: BadgeGalleryCategoryId = hudBadgeView?.startsWith('honor:')
@@ -2206,7 +2206,7 @@ export const StoryView: React.FC = () => {
         );
       })()}
 
-      {/* Card 14.5 Rotom Phone Suite Modal */}
+      {/* Card Rotom Phone Suite Modal */}
       {phoneModalOpen && (
         <PhoneModal
           save={currentSave}
@@ -3013,7 +3013,7 @@ export const StoryView: React.FC = () => {
         );
       })()}
 
-      {/* Card 14.5 Standardized Unlocked Auras Roster, Spec Guide & Editor Modal */}
+      {/* Card Standardized Unlocked Auras Roster, Spec Guide & Editor Modal */}
       {auraModalOpen && (
         <div
           className="modal-backdrop"
@@ -3030,9 +3030,9 @@ export const StoryView: React.FC = () => {
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div>
-                <strong style={{ fontSize: 15 }}>🛡️ 已获得气场库 &amp; 原卡 14.5 规范面板（共 {unlockedAuras.length} 个）</strong>
+                <strong style={{ fontSize: 15 }}>🛡️ 已获得气场库 &amp; 规范面板（共 {unlockedAuras.length} 个）</strong>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                  每条气场均按原卡 14.5 规则区分 ① 招牌机制（引擎实装结算）与 ② 能力加成；非战斗状态可自由切换或规范编辑。
+                  每条气场均按冒险规则区分 ① 招牌机制（引擎实装结算）与 ② 能力加成；非战斗状态可自由切换或规范编辑。
                 </div>
               </div>
               <button
@@ -3049,7 +3049,7 @@ export const StoryView: React.FC = () => {
             </div>
 
             <details className="aura-spec-guide">
-              <summary>📖 原卡 14.5 气场分级规范速查（C / B / A / S · 禁止无量化空话）</summary>
+              <summary>📖 气场分级规范速查（C / B / A / S · 禁止无量化空话）</summary>
               <div className="aura-spec-grid">
                 {(['C', 'B', 'A', 'S'] as AuraRank[]).map(rk => {
                   const sp = AURA_RANK_SPECS[rk];
@@ -3073,7 +3073,7 @@ export const StoryView: React.FC = () => {
 
             {unlockedAuras.length === 0 ? (
               <div className="card" style={{ padding: 20, textAlign: 'center', fontSize: 12.5, color: 'var(--text-muted)' }}>
-                当前尚未觉醒任何气场。继续冒险、完成委托或触发关键契机后，AI 将按原卡 14.5 规范为你觉醒量化 C 级气场及后续 B / A / S 级专属气场并自动收录于此。
+                当前尚未觉醒任何气场。继续冒险、完成委托或触发关键契机后，AI 将按规范为你觉醒量化 C 级气场及后续 B / A / S 级专属气场并自动收录于此。
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -3210,7 +3210,7 @@ export const StoryView: React.FC = () => {
                           </div>
                           {!bd.hasExplicitNumbersInDesc && (
                             <div style={{ fontSize: 11, color: 'var(--gold)' }}>
-                              💡 提示：该描述未包含精确数值，系统已按原卡规则自动推演并挂载上方「⚡ 实战生效」机制，点击「规范编辑」可一键改写为标准量化描述。
+                              💡 提示：该描述未包含精确数值，系统已按规则自动推演并挂载上方「⚡ 实战生效」机制，点击「规范编辑」可一键改写为标准量化描述。
                             </div>
                           )}
                         </>
@@ -3222,7 +3222,7 @@ export const StoryView: React.FC = () => {
                               <input className="input" value={auraEditTitle} onChange={e => setAuraEditTitle(e.target.value)} />
                             </div>
                             <div>
-                              <label style={{ fontSize: 11, fontWeight: 700, display: 'block', marginBottom: 2 }}>评级（按原卡护栏）</label>
+                              <label style={{ fontSize: 11, fontWeight: 700, display: 'block', marginBottom: 2 }}>评级（按规则护栏）</label>
                               <select
                                 className="select"
                                 value={auraEditRank}
@@ -3374,7 +3374,7 @@ export const StoryView: React.FC = () => {
                                   });
                                   setCurrentSave(res.save);
                                   setEditingAuraId(null);
-                                  showToast(`已按原卡 14.5 规范保存气场「${res.aura.title}」！`);
+                                  showToast(`已按规范保存气场「${res.aura.title}」！`);
                                 } catch (err: any) {
                                   showToast(`保存气场失败：${err?.message || err}`);
                                 }

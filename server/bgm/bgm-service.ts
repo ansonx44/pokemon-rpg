@@ -456,7 +456,7 @@ const OFFICIAL_POKEMON_OST_CATALOG: OfficialCatalogEntry[] = [
     verifiedOfficial: true,
   },
 
-  // ==================== Classic Pokémon Anime Climax Vocals (Card 14.5 Spec) ====================
+  // ==================== Classic Pokémon Anime Climax Vocals (Card Spec) ====================
   {
     key: 'anime_xyz',
     id: '38689864',
@@ -595,7 +595,7 @@ const AUDIOBOOK_NOISE_RE =
 const POKEMON_STRICT_INDICATOR_RE =
   /pok[eé]mon|ポケットモンスター|ポケモン|宝可梦|寶可夢|口袋妖怪|神奇宝贝|神奇寶貝|ピカチュウ|皮卡丘|イーブイ|増田順一|增田顺一|一之瀬剛|一之濑刚|景山将太|佐藤仁美|青木森一|足立美奈子|宮崎慎二|宫崎慎二|橘田拓人|西隆宏|林ゆうき|谷口輝雄|大森滋|景山将太|松本梨香|あきよしふみえ|遊助|岡崎体育|さこ智久|マサラタウン|ニビシティ|ハナダシティ|シオンタウン|トキワのもり|ワカバタウン|ミシロタウン|フタバタウン|マサゴタウン|コトブキシティ|ハクタイシティ|カンナギタウン|ヨスガシティ|ノモセシティ|トバリシティ|ナギサシティ|カノコタウン|ヒウンシティ|ライモンシティ|アサメタウン|ミアレシティ|リリィタウン|ハウオリシティ|ハロンタウン|エンジンシティ|シュートシティ|テーブルシティ|ジムリーダー|四天王|チャンピオン|野生ポケモン|戦闘[!！]\s*(?:トレーナー|ジム|ライバル|チャンピオン|四天王|野生|伝説|ロケット団|ギンガ団|プラズマ団|フレア団|スカル団|ネモ|ボタン|ペパー|ゼロラボ|エリアゼロ)|ロケット団|ギンガ団|オーキド研究所|ポケモンセンター|番道路|ばんどうろ|チャンピオンロード|やりのはしら|テンガンざん|テンガン山|シント遺跡|めざせポケモンマスター|タイプ[:：]?ワイルド|ボルト.*遊助|ドリドリ|未来コネクション|1・2・3.*(?:after\s*the\s*rain|ポケモン)|xy&z/i;
 
-/** Card 14.5 version penalty keywords (covers, remixes, piano-only, cafe/lofi, ringtones) */
+/** Card version penalty keywords (covers, remixes, piano-only, cafe/lofi, ringtones) */
 const VERSION_PENALTY_RULES: { re: RegExp; queryExempt: RegExp; penalty: number }[] = [
   { re: /翻唱|cover|歌ってみた|feat\./i, queryExempt: /cover|翻唱|歌ってみた/i, penalty: 28 },
   { re: /remix|dj版|電音|电音|house|trap|dubstep|eurobeat|nightcore|sped\s*up|slowed/i, queryExempt: /remix|dj|nightcore/i, penalty: 32 },
@@ -756,7 +756,7 @@ function normStr(s: string): string {
     .replace(/[\s\-_!！?？.,，。·・()（）\[\]【】'"`~～:：/／&＆]/g, '');
 }
 
-/** Longest common substring length (ported from Card 14.5's Rotom BGM script) */
+/** Longest common substring length (ported from 's Rotom BGM script) */
 function lcsLen(a: string, b: string): number {
   if (!a || !b) return 0;
   const m = a.length;
@@ -804,7 +804,7 @@ function calcVersionPenalty(track: BgmTrack, rawQuery: string): number {
 }
 
 /**
- * Ported Card 14.5 scoring algorithm (LCS coverage + artist verification + version penalties + official OST boost).
+ * Ported Card scoring algorithm (LCS coverage + artist verification + version penalties + official OST boost).
  * Returns `{ total, titleMatchScore }` so callers can enforce strict minimum relevance cutoffs.
  */
 function scoreTrack(
@@ -869,7 +869,7 @@ function scoreTrack(
 
   let total = matchScore;
 
-  // Artist / composer verification (ported from Card 14.5 scorePair)
+  // Artist / composer verification (ported from Card scorePair)
   if (qa && na) {
     if (na === qa) {
       total += 65;
@@ -910,7 +910,7 @@ function getCatalogByKey(key: string): BgmTrack | null {
 
 /**
  * Location / Battle / Region -> Guaranteed Authentic Official Pokémon OST Resolver.
- * Mirrors Card 14.5's scene-aware BGM design while ensuring 100% pure Pokémon OST playback on every floor.
+ * Mirrors 's scene-aware BGM design while ensuring 100% pure Pokémon OST playback on every floor.
  */
 export function resolveLocationBgmTrack(ctx: {
   region?: string;

@@ -52,7 +52,7 @@ const BOND_OPTIONS: { id: BondCommandType; label: string; desc: string }[] = [
 ];
 
 const PHYSICS_PRESET_OPTIONS: { id: PhysicsPresetId; label: string; desc: string }[] = [
-  { id: 'clash', label: '⚔️ 正面对波', desc: '14.5 招式对抗：与对手攻击正面碰撞，势均力敌吃余波，强方直接贯通无伤' },
+  { id: 'clash', label: '⚔️ 正面对波', desc: '招式对抗：与对手攻击正面碰撞，势均力敌吃余波，强方直接贯通无伤' },
   { id: 'dive_momentum', label: '🦅 借势俯冲', desc: '借场地高低差俯冲强攻（D100 成功伤×1.25，失衡×0.75并自伤6%）' },
   { id: 'cover_dodge', label: '🧱 地形掩体', desc: '利用场地掩体缓冲（D100 成功受击×0.65/大成功完全闪避，失败×1.15）' },
   { id: 'weakpoint_strike', label: '🎯 瞄准弱点', desc: '精准打击要害部位（D100 55% 成功伤×1.35+破防，失手×0.72）' },
@@ -204,7 +204,7 @@ export const BattleView: React.FC = () => {
       <div className="page-scroll">
         <div style={{ maxWidth: 960, margin: '0 auto' }}>
           <h2 className="page-canvas-header" style={{ margin: '0 0 8px', color: 'var(--text-on-app)' }}>
-            ⚔️ 宝可梦原版向 + 14.5 特色魔改战斗舞台
+            ⚔️ 宝可梦原版向 + 特色魔改战斗舞台
           </h2>
           {!config.cheatMode ? (
             <div className="card" style={{ padding: 24, marginTop: 14, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
@@ -220,7 +220,7 @@ export const BattleView: React.FC = () => {
             <>
               <div className="card" style={{ padding: '10px 14px', marginTop: 10, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                 <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                  🔧 <strong>作弊 / 自由试炼模式已开启</strong>：可选定任意 AI 强度档位直接测试本地战术引擎与 14.5 规则：
+                  🔧 <strong>作弊 / 自由试炼模式已开启</strong>：可选定任意 AI 强度档位直接测试本地战术引擎与特色规则：
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                   <div style={{ display: 'inline-flex', gap: 4 }}>
@@ -301,7 +301,7 @@ export const BattleView: React.FC = () => {
                 <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div style={{ fontWeight: 900, fontSize: 16, color: 'var(--success)' }}>🌿 野外宝可梦遭遇战</div>
                   <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', flex: 1 }}>
-                    幽深密林动态场地 · 15% 概率遭遇自带非法强力特性的闪光异色个体 · 支持原卡 D-2 投球收服与破球递增（默认 Lv.1 野生 AI）。
+                    幽深密林动态场地 · 15% 概率遭遇自带非法强力特性的闪光异色个体 · 支持 D-2 投球收服与破球递增（默认 Lv.1 野生 AI）。
                   </div>
                   <button
                     className="btn"
@@ -989,7 +989,7 @@ export const BattleView: React.FC = () => {
                         title={
                           hasDevice
                             ? labels[mech]
-                            : `未持有【${reqItems[mech]}】：按原卡 14.5 规则，需在旅途中完成机制指引委托或击败野外异变宝可梦获得！`
+                            : `未持有【${reqItems[mech]}】：按冒险规则，需在旅途中完成机制指引委托或击败野外异变宝可梦获得！`
                         }
                         onClick={() => setSelectedMechanic(mech)}
                       >

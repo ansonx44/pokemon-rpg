@@ -65,7 +65,7 @@ export const PokedexView: React.FC = () => {
 
   const [region, setRegion] = useState('全国');
   const [collectionFilter, setCollectionFilter] = useState<'all' | 'caught' | 'seen' | 'unknown'>('all');
-  const [silhouetteMode, setSilhouetteMode] = useState(false); // false = 百科全览, true = 原卡剪影收集
+  const [silhouetteMode, setSilhouetteMode] = useState(false); // false = 百科全览, true = 剪影收集
   const [listOnly, setListOnly] = useState(false);
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('');
@@ -237,7 +237,7 @@ export const PokedexView: React.FC = () => {
         {/* Top Encyclopedia Mode Bar */}
         <div className="page-canvas-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
           <div>
-            <h2 style={{ margin: 0, color: 'var(--text-on-app)' }}>📘 宝可梦全能图鉴大百科（原卡 14.5 离线全量库）</h2>
+            <h2 style={{ margin: 0, color: 'var(--text-on-app)' }}>📘 宝可梦全能图鉴大百科</h2>
             <div style={{ fontSize: 12, color: 'var(--text-on-app-secondary)', marginTop: 2 }}>
               内置全国 + 13 大地区图鉴 · 全形态切换 · 官方叫声 · 等级能力区间 · 属性相克 · 中文进化链 · 全招式 / 特性 / 道具百科
             </div>
@@ -324,7 +324,7 @@ export const PokedexView: React.FC = () => {
                     type="button"
                     className={`btn ${silhouetteMode ? 'btn-gold' : ''}`}
                     style={{ padding: '3px 9px', fontSize: 11.5 }}
-                    title="原卡经典收集模式：未见过的宝可梦显示黑色剪影与 ？？？"
+                    title="经典收集模式：未见过的宝可梦显示黑色剪影与 ？？？"
                     onClick={() => setSilhouetteMode(true)}
                   >
                     <Trophy size={12} /> 收集剪影
@@ -846,7 +846,7 @@ export const PokedexView: React.FC = () => {
             {config.cheatMode && currentSave && (
               <div className="card" style={{ padding: 12, borderColor: 'var(--gold)' }}>
                 <div style={{ fontWeight: 800, fontSize: 13, marginBottom: 10, color: 'var(--gold)' }}>
-                  <Sparkles size={14} style={{ verticalAlign: 'middle' }} /> [作弊模式] 将此宝可梦编入当前存档队伍（支持 14.5 搭档 &amp; 非法特性）
+                  <Sparkles size={14} style={{ verticalAlign: 'middle' }} /> [作弊模式] 将此宝可梦编入当前存档队伍（支持 搭档 &amp; 非法特性）
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
                   <label style={{ fontSize: 12.5 }}>

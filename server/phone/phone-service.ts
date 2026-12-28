@@ -1119,6 +1119,10 @@ export async function refreshForumThreads(
     return { save: store.writeSave(save), added: [fallback], source: 'fallback' };
   }
 
+  const twPhoneHint =
+    store.getConfig().language === 'zh-TW'
+      ? '\n語言要求：請全程使用自然流暢的繁體中文輸出所有標題、正文、網名與回覆內容。'
+      : '';
   const sysPrompt = [
     forumType === 'mature91'
       ? '你是宝可梦世界里匿名地下社区「91论坛」的帖子生成器。风格偏向深夜匿名网友吐槽、黑市悬赏、同人八卦与里世界小道消息，有真实网感，虚构游戏论坛内容。'
@@ -1126,7 +1130,7 @@ export async function refreshForumThreads(
     '任务：结合玩家当前所在地区、地点、世界新闻、近期剧情摘要与队伍概况，生成 2~3 条带 2~4 条精彩楼层回复的新帖子。',
     '严格只输出纯 JSON 数组，不要任何多余文字或 Markdown 代码块：',
     '[{"title":"帖子标题","author":"网名(具名角色可加括号身份)","content":"主楼正文(45~120字)","tags":["标签1","标签2"],"replies":[{"author":"网友名","content":"回复内容(20~60字)"}]}]',
-  ].join('\n');
+  ].join('\n') + twPhoneHint;
 
   const userPrompt = [
     `当前板块：${board.label}（${board.desc}）`,
@@ -1211,6 +1215,10 @@ export async function generateForumReplies(
   const storyDigest = buildRecentStoryDigest(save);
   const env = save.state.environment;
 
+  const twReplyHint =
+    store.getConfig().language === 'zh-TW'
+      ? '\n語言要求：請全程使用自然流暢的繁體中文輸出所有網名與回覆內容。'
+      : '';
   const { result: res, modelUsed } = await callPhoneAiWithRetry(
     primaryAi,
     fallbackAiConfig,
@@ -1218,9 +1226,10 @@ export async function generateForumReplies(
       {
         role: 'system',
         content:
-          thread.forumType === 'mature91'
+          (thread.forumType === 'mature91'
             ? '请为以下宝可梦世界匿名「91论坛」帖子续写 2~3 条有网感、性格各异的网友跟帖回复。严格只输出纯 JSON 数组：[{"author":"匿名网名","content":"回复内容(15~75字)"}]'
-            : '请为以下宝可梦论坛帖子续写 2~3 条自然活泼、有网感的网友跟帖回复。严格只输出纯 JSON 数组：[{"author":"网名","content":"回复内容(15~75字)"}]',
+            : '请为以下宝可梦论坛帖子续写 2~3 条自然活泼、有网感的网友跟帖回复。严格只输出纯 JSON 数组：[{"author":"网名","content":"回复内容(15~75字)"}]') +
+          twReplyHint,
       },
       {
         role: 'user',
@@ -1323,6 +1332,10 @@ export async function sendPhoneChatMessage(
     .map(m => `${m.sender}: ${m.content}`)
     .join('\n');
 
+  const twChatHint =
+    store.getConfig().language === 'zh-TW'
+      ? '\n語言要求：請全程使用自然流暢的繁體中文回覆。'
+      : '';
   try {
     const { result: res } = await callPhoneAiWithRetry(
       primaryAi,
@@ -1330,9 +1343,11 @@ export async function sendPhoneChatMessage(
       [
         {
           role: 'system',
-          content: thread.isGroup
-            ? '你是宝可梦手机群聊中各位 NPC 的扮演者。请根据群成员性格、好感度和最新上下文，生成 1~3 条简短自然的手机短信回复。严格输出纯 JSON 数组：[{"sender":"角色名","content":"短信回复(10~65字)"}]'
-            : `请以宝可梦世界角色「${members[0].name}」的口吻，结合好感度与当前旅途背景，回复一条简短自然的手机短信（15~80字，直接输出回复正文，不要多余前缀）。`,
+          content:
+            (thread.isGroup
+              ? '你是宝可梦手机群聊中各位 NPC 的扮演者。请根据群成员性格、好感度和最新上下文，生成 1~3 条简短自然的手机短信回复。严格输出纯 JSON 数组：[{"sender":"角色名","content":"短信回复(10~65字)"}]'
+              : `请以宝可梦世界角色「${members[0].name}」的口吻，结合好感度与当前旅途背景，回复一条简短自然的手机短信（15~80字，直接输出回复正文，不要多余前缀）。`) +
+            twChatHint,
         },
         {
           role: 'user',

@@ -301,11 +301,11 @@ export const BoxModal: React.FC<BoxModalProps> = ({
               </strong>
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
                 {idProfile.isWildPokemon
-                  ? '原卡14.5荒野规则：主角本体固定 1 号位不可离队；超出 6 只的族群同伴自动回归巢穴休养，入巢自动回满 HP 并清除异常。'
+                  ? '荒野规则：主角本体固定 1 号位不可离队；超出 6 只的族群同伴自动回归巢穴休养，入巢自动回满 HP 并清除异常。'
                   : idProfile.isOrgMember && idProfile.orgMeta
-                    ? `原卡14.5阵营规则：非战斗状态通过${idProfile.orgMeta.name}终端随时调配战备宝可梦，入库自动回满 HP 并清除异常状态。`
-                    : '原卡14.5规则：非战斗状态随时通过手机/图鉴远程存取；存入盒子自动回满 HP 并清除异常状态。'}
-              </div>
+                    ? `阵营规则：非战斗状态通过${idProfile.orgMeta.name}终端随时调配战备宝可梦，入库自动回满 HP 并清除异常状态。`
+                    : '冒险规则：非战斗状态随时通过手机/图鉴远程存取；存入盒子自动回满 HP 并清除异常状态。'}
+)              </div>
             </div>
           </div>
 
@@ -362,7 +362,7 @@ export const BoxModal: React.FC<BoxModalProps> = ({
 
         {inBattle && (
           <div className="card" style={{ padding: '8px 12px', borderColor: 'var(--danger)', color: 'var(--danger)', fontSize: 12.5, fontWeight: 700 }}>
-            ⚔️ 当前正在对战中：按原卡规则战斗中禁含盒子，仅可浏览查看，战后即可自由存取换队！
+            ⚔️ 当前正在对战中：按规则战斗中禁含盒子，仅可浏览查看，战后即可自由存取换队！
           </div>
         )}
 

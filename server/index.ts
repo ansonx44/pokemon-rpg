@@ -324,7 +324,7 @@ function isSaveInActiveBattle(saveId: string): boolean {
 
 /**
  * Ensure every Pokemon in state.box has a valid, non-overlapping (boxIndex, boxSlot),
- * and state.boxNames has at least the default Card 14.5 box names.
+ * and state.boxNames has at least the default Card box names.
  */
 function ensureBoxLayout(state: TrainerStateSnapshot) {
   if (!Array.isArray(state.box)) state.box = [];
@@ -381,7 +381,7 @@ function findFirstFreeBoxSlot(occupied: Set<string>, preferredBox = 0): { boxInd
   return { boxIndex: startBox, boxSlot: 0 };
 }
 
-/** Card 14.5 PC Box rule: depositing restores HP to full & clears status while preserving all fields */
+/** Card PC Box rule: depositing restores HP to full & clears status while preserving all fields */
 function healPokemonForBox(mon: PokemonInstance, commandLevel: number) {
   const calc = calculatePokemonStatsSummary(mon, commandLevel);
   mon.maxHp = calc.stats.hp;
@@ -520,7 +520,7 @@ function buildSaveFromOpening(opening: OpeningConfig): GameSave {
   }
   const initialActiveAuraId = initialAuras[0]?.id || '';
 
-  // Card 14.5 identity-scaled starting commandLevel (冠军=90 / 天王=75 / 馆主=65 / 常规新手身份=15)
+  // Card identity-scaled starting commandLevel (冠军=90 / 天王=75 / 馆主=65 / 常规新手身份=15)
   const startCmdLv = getStartingCommandLevelByIdentity(opening.identityKey, opening.customIdentity || fullIdentity);
   const startBadges = /馆主|天王|冠军/.test(fullIdentity) ? ['本地区8枚徽章'] : [];
 
@@ -554,7 +554,7 @@ function buildSaveFromOpening(opening: OpeningConfig): GameSave {
     },
     party,
     box: [],
-    // Strictly follow Card 14.5: new trainers do NOT start with Mega/Z/Dynamax/Tera devices;
+    // Strictly follow : new trainers do NOT start with Mega/Z/Dynamax/Tera devices;
     // those four mechanic devices are earned during the journey (defeating wild Mega/Gmax, mechanic quests, etc.)!
     bag: opening.isPokemonSelf
       ? { oranberry: 2 }
@@ -1316,7 +1316,7 @@ app.put('/api/saves/:id/persona', (req, res) => {
   res.json({ save: store.writeSave(save), persona: target });
 });
 
-// ---------- Card 14.5 Unlocked Aura Roster Switching (From Story HUD) ----------
+// ---------- Card Unlocked Aura Roster Switching (From Story HUD) ----------
 app.put('/api/saves/:id/aura/active', (req, res) => {
   const save = store.getSave(req.params.id);
   if (!save) return res.status(404).json({ error: '存档不存在' });
@@ -1361,7 +1361,7 @@ app.delete('/api/saves/:id/aura/:auraId', (req, res) => {
   res.json({ save: store.writeSave(save) });
 });
 
-// Edit & normalize a specific unlocked aura strictly to Card 14.5 spec
+// Edit & normalize a specific unlocked aura strictly to Card spec
 app.put('/api/saves/:id/aura/:auraId', (req, res) => {
   const save = store.getSave(req.params.id);
   if (!save) return res.status(404).json({ error: '存档不存在' });
@@ -1662,7 +1662,7 @@ app.put('/api/saves/:id/party/lead', (req, res) => {
   res.json({ save: store.writeSave(save) });
 });
 
-// ---------- Card 14.5 PC Box System (Non-Battle Mobile/Pokedex Remote Access) ----------
+// ---------- Card PC Box System (Non-Battle Mobile/Pokedex Remote Access) ----------
 app.post('/api/saves/:id/box/deposit', (req, res) => {
   const save = store.getSave(req.params.id);
   if (!save) return res.status(404).json({ error: '存档不存在' });
@@ -2608,7 +2608,7 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
           target.level = bMon.level;
           target.currentHp = bMon.hp;
           target.maxHp = bMon.maxHp;
-          // Card 14.5 & Gen 9 Luxury Ball: double friendship gain on battle victory!
+          // Card & Gen 9 Luxury Ball: double friendship gain on battle victory!
           if (snap.summary.winner === 'player' || snap.summary.winner === 'caught') {
             const baseHapGain = bMon.fainted ? 0 : 3;
             const hapMult = normalizePokeballId(target.ballId || 'pokeball') === 'luxuryball' ? 2 : 1;
@@ -2816,7 +2816,7 @@ app.get('/api/diy/export', (_req, res) => {
   res.json(diyRegistry.getRegistry());
 });
 
-// ---------- Card 14.5 Phone Suite (小手机) Endpoints ----------
+// ---------- Card Phone Suite (小手机) Endpoints ----------
 app.get('/api/phone/meta', (_req, res) => {
   res.json({
     plugins: PHONE_APP_PLUGINS.filter(p => p.status !== 'reserved'),

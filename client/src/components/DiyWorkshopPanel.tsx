@@ -699,7 +699,7 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
               <div style={{ padding: 10, borderRadius: 'var(--radius-sm)', background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <label style={{ fontSize: 12, fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                   <input type="checkbox" checked={charHasAura} onChange={e => setCharHasAura(e.target.checked)} />
-                  配置专属战斗气场（原卡 14.5 规范，触发对战时真实生效）
+                  配置专属战斗气场
                 </label>
                 {charHasAura && (
                   <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '90px 1fr 1fr 90px', gap: 8 }}>

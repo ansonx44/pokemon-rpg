@@ -1445,7 +1445,7 @@ body {
   opacity: 1;
 }
 
-/* ==================== Card 14.5 PC Box System (Dual-Theme) ==================== */
+/* ==================== Card PC Box System (Dual-Theme) ==================== */
 .pc-box-layout {
   display: grid;
   grid-template-columns: 270px 1fr;
@@ -1592,7 +1592,7 @@ body {
   font-weight: 700;
 }
 
-/* ==================== Enriched Card 14.5 Pokedex & Encyclopedia Styles ==================== */
+/* ==================== Enriched Card Pokedex & Encyclopedia Styles ==================== */
 .dex-card-caught {
   border-color: rgba(52, 211, 153, 0.55) !important;
   background: linear-gradient(180deg, rgba(16, 185, 129, 0.09), var(--bg-card));
@@ -1736,7 +1736,7 @@ body {
   border: 1px solid var(--border-strong);
 }
 
-/* ==================== Card 14.5 Interactive Region Map Viewer ==================== */
+/* ==================== Card Interactive Region Map Viewer ==================== */
 .region-map-viewport {
   position: relative;
   width: 100%;
@@ -1913,7 +1913,7 @@ body {
   animation: spin 0.9s linear infinite;
 }
 
-/* ==================== Card 14.5 Full Opening Guide ==================== */
+/* ==================== Card Full Opening Guide ==================== */
 .guide-standalone-banner {
   padding: 10px 13px;
   border-radius: var(--radius-sm);
@@ -2106,7 +2106,7 @@ body {
   color: var(--text-primary);
 }
 
-/* ==================== Card 14.5 Context Boxes & Markdown Prose ==================== */
+/* ==================== Card Context Boxes & Markdown Prose ==================== */
 .story-md-paragraph {
   margin: 0 0 0.78em 0;
   word-break: break-word;
@@ -2449,7 +2449,7 @@ body {
   background: rgba(0, 0, 0, 0.36);
 }
 
-/* ==================== Card 14.5 Nearby Wild Pokemon Radar ==================== */
+/* ==================== Card Nearby Wild Pokemon Radar ==================== */
 .nearby-radar-card {
   padding: 9px 10px;
   display: flex;
@@ -3003,7 +3003,7 @@ body {
   flex-wrap: wrap;
 }
 
-/* ==================== Standardized Card 14.5 Aura Panel ==================== */
+/* ==================== Standardized Card Aura Panel ==================== */
 .aura-spec-guide {
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-color);
@@ -4644,7 +4644,7 @@ body {
   gap: 7px;
 }
 
-/* ==================== CARD 14.5 ALL-REGION BADGE CASE ==================== */
+/* ==================== CARD ALL-REGION BADGE CASE ==================== */
 .hud-badge-row {
   display: flex;
   flex-wrap: wrap;

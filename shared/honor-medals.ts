@@ -75,7 +75,7 @@ export const BADGE_GALLERY_TABS: HonorGalleryMeta[] = [
     label: '🎖️ 职业 / 组织 / 荒野护符',
     shortLabel: '路线认可',
     icon: '🎖️',
-    desc: '原卡 14.5 全路线认可：学术学徽、护育育成章、技艺奖章、秩序勋章、组织徽记与野生族群护符',
+    desc: '全路线认可：学术学徽、护育育成章、技艺奖章、秩序勋章、组织徽记与野生族群护符',
   },
   {
     id: 'memorial',
@@ -520,7 +520,7 @@ export const ALL_HONOR_MEDALS: HonorMedalDef[] = [
     subGroup: '世界级与特别殿堂荣誉',
     nameCn: '冠军巡回赛金冠奖章',
     nameEn: 'Grand Champion Invitational',
-    originCn: '原卡 14.5 · P6 全地区 32 强邀请赛',
+    originCn: 'P6 全地区 32 强邀请赛',
     giverCn: '全地区联盟联合评议会',
     descCn: '在平息彩虹火箭队危机后的 32 强全明星冠军巡回赛中留下传奇的纪念金冠。',
     shape: 'crown',
@@ -790,7 +790,7 @@ export const ALL_HONOR_MEDALS: HonorMedalDef[] = [
   },
 
   // =========================================================================
-  // 4. 原卡 14.5 职业 / 组织 / 荒野护符路线认可 (Career / Org / Wild · 27)
+  // 4. 职业 / 组织 / 荒野护符路线认可 (Career / Org / Wild · 27)
   // =========================================================================
   // --- 学术 · 学徽 ---
   {
@@ -1260,7 +1260,7 @@ export const ALL_HONOR_MEDALS: HonorMedalDef[] = [
     subGroup: '特别地区与传奇事件纪念',
     nameCn: '异世界终结者纪念章',
     nameEn: 'Rainbow Rocket Vanquisher',
-    originCn: '原卡 14.5 主线 · 瓦解彩虹火箭队',
+    originCn: '主线 · 瓦解彩虹火箭队',
     giverCn: '全地区联盟联合授勋',
     descCn: '击溃异世界坂木与跨次元阴谋、守护本世界和平的最高荣誉纪念章。',
     shape: 'star',

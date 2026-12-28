@@ -69,7 +69,7 @@ interface DifficultyProfile {
   statusWeight: number;
   /** Lookahead depth: 0 = myopic damage only, 1 = threat-aware 1-ply, 2 = full 2-ply Expectiminimax */
   lookaheadDepth: 0 | 1 | 2;
-  /** Whether AI evaluates full 14.5 aura/shield/first-hit-dodge interactions */
+  /** Whether AI evaluates full aura/shield/first-hit-dodge interactions */
   modAwareness: number; // 0..1
 }
 
@@ -368,7 +368,7 @@ export function estimateEffectiveSpeed(
   if (ab === 'surgesurfer' && ctx.battle.field.terrain === 'electricterrain') spe *= 2;
   if (mon.side.sideConditions?.['tailwind']) spe *= 2;
 
-  // 14.5 Aura speed hooks
+  // Aura speed hooks
   if (meta?.firstTurnOnField && hasAuraHook(sideAuras, 'entry_speed_x2_first_turn')) {
     spe *= 2.0;
   }
@@ -393,7 +393,7 @@ export function getEffectivePriority(
 }
 
 /**
- * High-accuracy, zero-side-effect damage & KO estimator aligned with ModdedPokemonBattle (Gen9 + 14.5 mods).
+ * High-accuracy, zero-side-effect damage & KO estimator aligned with ModdedPokemonBattle (Gen9 + mods).
  */
 export function estimateMoveDamage(
   ctx: BattleAiContext,
@@ -477,7 +477,7 @@ export function estimateMoveDamage(
   const defMaxHp = Math.max(1, opts?.assumeDefenderDynamax && !defMeta?.isDynamax ? defender.maxhp * 2 : defender.maxhp);
   const defCurHp = Math.max(1, opts?.assumeDefenderDynamax && !defMeta?.isDynamax ? defender.hp * 2 : defender.hp);
 
-  // 14.5 First-hit dodge aura check (e.g. Ash / Pikachu first hit dodge)
+  // First-hit dodge aura check (e.g. Ash / Pikachu first hit dodge)
   const blockedByFirstHitDodge = modAw > 0.5 && !opts?.ignoreFirstHitDodge && !defMeta?.firstHitDodged && hasAuraHook(defAuras, 'first_hit_dodge');
 
   if (eff === 0) {
@@ -698,7 +698,7 @@ export function estimateMoveDamage(
     if (atkAb === 'tintedlens' && eff < 1) mult *= 2.0;
     if (mv.willCrit) mult *= 1.5;
 
-    // 14.5 Mod multipliers (scaled by modAwareness so low-tier AI ignores subtleties while Gym/E4/Champ accounts for everything)
+    // Mod multipliers (scaled by modAwareness so low-tier AI ignores subtleties while Gym/E4/Champ accounts for everything)
     if (modAw > 0) {
       // Dynamic field type boosts/nerfs aligned with DYNAMIC_FIELDS
       const fieldTypeMult = DYNAMIC_FIELD_TYPE_MULT[ctx.field.id]?.[moveType];
@@ -725,7 +725,7 @@ export function estimateMoveDamage(
         mult *= 1.3;
       }
 
-      // 14.5 Legendary Boss Shield (×0.25 damage while shieldStacks > 0)
+      // Legendary Boss Shield (×0.25 damage while shieldStacks > 0)
       if ((defMeta?.shieldStacks || 0) > 0) {
         mult *= 1 - 0.75 * modAw;
       }
@@ -1158,7 +1158,7 @@ function scoreStayMoveCandidate(
     // Base damage reward (capped so overkill doesn't distort trade-offs, with accuracy baked in)
     score = Math.min(115, est.expectedCurrentHpPct) * 0.92 + Math.min(80, est.expectedPct) * 0.18;
 
-    // 14.5 First-hit dodge awareness: don't waste Z-Move or huge nuke on guaranteed dodge!
+    // First-hit dodge awareness: don't waste Z-Move or huge nuke on guaranteed dodge!
     if (est.blockedByFirstHitDodge) {
       if (mechanic === 'zmove') return { score: -150, reason: '规避对手首击闪避不浪费Z招式' };
       score = 22 + (est.effectivePriority > 0 ? 15 : 0);
@@ -1264,7 +1264,7 @@ function scoreStayMoveCandidate(
     }
   }
 
-  // ---------- 14.5 Mechanic Resource Value & Timing Gate ----------
+  // ---------- Mechanic Resource Value & Timing Gate ----------
   if (mechanic !== 'none') {
     const baseBestNoMech = estimateMoveDamage(ctx, p2Act, p1Act, moveId, ctx.opponentAuras, ctx.playerAuras, { modAwareness: modAw });
     const baseThreatNoMech = findBestAttack(ctx, p1Act, p2Act, ctx.playerAuras, ctx.opponentAuras, { modAwareness: modAw });
@@ -1470,7 +1470,7 @@ function chooseBestTeraType(ctx: BattleAiContext, p2Act: SimPokemon): string {
 }
 
 /**
- * Main entry point: decide opponent's action (move/switch + 14.5 mechanics) according to difficulty tier.
+ * Main entry point: decide opponent's action (move/switch + mechanics) according to difficulty tier.
  */
 export function decideModdedOpponentAction(ctx: BattleAiContext): AiDecisionResult {
   const p2 = ctx.battle.p2;
