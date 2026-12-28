@@ -117,12 +117,7 @@ jobs:
             SDKMGR="$(find "$SDK_ROOT" -name sdkmanager -type f 2>/dev/null | head -n 1)"
           fi
           yes | "$SDKMGR" --licenses >/dev/null 2>&1 || true
-          if "$SDKMGR" "platforms;android-37"; then
-            "$SDKMGR" "build-tools;37.0.0" || "$SDKMGR" "build-tools;36.0.0" || true
-          else
-            "$SDKMGR" "platforms;android-36" "build-tools;36.0.0"
-            sed -i 's/compileSdkVersion = 37/compileSdkVersion = 36/g; s/targetSdkVersion = 37/targetSdkVersion = 36/g' android/variables.gradle
-          fi
+          "$SDKMGR" "platforms;android-36" "build-tools;36.0.0"
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -142,7 +137,10 @@ jobs:
           ./gradlew assembleRelease --no-daemon --stacktrace -x lint -x lintVitalRelease -x lintVitalAnalyzeRelease 2>&1 | tee gradle-build.log
           STATUS=${PIPESTATUS[0]}
           if [ "$STATUS" -ne 0 ]; then
-            ERR_LINES=$(grep -E "FAILURE:|What went wrong:|Caused by:|> |error:|Could not|Execution failed" gradle-build.log | tail -n 30 | tr '\r\n' ' ' | cut -c1-1800)
+            ERR_LINES=$(sed -n '/FAILURE:/,$p' gradle-build.log | head -n 45 | tr '\r\n' ' ' | cut -c1-2500)
+            if [ -z "$ERR_LINES" ]; then
+              ERR_LINES=$(tail -n 35 gradle-build.log | tr '\r\n' ' ' | cut -c1-2500)
+            fi
             echo "::error title=Gradle Failure::${ERR_LINES}"
             exit "$STATUS"
           fi
