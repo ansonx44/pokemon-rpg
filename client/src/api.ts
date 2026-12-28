@@ -745,10 +745,13 @@ export const api = {
       { method: 'POST' },
     ),
   phoneForumRefresh: (saveId: string, forumType: PhoneForumType, boardId: PhoneForumBoardId) =>
-    req<{ save: GameSave; added: any[] }>(`/api/saves/${encodeURIComponent(saveId)}/phone/forum/refresh`, {
-      method: 'POST',
-      body: JSON.stringify({ forumType, boardId }),
-    }),
+    req<{ save: GameSave; added: any[]; source?: 'ai' | 'fallback'; modelUsed?: string }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone/forum/refresh`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ forumType, boardId }),
+      },
+    ),
   phoneForumPost: (
     saveId: string,
     payload: { forumType: PhoneForumType; boardId: PhoneForumBoardId; title: string; content: string },
@@ -763,7 +766,7 @@ export const api = {
       { method: 'POST', body: JSON.stringify({ content }) },
     ),
   phoneForumAiReplies: (saveId: string, threadId: string) =>
-    req<{ save: GameSave; thread: any }>(
+    req<{ save: GameSave; thread: any; addedCount?: number; source?: 'ai' | 'fallback' }>(
       `/api/saves/${encodeURIComponent(saveId)}/phone/forum/${encodeURIComponent(threadId)}/ai-replies`,
       { method: 'POST' },
     ),

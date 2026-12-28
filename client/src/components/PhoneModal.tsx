@@ -106,6 +106,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
   const [postTitle, setPostTitle] = useState('');
   const [postContent, setPostContent] = useState('');
   const [replyDraft, setReplyDraft] = useState('');
+  const [forumError, setForumError] = useState<string | null>(null);
 
   // Contacts & Chat state
   const [activeChatId, setActiveChatId] = useState<string | null>(null);
@@ -453,6 +454,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                       setForumType('safe');
                       setBoardId('all');
                       setOpenThreadId(null);
+                      setForumError(null);
                     }}
                   >
                     ⚡ 宝可萌大师论坛
@@ -464,6 +466,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                       setForumType('mature91');
                       setBoardId('m_all');
                       setOpenThreadId(null);
+                      setForumError(null);
                     }}
                   >
                     🌙 91 暗面论坛
@@ -484,12 +487,19 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                     disabled={busy}
                     onClick={async () => {
                       setBusy(true);
+                      setForumError(null);
                       try {
                         const res = await api.phoneForumRefresh(save.id, forumType, boardId);
                         applySave(res.save);
-                        showToast(`已刷出 ${res.added.length} 条新热帖！`);
+                        if (res.source === 'fallback') {
+                          showToast('⚠️ 未配置 AI 接口，已生成 1 条离线示例帖（配好 AI 后即可真正动态生成）');
+                        } else {
+                          showToast(`✨ AI 已结合当前剧情刷出 ${res.added.length} 条热帖！`);
+                        }
                       } catch (err: any) {
-                        showToast(err?.message || String(err));
+                        const msg = err?.message || String(err);
+                        setForumError(msg);
+                        showToast(msg);
                       } finally {
                         setBusy(false);
                       }
@@ -499,6 +509,33 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                   </button>
                 </div>
               </div>
+
+              {forumError && (
+                <div
+                  className="card"
+                  style={{
+                    padding: '8px 12px',
+                    fontSize: 12,
+                    borderColor: 'var(--danger)',
+                    color: 'var(--danger)',
+                    background: 'rgba(244, 63, 94, 0.08)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'flex-start',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ lineHeight: 1.5, wordBreak: 'break-word' }}>⚠️ {forumError}</div>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '1px 6px', fontSize: 11, flexShrink: 0 }}
+                    onClick={() => setForumError(null)}
+                  >
+                    关闭
+                  </button>
+                </div>
+              )}
 
               {/* Board Filter Strip */}
               <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
@@ -541,18 +578,35 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                       className="btn btn-primary"
                       onClick={async () => {
                         if (!postTitle.trim() || !postContent.trim()) return;
-                        const res = await api.phoneForumPost(save.id, {
-                          forumType,
-                          boardId,
-                          title: postTitle,
-                          content: postContent,
-                        });
-                        applySave(res.save);
-                        setPostTitle('');
-                        setPostContent('');
-                        setNewPostOpen(false);
-                        setOpenThreadId(res.thread.id);
-                        showToast('发帖成功！点「刷NPC跟帖」即可让网友来讨论');
+                        setForumError(null);
+                        try {
+                          const res = await api.phoneForumPost(save.id, {
+                            forumType,
+                            boardId,
+                            title: postTitle,
+                            content: postContent,
+                          });
+                          applySave(res.save);
+                          setPostTitle('');
+                          setPostContent('');
+                          setNewPostOpen(false);
+                          setOpenThreadId(res.thread.id);
+                          showToast('发帖成功！正在召唤网友围观回复…');
+                          setBusy(true);
+                          try {
+                            const repRes = await api.phoneForumAiReplies(save.id, res.thread.id);
+                            applySave(repRes.save);
+                            if (repRes.source !== 'fallback') {
+                              showToast(`✨ 收到 ${repRes.addedCount || 1} 条网友新回复！`);
+                            }
+                          } catch (repErr: any) {
+                            setForumError(`自动召唤网友跟帖失败：${repErr?.message || repErr}（可稍后点「刷 NPC 跟帖」重试）`);
+                          } finally {
+                            setBusy(false);
+                          }
+                        } catch (err: any) {
+                          setForumError(err?.message || String(err));
+                        }
                       }}
                     >
                       发布帖子
@@ -588,12 +642,19 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                         disabled={busy}
                         onClick={async () => {
                           setBusy(true);
+                          setForumError(null);
                           try {
                             const res = await api.phoneForumAiReplies(save.id, openedThread.id);
                             applySave(res.save);
-                            showToast('已刷新网友跟帖！');
+                            if (res.source === 'fallback') {
+                              showToast('⚠️ 未配置 AI 接口，已补充 1 条离线示例跟帖');
+                            } else {
+                              showToast(`✨ 刷出 ${res.addedCount || 1} 条网友新跟帖！`);
+                            }
                           } catch (err: any) {
-                            showToast(err?.message || String(err));
+                            const msg = err?.message || String(err);
+                            setForumError(msg);
+                            showToast(msg);
                           } finally {
                             setBusy(false);
                           }

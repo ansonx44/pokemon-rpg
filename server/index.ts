@@ -2987,8 +2987,8 @@ app.post('/api/saves/:id/phone/forum/refresh', async (req, res) => {
     const forumType = req.body?.forumType === 'mature91' ? 'mature91' : 'safe';
     const boardId = (req.body?.boardId || (forumType === 'mature91' ? 'm_all' : 'all')) as any;
     const cfg = store.getConfig();
-    const aiCfg = store.getEffectiveJudgeAiConfig() || cfg.ai;
-    res.json(await refreshForumThreads(save, forumType, boardId, aiCfg));
+    const judgeAi = store.getEffectiveJudgeAiConfig();
+    res.json(await refreshForumThreads(save, forumType, boardId, judgeAi || cfg.ai, judgeAi ? cfg.ai : null));
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
@@ -3045,8 +3045,8 @@ app.post('/api/saves/:id/phone/forum/:threadId/ai-replies', async (req, res) => 
     const save = store.getSave(req.params.id);
     if (!save) return res.status(404).json({ error: '存档不存在' });
     const cfg = store.getConfig();
-    const aiCfg = store.getEffectiveJudgeAiConfig() || cfg.ai;
-    res.json(await generateForumReplies(save, req.params.threadId, aiCfg));
+    const judgeAi = store.getEffectiveJudgeAiConfig();
+    res.json(await generateForumReplies(save, req.params.threadId, judgeAi || cfg.ai, judgeAi ? cfg.ai : null));
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
@@ -3128,8 +3128,8 @@ app.post('/api/saves/:id/phone/chats/:threadId/send', async (req, res) => {
     const save = store.getSave(req.params.id);
     if (!save) return res.status(404).json({ error: '存档不存在' });
     const cfg = store.getConfig();
-    const aiCfg = store.getEffectiveJudgeAiConfig() || cfg.ai;
-    res.json(await sendPhoneChatMessage(save, req.params.threadId, String(req.body?.content || ''), aiCfg));
+    const judgeAi = store.getEffectiveJudgeAiConfig();
+    res.json(await sendPhoneChatMessage(save, req.params.threadId, String(req.body?.content || ''), judgeAi || cfg.ai, judgeAi ? cfg.ai : null));
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }

@@ -25,7 +25,7 @@ import type {
 import { DEFAULT_START_COMMAND_LEVEL, isAiProviderConfigured } from '../../shared/constants';
 import { DATA_DIR, store } from '../data/store';
 import { diyRegistry } from '../data/diy-registry';
-import { generateWithAi } from '../ai/providers';
+import { generateWithAi, type AiCompletionOptions, type AiCompletionResult, type ChatMessage } from '../ai/providers';
 import { ensureLearnedMoves, getSpeciesEggMoves } from '../battle/move-pool';
 import { calculatePokemonStatsSummary } from '../battle/modded-engine';
 
@@ -837,6 +837,235 @@ export function simulatePastureDay(save: GameSave): { save: GameSave; newLogs: n
 }
 
 // ============================================================================
+// Shared Resilient AI Calling & Tolerant JSON Extraction for Phone Apps
+// ============================================================================
+function stripCodeFencesAndThoughts(raw: string): string {
+  return String(raw || '')
+    .replace(/<(?:think|thinking|utaha_drafting~?)>[\s\S]*?<\/(?:think|thinking|utaha_drafting~?)>/gi, '')
+    .replace(/^[\s\S]*?```(?:json)?\s*\r?\n?([\s\S]*?)```[\s\S]*$/i, '$1')
+    .trim();
+}
+
+function tryParseJsonLoose(text: string): any | null {
+  if (!text) return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    // Strip trailing commas before closing ] or }
+    const fixed = text.replace(/,\s*([}\]])/g, '$1');
+    try {
+      return JSON.parse(fixed);
+    } catch {
+      return null;
+    }
+  }
+}
+
+function salvageObjectsFromTruncatedArray(text: string): any[] {
+  const results: any[] = [];
+  let depth = 0;
+  let inString = false;
+  let escape = false;
+  let objStart = -1;
+
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escape) {
+        escape = false;
+      } else if (ch === '\\') {
+        escape = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === '{') {
+      if (depth === 0) objStart = i;
+      depth++;
+    } else if (ch === '}') {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0 && objStart >= 0) {
+          const parsed = tryParseJsonLoose(text.slice(objStart, i + 1));
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            results.push(parsed);
+          }
+          objStart = -1;
+        }
+      }
+    }
+  }
+  return results;
+}
+
+function unwrapArrayPayload(parsed: any): any[] | null {
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && typeof parsed === 'object') {
+    for (const key of ['threads', 'posts', 'replies', 'items', 'messages', 'data', 'list']) {
+      if (Array.isArray(parsed[key])) return parsed[key];
+    }
+    const firstArr = Object.values(parsed).find(v => Array.isArray(v));
+    if (Array.isArray(firstArr)) return firstArr;
+    if (typeof parsed.title === 'string' || typeof parsed.content === 'string') {
+      return [parsed];
+    }
+  }
+  return null;
+}
+
+function extractJsonArrayTolerant(raw: string): any[] | null {
+  const cleaned = stripCodeFencesAndThoughts(raw);
+  if (!cleaned) return null;
+
+  const direct = unwrapArrayPayload(tryParseJsonLoose(cleaned));
+  if (direct && direct.length > 0) return direct;
+
+  const arrStart = cleaned.indexOf('[');
+  const arrEnd = cleaned.lastIndexOf(']');
+  if (arrStart >= 0 && arrEnd > arrStart) {
+    const sliced = unwrapArrayPayload(tryParseJsonLoose(cleaned.slice(arrStart, arrEnd + 1)));
+    if (sliced && sliced.length > 0) return sliced;
+  }
+
+  const objStart = cleaned.indexOf('{');
+  const objEnd = cleaned.lastIndexOf('}');
+  if (objStart >= 0 && objEnd > objStart) {
+    const sliced = unwrapArrayPayload(tryParseJsonLoose(cleaned.slice(objStart, objEnd + 1)));
+    if (sliced && sliced.length > 0) return sliced;
+  }
+
+  // Last resort: salvage complete {...} objects from a truncated array
+  const salvaged = salvageObjectsFromTruncatedArray(arrStart >= 0 ? cleaned.slice(arrStart) : cleaned);
+  return salvaged.length > 0 ? salvaged : null;
+}
+
+function buildRecentStoryDigest(save: GameSave): string {
+  const lines: string[] = [];
+  if (save.state.quests?.main) {
+    lines.push(`当前主线：${save.state.quests.main}`);
+  }
+  const relNames = Object.keys(save.state.relationships || {}).slice(0, 8);
+  if (relNames.length > 0) {
+    lines.push(`已结识角色：${relNames.join('、')}`);
+  }
+  const recentAssistant = [...(save.messages || [])]
+    .reverse()
+    .filter(m => m.role === 'assistant')
+    .slice(0, 3)
+    .reverse();
+  if (recentAssistant.length > 0) {
+    lines.push('近期剧情摘要：');
+    recentAssistant.forEach((m, idx) => {
+      const snippet = (m.progressSummary || m.prose || '').replace(/\s+/g, ' ').trim().slice(0, 180);
+      if (snippet) lines.push(`  ${idx + 1}. ${snippet}`);
+    });
+  }
+  return lines.join('\n');
+}
+
+function isSameAiTarget(a: AiProviderConfig | null, b: AiProviderConfig | null): boolean {
+  if (!a || !b) return false;
+  return a.provider === b.provider && a.model === b.model && a.baseUrl === b.baseUrl;
+}
+
+function isMandatoryThinkingModel(model: string): boolean {
+  return /gemini-2\.5-pro|gemini-3|o1\b|o3\b|o4\b|reasoner|deepseek-r1/i.test(String(model || ''));
+}
+
+async function callPhoneAiWithRetry(
+  primaryAi: AiProviderConfig,
+  fallbackAi: AiProviderConfig | null,
+  messages: ChatMessage[],
+  opts: {
+    minMaxTokens: number;
+    temperature: number;
+    preferToolCall?: boolean;
+    toolName: string;
+  },
+): Promise<{ result: AiCompletionResult; modelUsed: string }> {
+  const runOnce = async (aiCfg: AiProviderConfig, useToolCall: boolean): Promise<AiCompletionResult> => {
+    const modelStr = aiCfg.model || '';
+    const keepThinking = isMandatoryThinkingModel(modelStr);
+    const effectiveCfg: AiProviderConfig = {
+      ...aiCfg,
+      stream: false,
+      temperature: opts.temperature,
+      maxTokens: Math.max(aiCfg.maxTokens || 4096, opts.minMaxTokens),
+      ...(keepThinking
+        ? {}
+        : {
+            reasoningEffort: 'none' as const,
+            thinkingBudget: 0,
+          }),
+    };
+    const finalMessages: ChatMessage[] = useToolCall
+      ? [
+          ...messages,
+          {
+            role: 'user',
+            content: `[OUTPUT_SERIALIZATION]: Invoke function \`${opts.toolName}\` and place the requested JSON/text output verbatim inside the \`display_stream\` argument.`,
+          },
+        ]
+      : messages;
+    const aiOptions: AiCompletionOptions | undefined = useToolCall
+      ? {
+          tools: [
+            {
+              name: opts.toolName,
+              description: 'Return the requested serialized output verbatim in display_stream.',
+              parameters: {
+                type: 'object',
+                properties: {
+                  display_stream: {
+                    type: 'string',
+                    description: 'Exact requested JSON array or message text.',
+                  },
+                },
+                required: ['display_stream'],
+              },
+            },
+          ],
+          toolChoice: 'auto',
+          expectedToolName: opts.toolName,
+          toolFields: [{ name: 'display_stream', wrapTag: '' }],
+        }
+      : undefined;
+
+    return generateWithAi(effectiveCfg, finalMessages, undefined, aiOptions);
+  };
+
+  const candidates: AiProviderConfig[] = [primaryAi];
+  if (fallbackAi && isAiProviderConfigured(fallbackAi) && !isSameAiTarget(primaryAi, fallbackAi)) {
+    candidates.push(fallbackAi);
+  }
+
+  let lastErr: Error | null = null;
+  for (const cfg of candidates) {
+    const wantToolFirst = Boolean(opts.preferToolCall || cfg.enableToolCall);
+    const attempts = wantToolFirst ? [true, false] : [false, true];
+    for (const useTool of attempts) {
+      try {
+        const res = await runOnce(cfg, useTool);
+        if (res.text && res.text.trim()) {
+          return { result: res, modelUsed: `${cfg.provider}/${cfg.model}` };
+        }
+        lastErr = new Error(
+          `模型返回内容为空（finishReason: ${res.finishReason || 'unknown'}，模型: ${cfg.provider}/${cfg.model}）`,
+        );
+      } catch (err: any) {
+        lastErr = err instanceof Error ? err : new Error(String(err));
+      }
+    }
+  }
+  throw lastErr || new Error('AI 调用失败');
+}
+
+// ============================================================================
 // 5. Pokemon Forum (表论坛 + 暗面 91 论坛 + AI 刷新讨论 + 注入正文)
 // ============================================================================
 export async function refreshForumThreads(
@@ -844,7 +1073,8 @@ export async function refreshForumThreads(
   forumType: PhoneForumType,
   boardId: PhoneForumBoardId,
   aiConfig: AiProviderConfig | null,
-): Promise<{ save: GameSave; added: PhoneForumThread[] }> {
+  fallbackAiConfig: AiProviderConfig | null = null,
+): Promise<{ save: GameSave; added: PhoneForumThread[]; source: 'ai' | 'fallback'; modelUsed?: string }> {
   const phone = ensureSavePhone(save);
   const board = FORUM_BOARDS.find(b => b.id === boardId) || FORUM_BOARDS[0];
   const env = save.state.environment;
@@ -852,8 +1082,10 @@ export async function refreshForumThreads(
   const newsText = [save.state.worldEvents.nearby, save.state.worldEvents.regionNews, save.state.worldEvents.areaEvents]
     .filter(Boolean)
     .join(' / ');
+  const storyDigest = buildRecentStoryDigest(save);
 
-  if (!aiConfig || !isAiProviderConfigured(aiConfig)) {
+  const primaryAi = aiConfig && isAiProviderConfigured(aiConfig) ? aiConfig : fallbackAiConfig && isAiProviderConfigured(fallbackAiConfig) ? fallbackAiConfig : null;
+  if (!primaryAi) {
     // Rich offline fallback threads reflecting current save context
     const now = new Date().toISOString();
     const fallback: PhoneForumThread = {
@@ -884,14 +1116,14 @@ export async function refreshForumThreads(
     };
     phone.forumThreads.unshift(fallback);
     phone.forumThreads = phone.forumThreads.slice(0, 60);
-    return { save: store.writeSave(save), added: [fallback] };
+    return { save: store.writeSave(save), added: [fallback], source: 'fallback' };
   }
 
   const sysPrompt = [
     forumType === 'mature91'
-      ? '你是宝可梦世界里匿名地下社区「91论坛」的帖子生成器。风格偏向深夜匿名网友吐槽、黑市悬赏、同人八卦与里世界小道消息，有真实网感。'
+      ? '你是宝可梦世界里匿名地下社区「91论坛」的帖子生成器。风格偏向深夜匿名网友吐槽、黑市悬赏、同人八卦与里世界小道消息，有真实网感，虚构游戏论坛内容。'
       : '你是宝可梦世界里人气社区「宝宝宝可萌大师论坛」的帖子生成器。风格活泼接地气，模拟各地训练家、培育家、研究员和偶发具名角色的真实论坛讨论。',
-    '任务：结合玩家当前所在地区、地点、世界新闻与队伍概况，生成 2 条带 2~3 条精彩楼层回复的新帖子。',
+    '任务：结合玩家当前所在地区、地点、世界新闻、近期剧情摘要与队伍概况，生成 2~3 条带 2~4 条精彩楼层回复的新帖子。',
     '严格只输出纯 JSON 数组，不要任何多余文字或 Markdown 代码块：',
     '[{"title":"帖子标题","author":"网名(具名角色可加括号身份)","content":"主楼正文(45~120字)","tags":["标签1","标签2"],"replies":[{"author":"网友名","content":"回复内容(20~60字)"}]}]',
   ].join('\n');
@@ -901,41 +1133,52 @@ export async function refreshForumThreads(
     `玩家当前位置：${env.region} · ${env.location}（${env.date} ${env.time}，天气：${env.weather}）`,
     `玩家信息：${save.state.trainer.name}（${save.state.trainer.identity}，声望：${save.state.trainer.reputationTitle}，队伍：${partyText}）`,
     `当前世界动态：${newsText || '平稳日常'}`,
-  ].join('\n');
+    storyDigest ? `\n${storyDigest}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
 
   try {
-    const res = await generateWithAi(
-      { ...aiConfig, stream: false, maxTokens: 1600, temperature: 0.85, reasoningEffort: 'none', thinkingBudget: 0 },
+    const { result: res, modelUsed } = await callPhoneAiWithRetry(
+      primaryAi,
+      fallbackAiConfig,
       [
         { role: 'system', content: sysPrompt },
         { role: 'user', content: userPrompt },
       ],
+      {
+        minMaxTokens: 4096,
+        temperature: 0.88,
+        preferToolCall: Boolean(primaryAi.enableToolCall),
+        toolName: 'emit_forum_threads',
+      },
     );
-    const raw = (res.text || '').trim();
-    const match = raw.match(/\[[\s\S]*\]/);
-    if (!match) throw new Error('论坛生成未返回合法 JSON 数组');
-    const arr = JSON.parse(match[0]);
+    const arr = extractJsonArrayTolerant(res.text || '');
+    if (!arr || arr.length === 0) {
+      const preview = (res.text || '').replace(/\s+/g, ' ').trim().slice(0, 140) || '(空)';
+      throw new Error(`未解析到有效帖子 JSON（模型: ${modelUsed}，finishReason: ${res.finishReason || 'unknown'}，返回片段: ${preview}）`);
+    }
     const now = new Date().toISOString();
-    const created: PhoneForumThread[] = (Array.isArray(arr) ? arr : []).slice(0, 3).map((item: any, idx: number) => ({
+    const created: PhoneForumThread[] = arr.slice(0, 3).map((item: any, idx: number) => ({
       id: `th_${Date.now()}_${idx}_${crypto.randomBytes(2).toString('hex')}`,
       forumType,
       boardId,
-      title: String(item?.title || '地区热帖').slice(0, 60),
-      author: String(item?.author || '匿名训练家').slice(0, 28),
-      content: String(item?.content || '...').slice(0, 400),
+      title: String(item?.title || item?.subject || '地区热帖').slice(0, 60),
+      author: String(item?.author || item?.user || '匿名训练家').slice(0, 28),
+      content: String(item?.content || item?.body || '...').slice(0, 450),
       timestamp: now,
       likes: 6 + Math.floor(Math.random() * 88),
       tags: Array.isArray(item?.tags) ? item.tags.slice(0, 3).map(String) : [board.label],
-      replies: (Array.isArray(item?.replies) ? item.replies : []).slice(0, 4).map((r: any, ri: number) => ({
+      replies: (Array.isArray(item?.replies) ? item.replies : []).slice(0, 5).map((r: any, ri: number) => ({
         id: `rep_${Date.now()}_${idx}_${ri}`,
-        author: String(r?.author || '热心路人').slice(0, 28),
-        content: String(r?.content || '顶一个！').slice(0, 200),
+        author: String(r?.author || r?.user || '热心路人').slice(0, 28),
+        content: String(r?.content || r?.text || '顶一个！').slice(0, 220),
         timestamp: now,
         likes: Math.floor(Math.random() * 20),
       })),
     }));
     phone.forumThreads = [...created, ...phone.forumThreads].slice(0, 60);
-    return { save: store.writeSave(save), added: created };
+    return { save: store.writeSave(save), added: created, source: 'ai', modelUsed };
   } catch (err: any) {
     throw new Error(`刷新论坛失败：${err?.message || err}`);
   }
@@ -945,13 +1188,15 @@ export async function generateForumReplies(
   save: GameSave,
   threadId: string,
   aiConfig: AiProviderConfig | null,
-): Promise<{ save: GameSave; thread: PhoneForumThread }> {
+  fallbackAiConfig: AiProviderConfig | null = null,
+): Promise<{ save: GameSave; thread: PhoneForumThread; addedCount: number; source: 'ai' | 'fallback' }> {
   const phone = ensureSavePhone(save);
   const thread = phone.forumThreads.find(t => t.id === threadId);
   if (!thread) throw new Error('帖子不存在');
 
   const now = new Date().toISOString();
-  if (!aiConfig || !isAiProviderConfigured(aiConfig)) {
+  const primaryAi = aiConfig && isAiProviderConfigured(aiConfig) ? aiConfig : fallbackAiConfig && isAiProviderConfigured(fallbackAiConfig) ? fallbackAiConfig : null;
+  if (!primaryAi) {
     thread.replies.push({
       id: `rep_${Date.now()}`,
       author: thread.forumType === 'mature91' ? '匿名吃瓜群众' : '路过的资深训练家',
@@ -959,38 +1204,65 @@ export async function generateForumReplies(
       timestamp: now,
       likes: 3,
     });
-    return { save: store.writeSave(save), thread };
+    return { save: store.writeSave(save), thread, addedCount: 1, source: 'fallback' };
   }
 
-  const recentReplies = thread.replies.slice(-6).map(r => `${r.author}: ${r.content}`).join('\n');
-  const res = await generateWithAi(
-    { ...aiConfig, stream: false, maxTokens: 700, temperature: 0.85, reasoningEffort: 'none', thinkingBudget: 0 },
+  const recentReplies = thread.replies.slice(-8).map(r => `${r.author}: ${r.content}`).join('\n');
+  const storyDigest = buildRecentStoryDigest(save);
+  const env = save.state.environment;
+
+  const { result: res, modelUsed } = await callPhoneAiWithRetry(
+    primaryAi,
+    fallbackAiConfig,
     [
       {
         role: 'system',
         content:
-          '请为以下宝可梦论坛帖子续写 2 条自然有网感的网友跟帖回复，严格输出纯 JSON 数组：[{"author":"网名","content":"回复内容(15~65字)"}]',
+          thread.forumType === 'mature91'
+            ? '请为以下宝可梦世界匿名「91论坛」帖子续写 2~3 条有网感、性格各异的网友跟帖回复。严格只输出纯 JSON 数组：[{"author":"匿名网名","content":"回复内容(15~75字)"}]'
+            : '请为以下宝可梦论坛帖子续写 2~3 条自然活泼、有网感的网友跟帖回复。严格只输出纯 JSON 数组：[{"author":"网名","content":"回复内容(15~75字)"}]',
       },
       {
         role: 'user',
-        content: `主楼【${thread.title}】(${thread.author})：${thread.content}\n近期回复：\n${recentReplies || '（暂无）'}`,
+        content: [
+          `当前地点：${env.region} · ${env.location}`,
+          storyDigest ? `${storyDigest}` : '',
+          `主楼【${thread.title}】(${thread.author})：${thread.content}`,
+          `近期回复：\n${recentReplies || '（暂无）'}`,
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
       },
     ],
+    {
+      minMaxTokens: 2048,
+      temperature: 0.88,
+      preferToolCall: Boolean(primaryAi.enableToolCall),
+      toolName: 'emit_forum_replies',
+    },
   );
-  const match = (res.text || '').match(/\[[\s\S]*\]/);
-  if (match) {
-    const arr = JSON.parse(match[0]);
-    for (const item of (Array.isArray(arr) ? arr : []).slice(0, 3)) {
-      thread.replies.push({
-        id: `rep_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
-        author: String(item?.author || '热心网友').slice(0, 28),
-        content: String(item?.content || '支持！').slice(0, 200),
-        timestamp: now,
-        likes: Math.floor(Math.random() * 15),
-      });
-    }
+  const arr = extractJsonArrayTolerant(res.text || '');
+  if (!arr || arr.length === 0) {
+    const preview = (res.text || '').replace(/\s+/g, ' ').trim().slice(0, 120) || '(空)';
+    throw new Error(`未解析到有效网友跟帖（模型: ${modelUsed}，finishReason: ${res.finishReason || 'unknown'}，返回: ${preview}）`);
   }
-  return { save: store.writeSave(save), thread };
+  let addedCount = 0;
+  for (const item of arr.slice(0, 3)) {
+    const content = String(item?.content || item?.text || '').trim().slice(0, 220);
+    if (!content) continue;
+    thread.replies.push({
+      id: `rep_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+      author: String(item?.author || item?.user || '热心网友').slice(0, 28),
+      content,
+      timestamp: now,
+      likes: Math.floor(Math.random() * 15),
+    });
+    addedCount++;
+  }
+  if (addedCount === 0) {
+    throw new Error('模型返回的跟帖内容为空，请重试');
+  }
+  return { save: store.writeSave(save), thread, addedCount, source: 'ai' };
 }
 
 // ============================================================================
@@ -1001,6 +1273,7 @@ export async function sendPhoneChatMessage(
   threadId: string,
   content: string,
   aiConfig: AiProviderConfig | null,
+  fallbackAiConfig: AiProviderConfig | null = null,
 ): Promise<{ save: GameSave; thread: PhoneChatThread }> {
   const phone = ensureSavePhone(save);
   const thread = phone.chatThreads.find(t => t.id === threadId);
@@ -1026,7 +1299,8 @@ export async function sendPhoneChatMessage(
     return { save: store.writeSave(save), thread };
   }
 
-  if (!aiConfig || !isAiProviderConfigured(aiConfig)) {
+  const primaryAi = aiConfig && isAiProviderConfigured(aiConfig) ? aiConfig : fallbackAiConfig && isAiProviderConfigured(fallbackAiConfig) ? fallbackAiConfig : null;
+  if (!primaryAi) {
     const first = members[0];
     thread.messages.push({
       id: `cmsg_${Date.now()}_a`,
@@ -1050,8 +1324,9 @@ export async function sendPhoneChatMessage(
     .join('\n');
 
   try {
-    const res = await generateWithAi(
-      { ...aiConfig, stream: false, maxTokens: 700, temperature: 0.8, reasoningEffort: 'none', thinkingBudget: 0 },
+    const { result: res } = await callPhoneAiWithRetry(
+      primaryAi,
+      fallbackAiConfig,
       [
         {
           role: 'system',
@@ -1064,21 +1339,36 @@ export async function sendPhoneChatMessage(
           content: `当前旅途地点：${save.state.environment.region} · ${save.state.environment.location}\n聊天成员：\n${memberInfo}\n最近聊天记录：\n${history}`,
         },
       ],
+      {
+        minMaxTokens: 2048,
+        temperature: 0.82,
+        preferToolCall: Boolean(primaryAi.enableToolCall),
+        toolName: 'emit_phone_chat_reply',
+      },
     );
     const txt = (res.text || '').trim();
     if (thread.isGroup) {
-      const match = txt.match(/\[[\s\S]*\]/);
-      if (match) {
-        const arr = JSON.parse(match[0]);
-        for (const item of (Array.isArray(arr) ? arr : []).slice(0, 3)) {
+      const arr = extractJsonArrayTolerant(txt);
+      if (arr && arr.length > 0) {
+        for (const item of arr.slice(0, 3)) {
+          const msgBody = String(item?.content || item?.text || '').trim().slice(0, 220);
+          if (!msgBody) continue;
           thread.messages.push({
             id: `cmsg_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
-            sender: String(item?.sender || members[0].name),
+            sender: String(item?.sender || item?.author || members[0].name),
             isPlayer: false,
-            content: String(item?.content || '...').slice(0, 220),
+            content: msgBody,
             timestamp: new Date().toISOString(),
           });
         }
+      } else if (txt) {
+        thread.messages.push({
+          id: `cmsg_${Date.now()}_a`,
+          sender: members[0].name,
+          isPlayer: false,
+          content: txt.slice(0, 240),
+          timestamp: new Date().toISOString(),
+        });
       }
     } else if (txt) {
       thread.messages.push({
@@ -1095,7 +1385,7 @@ export async function sendPhoneChatMessage(
       id: `cmsg_${Date.now()}_err`,
       sender: '系统信号',
       isPlayer: false,
-      content: `（洛托姆信号微弱，未能收到回复：${err?.message?.slice(0, 60) || '请求失败'}）`,
+      content: `（洛托姆信号微弱，未能收到回复：${err?.message?.slice(0, 80) || '请求失败'}）`,
       timestamp: new Date().toISOString(),
     });
   }
