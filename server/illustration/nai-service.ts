@@ -683,17 +683,18 @@ export function extractMainPresetJailbreakMessages(appConfig: AppConfig): ChatMe
   try {
     const pack = getPresetPack(appConfig.activePresetId);
     if (!pack || !Array.isArray(pack.blocks)) return [];
+    const localVars: Record<string, string> = {};
     const out: ChatMessage[] = [];
     for (const b of pack.blocks) {
       if (!b.enabled) continue;
-      const content = String(b.content || '').trim();
-      if (!content) continue;
-      // Never inject story prose/state_patch/options formatting rules into illustration director!
+      const rawContent = String(b.content || '').trim();
+      if (!rawContent) continue;
+      // Never inject story prose/state_patch/options formatting rules into illustration director or phone apps!
       if (b.category === 'output') continue;
-      if (/<(?:state_patch|gametxt|options|action_options|battle_trigger|special_status|recorder_output)\b/i.test(content)) {
+      if (/<(?:state_patch|gametxt|options|action_options|battle_trigger|special_status|recorder_output)\b/i.test(rawContent)) {
         continue;
       }
-      if (/正文字数|不少于\s*\d+\s*字|状态栏格式|选项生成/i.test(b.name + '\n' + content.slice(0, 240))) {
+      if (/正文字数|不少于\s*\d+\s*字|状态栏格式|选项生成/i.test(b.name + '\n' + rawContent.slice(0, 240))) {
         continue;
       }
       const isFramingOrJb =
@@ -703,6 +704,31 @@ export function extractMainPresetJailbreakMessages(appConfig: AppConfig): ChatMe
           b.name,
         );
       if (!isFramingOrJb) continue;
+      // Strip preset comments and evaluate setvar/getvar macros cleanly across blocks
+      let content = stripPresetComments(rawContent);
+      if (!content) continue;
+      content = content.replace(
+        /(?:\{@setvar::([^:@]+)::([\s\S]*?)@\}|\{\{setvar::([^:}]+)::([\s\S]*?)\}\})/g,
+        (_m, n1: string | undefined, v1: string | undefined, n2: string | undefined, v2: string | undefined) => {
+          const name = String(n1 || n2 || '').trim();
+          const val = v1 !== undefined ? v1 : v2 !== undefined ? v2 : '';
+          if (name) localVars[name] = val.trim();
+          return '';
+        },
+      );
+      for (let round = 0; round < 3; round++) {
+        const prev = content;
+        content = content.replace(
+          /(?:\{@getvar::([^@]+)@\}|\{\{getvar::([^}]+)\}\})/g,
+          (_m, n1: string | undefined, n2: string | undefined) => {
+            const name = String(n1 || n2 || '').trim();
+            return name in localVars ? localVars[name] : '';
+          },
+        );
+        if (content === prev) break;
+      }
+      content = content.replace(/(\r?\n){3,}/g, '$1$1').trim();
+      if (!content) continue;
       const role: ChatMessage['role'] =
         b.role === 'assistant' || b.role === 'user' ? b.role : 'system';
       out.push({ role, content });
