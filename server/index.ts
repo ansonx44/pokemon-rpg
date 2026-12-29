@@ -102,6 +102,7 @@ import {
 import {
   CURATED_POKEMON_TRACKS,
   LOCAL_BGM_DIR,
+  autoSelectStoryFloorBgm,
   isAllowedAudioProxyUrl,
   listLocalBgmTracks,
   resolveBgmForPlay,
@@ -118,6 +119,7 @@ import {
   inspectWorldbookEntries,
   parseAiStoryOutput,
   previewSystemPrompt,
+  refreshNearbyPokemonForFloor,
   repairSaveMessagesIfNeeded,
   scanLocalNearbyPokemon,
   syncWildTotemBossStatus,
@@ -140,7 +142,7 @@ function buildStoryToolCallPayload(
   const toolName = 'emit_rpg_story_turn';
   const directive: ChatMessage = {
     role: 'user',
-    content: `[OUTPUT_SERIALIZATION]: Please invoke the function \`${toolName}\` and place the complete RPG response (including full narrative prose and all trailing structured tags such as \`<options>\`, \`<bgm>\`, \`<battle_trigger>\`, and \`<state_patch>\`) verbatim inside the \`display_stream\` argument.`,
+    content: `[OUTPUT_SERIALIZATION]: Please invoke the function \`${toolName}\` and place the complete RPG response (including full narrative prose and all trailing structured tags such as \`<options>\`, \`<battle_trigger>\`, and \`<state_patch>\`) verbatim inside the \`display_stream\` argument.`,
   };
   return {
     messages: [...messages, directive],
@@ -158,7 +160,7 @@ function buildStoryToolCallPayload(
               },
               display_stream: {
                 type: 'string',
-                description: 'Complete RPG story prose plus trailing <options>, <bgm>, <battle_trigger>, and <state_patch> tags.',
+                description: 'Complete RPG story prose plus trailing <options>, <battle_trigger>, and <state_patch> tags.',
               },
             },
             required: ['display_stream'],
@@ -2292,7 +2294,7 @@ app.post('/api/story/turn', async (req, res) => {
 
   const cfg = store.getConfig();
   const activePack = getPresetPack(cfg.activePresetId);
-  const turnDiceSequence = generateTurnDiceSequence(24);
+  const turnDiceSequence = generateTurnDiceSequence(12);
   const promptMessages = buildStoryPromptMessages(
     save,
     userInput.trim(),
@@ -2339,19 +2341,24 @@ app.post('/api/story/turn', async (req, res) => {
       prose: parsed.prose,
       patch: statePatch,
     });
-    // Auto-refresh nearby wild Pokémon on every story floor when AI omits nearbyPokemon or repeats an identical list
-    const prevNearbySig = (save.state.nearbyPokemon || []).map(p => `${p.speciesId}:${p.level}:${p.status}`).join('|');
-    const curNearbySig = (updatedState.nearbyPokemon || []).map(p => `${p.speciesId}:${p.level}:${p.status}`).join('|');
-    const aiProvidedFreshNearby =
-      Array.isArray(statePatch?.nearbyPokemon) &&
-      statePatch!.nearbyPokemon!.length > 0 &&
-      curNearbySig !== prevNearbySig;
-    if (!aiProvidedFreshNearby) {
-      updatedState.nearbyPokemon = scanLocalNearbyPokemon(updatedState);
-    }
+    // 100% Script-driven Poké-Radar ecology refresh + prose wild Pokémon pinning
+    updatedState.nearbyPokemon = refreshNearbyPokemonForFloor(updatedState, parsed.prose);
 
     const stateBeforeTurn = JSON.parse(JSON.stringify(save.state)) as TrainerStateSnapshot;
     const battleBeforeTurn = save.lastBattleSummary ? JSON.parse(JSON.stringify(save.lastBattleSummary)) : null;
+
+    // 100% Script-driven Story Floor BGM routing (zero LLM tokens, 100% verified official Pokémon OST)
+    if (!parsed.bgm) {
+      parsed.bgm = autoSelectStoryFloorBgm({
+        region: updatedState.environment.region,
+        location: updatedState.environment.location,
+        time: updatedState.environment.time,
+        prose: parsed.prose,
+        lastBattleKind: battleBeforeTurn?.battleKind ?? null,
+        lastBattleWinner: battleBeforeTurn?.winner ?? null,
+        badgesAddedCount: statePatch?.badgesAdd?.length || 0,
+      }).bgmTag;
+    }
 
     const userMsg = {
       id: `msg_${Date.now()}_u`,
@@ -2514,7 +2521,7 @@ app.post('/api/story/regenerate', async (req, res) => {
 
   const cfg = store.getConfig();
   const activePack = getPresetPack(cfg.activePresetId);
-  const turnDiceSequence = generateTurnDiceSequence(24);
+  const turnDiceSequence = generateTurnDiceSequence(12);
   const promptMessages = buildStoryPromptMessages(
     workingSave,
     userInput,
@@ -2558,14 +2565,20 @@ app.post('/api/story/regenerate', async (req, res) => {
       prose: parsed.prose,
       patch: statePatch,
     });
-    const prevRegenNearbySig = (baseState.nearbyPokemon || []).map(p => `${p.speciesId}:${p.level}:${p.status}`).join('|');
-    const curRegenNearbySig = (updatedState.nearbyPokemon || []).map(p => `${p.speciesId}:${p.level}:${p.status}`).join('|');
-    const aiProvidedFreshRegenNearby =
-      Array.isArray(statePatch?.nearbyPokemon) &&
-      statePatch!.nearbyPokemon!.length > 0 &&
-      curRegenNearbySig !== prevRegenNearbySig;
-    if (!aiProvidedFreshRegenNearby) {
-      updatedState.nearbyPokemon = scanLocalNearbyPokemon(updatedState);
+    // 100% Script-driven Poké-Radar ecology refresh + prose wild Pokémon pinning
+    updatedState.nearbyPokemon = refreshNearbyPokemonForFloor(updatedState, parsed.prose);
+
+    // 100% Script-driven Story Floor BGM routing
+    if (!parsed.bgm) {
+      parsed.bgm = autoSelectStoryFloorBgm({
+        region: updatedState.environment.region,
+        location: updatedState.environment.location,
+        time: updatedState.environment.time,
+        prose: parsed.prose,
+        lastBattleKind: baseLastBattle?.battleKind ?? null,
+        lastBattleWinner: baseLastBattle?.winner ?? null,
+        badgesAddedCount: statePatch?.badgesAdd?.length || 0,
+      }).bgmTag;
     }
 
     const isAbnormalFinish =

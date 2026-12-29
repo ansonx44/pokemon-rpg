@@ -29,6 +29,7 @@ import {
   getPartnerTierByCommandLevel,
   getPartnerTierLabelCn,
   getRainbowRocketPhaseByCmd,
+  getUnlockedMechanicsFromBag,
   normalizeAuraSpec,
   resolveTrainerAuras,
 } from '../../shared/constants';
@@ -38,7 +39,7 @@ import { resolveIdentityUiProfile } from '../../shared/identity-ui';
 import { OFFICIAL_TRAINER_ROSTER } from '../../shared/trainers-roster';
 import { store } from '../data/store';
 import { diyRegistry } from '../data/diy-registry';
-import { getNearbyEcologyHintForPrompt, scanEcologyNearbyPokemon } from '../data/nearby-encounters';
+import { matchLocationEncounter, scanEcologyNearbyPokemon } from '../data/nearby-encounters';
 import type { ChatMessage } from '../ai/providers';
 import { sanitizePromptForStandalone } from './preset-manager';
 import { StMacroContext } from './macro-eval';
@@ -286,18 +287,121 @@ export const LEGACY_BATTLE_WORLDBOOK_BLACKLIST = new Set([
   '[机制] 极巨化',
   '[机制] 太晶化',
   '文风（二改预设已经缝了，别的预设最好也弄进预设）',
+  '[mvu_plot] 宝可梦bgm',
+  '[角色] —核心人物开始—',
+  '[角色] —核心人物结束—',
 ]);
 
+/** Core baseline entries that truly remain unconditional every turn */
 export const ALWAYS_INCLUDE_WORLDBOOK_COMMENTS = new Set([
   '[核心] 世界规则（通用）',
   '[核心] {{user}}失败协议',
   '[核心] 世界局势（彩虹火箭队）',
   '[核心] 个人系统',
-  '[mvu_plot] [核心]非战斗判定',
-  '[核心] 地区交通',
-  '[mvu_plot] [随机] 随机城市/npc事件遭遇',
-  '[mvu_plot] [随机] 随机野外/宝可梦遭遇',
 ]);
+
+/**
+ * Entries that were formerly marked `constant: true` in the card worldbook,
+ * now upgraded to Context-Aware Conditional Rule Mounting so irrelevant rulebooks sleep automatically!
+ */
+const CONDITIONAL_WORLDBOOK_COMMENTS = new Set([
+  '[mvu_plot] [主线] 彩虹火箭队',
+  '[mvu_plot] [随机] 随机野外/宝可梦遭遇',
+  '[mvu_plot] [随机] 随机城市/npc事件遭遇',
+  '[核心] 地区交通',
+  '[核心] 实力定档',
+  '[mvu_plot] [核心]非战斗判定',
+]);
+
+function evaluateConditionalWorldbookRule(
+  comment: string,
+  save: GameSave | null | undefined,
+  probeText: string,
+  corpus: string,
+): { active: boolean; reasonTag?: string } {
+  if (!save) {
+    return { active: true, reasonTag: '条件:默认预览' };
+  }
+  const state = save.state;
+  const cmdLv = state.trainer?.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
+  const loc = state.environment?.location || '';
+  const region = state.environment?.region || '';
+  const lastProseTail = (save.messages.slice(-1)[0]?.prose || '').slice(-360);
+  const immediateWindow = [loc, probeText || '', lastProseTail].join('\n');
+
+  if (comment === '[mvu_plot] [主线] 彩虹火箭队') {
+    const rrWindow = [
+      loc,
+      ...(state.quests?.legend || []),
+      probeText || '',
+      save.messages.slice(-1)[0]?.prose || '',
+    ].join('\n');
+    const hit =
+      cmdLv >= 45 ||
+      /彩虹火箭队|异世界|坂木|赤日|赤焰松|水梧桐|魁奇思|弗拉达利|古兹马|露莎米奈/.test(rrWindow);
+    return hit ? { active: true, reasonTag: '条件:彩虹火箭队主线' } : { active: false };
+  }
+
+  if (comment === '[mvu_plot] [随机] 随机野外/宝可梦遭遇' || comment === '[mvu_plot] [随机] 随机城市/npc事件遭遇') {
+    const { biome } = matchLocationEncounter(state);
+    const isStrictIndoorOrCity =
+      biome === 'urban_town' ||
+      /(?:宝可梦中心|精灵中心|商店|百货|道馆|研究所|实验室|学院|酒店|旅馆|餐厅|咖啡|车站|机场|会场|大厦|住宅|家里)/.test(
+        loc,
+      );
+    // Only check player's current input `probeText` for transition intent (avoid matching city prefix in "黑金市·黑金炭坑")
+    const inputHeadingToWild =
+      /(?:号道路|番道路|森林|洞窟|山洞|矿坑|炭坑|矿道|闸口|山路|原野|草丛|湖畔|海岸|海滩|荒野|秘境|遗迹|野外|下矿|出城)/.test(
+        probeText || '',
+      );
+    const inputHeadingToTown =
+      /(?:进城|回城|宝可梦中心|精灵中心|商店|百货|道馆|研究所|学院|会场|港口|酒店|商业街)/.test(
+        probeText || '',
+      );
+
+    if (comment === '[mvu_plot] [随机] 随机野外/宝可梦遭遇') {
+      const active = !isStrictIndoorOrCity || inputHeadingToWild;
+      return active ? { active: true, reasonTag: '场景:野外生态' } : { active: false };
+    }
+    const active = isStrictIndoorOrCity || inputHeadingToTown;
+    return active ? { active: true, reasonTag: '场景:城镇设施' } : { active: false };
+  }
+
+  if (comment === '[核心] 地区交通') {
+    const travelCue =
+      /(?:乘船|坐船|渡轮|游轮|客轮|港口|码头|机场|航班|飞机|列车|火车|磁浮|跨区|换地区|跨海)/.test(
+        `${loc}\n${probeText}`,
+      );
+    const otherRegions = [
+      '关都', '城都', '丰缘', '神奥', '合众', '卡洛斯', '阿罗拉', '伽勒尔', '帕底亚',
+      '橘子群岛', '欧雷', '水都', '奥多马雷', '风来城', '欧鲁德朗',
+    ].filter(r => !region.includes(r));
+    const mentionsOtherRegion = otherRegions.some(r => `${loc}\n${probeText}`.includes(r));
+    return travelCue || mentionsOtherRegion
+      ? { active: true, reasonTag: '场景:跨区交通' }
+      : { active: false };
+  }
+
+  if (comment === '[核心] 实力定档') {
+    // Only wake up on post-battle turn or immediate battle/gym/league/legendary confrontation (do NOT trigger on dormant questMain text!)
+    const battleOrTierCue =
+      Boolean(save.lastBattleSummary) ||
+      /(?:挑战|对战|战斗|开战|迎战|切磋|试炼|大考验|道馆|馆主|四天王|天王|冠军|联盟大会|大赛|劲敌|神兽|传说宝可梦|霸主)/.test(
+        immediateWindow,
+      );
+    return battleOrTierCue ? { active: true, reasonTag: '场景:对战定级' } : { active: false };
+  }
+
+  if (comment === '[mvu_plot] [核心]非战斗判定') {
+    // Skip non-combat D100 formula sheet on pure post-battle canon narration turns
+    if (save.lastBattleSummary && /战斗已按真实战报结束/.test(probeText)) {
+      return { active: false };
+    }
+    return { active: true, reasonTag: '场景:非战斗检定' };
+  }
+
+  return { active: true, reasonTag: '条件:常驻' };
+}
 
 function classifyWorldbookCategory(comment: string): string {
   const c = (comment || '').trim();
@@ -478,8 +582,14 @@ export function inspectWorldbookEntries(
     const defaultEnabled = Boolean(item.enabled);
     const effectiveEnabled = ov?.enabled !== undefined ? Boolean(ov.enabled) : defaultEnabled;
     const isStrippedLegacy = !isCustom && stripLegacyBattle && LEGACY_BATTLE_WORLDBOOK_BLACKLIST.has(item.comment);
+    const isConditionalRule =
+      !isCustom &&
+      !isStrippedLegacy &&
+      ov?.constant === undefined &&
+      CONDITIONAL_WORLDBOOK_COMMENTS.has(item.comment);
     const isConstant =
       !isStrippedLegacy &&
+      !isConditionalRule &&
       (ov?.constant !== undefined
         ? Boolean(ov.constant)
         : Boolean(item.constant) || ALWAYS_INCLUDE_WORLDBOOK_COMMENTS.has(item.comment));
@@ -488,7 +598,10 @@ export function inspectWorldbookEntries(
     let strippedReason: string | undefined;
     if (isStrippedLegacy) {
       triggerMode = 'stripped_legacy';
-      strippedReason = '已由独立版魔改 @pkmn/sim 回合制战斗引擎与内置真随机骰接管，自动剥离以避免 AI 重复手算或输出旧 MVU 补丁。';
+      strippedReason =
+        item.comment === '[mvu_plot] 宝可梦bgm'
+          ? '已由本地洛托姆智能场景配乐脚本 0-Token 自动切歌接管，免除 AI 点歌消耗与错曲解析失败。'
+          : '已由独立版魔改 @pkmn/sim 回合制战斗引擎与内置真随机骰接管，自动剥离以避免 AI 重复手算或输出旧 MVU 补丁。';
       strippedCount++;
     } else if (isConstant) {
       triggerMode = 'constant';
@@ -499,9 +612,31 @@ export function inspectWorldbookEntries(
 
     if (effectiveEnabled && !isStrippedLegacy) enabledCount++;
 
+    const condEval =
+      effectiveEnabled && isConditionalRule
+        ? evaluateConditionalWorldbookRule(item.comment, save, probeText, corpus)
+        : null;
+
+    // Prevent unencountered 6,000-char DLC/DIY characters from waking up prematurely just because `quests.main` mentions their future city!
+    // Location-only keys on DIY/DLC characters require the player's CURRENT location or current input to match; character-name keys match full corpus.
+    const isDiyChar = id.startsWith('diy_char_');
+    const immediateLocCorpus = save
+      ? `${save.state.environment?.region || ''}\n${save.state.environment?.location || ''}\n${probeText}\n${Object.keys(save.state.relationships || {}).join('\n')}`
+      : corpus;
+
     const matchedKeys =
       effectiveEnabled && !isStrippedLegacy && !isConstant
-        ? keys.filter(k => k.length >= 2 && corpus.includes(k))
+        ? isConditionalRule
+          ? condEval?.active && condEval.reasonTag
+            ? [condEval.reasonTag]
+            : []
+          : keys.filter(k => {
+              if (k.length < 2 || !corpus.includes(k)) return false;
+              if (isDiyChar && /(?:市|镇|城|村|岛|地区|道路|森林|道馆)$/.test(k)) {
+                return immediateLocCorpus.includes(k);
+              }
+              return true;
+            })
         : [];
 
     const cleanedContent = cleanWorldbookBody(comment, rawContent, stripLegacyBattle, userName, save);
@@ -509,6 +644,8 @@ export function inspectWorldbookEntries(
     if (effectiveEnabled && !isStrippedLegacy && cleanedContent) {
       if (isConstant) {
         matchedInCurrentSave = true;
+      } else if (isConditionalRule) {
+        matchedInCurrentSave = Boolean(condEval?.active);
       } else if (matchedKeys.length > 0 && dynamicSelected < 12) {
         matchedInCurrentSave = true;
         dynamicSelected++;
@@ -605,7 +742,83 @@ function buildMandatoryBattleCanonBlock(lastBattle: BattleSummary): string {
     .join('\n');
 }
 
-function formatTrainerStateForPrompt(save: GameSave, lastBattle?: BattleSummary | null): string {
+/**
+ * Dynamically builds the Engine Core Division protocol tailored to the player's CURRENT state & turn context,
+ * mounting post-battle rules, starter aura generation specs, mechanic unlock hints, and partyAdd rules ONLY when relevant!
+ */
+export function buildDynamicEngineDivisionContent(
+  save: GameSave,
+  userInput: string,
+  lastBattle?: BattleSummary | null,
+): string {
+  const state = save.state;
+  const { list: auraList } = resolveTrainerAuras(state.trainer);
+  const unlockedMech = getUnlockedMechanicsFromBag(state.bag);
+  const allMechanicsUnlocked =
+    unlockedMech.mega && unlockedMech.zmove && unlockedMech.dynamax && unlockedMech.tera;
+  const recentProse = save.messages.slice(-1)[0]?.prose || '';
+  const turnContext = `${state.environment.location}\n${state.quests.main || ''}\n${userInput}\n${recentProse}`;
+
+  const needPostBattleRule = Boolean(lastBattle);
+  const needAuraGenRule =
+    auraList.length === 0 || /(?:气场|觉醒气场|新气场|气场晋升|气场升级)/.test(userInput);
+  const needMechanicUnlockRule =
+    !allMechanicsUnlocked &&
+    (Boolean(lastBattle && (lastBattle.usedMechanics?.opponent?.length || 0) > 0) ||
+      /(?:Mega|超级进化|钥石|手镯|极巨|腕带|太晶|Z招式|Z强力手环|Z纯晶|异变|霸主)/i.test(turnContext));
+  const needPartyAddDetailRule =
+    state.party.length === 0 ||
+    /(?:初始宝可梦|领养|领取|赠予|赠送|孵化|破壳|收服|交换|复活化石|研究所|博士)/.test(turnContext);
+
+  const lines: string[] = [
+    '【独立前端核心职责分工（最高优先级，覆盖一切旧版酒馆战斗手算规则）】：',
+    '1. 宝可梦对战数值（六维/伤害/克制/气场/神兽护盾/捕获率/经验升级）、附近野生宝可梦生态雷达与剧情 BGM 配乐均已由本地程序脚本全权接管！严禁手算战斗伤害/HP，严禁输出旧版⚔️战斗判定框或 Step A~G，也无需输出 `<bgm>` 标签或 `nearbyPokemon` 字段。',
+    '2. 进入宝可梦对战（野外遭遇/训练家/馆主/天王/冠军/反派/神兽挑战）时，停在双方派出宝可梦的对峙瞬间，在正文最末尾（思考区之外）输出 `<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","opponentName":"对手名","opponentTitle":"称号","fieldId":"standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street|rocky_cave|open_ocean|lake_river|scorching_desert|flower_meadow|power_plant|toxic_swamp|haunted_manor","targetInWater":false,"isDarkOrCave":false,"speciesIds":["pikachu"],"levels":[18],"reason":"开战缘由"}</battle_trigger>`（仅对手在水中/水面时 `targetInWater:true`；仅洞窟/暗处/夜晚时 `isDarkOrCave:true`）。',
+  ];
+
+  if (needPostBattleRule) {
+    lines.push(
+      '3. 【战后真实战报铁律】：收到文末 `<mandatory_battle_canon_report>` 后，必须严格忠实还原战报中的出场阵容、逐回合招式、机制发动记录（未发动则严禁编造 Mega/极巨/太晶/Z）、胜负/残血/濒死、收服球种、升级领悟招式；严禁在 `<state_patch>` 重复扣战斗已消耗的精灵球/伤药，严禁重复 `partyAdd` 已收服宝可梦或重复发奖金（仅道馆徽章/认可/好感度/任务推进正常写回）。',
+    );
+  }
+
+  lines.push(
+    '4. 【全世代双层招式 · 无秘传机】：采用全国 1~9 世代完整招式池，宝可梦永久记住已掌握招式（正式出战限 4 招）。升级招式由战斗引擎自动解锁；背包技能机使用、导师教学与后天遗传特训由剧情演绎，学会技能机时在 `<state_patch>` 同时扣 `itemsDelta`（如 `{"技能机·十万伏特":-1}`）并写 `learnMoves`（如 `[{"target":"皮卡丘","moves":["十万伏特"]}]`）。冲浪/飞翔/居合斩/碎岩/怪力/攀瀑等一律作为普通 `技能机·招式名` 处理，严禁生成秘传技能机/HM。',
+  );
+
+  if (needMechanicUnlockRule) {
+    lines.push(
+      '5. 【四大机制道具解锁】：玩家尚未集齐 Mega手镯/钥石、Z强力手环、极巨腕带、太晶珠。若对手使用了玩家未持有的机制，请在战后自然给出周边获取指引委托；完成任务或击败异变宝可梦获得机制道具时写入 `itemsDelta`（如 `{"Mega手镯":1}`、`{"太晶珠":1}`），战斗引擎将自动解锁。',
+    );
+  }
+
+  lines.push(
+    '6. 【极简状态增量同步（无变化则不输出 `<state_patch>`，只填实际变更键！）】：',
+    '   示例：`<state_patch>{"location":"黑金市","time":"15:20","moneyDelta":-200,"itemsDelta":{"伤药":1},"relationships":{"瓢太":{"affinityDelta":5,"note":"赛后交流"}},"questSideAdd":["黑金炭坑·寻找走失腕力"],"worldNews":"白杨镇时空祭典筹备启动"}</state_patch>`',
+    '   - `questSideAdd` 每条支线独立成项（严禁用分号合并）；`worldNews` 每 2~3 回合或换地点/跨时段更新鲜活新闻；道馆徽章/缎带/冠军奖章/象征/学徽/育成章/勋章/徽记/护符/纪念章获得时均写入 `badgesAdd` 数组（可命令等级由程序自动结算）。',
+    '   - 【队伍数值同步铁律】：正文中只要使用了伤药/恢复道具、宝可梦中心治疗、过夜休息、或更改了宝可梦性格/特性/招式/昵称/携带物/状态，必须同步写入 `healParty`（如 `healParty:true` 全队满血，或 `healParty:[{"target":"1","hpDelta":20}]`）或 `partyUpdate`（如 `partyUpdate:[{"target":"1","itemCn":"木炭","cureStatus":true}]`），严禁只扣道具不回血！',
+  );
+
+  if (needPartyAddDetailRule) {
+    lines.push(
+      '   - 【剧情获得新宝可梦 `partyAdd`】：非战斗剧情获赠/领养/孵化新宝可梦时写入 `partyAdd:[{"speciesId":"eevee","level":5,"nature":"Timid","ability":"适应力","moves":["撞击"],"nickname":"小伊","isPartner":false}]`（默认 `isPartner:false`；务必将正文中提到的性格/特性/招式/昵称一并写入以保持一致）。',
+    );
+  }
+
+  if (needAuraGenRule) {
+    lines.push(
+      '   - 【气场觉醒生成铁律（禁止无数值空话）】：写入 `customAura:{"rank":"C","title":"气场名","description":"①触发时机：精确量化倍率/效果（全队生效）","hookType":"contact_power_boost","hookValue":1.2}`。普通新手初始气场严格封顶 **C级**（仅含①单一效果≈×1.2，严禁附带②能力倍率）；B级=①单效果(≈×1.4)+②单项×1.2；A级=①双效果+②单/双项×1.2；S级=①三效果+②全能力×1.2。可选 `hookType`：`contact_power_boost`、`stab_power_boost`、`low_hp_power_boost`、`damage_multiplier_all`、`damage_reduction_flat`、`entry_atk_or_spa_up`、`entry_speed_x2_first_turn`、`first_hit_auto_dodge`、`contact_recoil_third`、`end_turn_heal_8`、`entry_sticky_web`、`entry_stealth_rock`。',
+    );
+  }
+
+  return lines.join('\n');
+}
+
+function formatTrainerStateForPrompt(
+  save: GameSave,
+  lastBattle?: BattleSummary | null,
+  userInput = '',
+): string {
   const state = save.state;
   const { list: auraList, active: activeAura } = resolveTrainerAuras(state.trainer);
   const expectedAiRank = getDefaultAiAuraRankByIdentity(state.trainer.identity);
@@ -617,21 +830,30 @@ function formatTrainerStateForPrompt(save: GameSave, lastBattle?: BattleSummary 
               `${idx + 1}.[${a.rank}级]${a.title}${activeAura && a.id === activeAura.id ? '(当前启用)' : ''}：${a.description}`,
           )
           .join(' ‖ ')
-      : `暂未觉醒（开局留空请结合主角人设、身份与契机自然觉醒 1 个【${expectedAiRank}级】初始气场${expectedAiRank === 'C' ? '（严格限定为 C 级且仅含①单一招牌效果，无②能力加成）' : ''}，觉醒后通过 <state_patch> 的 customAura 写回）`;
+      : `暂未觉醒（请结合主角人设、身份与契机自然觉醒 1 个【${expectedAiRank}级】初始气场，经 <state_patch> customAura 写回）`;
+
+  const recentMsgText = save.messages.slice(-1)[0]?.prose || '';
+  const probeWindow = `${userInput}\n${recentMsgText}`;
+  const showReserveMoves = /(?:招式|配招|换招|技能|回忆|忘光|学习|领悟|特训|教学)/.test(probeWindow);
+  const showDetailedBox = /(?:盒子|电脑|寄放|寄存|换队|替换队伍|调整队伍|传送|牧场|宝可梦之家)/.test(probeWindow);
 
   const partyLines = state.party.length > 0
     ? state.party.map((p, i) => {
         const activeIds = p.moves || [];
-        const poolIds = ensureLearnedMoves(p);
-        const reserveIds = poolIds.filter(m => !activeIds.includes(m));
-        const reserveText = reserveIds.length > 0
-          ? ` | 其余已掌握招式库:${reserveIds.slice(0, 12).map(m => store.getMoveCn(m)).join('/')}${reserveIds.length > 12 ? '…' : ''}`
-          : '';
+        let reserveText = '';
+        if (showReserveMoves) {
+          const poolIds = ensureLearnedMoves(p);
+          const reserveIds = poolIds.filter(m => !activeIds.includes(m));
+          reserveText =
+            reserveIds.length > 0
+              ? ` | 招式库:${reserveIds.slice(0, 12).map(m => store.getMoveCn(m)).join('/')}${reserveIds.length > 12 ? '…' : ''}`
+              : '';
+        }
         const prefix = p.bossKind === 'totem' ? '霸主' : p.isPartner ? '搭档' : '';
         const natureCn = NATURES_CN[p.nature]?.cn || p.nature || '未知';
         const statusLabel = p.status ? ` 异常:${p.status}` : '';
         const itemLabel = p.itemCn || p.itemId ? ` 携带:${p.itemCn || p.itemId}` : '';
-        return `  ${i + 1}. ${prefix}${p.nameCn}${p.nickname ? `(${p.nickname})` : ''} Lv.${p.level} [性格:${natureCn}｜特性:${p.abilityCn || p.abilityId}] HP:${p.currentHp ?? p.maxHp ?? '?'}/${p.maxHp ?? '?'}${statusLabel}${itemLabel} 亲密:${p.happiness} 出战招式(限4):${activeIds.map(m => store.getMoveCn(m)).join('/')}${reserveText}`;
+        return `  ${i + 1}. ${prefix}${p.nameCn}${p.nickname ? `(${p.nickname})` : ''} Lv.${p.level} [性格:${natureCn}｜特性:${p.abilityCn || p.abilityId}] HP:${p.currentHp ?? p.maxHp ?? '?'}/${p.maxHp ?? '?'}${statusLabel}${itemLabel} 亲密:${p.happiness} 出战招式:${activeIds.map(m => store.getMoveCn(m)).join('/')}${reserveText}`;
       })
     : [
         save.openingConfig?.partyMode === 'auto'
@@ -651,36 +873,40 @@ function formatTrainerStateForPrompt(save: GameSave, lastBattle?: BattleSummary 
   const personaHeader = boundPersona?.name ? `玩家档案「${boundPersona.name}（${boundPersona.gender || '未指定'}）」：` : '';
 
   const cmdLv = Math.max(0, Math.min(100, Math.floor(state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL)));
-  const partnerTierLabel = getPartnerTierLabelCn(getPartnerTierByCommandLevel(cmdLv));
-  const rrPhase = getRainbowRocketPhaseByCmd(cmdLv);
-  const npcItemRule = cmdLv > 30 ? '全员必带携带道具' : '仅王牌带携带道具';
 
   const boxNames = state.boxNames && state.boxNames.length > 0 ? state.boxNames : DEFAULT_BOX_NAMES;
   const boxSummaryLine =
     state.box.length > 0
-      ? `盒子寄放(${state.box.length}只·非战斗随时可通过手机/图鉴换回): ${state.box
-          .slice(0, 18)
-          .map(p => {
-            const bIdx = typeof p.boxIndex === 'number' && p.boxIndex >= 0 ? p.boxIndex : 0;
-            const bLabel = boxNames[bIdx] || `${bIdx + 1}号箱`;
-            const noteStr = p.boxNote?.trim() ? `·${p.boxNote.trim()}` : '';
-            return `${p.isPartner ? '★' : ''}${p.nickname || p.nameCn} Lv.${p.level}[${bLabel}${noteStr}]`;
-          })
-          .join(' / ')}${state.box.length > 18 ? ` …等共${state.box.length}只` : ''}`
+      ? showDetailedBox
+        ? `盒子寄放(${state.box.length}只): ${state.box
+            .slice(0, 18)
+            .map(p => {
+              const bIdx = typeof p.boxIndex === 'number' && p.boxIndex >= 0 ? p.boxIndex : 0;
+              const bLabel = boxNames[bIdx] || `${bIdx + 1}号箱`;
+              const noteStr = p.boxNote?.trim() ? `·${p.boxNote.trim()}` : '';
+              return `${p.isPartner ? '★' : ''}${p.nickname || p.nameCn} Lv.${p.level}[${bLabel}${noteStr}]`;
+            })
+            .join(' / ')}${state.box.length > 18 ? ` …共${state.box.length}只` : ''}`
+        : `盒子寄放：共 ${state.box.length} 只（非战斗可随时通过手机/图鉴调换）`
       : '';
 
   const nearbyMonLine =
     Array.isArray(state.nearbyPokemon) && state.nearbyPokemon.length > 0
-      ? `附近野生宝可梦(${state.nearbyPokemon.length}种): ${state.nearbyPokemon
+      ? `当前附近野生生态(本地雷达自动维护，环境描写可直接参考): ${state.nearbyPokemon
           .map(
             p =>
-              `${p.shiny ? '✨闪光' : ''}${p.nameCn}${p.count > 1 ? `×${p.count}` : ''}${p.level ? `(Lv.${p.level})` : ''}[${p.status || '普通'}]`,
+              `${p.shiny ? '✨闪光' : ''}${p.nameCn}${p.count > 1 ? `×${p.count}` : ''}${p.level ? `(Lv.${p.level})` : ''}`,
           )
           .join('、')}`
       : '';
-  const ecologyHintLine = getNearbyEcologyHintForPrompt(state);
 
-  const awardReferenceBlock = buildAwardReferencePromptBlock(save);
+  // Conditionally mount `<award_reference>` ONLY after battles or when immediate location/input involves gym/contest/league/special-stage
+  const awardCueRe =
+    /(?:道馆|馆主|徽章|试炼|大考验|联盟|四天王|冠军|大赛|华丽|缎带|庆典|三冠|好莱坞|开拓|对战塔|对战工厂|考核|晋升|认可|勋章|奖章|象征|护符|水都|奥多马雷|欧鲁德朗|风来城|欧雷|橘子群岛)/;
+  const shouldMountAwardRef =
+    Boolean(lastBattle) ||
+    awardCueRe.test(`${state.environment.location}\n${userInput}\n${recentMsgText.slice(-360)}`);
+  const awardReferenceBlock = shouldMountAwardRef ? buildAwardReferencePromptBlock(save) : '';
 
   return [
     personaText ? `<user_persona>\n以下是玩家自由填写的独立主角人设 / 档案信息（必须严格尊重并融入叙事与 NPC 交互）：\n${personaHeader}${personaText}\n</user_persona>` : '',
@@ -696,7 +922,6 @@ function formatTrainerStateForPrompt(save: GameSave, lastBattle?: BattleSummary 
     `任务：主线[${state.quests.main || '暂无'}] | 支线[${state.quests.side.join('；') || '暂无'}] | 传说[${state.quests.legend.join('；') || '暂无'}]`,
     `世界事件：附近[${state.worldEvents.nearby || '平静'}] | 地区新闻[${state.worldEvents.regionNews || '无'}] | 区域动态[${state.worldEvents.areaEvents || '无'}]`,
     nearbyMonLine,
-    ecologyHintLine,
     awardReferenceBlock ? `\n${awardReferenceBlock}` : '',
     lastBattle ? `\n<recent_battle_report_ref>\n本回合刚刚结束一场由本地战斗引擎真实结算的对战（对手：${lastBattle.opponentName}，${lastBattle.turns}回合，完整逐回合实况与强约束见文末）。\n</recent_battle_report_ref>` : '',
     '</current_game_state>',
@@ -710,12 +935,26 @@ function pushEvaluatedBlocks(
   blocks: StoryPresetPack['blocks'],
   macro: StMacroContext,
   stripLegacyBattle: boolean,
+  dynamicOverrides?: {
+    engineDivisionContent?: string;
+    skipBgmRuleBlock?: boolean;
+  },
 ) {
   for (const blk of blocks) {
     if (!blk.enabled) continue;
-    const raw = stripLegacyBattle && blk.id !== 'engine_core_division'
-      ? sanitizePromptForStandalone(blk.content)
-      : blk.content;
+    if (
+      dynamicOverrides?.skipBgmRuleBlock &&
+      (blk.id === 'st_a1b2c3d4-8888-4e5f-9a0b-202612040002' || /剧情BGM自动点歌/i.test(blk.name))
+    ) {
+      macro.vars.set('bgm_rule', '');
+      continue;
+    }
+    const raw =
+      blk.id === 'engine_core_division' && dynamicOverrides?.engineDivisionContent
+        ? dynamicOverrides.engineDivisionContent
+        : stripLegacyBattle && blk.id !== 'engine_core_division'
+          ? sanitizePromptForStandalone(blk.content)
+          : blk.content;
     const evaluated = macro.evalText(raw).trim();
     if (!evaluated) continue;
 
@@ -773,13 +1012,19 @@ export function buildStoryPromptMessages(
     minWords: feat.minWords,
     userPersona: (boundPersona?.description || save.state.trainer.persona || '').trim(),
   });
+  // Script handles BGM automatically; ensure {{getvar::bgm_rule}} expands cleanly to ""
+  macro.vars.set('bgm_rule', '');
   const messages: ChatMessage[] = [];
 
   const beforeBlocks = pack.blocks.filter(b => (b.placement || 'before_history') === 'before_history');
   const afterBlocks = pack.blocks.filter(b => b.placement === 'after_history');
+  const dynamicOverrides = {
+    engineDivisionContent: buildDynamicEngineDivisionContent(save, userInput, lastBattle),
+    skipBgmRuleBlock: true,
+  };
 
   // 1. Evaluate all enabled before_history blocks in exact preset order (with native setvar/addvar/getvar!)
-  pushEvaluatedBlocks(messages, beforeBlocks, macro, feat.stripLegacyBattleRules);
+  pushEvaluatedBlocks(messages, beforeBlocks, macro, feat.stripLegacyBattleRules, dynamicOverrides);
 
   // Only inject fallback perspective/wordcount if the preset doesn't already provide its own native modules
   const hasNativeStyleOrPacing = pack.blocks.some(b => b.enabled && (b.name.includes('人称-') || b.name.includes('自定义（字数）')));
@@ -806,10 +1051,10 @@ export function buildStoryPromptMessages(
       dynamicChunks.push('=== 宝可梦世界观与在场设定 ===\n' + wbBlocks.join('\n\n'));
     }
   }
-  dynamicChunks.push(formatTrainerStateForPrompt(save, lastBattle));
+  dynamicChunks.push(formatTrainerStateForPrompt(save, lastBattle, userInput));
   const phoneLinksBlock = buildPhoneStoryContextBlock(save);
   if (phoneLinksBlock) dynamicChunks.push(phoneLinksBlock);
-  const diceRolls = turnDiceSequence && turnDiceSequence.length > 0 ? turnDiceSequence : generateTurnDiceSequence(24);
+  const diceRolls = turnDiceSequence && turnDiceSequence.length > 0 ? turnDiceSequence : generateTurnDiceSequence(12);
   dynamicChunks.push(formatDiceSequenceForPrompt(diceRolls));
 
   const dynamicContext = dynamicChunks.join('\n\n');
@@ -851,7 +1096,7 @@ export function buildStoryPromptMessages(
   messages.push({ role: 'user', content: userInput });
 
   // 5. Evaluate all enabled after_history blocks in exact SillyTavern post-history order (CoT / Status Format / Utaha Salon / Flash Tail!)
-  pushEvaluatedBlocks(messages, afterBlocks, macro, feat.stripLegacyBattleRules);
+  pushEvaluatedBlocks(messages, afterBlocks, macro, feat.stripLegacyBattleRules, dynamicOverrides);
 
   // 5b. High-priority post-history battle canon lock so AI strictly matches actual battle engine facts
   if (lastBattle) {
@@ -2519,4 +2764,75 @@ export function autoHealPartyFromStoryIfMatched(
 /** Local 0-Token ecology-accurate Poké-Radar scan matching canon spawns, biome exclusions & party level band */
 export function scanLocalNearbyPokemon(state: TrainerStateSnapshot): NearbyPokemonEntry[] {
   return scanEcologyNearbyPokemon(state);
+}
+
+/**
+ * Per-floor Zero-Token Poké-Radar Refresher:
+ * 1. Runs `scanEcologyNearbyPokemon` to generate fresh, canon-faithful wild Pokémon for the current location & party level.
+ * 2. Scans the newly generated `prose` for any explicitly mentioned non-party wild Pokémon (including shiny mentions)
+ *    and pins them to the top of the nearby radar so UI & story prose stay 100% synchronized without asking the LLM for JSON!
+ */
+export function refreshNearbyPokemonForFloor(
+  state: TrainerStateSnapshot,
+  prose?: string,
+): NearbyPokemonEntry[] {
+  const baseList = scanEcologyNearbyPokemon(state);
+  const cleanProse = (prose || '').trim();
+  if (cleanProse.length < 15) return baseList;
+
+  const partySpecies = new Set((state.party || []).map(p => p.speciesId));
+  const partyNames = new Set(
+    (state.party || []).flatMap(p => [p.nameCn, p.nickname].filter((x): x is string => Boolean(x))),
+  );
+  const avgLv =
+    state.party && state.party.length > 0
+      ? Math.max(
+          5,
+          Math.min(
+            75,
+            Math.round(state.party.reduce((sum, m) => sum + (m.level || 5), 0) / state.party.length),
+          ),
+        )
+      : Math.max(5, Math.min(35, state.trainer?.commandLevel || 10));
+
+  const wildContextRe =
+    /(?:野生|草丛|岩壁|洞顶|矿道|树梢|枝头|水面|河边|海面|路边|灌木|花丛|角落|远处|钻出|探出|趴着|盘踞|掠过|游过)/;
+  if (!wildContextRe.test(cleanProse)) return baseList;
+
+  const proseHits: NearbyPokemonEntry[] = [];
+  const seenIds = new Set<string>();
+  const sortedSpecies = getSpeciesSortedByCnLength();
+
+  for (const spItem of sortedSpecies) {
+    if (proseHits.length >= 2) break;
+    if (partySpecies.has(spItem.id) || partyNames.has(spItem.nameCn)) continue;
+    const idx = cleanProse.indexOf(spItem.nameCn);
+    if (idx < 0) continue;
+
+    const spFull = store.findSpecies(spItem.id);
+    if (!spFull || spFull.isMega || spFull.isPrimal) continue;
+
+    const windowText = cleanProse.slice(Math.max(0, idx - 26), Math.min(cleanProse.length, idx + spItem.nameCn.length + 26));
+    // Skip if clearly belonging to an NPC trainer ("的xxx") without wild cues nearby
+    if (!wildContextRe.test(windowText)) continue;
+
+    const isShiny = /(?:闪光|异色|色违)/.test(windowText);
+    seenIds.add(spFull.id);
+    proseHits.push({
+      id: `nearby_prose_${spFull.id}_${Date.now()}_${proseHits.length}`,
+      speciesId: spFull.id,
+      speciesNum: spFull.num,
+      nameCn: spFull.nameCn,
+      nameEn: spFull.name,
+      count: /(?:一群|几只|两只|三只|成群)/.test(windowText) ? 2 : 1,
+      shiny: isShiny,
+      level: Math.max(3, avgLv + (proseHits.length === 0 ? 0 : -1)),
+      status: isShiny ? '散发异色微光 · 剧情目击' : '附近出没 · 剧情目击',
+      note: '剧情现场目击',
+    });
+  }
+
+  if (proseHits.length === 0) return baseList;
+  const filteredBase = baseList.filter(item => !seenIds.has(item.speciesId));
+  return [...proseHits, ...filteredBase].slice(0, 6);
 }

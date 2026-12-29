@@ -107,7 +107,7 @@ const OFFICIAL_POKEMON_OST_CATALOG: OfficialCatalogEntry[] = [
     sceneTag: '关都 · 紫苑镇',
     regionKey: 'kanto',
     aliases: /シオンタウン|紫苑[镇鎮]|lavender\s*town/i,
-    locationMatch: /紫苑[镇鎮]|宝可梦塔|幽灵塔|シオンタウン|lavender/i,
+    locationMatch: /紫苑[镇鎮]|宝可梦塔|幽灵塔|幽靈塔|森之洋[馆館]|古代墓[园園]|灵界|靈界|鬼屋|シオンタウン|lavender/i,
     verifiedOfficial: true,
   },
   {
@@ -331,7 +331,7 @@ const OFFICIAL_POKEMON_OST_CATALOG: OfficialCatalogEntry[] = [
     sceneTag: '秘境 · 常磐森林 / 森林遗迹',
     regionKey: 'kanto',
     aliases: /トキワのもり|常[磐青]森林|ハクタイのもり|百代森林|橙华森林|viridian\s*forest|eterna\s*forest/i,
-    locationMatch: /森林|密林|林道|丛林|叢林|洞窟|山洞|遗迹|遺跡|秘境/i,
+    locationMatch: /森林|密林|林道|丛林|叢林|洞窟|山洞|矿坑|礦坑|炭坑|矿道|礦道|隧道|闸口|閘口|遗迹|遺跡|秘境|天冠山|月见山|月見山|冠军之路|冠軍之路|大洞窟/i,
     verifiedOfficial: true,
   },
   {
@@ -908,6 +908,15 @@ function getCatalogByKey(key: string): BgmTrack | null {
   return found ? stripCatalogEntry(found) : null;
 }
 
+function isNightTimeStr(timeStr?: string): boolean {
+  if (!timeStr) return false;
+  if (/夜|晚|深夜|凌晨|子时|午夜|黄昏|傍晚/i.test(timeStr)) return true;
+  const m = timeStr.match(/(\d{1,2})\s*[:：时點点]/);
+  if (!m) return false;
+  const h = Number(m[1]);
+  return Number.isFinite(h) && (h >= 19 || h < 6);
+}
+
 /**
  * Location / Battle / Region -> Guaranteed Authentic Official Pokémon OST Resolver.
  * Mirrors 's scene-aware BGM design while ensuring 100% pure Pokémon OST playback on every floor.
@@ -946,6 +955,7 @@ export function resolveLocationBgmTrack(ctx: {
   const regionText = (ctx.region || '').trim();
   const locText = (ctx.location || '').trim();
   const combined = `${regionText} ${locText}`.trim();
+  const isNight = isNightTimeStr(ctx.time);
 
   // Detect region (explicit region text first, then infer from location)
   let detectedRegion = REGION_MATCHERS.find(r => r.re.test(regionText));
@@ -975,27 +985,23 @@ export function resolveLocationBgmTrack(ctx: {
     }
   }
 
-  // 3. Specific famous towns / cities (exact match across all 9 regions, including Celestic/Eterna)
+  // 3. Forests / caves / mines / ruins take priority over parent city name (e.g. "黑金市 · 黑金炭坑" -> cave/forest OST!)
   if (!primaryEntry && locText) {
-    primaryEntry = OFFICIAL_POKEMON_OST_CATALOG.find(
-      e => e.category === 'town' && e.locationMatch && e.locationMatch.test(locText),
-    );
-    if (primaryEntry) {
-      sceneLabel = `地点配乐 · ${locText}`;
+    const eerieEntry = OFFICIAL_POKEMON_OST_CATALOG.find(e => e.key === 'kanto_lavender');
+    if (eerieEntry?.locationMatch?.test(locText)) {
+      primaryEntry = eerieEntry;
+      sceneLabel = `秘境配乐 · ${locText}`;
+    } else {
+      const forestEntry = OFFICIAL_POKEMON_OST_CATALOG.find(e => e.key === 'kanto_forest');
+      if (forestEntry?.locationMatch?.test(locText)) {
+        primaryEntry = forestEntry;
+        sceneLabel = `秘境配乐 · ${locText}`;
+      }
     }
   }
 
-  // 4. Forests / caves / ruins
-  if (!primaryEntry && locText) {
-    const forestEntry = OFFICIAL_POKEMON_OST_CATALOG.find(e => e.key === 'kanto_forest');
-    if (forestEntry?.locationMatch?.test(locText)) {
-      primaryEntry = forestEntry;
-      sceneLabel = `地点配乐 · ${locText}`;
-    }
-  }
-
-  // 5. Routes / wild outdoors (match exact route range or region's route theme)
-  if (!primaryEntry && locText && /道路|番道路|草丛|草叢|郊外|原野|山路|野外|route\s*\d+/i.test(locText)) {
+  // 4. Routes / wild outdoors (match exact route range or region's route theme before generic city prefix)
+  if (!primaryEntry && locText && /道路|番道路|水道|草丛|草叢|郊外|原野|山路|荒野|旷野|曠野|海岸|海滩|海灘|湖畔|野外|route\s*\d+/i.test(locText)) {
     const exactRoute = OFFICIAL_POKEMON_OST_CATALOG.find(
       e => e.category === 'field' && e.key.endsWith('_route') && e.locationMatch?.test(locText),
     );
@@ -1007,9 +1013,32 @@ export function resolveLocationBgmTrack(ctx: {
     sceneLabel = `道路配乐 · ${locText}`;
   }
 
+  // 5. Specific famous towns / cities (with Sinnoh day/night awareness!)
+  if (!primaryEntry && locText) {
+    primaryEntry = OFFICIAL_POKEMON_OST_CATALOG.find(
+      e => e.category === 'town' && e.locationMatch && e.locationMatch.test(locText),
+    );
+    // Day/Night polish for general Sinnoh cities: prefer daytime Sinnoh town OST during daytime unless explicitly in Twinleaf/Jubilife night
+    if (
+      primaryEntry &&
+      primaryEntry.key === 'sinnoh_jubilife' &&
+      !isNight &&
+      !/祝庆|祝慶|コトブキ/i.test(locText)
+    ) {
+      primaryEntry =
+        OFFICIAL_POKEMON_OST_CATALOG.find(e => e.key === 'sinnoh_eterna_celestic') || primaryEntry;
+    }
+    if (primaryEntry) {
+      sceneLabel = `地点配乐 · ${locText}`;
+    }
+  }
+
   // 6. Fallback to the region's representative official town theme
   if (!primaryEntry) {
-    const fallbackTownKey = detectedRegion?.defaultTownKey || 'kanto_pallet';
+    const fallbackTownKey =
+      regionKey === 'sinnoh' && !isNight
+        ? 'sinnoh_sandgem'
+        : detectedRegion?.defaultTownKey || 'kanto_pallet';
     primaryEntry =
       OFFICIAL_POKEMON_OST_CATALOG.find(e => e.key === fallbackTownKey) ||
       OFFICIAL_POKEMON_OST_CATALOG[0];
@@ -1029,6 +1058,116 @@ export function resolveLocationBgmTrack(ctx: {
     alternatives,
     sceneLabel,
     matchedBy: 'location',
+  };
+}
+
+/**
+ * Zero-Token Automatic Story Floor BGM Selector (replaces LLM <bgm> generation & 2000+ chars of prompt rules).
+ * Combines region, location, day/night time, post-battle climax state, badge/medal milestones,
+ * facility presence, and evil-team confrontations to pick a 100% verified official Pokémon OST.
+ */
+export function autoSelectStoryFloorBgm(ctx: {
+  region?: string;
+  location?: string;
+  time?: string;
+  prose?: string;
+  lastBattleKind?: string | null;
+  lastBattleWinner?: string | null;
+  badgesAddedCount?: number;
+}): {
+  bgmTag: string;
+  track: BgmTrack;
+  sceneLabel: string;
+} {
+  const regionText = (ctx.region || '').trim();
+  const locText = (ctx.location || '').trim();
+  const proseTail = (ctx.prose || '').slice(-900);
+  const detectedRegion = REGION_MATCHERS.find(r => r.re.test(`${regionText} ${locText}`));
+  const regionKey = detectedRegion?.key || 'kanto';
+
+  const pickByKey = (key: string, sceneLabel: string) => {
+    const entry =
+      OFFICIAL_POKEMON_OST_CATALOG.find(e => e.key === key) || OFFICIAL_POKEMON_OST_CATALOG[0];
+    const track = stripCatalogEntry(entry);
+    return {
+      bgmTag: `${track.title} | ${track.artist}`,
+      track,
+      sceneLabel,
+    };
+  };
+
+  // 1. Check user's local data/bgm folder for an exact location name match first
+  const localTracks = listLocalBgmTracks();
+  if (locText && localTracks.length > 0) {
+    const cleanLoc = locText.split(/[·・\-—/]/).pop()?.trim() || locText;
+    if (cleanLoc.length >= 2) {
+      const localHit = localTracks.find(t => t.title.includes(cleanLoc));
+      if (localHit) {
+        return {
+          bgmTag: `${localHit.title} | ${localHit.artist}`,
+          track: localHit,
+          sceneLabel: `本地配乐 · ${locText}`,
+        };
+      }
+    }
+  }
+
+  // 2. Climax / Triumph Vocal Theme: Major boss victory (Gym / E4 / Champion / Legendary), badge earned, or tournament championship
+  const wonMajorBattle =
+    ctx.lastBattleWinner === 'player' &&
+    Boolean(ctx.lastBattleKind && ['gym', 'e4', 'champion', 'boss_legendary'].includes(ctx.lastBattleKind));
+  const earnedNewBadge = (ctx.badgesAddedCount || 0) > 0;
+  const proseChampionshipClimax =
+    /(?:赢得了.{0,10}(?:道馆徽章|优胜缎带|冠军奖章|开拓象征)|荣登.{0,8}冠军|晋级.{0,6}(?:八强|四强|决赛)|羁绊.{0,8}彻底觉醒)/.test(
+      proseTail,
+    );
+
+  if (wonMajorBattle || earnedNewBadge || proseChampionshipClimax) {
+    const vocalKeyByRegion: Record<string, string> = {
+      kalos: 'anime_xyz',
+      sinnoh: 'anime_together',
+      kanto: 'anime_aim',
+      johto: 'anime_aim',
+      hoenn: 'anime_typewild',
+      alola: 'anime_typewild',
+      unova: 'anime_123',
+      galar: 'anime_123',
+      paldea: 'anime_123',
+    };
+    return pickByKey(vocalKeyByRegion[regionKey] || 'anime_aim', `高潮凯旋 · ${locText || regionText}`);
+  }
+
+  // 3. Evil Team Raid / Confrontation in location or prose tail
+  const evilOrgRe =
+    /(?:彩虹火箭队|火箭队|银河队|火岩队|熔岩队|水舰队|海洋队|等离子队|闪焰队|骷髅队|以太基金会|密码团)/;
+  const evilActionRe = /(?:袭击|突袭|包围|拦截|警报|干部|手下|黑衣|抢夺|堵住|对峙|据点|基地)/;
+  if (
+    /反派基地|秘密基地|地下据点|火箭队|银河队|等离子队|闪焰队|密码团/.test(locText) ||
+    (evilOrgRe.test(proseTail) && evilActionRe.test(proseTail))
+  ) {
+    return pickByKey('team_evil', `反派事件 · ${locText || regionText}`);
+  }
+
+  // 4. Indoor core facility inferred from prose ending when location only says city name
+  if (!/中心|研究所|森林|洞窟|矿坑|炭坑|道路/.test(locText)) {
+    if (/(?:走进.{0,8}宝可梦中心|踏入.{0,8}宝可梦中心|乔伊小姐.{0,12}(?:接过|递回|微笑)|恢复机器.{0,10}轻响)/.test(proseTail)) {
+      return pickByKey('poke_center', `宝可梦中心 · ${locText}`);
+    }
+    if (/(?:走进.{0,8}研究所|踏入.{0,8}研究所|博士的实验室)/.test(proseTail)) {
+      return pickByKey('poke_lab', `博士研究所 · ${locText}`);
+    }
+  }
+
+  // 5. Standard scene-aware official Pokémon OST routing (Region + Town / Cave / Forest / Route + Day/Night)
+  const locResolved = resolveLocationBgmTrack({
+    region: regionText,
+    location: locText,
+    time: ctx.time,
+  });
+  return {
+    bgmTag: `${locResolved.track.title} | ${locResolved.track.artist}`,
+    track: locResolved.track,
+    sceneLabel: locResolved.sceneLabel,
   };
 }
 

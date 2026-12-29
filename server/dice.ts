@@ -57,25 +57,19 @@ const CIRCLED_NUMS = [
   '㉑', '㉒', '㉓', '㉔',
 ];
 
-/** Generate a fresh 24-slot built-in 1d100 sequence for one story turn */
-export function generateTurnDiceSequence(size = 24): number[] {
+/** Generate a fresh 12-slot built-in 1d100 sequence for one story turn */
+export function generateTurnDiceSequence(size = 12): number[] {
   const arr: number[] = [];
   for (let i = 0; i < size; i++) arr.push(rollD100());
   return arr;
 }
 
 export function formatDiceSequenceForPrompt(rolls: number[]): string {
-  const tokens = rolls.map((v, i) => `${CIRCLED_NUMS[i] || `#${i + 1}`}${v}`);
+  const tokens = rolls.slice(0, 12).map((v, i) => `${CIRCLED_NUMS[i] || `#${i + 1}`}${v}`);
   return [
     '<builtin_dice_sequence>',
-    '【程序内置真随机骰子序列（本回合全部非战斗/剧情/遭遇/特训/学招/先天遗传检定的唯一合法随机源）】：',
-    tokens.slice(0, 12).join(' '),
-    tokens.slice(12, 24).join(' '),
-    '【硬性执行铁律】：',
-    '1. 严禁 AI 自行编造任何骰子数字！凡本回合需要掷骰判定（非战斗检定、随机遭遇、特训、宝芬料理、表演/赛事、先天遗传招式 1d100、导师/模仿学习等），必须严格按 ①→②→③ 顺序从上方取用并在判定中标明序号（如：内置骰子②=34 / 阈值60 → 成功）。',
-    '2. 若用户本回合消息已附带「玩家手掷内置骰子」，则对应行动直接使用该出目，不重复消耗序号。',
-    '3. 非战斗 D100 判定尺度（守阈值 5~95）：出目 1~5=大成功（达成且有额外收获），≤阈值=成功，>阈值=失败（绝不可偷改成部分成功或强行反转），96~100=大失败（失败且产生明显不利代价）。',
-    '4. 非 D100 换算：D3→1-33=1/34-66=2/67-100=3；D{N}→((r-1) mod N)+1。',
+    `本回合内置真随机 1d100 序列：${tokens.join(' ')}`,
+    '执行规则：严禁编造随机数！非战斗检定/遭遇/特训/学招/遗传按 ①→② 顺序取用并标明序号（玩家已手掷则直用出目）；1~5大成功、≤阈值成功、>阈值失败、96~100大失败；D3→1-33=1/34-66=2/67-100=3，D{N}→((r-1) mod N)+1。',
     '</builtin_dice_sequence>',
   ].join('\n');
 }
