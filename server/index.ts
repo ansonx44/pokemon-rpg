@@ -1186,7 +1186,7 @@ app.get('/api/saves/:id', (req, res) => {
   if (!save) return res.status(404).json({ error: 'Save not found' });
   const { save: repaired, changed } = repairSaveMessagesIfNeeded(save);
   const totemChanged = syncWildTotemBossStatus(repaired.state);
-  if (changed || totemChanged) store.writeSave(repaired);
+  if (changed || totemChanged) store.writeSave(repaired, { preserveUpdatedAt: true });
   res.json(repaired);
 });
 
@@ -1955,7 +1955,7 @@ app.get('/api/saves/:id/pokemon/:uid/moves', (req, res) => {
   if (needsMoveHeal) {
     mon.moves = activeIds;
     mon.learnedMoves = poolIds;
-    store.writeSave(save);
+    store.writeSave(save, { preserveUpdatedAt: true });
   }
   const detailOf = (id: string) => {
     const mv = store.movesById[id];
@@ -2594,7 +2594,7 @@ app.post('/api/battle/start', async (req, res) => {
     const { saveId, presetBattle, customConfig } = req.body || {};
     const save = saveId ? store.getSave(saveId) : null;
     if (save && syncWildTotemBossStatus(save.state)) {
-      store.writeSave(save);
+      store.writeSave(save, { preserveUpdatedAt: true });
     }
 
     let config: BattleConfig;

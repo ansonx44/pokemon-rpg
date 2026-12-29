@@ -25,6 +25,8 @@ import { PRESET_PACKS_DIR, listPresetPacks, savePresetPack } from '../prompt/pre
 
 const POKEMON_HOME_PATH = path.join(DATA_DIR, 'pokemon_home.json');
 const ARENA_TEAMS_PATH = path.join(DATA_DIR, 'arena_teams.json');
+const SYNC_BACKUP_DIR = path.join(DATA_DIR, 'saves', '.sync-backups');
+const MAX_BACKUPS_PER_SAVE = 10;
 
 const MAX_SINGLE_ILL_BYTES = 8 * 1024 * 1024;
 const MAX_TOTAL_ILL_BYTES = 48 * 1024 * 1024;
@@ -269,6 +271,85 @@ function parseTs(iso?: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+interface SaveProgressScore {
+  messages: number;
+  wins: number;
+  badges: number;
+  illustrations: number;
+  partyCount: number;
+  totalLevel: number;
+}
+
+function computeSaveProgressScore(save: GameSave): SaveProgressScore {
+  const messages = Array.isArray(save.messages) ? save.messages.length : 0;
+  let illustrations = 0;
+  if (Array.isArray(save.messages)) {
+    for (const m of save.messages) {
+      if (Array.isArray(m?.illustrations)) {
+        illustrations += m.illustrations.filter(x => x && x.status === 'done').length;
+      }
+    }
+  }
+  const wins = Number(save.battleWins) || 0;
+  const badges = Array.isArray(save.state?.trainer?.badges) ? save.state.trainer.badges.length : 0;
+  const party = Array.isArray(save.state?.party) ? save.state.party : [];
+  const box = Array.isArray(save.state?.box) ? save.state.box : [];
+  const totalLevel = [...party, ...box].reduce((sum, mon) => sum + (Number(mon?.level) || 0), 0);
+  return { messages, wins, badges, illustrations, partyCount: party.length, totalLevel };
+}
+
+/**
+ * Compare two saves by actual game progress FIRST, then updatedAt timestamp.
+ * Returns:
+ *   > 0  if incoming is strictly further ahead (or same progress & newer updatedAt)
+ *   < 0  if local is strictly further ahead (or same progress & newer updatedAt)
+ *   = 0  if tied
+ */
+export function compareSaveProgressThenTime(inc: GameSave, loc: GameSave): number {
+  const ip = computeSaveProgressScore(inc);
+  const lp = computeSaveProgressScore(loc);
+  const keys: (keyof SaveProgressScore)[] = [
+    'messages',
+    'wins',
+    'badges',
+    'illustrations',
+    'partyCount',
+    'totalLevel',
+  ];
+  for (const k of keys) {
+    if (ip[k] !== lp[k]) return ip[k] - lp[k];
+  }
+  const incTs = parseTs(inc.updatedAt);
+  const locTs = parseTs(loc.updatedAt);
+  return incTs - locTs;
+}
+
+function backupSaveBeforeOverwrite(loc: GameSave): void {
+  try {
+    const safeId = (loc.id || 'save').replace(/[^a-zA-Z0-9_-]/g, '') || 'save';
+    fs.mkdirSync(SYNC_BACKUP_DIR, { recursive: true });
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const fp = path.join(SYNC_BACKUP_DIR, `${safeId}__${stamp}.json`);
+    fs.writeFileSync(fp, JSON.stringify(loc, null, 2), 'utf-8');
+    // Prune older backups for this saveId to keep disk clean
+    const prefix = `${safeId}__`;
+    const all = fs
+      .readdirSync(SYNC_BACKUP_DIR)
+      .filter(name => name.startsWith(prefix) && name.endsWith('.json'))
+      .sort()
+      .reverse();
+    for (const oldName of all.slice(MAX_BACKUPS_PER_SAVE)) {
+      try {
+        fs.unlinkSync(path.join(SYNC_BACKUP_DIR, oldName));
+      } catch {
+        // ignore prune failure
+      }
+    }
+  } catch {
+    // never block sync on backup IO failure
+  }
+}
+
 function mergeById<T extends { id?: string; updatedAt?: string }>(
   localArr: T[],
   incomingArr: T[],
@@ -349,21 +430,22 @@ export function mergeSyncBundle(
         continue;
       }
       if (strategy === 'overwrite_local') {
+        backupSaveBeforeOverwrite(loc);
         store.writeSave(inc, { preserveUpdatedAt: true });
         modules.saves.updated++;
         continue;
       }
-      const incTs = parseTs(inc.updatedAt);
-      const locTs = parseTs(loc.updatedAt);
       const incMsgs = inc.messages?.length || 0;
       const locMsgs = loc.messages?.length || 0;
       const incLastId = inc.messages?.[incMsgs - 1]?.id || '';
       const locLastId = loc.messages?.[locMsgs - 1]?.id || '';
       const diverged = incLastId !== locLastId && incMsgs > 0 && locMsgs > 0;
+      const cmp = compareSaveProgressThenTime(inc, loc);
 
-      if (strategy === 'keep_both' && diverged && incTs !== locTs) {
-        const newer = incTs >= locTs ? inc : loc;
-        const older = incTs >= locTs ? loc : inc;
+      if (strategy === 'keep_both' && diverged && cmp !== 0) {
+        const newer = cmp >= 0 ? inc : loc;
+        const older = cmp >= 0 ? loc : inc;
+        backupSaveBeforeOverwrite(loc);
         const copyId = `${inc.id}_sync_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
         store.writeSave(
           {
@@ -376,7 +458,8 @@ export function mergeSyncBundle(
         store.writeSave({ ...newer, id: inc.id }, { preserveUpdatedAt: true });
         modules.saves.updated++;
         modules.saves.conflictCopies++;
-      } else if (incTs > locTs || (incTs === locTs && incMsgs > locMsgs)) {
+      } else if (cmp > 0) {
+        backupSaveBeforeOverwrite(loc);
         store.writeSave(inc, { preserveUpdatedAt: true });
         modules.saves.updated++;
       } else {

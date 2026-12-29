@@ -37,10 +37,10 @@ import { CheatEngineModal } from './components/CheatEngineModal';
 import { applyAppLanguageToDom, stopAppLanguageObserver } from './utils/tradChinese';
 
 const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
-  { id: 'opening', label: '自定义开局', icon: <Sparkles size={15} /> },
-  { id: 'story', label: 'AI 冒险剧情', icon: <BookOpen size={15} /> },
-  { id: 'battle', label: '回合制战斗', icon: <Swords size={15} /> },
-  { id: 'pokedex', label: '全宝可梦图鉴', icon: <Database size={15} /> },
+  { id: 'opening', label: '开局', icon: <Sparkles size={15} /> },
+  { id: 'story', label: '剧情', icon: <BookOpen size={15} /> },
+  { id: 'battle', label: '战斗', icon: <Swords size={15} /> },
+  { id: 'pokedex', label: '图鉴', icon: <Database size={15} /> },
   { id: 'worldbook', label: '世界书', icon: <BookMarked size={15} /> },
   { id: 'ui', label: 'UI外观', icon: <Palette size={15} /> },
   { id: 'settings', label: 'AI与预设', icon: <Settings size={15} /> },
@@ -249,7 +249,7 @@ export const App: React.FC = () => {
             onClick={() => void setLanguage(isTraditional ? 'zh-CN' : 'zh-TW')}
           >
             <span style={{ fontWeight: 900, fontSize: 11.5 }}>{isTraditional ? '繁' : '简'}</span>
-            <span>{isTraditional ? '繁體' : '简体'}</span>
+            <span className="topbar-hide-compact">{isTraditional ? '繁體' : '简体'}</span>
           </button>
           <button
             type="button"

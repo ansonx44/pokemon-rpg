@@ -542,11 +542,14 @@ export const MobileSyncPanel: React.FC = () => {
               value={strategy}
               onChange={e => setStrategy(e.target.value as SyncConflictStrategy)}
             >
-              <option value="latest">按最新时间智能合并（推荐）</option>
+              <option value="latest">按进度与最新时间合并（推荐 · 保留楼层更多）</option>
               <option value="keep_both">冲突存档自动保留副本（最稳）</option>
-              <option value="overwrite_local">以导入/对端为准覆盖本地</option>
+              <option value="overwrite_local">以导入/对端为准强制覆盖本地</option>
             </select>
           </div>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+            覆盖前自动备份至 data/saves/.sync-backups
+          </span>
           <div style={{ flex: 1 }} />
           <button type="button" className="btn btn-primary" disabled={exportBusy} onClick={handleExportBundle}>
             {exportBusy ? <Loader2 size={14} className="spin" /> : <Download size={14} />}

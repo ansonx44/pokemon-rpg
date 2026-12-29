@@ -1,8 +1,17 @@
 # 更新日志（Changelog）
 
-本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.7.11` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
+本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.7.12` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
 
 ---
+
+## [v1.7.12](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.7.12) - 2026-12-29
+
+- **严重修复 · 双端同步不再以旧覆盖新**：
+  - 修复打开/读取旧存档（`GET /api/saves/:id`、`GET /api/saves/:id/pokemon/:uid/moves`、开战前 `syncWildTotemBossStatus`）时自动修复逻辑未传 `preserveUpdatedAt: true`，导致旧档 `updatedAt` 被刷成最新时间并在同步时覆盖进度更靠前存档的严重问题。
+  - 重构 `mergeSyncBundle` 的 `latest` 策略为 **「游戏进度优先（楼层数 → 胜场 → 徽章 → 已完成插图 → 队伍数 → 总等级），进度相同时再比 `updatedAt`」**。
+  - 新增本地防丢自动备份：每次同步覆盖已有本地存档前，自动将原存档备份至 `data/saves/.sync-backups/`（每个存档保留最近 10 份）。
+- **修复电脑端顶栏 UI 重叠**：精简主导航标签文案，给 `.nav-tabs` 增加自适应滚动与防重叠分隔，并在 `<=1420px` 宽度下自动收紧右侧快捷按钮间距，彻底避免 `AI与预设` 被右侧按钮遮挡。
+- **修复电脑端「UI外观」栏无法滚动**：将桌面端 `.ui-settings-page` 由 `overflow: hidden` 改为 `overflow-y: auto`，并让主题画廊随整页统一顺滑滚动。
 
 ## [v1.7.11](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.7.11) - 2026-12-29
 
