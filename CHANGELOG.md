@@ -1,0 +1,194 @@
+# 更新日志（Changelog）
+
+本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.7.4` 的全部 36 个正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
+
+---
+
+## [v1.7.4](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.7.4) - 2026-12-29
+
+- 91 暗面论坛与跟帖接入当前激活的主剧情预设（含 `setvar` / `getvar` 宏展开与注释剥离），并挂载 Chatu8 合成工具调用管线与尾部链（自动适配工具描述）。
+- 新增上游模型拒答自动识别与三级策略重试机制（Chatu8 工具管线 → 通用工具调用 → 纯文本及备选模型）。
+- 完整恢复 91 暗面论坛 4 个子板块（黑市委托与赏金、同人创作阁、XP交流协会、里世界情报）的鲜明特色与标签。
+
+## [v1.7.3](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.7.3) - 2026-12-29
+
+- 修复 91 暗面论坛一键刷新全区时的子板块去重分配逻辑，避免个别子板块漏配归零。
+- 修复前端 API 错误解析逻辑，提取 JSON 响应中的 `error` / `message` 字段，不再直接展示裸 JSON 字符串。
+
+## [v1.7.2](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.7.2) - 2026-12-29
+
+- 升级洛托姆小手机论坛：支持一键刷新当前表论坛或里论坛全部子板块热帖。
+- 强化表区 5 个板块与里区 4 个板块的专属文风与人设区分度。
+- 跟帖生成联动所属分区风格，前端新增分区色标徽章与实时帖子计数。
+
+## [v1.7.1](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.7.1) - 2026-12-29
+
+- 大幅强化战报与剧情同步一致度：战报补全对手完整阵容、双方机制使用记录与逐回合交锋实况。
+- 将权威战报移至历史消息之后的高注意力锚点，并加入防编造与防重复扣除道具的强约束规则。
+- 剧情顶栏支持直接展开核对本回合战报。
+
+## [v1.7.0](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.7.0) - 2026-12-29
+
+- 重构九大地区（及橘子群岛 / 欧雷 / 特殊地区）原作生态附近宝可梦刷新库，涵盖 150+ 地标与 14 类生态禁入规则、图鉴生态评分、进化等级门槛与家族去重。
+- 全面清理项目中面向用户的内部历史解释性文案与冗余注释。
+- 新增离线全链路繁体中文（`zh-TW`）模式，覆盖界面文本转换与 AI 输出提示词。
+
+## [v1.6.22](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.22) - 2026-12-29
+
+- 修复小手机论坛与群聊 AI 生成：放宽思考模型 Token 上限，增强 JSON 容错提取解析能力。
+- 新增 91 暗面重试机制，接入近期剧情摘要联动，发帖后自动召唤 NPC 网友跟帖，并补充内联错误提示横幅。
+
+## [v1.6.21](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.21) - 2026-12-29
+
+- 新增附近宝可梦雷达，支持 AI 自动刷新、0 Token 本地生态扫描、闪光提醒以及一键遭遇或开战。
+- 新增宝可梦中心相关剧情结束后的自动全队回血兜底机制。
+
+## [v1.6.20](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.20) - 2026-12-28
+
+- 新增剧情富文本美化渲染：支持 7 类色标情境框、非战斗判定框与特训结算框。
+- 支持完整 Markdown 渲染（表格、行内代码公式、骰子符号、列表与折叠引用修复），全面适配 76 套主题与手机端。
+
+## [v1.6.19](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.19) - 2026-12-28
+
+- 手机端省电发热与后台防断流优化：隔离流式渲染状态并节流刷新、关闭移动端高开销 GPU 滤镜、WebAudio 自动休眠、提升网络超时并加入原生 HTTP 自动重试。
+- BGM 播放器默认关闭自动跟播并新增一键停用按钮。
+- 完善队伍数值、招式、特性与伤药回血状态同步；新增主剧情工具调用开关。
+
+## [v1.6.18](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.18) - 2026-12-28
+
+- 新增 Android 后台生成保活服务（合规 `dataSync` 前台服务与 WebView 保活）。
+- 将剧情生成与插图任务状态提升至全局，防止切换页面或切至后台时中断。
+
+## [v1.6.17](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.17) - 2026-12-28
+
+- 修复 GitHub Release 自动发布脚本缺少 `--repo` 参数导致 `v1.6.16` 未自动上架的问题。
+
+## [v1.6.16](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.16) - 2026-12-28
+
+- 修复局域网双端同步带参数 URL 双斜杠与 CORS 预检失败问题，支持直接粘贴完整直连链接免输配对码。
+- 加固 GitHub Release 自动发布流程以防卡死。
+
+## [v1.6.15](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.15) - 2026-12-28
+
+- 修复剧情发送后玩家输入即时显示及请求失败时自动保留输入内容。
+- 新增历史楼层在线编辑功能，支持直接修改玩家输入与 AI 输出。
+
+## [v1.6.14](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.14) - 2026-12-28
+
+- 修复交互地图双指捏合缩放与防漂移边界约束。
+- 还原城镇、道路、特殊地点分类点选面板，并优化手机端地图视口体验。
+
+## [v1.6.13](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.13) - 2026-12-28
+
+- 将「本地存档」与「User 人设档案」拆分为独立切换标签页。
+- 修复图鉴进化链溢出与「已捕捉 / 已见过」统计逻辑（同步修复 PC 端与手机端）。
+- 优化支线任务逐条换行展示并提高世界新闻更新频率；新增宝可梦图标大小自定义调节（75%–160%）。
+- 修复手机端通讯录布局挤压与未遇 DLC 角色提前出现问题。
+- 修复培育中心选择栏截断、DLC 工坊排版、BGM 默认静音解锁逻辑及手机小窗表单输入可见性。
+
+## [v1.6.12](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.12) - 2026-12-28
+
+- 修复 NovelAI 连接测试 404 问题（接口迁移至 `image.novelai.net/user/subscription`）。
+- 优化手机端 NAI 生图与订阅状态响应解析。
+
+## [v1.6.11](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.11) - 2026-12-28
+
+- 修复 Android 离线 APK 无法解析播放 BGM 音频的问题（启用 HTTPS 直连、原生防盗链拉流兜底与静默切歌容错）。
+
+## [v1.6.10](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.10) - 2026-12-28
+
+- 修复手机端 UI 外观页与世界书栏无法滚动的问题，防止顶栏按钮被挤压溢出。
+- 重排底部导航栏（开局 / 战斗 / 剧情 / 图鉴 / 更多）并增强选中态高对比度。
+- 音乐盒悬浮球改为双端自由拖拽贴边，解决右下角遮挡问题。
+
+## [v1.6.9](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.9) - 2026-12-28
+
+- 新增零权限 Android 原生 SAF 文件读取插件与粘贴 JSON 导入兜底，彻底解决手机同步包读取 0 字节的问题。
+- 完整保留 `v1.6.8` 移除高危安装权限的合规加固。
+
+## [v1.6.8](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.8) - 2026-12-28
+
+- 移除 `REQUEST_INSTALL_PACKAGES` 权限与内置 APK 安装器，消除 Google Play Protect 有害软件误报。
+- 更新方式改为跳转系统浏览器通过直链下载新版 APK 覆盖安装。
+
+## [v1.6.7](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.7) - 2026-12-28
+
+- 修复 Android 同步包导入空文件报错（WebView 文件句柄提前释放）与手机端预设模块标题截断问题。
+- 更换红白宝可球桌面图标与启动页，优化状态栏白字对比度与 Toast 提示位置。
+
+## [v1.6.6](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.6) - 2026-12-28
+
+- 修复 Android 离线引擎动态导入路径（修正 `/mobile-engine.js` 与 `/static-data/` 根路径）。
+
+## [v1.6.5](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.5) - 2026-12-28
+
+- 纯离线独立 Android APK 首次在云端正式构建成功，内置 `@pkmn/sim` 单双打与全图鉴引擎、应用内检查更新、手机触屏 UI 与双端同步。
+
+## [v1.6.4](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.4) - 2026-12-28
+
+- 改用自研零依赖 `sync-android-assets` 脚本替代 `cap sync`，修复 Android APK 云端构建问题。
+
+## [v1.6.3](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.3) - 2026-12-28
+
+- 修复 Android CI 缺失 `assets` 目录导致 `cap sync` 报错的问题，并加固 Gradle 构建配置。
+
+## [v1.6.2](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.2) - 2026-12-28
+
+- 改用静态 `capacitor.config.json` 与 `pnpm exec cap sync` 以适配 Android APK 云端构建。
+
+## [v1.6.1](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.1) - 2026-12-28
+
+- 修复 GitHub Actions Android APK 构建步骤，改用 runner 预装 Android SDK。
+
+## [v1.6.0](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.6.0) - 2026-12-28
+
+- 新增纯离线独立 Android APK 架构（同进程运行 `@pkmn/sim` 单双打与全图鉴引擎）及应用内检查更新。
+- 新增手机端触屏自适应 UI。
+- 新增局域网扫码直连与双端智能同步协议（支持 API Key、私有预设、本地插图原图等独立可选导出开关）。
+
+## [v1.5.1](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.5.1) - 2026-12-28
+
+- 新增剧情正文字体大小独立控制（12–26px）。
+- 新增正文音乐播放器可选启用开关。
+
+## [v1.5.0](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.5.0) - 2026-12-28
+
+- 修复内置气场钩子，新增 2v2 双打回合制战斗。
+- 补完 DIY 招式 / 特性 / 道具全栈联动；隐藏小手机尚未启用的预留插槽。
+- 独立对战测试版接入全部 121 位官方角色与双打模式。
+- 优化存档管理，新增插图总览画廊（未开启生图时隐藏入口），并实装 WebAudio 掌机音效系统。
+
+## [v1.4.0](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.4.0) - 2026-12-28
+
+- 实装全 1~9 世代 121 位官方馆主 / 天王 / 冠军动态队伍（按玩家队伍去掉最高与最低等级后的平均等级缩放）与 6 种 AI 战术风格。
+- 实装 89 枚奖章的获得条件与自动解锁引擎。
+- 新增剧场版特殊舞台与世界地图速达入口。
+- 新增可选剧情段落内嵌 Chatu8 × NovelAI 插图系统（默认关闭）。
+
+## [v1.3.1](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.3.1) - 2026-12-28
+
+- 修复 Windows 端自动更新脱离 PowerShell 时静默退出问题，确保原地覆盖后可靠自动重启。
+
+## [v1.3.0](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.3.0) - 2026-12-27
+
+- 新增全 6 馆 165 枚荣誉勋章盒（涵盖道馆、华丽大赛、冠军、对战设施、纪念等分类）。
+- 新增反派组织与宝可梦开局路径的 UI 自适应展示。
+- 上线 DIY / DLC 扩展工坊、预设快捷选项卡片、主题标题/背景对比度校准与更新完成后自动重启。
+
+## [v1.2.0](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.2.0) - 2026-12-27
+
+- 上线 9 世代 38 版本日/夜共 76 套实机考据 UI 主题与模块化自定义拼装工坊。
+- 上线纯宝可梦官方 OST 逐层 / 开战自动切歌 BGM 系统。
+- 修复全 1~9 世代完整招式池与原版获得方式；背包技能机改走剧情变量并移除秘传技能机。
+- 规范化气场机制并新增独立世界书观察页。
+
+## [v1.1.0](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.1.0) - 2026-12-27
+
+- 正式更名为「宝可梦RPG」。
+- 实装 28 种最新世代精灵球捕获规则与捕获状态展示。
+- 新增 Windows 一键原地增量热更新。
+- 新增开局完整玩法指南与致谢、洛托姆悬浮 BGM 音乐盒以及未闭合标签容错修复。
+
+## [v1.0.0](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.0.0) - 2026-12-27
+
+- 独立桌面端与魔改 `@pkmn/sim` 全图鉴对战引擎首发，包含自由剧情冒险、全世代图鉴、交互地图与洛托姆小手机基础系统。
