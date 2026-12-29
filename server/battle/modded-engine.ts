@@ -79,6 +79,7 @@ interface MonMeta {
   expSettled: boolean;
   participated: boolean;
   breakBallBonus: number;
+  caught?: boolean;
   unofficialMegaApplied?: UnofficialMegaSpec;
 }
 
@@ -362,6 +363,7 @@ export class ModdedPokemonBattle {
   private effectiveFormat: 'singles' | 'doubles' = 'singles';
   private winner?: BattleSummary['winner'];
   private caughtPokemon?: BattleSummary['caughtPokemon'];
+  private caughtList: NonNullable<BattleSummary['caughtPokemon']>[] = [];
   private highlights: string[] = [];
   private bagItems: Record<string, number>;
   private pendingExpGains: BattleSummary['expGains'] = [];
@@ -1023,153 +1025,9 @@ export class ModdedPokemonBattle {
       return this.getSnapshot();
     }
 
-    // Handle Pokeball Throw (Latest-appearance era rules per ball + D-2 catch check)
+    // Handle Pokeball Throw (Unified singles & doubles multi-catch handler + 5-stage cinematic)
     if (action.type === 'ball') {
-      if (!this.config.canCatch || !p2Act || p2Act.fainted) {
-        this.pushLog('catch', '无法对训练家的宝可梦使用精灵球！');
-        return this.getSnapshot();
-      }
-      const rawKey = action.itemId || 'pokeball';
-      const ballId = normalizePokeballId(rawKey);
-      const bagLookupKey = (this.bagItems[rawKey] || 0) > 0 ? rawKey : ballId;
-      if ((this.bagItems[bagLookupKey] || 0) <= 0) {
-        this.pushLog('catch', `背包里没有足够的 ${BAG_ITEM_CATALOG[ballId]?.nameCn || ballId}！`);
-        return this.getSnapshot();
-      }
-      this.bagItems[bagLookupKey]--;
-      const meta2 = this.metaBySim.get(p2Act)!;
-      const meta1 = p1Act ? this.metaBySim.get(p1Act) : undefined;
-      const sp = store.findSpecies(p2Act.species.id);
-      const dexSp2 = this.battle.dex.species.get(p2Act.species.id);
-
-      const rule = evaluatePokeballCatchRule({
-        ballId,
-        turn: Math.max(1, this.battle.turn),
-        fieldId: this.config.fieldId,
-        locationName: this.config.locationName,
-        timeOfDay: this.config.timeOfDay,
-        targetInWater: this.config.targetInWater,
-        ownedSpeciesNums: this.config.ownedSpeciesNums ? new Set(this.config.ownedSpeciesNums) : undefined,
-        playerActive: p1Act
-          ? {
-              speciesId: p1Act.species.id,
-              speciesNum: meta1?.source.speciesNum || p1Act.species.num || 0,
-              level: p1Act.level,
-              gender: (p1Act.gender || meta1?.source.gender || '') as any,
-            }
-          : undefined,
-        target: {
-          speciesId: p2Act.species.id,
-          speciesNum: meta2.source.speciesNum || dexSp2?.num || sp?.num || 0,
-          nameCn: this.displayName(p2Act),
-          level: p2Act.level,
-          gender: (p2Act.gender || meta2.source.gender || '') as any,
-          types: [...p2Act.types],
-          status: p2Act.status || '',
-          baseSpeed: dexSp2?.baseStats?.spe,
-          weightKg: dexSp2?.weightkg,
-        },
-      });
-
-      let caught = false;
-      let roll = 1;
-      let threshold = 100;
-      if (rule.guaranteed) {
-        caught = true;
-        this.pushLog('catch', `掷出了【${rule.ballCn}】！${rule.reasonCn}`);
-      } else {
-        const hpRatio = p2Act.hp / Math.max(1, p2Act.maxhp);
-        const statusBonus = p2Act.status === 'slp' || p2Act.status === 'frz' ? 20 : p2Act.status ? 10 : 0;
-        const isLegend = meta2.source.bossKind === 'legendary' || (sp?.tags || []).some(t => t.includes('Legendary') || t.includes('Mythical'));
-        const rarityMult = isLegend ? 0.12 : (meta2.source.bossKind !== 'none' || (sp && sp.evos.length === 0 && sp.prevo)) ? 0.5 : 1.0;
-
-        // Apply Heavy Ball's flat catch-rate modifier before multiplier, floored at 5
-        const baseScore = Math.max(5, 30 + (1 - hpRatio) * 40 + statusBonus + rule.flatBonus);
-        threshold = baseScore * rule.multiplier * rarityMult + meta2.breakBallBonus;
-        threshold = Math.min(95, Math.max(2, Math.round(threshold)));
-        roll = rollD100();
-        this.pushLog('catch', `掷出了【${rule.ballCn}】！${rule.reasonCn} → 1d100=${roll} / 阈值 ${threshold}%`);
-        caught = roll <= threshold;
-      }
-
-      // Step 1: Throw Pokeball arc animation
-      this.pushStep({
-        kind: 'ball_throw',
-        actorSide: 'player',
-        targetSide: 'opponent',
-        ballId,
-        bannerText: `${this.config.playerName} 掷出了【${rule.ballCn}】！`,
-        subText: rule.reasonCn,
-      });
-
-      // Step 2: Pokeball shake animation
-      this.pushStep({
-        kind: 'ball_shake',
-        actorSide: 'player',
-        targetSide: 'opponent',
-        ballId,
-        ballCaught: caught,
-        bannerText: `【${rule.ballCn}】在地面剧烈晃动……`,
-        subText: rule.guaranteed ? `${rule.ballCn}锁定必定捕获！` : `捕获判定 D100=${roll} / 阈值 ${threshold}%（${rule.eraLabel} 规则）`,
-      });
-
-      if (caught) {
-        this.caughtPokemon = {
-          speciesId: p2Act.species.id,
-          nameCn: this.displayName(p2Act),
-          level: p2Act.level,
-          shiny: meta2.source.shiny,
-          ballId,
-          ballCn: rule.ballCn,
-          gender: (p2Act.gender === 'M' || p2Act.gender === 'F' ? p2Act.gender : meta2.source.gender || 'N') as 'M' | 'F' | 'N',
-          nature: meta2.source.nature,
-          ivs: meta2.source.ivs ? { ...meta2.source.ivs } : undefined,
-          hp: rule.postCatch.healFull ? p2Act.maxhp : Math.max(1, p2Act.hp),
-          maxHp: p2Act.maxhp,
-          status: rule.postCatch.healFull ? '' : (p2Act.status || ''),
-          postCatchHealFull: Boolean(rule.postCatch.healFull),
-          postCatchHappiness: rule.postCatch.initialHappiness,
-        };
-        const postEffectNote = rule.postCatch.healFull
-          ? '（治愈球生效：已回满 HP 并清除异常）'
-          : rule.postCatch.initialHappiness
-            ? `（友友球生效：基础亲密度直达 ${rule.postCatch.initialHappiness}）`
-            : rule.postCatch.doubleFriendshipGrowth
-              ? '（豪华球生效：今后亲密度成长翻倍）'
-              : '';
-        this.pushLog('catch', `叮咚！用【${rule.ballCn}】成功收服了 ${this.displayName(p2Act)}（Lv.${p2Act.level}）！${postEffectNote}`);
-        this.pushStep({
-          kind: 'catch',
-          actorSide: 'player',
-          targetSide: 'opponent',
-          ballId,
-          ballCaught: true,
-          bannerText: `✦ 叮咚！用【${rule.ballCn}】成功收服了 ${this.displayName(p2Act)}（Lv.${p2Act.level}）！`,
-          subText: postEffectNote || `已收编至同行队伍或电脑盒子`,
-        });
-        this.highlights.push(`用${rule.ballCn}收服了 Lv.${p2Act.level} ${this.displayName(p2Act)}`);
-        this.settleExpForDefeated(p2Act);
-        this.ended = true;
-        this.winner = 'caught';
-        this.finalizeBattle('caught');
-        return this.getSnapshot();
-      } else {
-        meta2.breakBallBonus += 15;
-        this.pushLog('catch', `啊呀！${this.displayName(p2Act)} 挣脱了【${rule.ballCn}】！（下次投球捕获率 +15%）`);
-        this.pushStep({
-          kind: 'catch',
-          actorSide: 'player',
-          targetSide: 'opponent',
-          ballId,
-          ballCaught: false,
-          bannerText: `砰！${this.displayName(p2Act)} 破球脱出了！`,
-          subText: `下次投球捕获阈值 +15%（当前累计加成 +${meta2.breakBallBonus}%）`,
-        });
-        // Opponent gets a free turn to attack
-        this.executeOpponentSoloTurn();
-        this.postTurnProcessing();
-        return this.getSnapshot();
-      }
+      return this.handlePokeballThrow(action, false);
     }
 
     // Handle Bag Medicine Item
@@ -2511,9 +2369,312 @@ export class ModdedPokemonBattle {
     this.pushLog('status', `${this.displayName(mon)} 失去了战斗能力！`);
   }
 
+  private handlePokeballThrow(action: BattlePlayerAction, isDoubles: boolean): BattleSnapshot {
+    const p1 = this.battle.p1;
+    const p2 = this.battle.p2;
+    const p1Act = p1.active.find(m => m && !m.fainted && m.hp > 0) || p1.active[0];
+
+    let targetSlot = 0;
+    let p2Act: SimPokemon | null | undefined = null;
+    if (isDoubles) {
+      const preferredSlot = action.target === 2 ? 1 : 0;
+      const preferredMon = p2.active[preferredSlot];
+      if (preferredMon && !preferredMon.fainted && preferredMon.hp > 0) {
+        targetSlot = preferredSlot;
+        p2Act = preferredMon;
+      } else {
+        const firstAliveIdx = p2.active.findIndex(m => m && !m.fainted && m.hp > 0);
+        if (firstAliveIdx >= 0) {
+          targetSlot = firstAliveIdx;
+          p2Act = p2.active[firstAliveIdx];
+        }
+      }
+    } else {
+      targetSlot = 0;
+      p2Act = p2.active[0];
+    }
+
+    if (!this.config.canCatch || !p2Act || p2Act.fainted || p2Act.hp <= 0) {
+      this.pushLog('catch', '无法对训练家的宝可梦或已退场目标使用精灵球！');
+      return this.getSnapshot();
+    }
+
+    const rawKey = action.itemId || 'pokeball';
+    const ballId = normalizePokeballId(rawKey);
+    const bagLookupKey = (this.bagItems[rawKey] || 0) > 0 ? rawKey : ballId;
+    if ((this.bagItems[bagLookupKey] || 0) <= 0) {
+      this.pushLog('catch', `背包里没有足够的 ${BAG_ITEM_CATALOG[ballId]?.nameCn || ballId}！`);
+      return this.getSnapshot();
+    }
+    this.bagItems[bagLookupKey]--;
+
+    const meta2 = this.metaBySim.get(p2Act)!;
+    const meta1 = p1Act ? this.metaBySim.get(p1Act) : undefined;
+    const sp = store.findSpecies(p2Act.species.id);
+    const dexSp2 = this.battle.dex.species.get(p2Act.species.id);
+    const targetSlotTag = (targetSlot === 1 ? 1 : 0) as 0 | 1;
+
+    const rule = evaluatePokeballCatchRule({
+      ballId,
+      turn: Math.max(1, this.battle.turn),
+      fieldId: this.config.fieldId,
+      locationName: this.config.locationName,
+      timeOfDay: this.config.timeOfDay,
+      targetInWater: this.config.targetInWater,
+      ownedSpeciesNums: this.config.ownedSpeciesNums ? new Set(this.config.ownedSpeciesNums) : undefined,
+      playerActive: p1Act
+        ? {
+            speciesId: p1Act.species.id,
+            speciesNum: meta1?.source.speciesNum || p1Act.species.num || 0,
+            level: p1Act.level,
+            gender: (p1Act.gender || meta1?.source.gender || '') as any,
+          }
+        : undefined,
+      target: {
+        speciesId: p2Act.species.id,
+        speciesNum: meta2.source.speciesNum || dexSp2?.num || sp?.num || 0,
+        nameCn: this.displayName(p2Act),
+        level: p2Act.level,
+        gender: (p2Act.gender || meta2.source.gender || '') as any,
+        types: [...p2Act.types],
+        status: p2Act.status || '',
+        baseSpeed: dexSp2?.baseStats?.spe,
+        weightKg: dexSp2?.weightkg,
+      },
+    });
+
+    let caught = false;
+    let roll = 1;
+    let threshold = 100;
+    if (rule.guaranteed) {
+      caught = true;
+      this.pushLog('catch', `掷出了【${rule.ballCn}】！${rule.reasonCn}`);
+    } else {
+      const hpRatio = p2Act.hp / Math.max(1, p2Act.maxhp);
+      const statusBonus = p2Act.status === 'slp' || p2Act.status === 'frz' ? 20 : p2Act.status ? 10 : 0;
+      const isLegend = meta2.source.bossKind === 'legendary' || (sp?.tags || []).some(t => t.includes('Legendary') || t.includes('Mythical'));
+      const rarityMult = isLegend ? 0.12 : (meta2.source.bossKind !== 'none' || (sp && sp.evos.length === 0 && sp.prevo)) ? 0.5 : 1.0;
+
+      const baseScore = Math.max(5, 30 + (1 - hpRatio) * 40 + statusBonus + rule.flatBonus);
+      threshold = baseScore * rule.multiplier * rarityMult + meta2.breakBallBonus;
+      threshold = Math.min(95, Math.max(2, Math.round(threshold)));
+      roll = rollD100();
+      this.pushLog('catch', `掷出了【${rule.ballCn}】！${rule.reasonCn} → 1d100=${roll} / 阈值 ${threshold}%`);
+      caught = roll <= threshold;
+    }
+
+    const foeName = this.displayName(p2Act);
+
+    // Stage 1: Throw Pokeball arc animation
+    this.pushStep({
+      kind: 'ball_throw',
+      actorSide: 'player',
+      targetSide: 'opponent',
+      targetSlot: targetSlotTag,
+      ballId,
+      ballPhase: 'throw',
+      bannerText: `${this.config.playerName} 朝 ${foeName} 掷出了【${rule.ballCn}】！`,
+      subText: rule.reasonCn,
+    });
+
+    // Stage 2: Red-beam absorb animation
+    this.pushStep({
+      kind: 'ball_throw',
+      actorSide: 'player',
+      targetSide: 'opponent',
+      targetSlot: targetSlotTag,
+      ballId,
+      ballPhase: 'absorb',
+      bannerText: `红光一闪，${foeName} 被吸入了【${rule.ballCn}】中！`,
+      subText: '精灵球稳稳落在了地面上……',
+    });
+
+    // Stage 3: Suspenseful multi-shake animation (3 shakes on catch, proximity-based 1~3 shakes on breakout)
+    if (rule.guaranteed) {
+      this.pushStep({
+        kind: 'ball_shake',
+        actorSide: 'player',
+        targetSide: 'opponent',
+        targetSlot: targetSlotTag,
+        ballId,
+        ballCaught: true,
+        ballPhase: 'shake',
+        ballShakeIndex: 3,
+        bannerText: `【${rule.ballCn}】绽放绝对捕获光辉！`,
+        subText: `${rule.ballCn}锁定必定捕获！`,
+      });
+    } else {
+      const shakeCount = caught ? 3 : roll <= threshold + 12 ? 3 : roll <= threshold + 30 ? 2 : 1;
+      for (let i = 1; i <= shakeCount; i++) {
+        this.pushStep({
+          kind: 'ball_shake',
+          actorSide: 'player',
+          targetSide: 'opponent',
+          targetSlot: targetSlotTag,
+          ballId,
+          ballCaught: caught,
+          ballPhase: 'shake',
+          ballShakeIndex: i,
+          bannerText: i === 3 ? '摇晃第 3 下……就差一点了！' : `【${rule.ballCn}】摇晃第 ${i} 下……`,
+          subText: `捕获判定 D100=${roll} / 阈值 ${threshold}%（${rule.eraLabel} 规则）`,
+        });
+      }
+    }
+
+    if (caught) {
+      const caughtEntry: NonNullable<BattleSummary['caughtPokemon']> = {
+        speciesId: p2Act.species.id,
+        nameCn: foeName,
+        level: p2Act.level,
+        shiny: meta2.source.shiny,
+        ballId,
+        ballCn: rule.ballCn,
+        gender: (p2Act.gender === 'M' || p2Act.gender === 'F' ? p2Act.gender : meta2.source.gender || 'N') as 'M' | 'F' | 'N',
+        nature: meta2.source.nature,
+        ivs: meta2.source.ivs ? { ...meta2.source.ivs } : undefined,
+        hp: rule.postCatch.healFull ? p2Act.maxhp : Math.max(1, p2Act.hp),
+        maxHp: p2Act.maxhp,
+        status: rule.postCatch.healFull ? '' : (p2Act.status || ''),
+        postCatchHealFull: Boolean(rule.postCatch.healFull),
+        postCatchHappiness: rule.postCatch.initialHappiness,
+      };
+      this.caughtList.push(caughtEntry);
+      this.caughtPokemon = this.caughtList[0];
+      meta2.caught = true;
+
+      const postEffectNote = rule.postCatch.healFull
+        ? '（治愈球生效：已回满 HP 并清除异常）'
+        : rule.postCatch.initialHappiness
+          ? `（友友球生效：基础亲密度直达 ${rule.postCatch.initialHappiness}）`
+          : rule.postCatch.doubleFriendshipGrowth
+            ? '（豪华球生效：今后亲密度成长翻倍）'
+            : '';
+      this.pushLog('catch', `咔哒！用【${rule.ballCn}】成功收服了 ${foeName}（Lv.${p2Act.level}）！${postEffectNote}`);
+      this.pushStep({
+        kind: 'catch',
+        actorSide: 'player',
+        targetSide: 'opponent',
+        targetSlot: targetSlotTag,
+        ballId,
+        ballCaught: true,
+        ballPhase: 'caught',
+        bannerText: `✦ 咔哒！用【${rule.ballCn}】成功收服了 ${foeName}（Lv.${p2Act.level}）！`,
+        subText: postEffectNote || `已收编至同行队伍或电脑盒子`,
+      });
+      this.highlights.push(`用${rule.ballCn}收服了 Lv.${p2Act.level} ${foeName}`);
+      this.settleExpForDefeated(p2Act);
+
+      // Remove caught wild Pokémon from active battle field cleanly
+      p2Act.hp = 0;
+      p2Act.fainted = true;
+      p2Act.isActive = false;
+      (p2 as any).pokemonLeft = p2.pokemon.filter(p => p && !p.fainted && p.hp > 0).length;
+
+      const remainingFoes = p2.pokemon.filter(m => m && !m.fainted && m.hp > 0);
+      if (remainingFoes.length === 0) {
+        this.pushStep({
+          kind: 'result',
+          actorSide: 'player',
+          bannerText: '🏆 野生遭遇战结算完成！',
+          subText: `共收服 ${this.caughtList.length} 只野生宝可梦，战报与经验已同步。`,
+        });
+        this.ended = true;
+        this.winner = 'caught';
+        this.finalizeBattle('caught');
+        return this.getSnapshot();
+      }
+
+      // Battle continues with remaining wild Pokémon!
+      if (!isDoubles) {
+        const nextFoe = remainingFoes[0];
+        p2.active[0] = nextFoe;
+        nextFoe.isActive = true;
+        this.trackedHp.p2 = nextFoe.hp;
+        this.trackedHp.p2Max = nextFoe.maxhp;
+        this.pushLog('system', `另一只野生 ${this.displayName(nextFoe)} 冲了出来！`);
+        this.pushStep({
+          kind: 'switch',
+          actorSide: 'opponent',
+          targetSlot: 0,
+          opponentHp: nextFoe.hp,
+          opponentMaxHp: nextFoe.maxhp,
+          switchedMon: this.toActiveMonView(nextFoe, p2.pokemon.indexOf(nextFoe), p1Act),
+          bannerText: `另一只野生 ${this.displayName(nextFoe)} 冲了出来！`,
+          subText: `剩余 ${remainingFoes.length} 只野生宝可梦仍在对峙中！`,
+        });
+        this.applyEntryHooks(nextFoe, p2, p1, this.getSideAuras(p2));
+        return this.getSnapshot();
+      }
+
+      // Doubles continuation: bring in bench wild Pokémon into the freed slot if available
+      const nextBench = remainingFoes.find(m => !p2.active.includes(m));
+      if (nextBench) {
+        p2.active[targetSlot] = nextBench;
+        nextBench.isActive = true;
+        this.pushLog('system', `另一只野生 ${this.displayName(nextBench)} 补位冲了上来！`);
+        this.pushStep({
+          kind: 'switch',
+          actorSide: 'opponent',
+          targetSlot: targetSlotTag,
+          switchedMon: this.toActiveMonView(nextBench, p2.pokemon.indexOf(nextBench), p1Act),
+          bannerText: `另一只野生 ${this.displayName(nextBench)} 补位冲了上来！`,
+          subText: `剩余 ${remainingFoes.length} 只野生宝可梦仍在场上！`,
+        });
+        this.applyEntryHooks(nextBench, p2, p1, this.getSideAuras(p2), true);
+      } else {
+        this.pushLog('system', `场上仍有 ${remainingFoes.length} 只野生宝可梦虎视眈眈，战斗继续！`);
+      }
+
+      // Remaining active wild Pokémon counter-attack safely without touching mutated Showdown slots
+      this.executeOpponentDoublesSoloTurn();
+      this.postTurnProcessing();
+      return this.getSnapshot();
+    }
+
+    // Breakout (catch failed)
+    meta2.breakBallBonus += 15;
+    this.pushLog('catch', `啊呀！${foeName} 挣脱了【${rule.ballCn}】！（下次投球捕获率 +15%）`);
+    this.pushStep({
+      kind: 'catch',
+      actorSide: 'player',
+      targetSide: 'opponent',
+      targetSlot: targetSlotTag,
+      ballId,
+      ballCaught: false,
+      ballPhase: 'breakout',
+      bannerText: `砰！${foeName} 破球脱出了！`,
+      subText: `下次投球捕获阈值 +15%（当前累计加成 +${meta2.breakBallBonus}%）`,
+    });
+
+    if (isDoubles) {
+      this.executeOpponentDoublesSoloTurn();
+    } else {
+      this.executeOpponentSoloTurn();
+    }
+    this.postTurnProcessing();
+    return this.getSnapshot();
+  }
+
+  private executeOpponentDoublesSoloTurn() {
+    const p1 = this.battle.p1;
+    const p2 = this.battle.p2;
+    const aliveFoes = p2.active.filter(m => m && !m.fainted && m.hp > 0);
+    for (const foe of aliveFoes) {
+      const alivePlayers = p1.active.filter(m => m && !m.fainted && m.hp > 0);
+      if (alivePlayers.length === 0) break;
+      const targetPlayer = alivePlayers[Math.floor(Math.random() * alivePlayers.length)];
+      this.executeOpponentSoloAttack(foe, targetPlayer);
+    }
+  }
+
   private executeOpponentSoloTurn() {
     const p1Act = this.battle.p1.active[0];
     const p2Act = this.battle.p2.active[0];
+    if (!p1Act || !p2Act || p1Act.fainted || p2Act.fainted) return;
+    this.executeOpponentSoloAttack(p2Act, p1Act);
+  }
+
+  private executeOpponentSoloAttack(p2Act: SimPokemon, p1Act: SimPokemon) {
     if (!p1Act || !p2Act || p1Act.fainted || p2Act.fainted) return;
 
     const engine = battleAiRegistry.resolve(this.config.aiEngineId);
@@ -3439,14 +3600,23 @@ export class ModdedPokemonBattle {
         fainted: p.fainted || p.hp <= 0,
         status: p.status ? statusCnMap[p.status] || String(p.status) : '',
         shiny: Boolean(m?.source?.shiny),
+        caught: Boolean(m?.caught),
       };
     });
 
+    const caughtNames = this.caughtList.map(c => c.nameCn).join('、');
     const outcomeLabel =
-      winner === 'player' ? '我方获胜' :
-      winner === 'caught' ? `成功收服 ${this.caughtPokemon?.nameCn}` :
-      winner === 'escaped' ? '成功脱离战斗' :
-      winner === 'draw' ? '双方同归于尽平局' : '我方全灭战败';
+      winner === 'player'
+        ? this.caughtList.length > 0
+          ? `我方获胜（期间成功收服 ${caughtNames}）`
+          : '我方获胜'
+        : winner === 'caught'
+          ? `成功收服 ${caughtNames || this.caughtPokemon?.nameCn}`
+          : winner === 'escaped'
+            ? '成功脱离战斗'
+            : winner === 'draw'
+              ? '双方同归于尽平局'
+              : '我方全灭战败';
 
     this.pushLog('result', `【战斗结束】${outcomeLabel}！${prizeMoney > 0 ? `获得奖金 ₽${prizeMoney}。` : ''}`);
 
@@ -3468,15 +3638,19 @@ export class ModdedPokemonBattle {
       return `对应规范徽章/荣誉：「${found.label}」（若属正式道馆/联盟/开拓试炼胜利且玩家尚未持有，请于 <state_patch> badgesAdd 写明该规范名）。`;
     })();
 
+    const caughtSummaryLine =
+      this.caughtList.length > 1
+        ? `收服（共 ${this.caughtList.length} 只）：${this.caughtList.map(c => `Lv.${c.level} ${c.shiny ? '闪光' : ''}${c.nameCn}（${c.ballCn || c.ballId}）`).join('、')}（已自动同步入队/盒子）。`
+        : this.caughtPokemon
+          ? `收服：Lv.${this.caughtPokemon.level} ${this.caughtPokemon.shiny ? '闪光' : ''}${this.caughtPokemon.nameCn}（使用：${this.caughtPokemon.ballCn || this.caughtPokemon.ballId}，已自动同步入队/盒子）。`
+          : '';
     const formatLabel = this.effectiveFormat === 'doubles' ? '2v2 双打' : '单打';
     const briefLines = [
       `[真实引擎战报] 对手：${this.config.opponentTitle ? this.config.opponentTitle + ' ' : ''}${this.config.opponentName}（${this.config.kind} · ${formatLabel}${this.config.opponentStyleLabel ? ` · ${this.config.opponentStyleLabel}` : ''}，场地：${this.field.nameCn}）`,
       `结果：${outcomeLabel}，历时 ${Math.max(1, this.battle.turn)} 回合${prizeMoney > 0 ? `，奖金 ₽${prizeMoney}` : ''}。`,
       rewardHint,
-      this.caughtPokemon
-        ? `收服：Lv.${this.caughtPokemon.level} ${this.caughtPokemon.shiny ? '闪光' : ''}${this.caughtPokemon.nameCn}（使用：${this.caughtPokemon.ballCn || this.caughtPokemon.ballId}，已自动同步入队/盒子）。`
-        : '',
-      `对手阵容实况：${opponentRoster.map(s => `${s.shiny ? '✨闪光' : ''}${s.nameCn}(Lv.${s.level} ${s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`}${!s.fainted && s.status ? `·${s.status}` : ''})`).join('、')}。`,
+      caughtSummaryLine,
+      `对手阵容实况：${opponentRoster.map(s => `${s.shiny ? '✨闪光' : ''}${s.nameCn}(Lv.${s.level} ${s.caught ? '已收服' : s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`}${!s.caught && !s.fainted && s.status ? `·${s.status}` : ''})`).join('、')}。`,
       `我方阵容实况：${playerSurvivors.map(s => `${s.nameCn}(Lv.${s.level} ${s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`}${!s.fainted && s.status ? `·${s.status}` : ''})`).join('、')}。`,
       mechanicsSummaryLine,
       this.pendingExpGains.filter(g => g.newLevel > g.oldLevel).length > 0
@@ -3495,6 +3669,7 @@ export class ModdedPokemonBattle {
       format: this.effectiveFormat,
       fieldNameCn: this.field.nameCn,
       caughtPokemon: this.caughtPokemon,
+      caughtPokemonList: this.caughtList.length > 0 ? [...this.caughtList] : undefined,
       playerSurvivors,
       opponentRoster,
       usedMechanics,
@@ -3742,6 +3917,11 @@ export class ModdedPokemonBattle {
       this.autoOpponentDoublesForceSwitch();
       this.checkBattleEnd();
       return this.getSnapshot();
+    }
+
+    // 1b. Handle Pokeball Throw in 2v2 Doubles (supports targeting slot 0 or slot 1 + multi-catch continuation!)
+    if (action.type === 'ball') {
+      return this.handlePokeballThrow(action, true);
     }
 
     // 2. Bag Medicine Item in Doubles (heals targetSlot, opponent takes a round)

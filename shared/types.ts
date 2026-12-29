@@ -810,6 +810,7 @@ export interface BattleTurnStep {
     | 'result';
   actorSide?: 'player' | 'opponent';
   targetSide?: 'player' | 'opponent';
+  targetSlot?: 0 | 1;
   bannerText: string;
   subText?: string;
   playerHp?: number;
@@ -820,6 +821,8 @@ export interface BattleTurnStep {
   healAmount?: number;
   ballId?: string;
   ballCaught?: boolean;
+  ballShakeIndex?: number;
+  ballPhase?: 'throw' | 'absorb' | 'shake' | 'caught' | 'breakout';
   effectiveness?: number;
   isCrit?: boolean;
   missed?: boolean;
@@ -852,8 +855,9 @@ export interface BattleSummary {
     postCatchHealFull?: boolean;
     postCatchHappiness?: number;
   };
+  caughtPokemonList?: NonNullable<BattleSummary['caughtPokemon']>[];
   playerSurvivors: { nameCn: string; hp: number; maxHp: number; level: number; fainted: boolean; status?: string }[];
-  opponentRoster?: { nameCn: string; level: number; hp: number; maxHp: number; fainted: boolean; status?: string; shiny?: boolean }[];
+  opponentRoster?: { nameCn: string; level: number; hp: number; maxHp: number; fainted: boolean; status?: string; shiny?: boolean; caught?: boolean }[];
   usedMechanics?: { player: string[]; opponent: string[] };
   turnChronicle?: string[];
   expGains: { uid: string; nameCn: string; expAdded: number; oldLevel: number; newLevel: number; evolvedTo?: string; learnedMoves?: string[] }[];

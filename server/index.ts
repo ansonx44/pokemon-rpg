@@ -2493,13 +2493,26 @@ app.post('/api/battle/start', async (req, res) => {
               : battleKind === 'champion' || battleKind === 'e4'
                 ? 3
                 : 2;
+        const alivePlayerCount = playerTeam.filter(p => (p.currentHp ?? p.maxHp ?? 1) > 0).length;
+        const effectiveFormat: 'singles' | 'doubles' =
+          req.body?.format === 'doubles'
+            ? 'doubles'
+            : req.body?.format === 'singles'
+              ? 'singles'
+              : battleKind === 'wild' && customSpecies.length >= 2 && alivePlayerCount >= 2
+                ? 'doubles'
+                : 'singles';
         const defaultOpponentName =
           battleKind === 'wild'
-            ? `野生${store.findSpecies(customSpecies[0])?.nameCn || customSpecies[0]}`
+            ? customSpecies.length >= 2
+              ? `野生${customSpecies.slice(0, 2).map(id => store.findSpecies(id)?.nameCn || id).join(' & ')}`
+              : `野生${store.findSpecies(customSpecies[0])?.nameCn || customSpecies[0]}`
             : '旅途训练家';
         const defaultOpponentTitle =
           battleKind === 'wild'
-            ? '野外遭遇'
+            ? customSpecies.length >= 2
+              ? '野生群战遭遇'
+              : '野外遭遇'
             : battleKind === 'gym'
               ? '道馆馆主'
               : battleKind === 'e4'
@@ -2511,7 +2524,7 @@ app.post('/api/battle/start', async (req, res) => {
                     : '宝可梦训练家';
         config = {
           kind: battleKind,
-          format: requestedFormat,
+          format: effectiveFormat,
           allowNoPP: true,
           allowMultiMechanics: true,
           playerName: save?.state.trainer.name || '训练家',
@@ -2677,8 +2690,13 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
           }
         }
       }
-      if (snap.summary.caughtPokemon) {
-        const c = snap.summary.caughtPokemon;
+      const allCaught =
+        snap.summary.caughtPokemonList && snap.summary.caughtPokemonList.length > 0
+          ? snap.summary.caughtPokemonList
+          : snap.summary.caughtPokemon
+            ? [snap.summary.caughtPokemon]
+            : [];
+      for (const c of allCaught) {
         const caughtBallId = normalizePokeballId(c.ballId || 'pokeball');
         const caughtInst = createPokemonInstance(c.speciesId, c.level, {
           shiny: c.shiny,

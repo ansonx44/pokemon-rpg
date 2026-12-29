@@ -95,6 +95,7 @@ export const BattleView: React.FC = () => {
   const timerRef = useRef<number | null>(null);
   const logListRef = useRef<HTMLDivElement>(null);
   const arenaRef = useRef<HTMLDivElement>(null);
+  const summaryCardRef = useRef<HTMLDivElement>(null);
 
   const isPixel = config.spriteStyle === 'pixel';
   const isPlaying = playbackIdx >= 0 && playbackIdx < playbackQueue.length;
@@ -105,6 +106,14 @@ export const BattleView: React.FC = () => {
       arenaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
   }, [isPlaying]);
+
+  useEffect(() => {
+    if (battle?.ended && !isPlaying && battle.summary && typeof window !== 'undefined' && window.innerWidth <= 1024) {
+      window.setTimeout(() => {
+        summaryCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }, 60);
+    }
+  }, [battle?.ended, isPlaying, battle?.summary]);
 
   useEffect(() => {
     if (logListRef.current) {
@@ -182,7 +191,20 @@ export const BattleView: React.FC = () => {
       }));
     }
     const baseDelay = SPEED_MS[speed];
-    const stepDelay = step?.kind === 'move_hit' ? Math.round(baseDelay * 1.15) : baseDelay;
+    const stepDelay =
+      step?.kind === 'ball_throw'
+        ? Math.max(680, Math.round(baseDelay * 0.95))
+        : step?.kind === 'ball_shake'
+          ? Math.max(760, Math.round(baseDelay * 1.05))
+          : step?.kind === 'catch'
+            ? step.ballCaught
+              ? Math.max(1350, Math.round(baseDelay * 1.65))
+              : Math.max(950, Math.round(baseDelay * 1.15))
+            : step?.kind === 'result'
+              ? Math.max(950, Math.round(baseDelay * 1.15))
+              : step?.kind === 'move_hit'
+                ? Math.round(baseDelay * 1.15)
+                : baseDelay;
     timerRef.current = window.setTimeout(() => {
       if (playbackIdx + 1 < playbackQueue.length) {
         setPlaybackIdx(i => i + 1);
@@ -365,6 +387,10 @@ export const BattleView: React.FC = () => {
       }
 
       if (next.ended && currentSave) {
+        if (next.summary) {
+          // Immediately sync lastBattleSummary so fast tab switches to Story NEVER miss the battle report
+          setCurrentSave({ ...currentSave, lastBattleSummary: next.summary });
+        }
         const refreshed = await api.getSave(currentSave.id);
         setCurrentSave(refreshed);
       }
@@ -554,8 +580,52 @@ export const BattleView: React.FC = () => {
               ? 'anim-mega-glow'
               : '';
 
-  const hideOppForBall =
-    activeStep?.kind === 'ball_shake' || (activeStep?.kind === 'catch' && activeStep.ballCaught);
+  const isBallStep =
+    activeStep?.kind === 'ball_throw' || activeStep?.kind === 'ball_shake' || activeStep?.kind === 'catch';
+  const ballTargetSlot = activeStep?.targetSlot ?? 0;
+  const ballPhase =
+    activeStep?.ballPhase ||
+    (activeStep?.kind === 'ball_throw'
+      ? 'throw'
+      : activeStep?.kind === 'ball_shake'
+        ? 'shake'
+        : activeStep?.kind === 'catch'
+          ? activeStep.ballCaught
+            ? 'caught'
+            : 'breakout'
+          : undefined);
+
+  const getOppSlotAnim = (slotIdx: number): string => {
+    if (isBallStep && ballTargetSlot === slotIdx) {
+      if (ballPhase === 'absorb') return 'anim-ball-absorb';
+      if (ballPhase === 'breakout') return 'anim-ball-breakout';
+    }
+    return slotIdx === 0 || (activeStep?.targetSlot ?? 0) === slotIdx ? p2Anim : '';
+  };
+
+  const shouldHideOppSlot = (slotIdx: number): boolean =>
+    isBallStep &&
+    ballTargetSlot === slotIdx &&
+    (ballPhase === 'shake' || (activeStep?.kind === 'catch' && Boolean(activeStep.ballCaught)));
+
+  const renderPokeballOverlay = (slotIdx: number) => {
+    if (!isBallStep || ballTargetSlot !== slotIdx || !ballPhase) return null;
+    return (
+      <>
+        <div
+          key={`${activeStep!.id}_${ballPhase}`}
+          className={`pokeball-fx ${activeStep!.ballId || 'pokeball'} ${ballPhase}`}
+        />
+        {ballPhase === 'caught' && (
+          <div key={`stars_${activeStep!.id}`} className="pokeball-stars">
+            <span className="pokeball-star s1">✦</span>
+            <span className="pokeball-star s2">✦</span>
+            <span className="pokeball-star s3">✦</span>
+          </div>
+        )}
+      </>
+    );
+  };
 
   const isDoubles = battle.format === 'doubles' && (battle.playerActiveSlots?.length || 0) >= 2;
   const pSlots = isDoubles ? (battle.playerActiveSlots || [pMon]) : [pMon];
@@ -737,14 +807,20 @@ export const BattleView: React.FC = () => {
                         </div>
                         {renderMonHud(slotMon, `${battle.opponentName}`, 'opponent')}
                       </div>
-                      <PokemonSprite
-                        speciesId={slotMon.speciesId}
-                        num={slotMon.speciesNum}
-                        shiny={slotMon.shiny}
-                        pixel={isPixel}
-                        size={86}
-                        alt={slotMon.nameCn}
-                      />
+                      <div className="sprite-stage-slot" style={{ width: 92, height: 92, flexShrink: 0, position: 'relative' }}>
+                        {renderPokeballOverlay(sIdx)}
+                        {!shouldHideOppSlot(sIdx) && (
+                          <PokemonSprite
+                            speciesId={slotMon.speciesId}
+                            num={slotMon.speciesNum}
+                            shiny={slotMon.shiny}
+                            pixel={isPixel}
+                            size={86}
+                            className={`battle-sprite ${getOppSlotAnim(sIdx)}`}
+                            alt={slotMon.nameCn}
+                          />
+                        )}
+                      </div>
                     </div>
                   );
                 })}
@@ -811,21 +887,14 @@ export const BattleView: React.FC = () => {
                       {activeStep.missed ? 'MISS!' : activeStep.effectiveness === 0 ? '无效' : `-${activeStep.damageAmount ?? 0}`}
                     </div>
                   )}
-                  {(activeStep?.kind === 'ball_throw' || activeStep?.kind === 'ball_shake' || (activeStep?.kind === 'catch' && activeStep.ballCaught)) && (
-                    <div
-                      key={activeStep.id}
-                      className={`pokeball-fx ${activeStep.ballId || 'pokeball'} ${
-                        activeStep.kind === 'ball_throw' ? 'throw' : activeStep.kind === 'ball_shake' ? 'shake' : 'caught'
-                      }`}
-                    />
-                  )}
-                  {!hideOppForBall && (
+                  {renderPokeballOverlay(0)}
+                  {!shouldHideOppSlot(0) && (
                     <PokemonSprite
                       speciesId={oMon.speciesId}
                       num={oMon.speciesNum}
                       shiny={oMon.shiny}
                       pixel={isPixel}
-                      className={`battle-sprite ${p2Anim}`}
+                      className={`battle-sprite ${getOppSlotAnim(0)}`}
                       alt={oMon.nameCn}
                     />
                   )}
@@ -894,7 +963,7 @@ export const BattleView: React.FC = () => {
 
         {/* Ended Summary Card */}
         {battle.ended && !isPlaying && battle.summary ? (
-          <div className="card" style={{ padding: 16, borderColor: 'var(--gold)' }}>
+          <div ref={summaryCardRef} className="card" style={{ padding: 16, borderColor: 'var(--gold)' }}>
             <div style={{ fontWeight: 900, fontSize: 16, color: 'var(--gold)', marginBottom: 8 }}>
               🏆 对战结算完成！
             </div>
@@ -1279,6 +1348,20 @@ export const BattleView: React.FC = () => {
                       )}
                     </div>
                   )}
+                  {isDoubles && (
+                    <div
+                      style={{
+                        marginBottom: 6,
+                        padding: '4px 8px',
+                        borderRadius: 6,
+                        fontSize: 11.5,
+                        background: 'rgba(239, 68, 68, 0.12)',
+                        border: '1px solid var(--danger)',
+                      }}
+                    >
+                      🎯 投球目标：<strong>对手 {doublesTarget}号位（{oSlots[doublesTarget - 1]?.nameCn || '对手'}）</strong>（点击上方敌方卡片切换目标）
+                    </div>
+                  )}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
                     {ballsInBag.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>没有可用精灵球</div>}
                     {ballsInBag.map(([id, count]) => (
@@ -1288,7 +1371,7 @@ export const BattleView: React.FC = () => {
                         style={{ justifyContent: 'space-between' }}
                         disabled={busy || isPlaying || !battle.canCatch}
                         onClick={() => {
-                          doAction({ type: 'ball', itemId: id });
+                          doAction({ type: 'ball', itemId: id, target: isDoubles ? doublesTarget : undefined });
                           setSubMenu('moves');
                         }}
                       >
