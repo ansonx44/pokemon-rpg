@@ -80,7 +80,7 @@ export function buildEngineDivisionBlock(): PresetPromptBlock {
       '4. 【状态增量同步（无变化则不输出 `<state_patch>`，只填实际变更键！）】：',
       '   示例：`<state_patch>{"location":"黑金市","time":"15:20","moneyDelta":-200,"itemsDelta":{"伤药":1},"relationships":{"瓢太":{"affinityDelta":5,"note":"道馆赛后交流"}},"questSideAdd":["黑金炭坑·协助寻找走失的腕力"],"worldNews":"祝庆电视台报道白杨镇时空祭典筹备启动"}</state_patch>`',
       '   - `questSideAdd` 每条支线独立成项（严禁用分号合并）；`worldNews` 每 2~3 回合或换地点/跨时段更新鲜活新闻；所有道馆徽章/缎带/冠军奖章/象征/学徽/育成章/勋章/徽记/护符/纪念章获得时写入 `badgesAdd` 数组（可命令等级由程序自动按公式结算）。',
-      '   - 【队伍数值同步铁律】：正文中只要使用了伤药/恢复道具、宝可梦中心治疗、过夜休息、或更改了宝可梦性格/特性/招式/昵称/携带物/状态，必须同步写入 `healParty`（如 `healParty:true` 全队满血，或 `healParty:[{"target":"1","hpDelta":20}]`）或 `partyUpdate`（如 `partyUpdate:[{"target":"1","itemCn":"木炭","cureStatus":true}]`），严禁只扣道具不回血！',
+      '   - 【队伍数值同步铁律】：正文中**实际已经发生并完成**了伤药使用、宝可梦中心机器治疗、过夜睡醒休整，或实际更改了宝可梦属性数据时，必须同步写入 `healParty`（如 `healParty:true` 全队满血，或 `healParty:[{"target":"1","hpDelta":20}]`）或 `partyUpdate`（⚠️仅口头提及、路过、远眺或计划稍后去宝可梦中心但尚未实际完成治疗时，绝对禁止输出 `healParty` 提前回血！）。',
     ].join('\n'),
   };
 }

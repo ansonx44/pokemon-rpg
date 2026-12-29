@@ -796,7 +796,7 @@ export function buildDynamicEngineDivisionContent(
     '6. 【极简状态增量同步（无变化则不输出 `<state_patch>`，只填实际变更键！）】：',
     '   示例：`<state_patch>{"location":"黑金市","time":"15:20","moneyDelta":-200,"itemsDelta":{"伤药":1},"relationships":{"瓢太":{"affinityDelta":5,"note":"赛后交流"}},"questSideAdd":["黑金炭坑·寻找走失腕力"],"worldNews":"白杨镇时空祭典筹备启动"}</state_patch>`',
     '   - `questSideAdd` 每条支线独立成项（严禁用分号合并）；`worldNews` 每 2~3 回合或换地点/跨时段更新鲜活新闻；道馆徽章/缎带/冠军奖章/象征/学徽/育成章/勋章/徽记/护符/纪念章获得时均写入 `badgesAdd` 数组（可命令等级由程序自动结算）。',
-    '   - 【队伍数值同步铁律】：正文中只要使用了伤药/恢复道具、宝可梦中心治疗、过夜休息、或更改了宝可梦性格/特性/招式/昵称/携带物/状态，必须同步写入 `healParty`（如 `healParty:true` 全队满血，或 `healParty:[{"target":"1","hpDelta":20}]`）或 `partyUpdate`（如 `partyUpdate:[{"target":"1","itemCn":"木炭","cureStatus":true}]`），严禁只扣道具不回血！',
+    '   - 【队伍数值同步铁律】：正文中**实际已经发生并完成**了伤药使用、宝可梦中心机器治疗、过夜睡醒休整，或更改了宝可梦性格/特性/招式/昵称/携带物/状态时，必须同步写入 `healParty`（如 `healParty:true` 全队满血，或 `healParty:[{"target":"1","hpDelta":20}]`）或 `partyUpdate`（如 `partyUpdate:[{"target":"1","itemCn":"木炭","cureStatus":true}]`）；⚠️若仅仅是口头提及、路过、看见或计划稍后去宝可梦中心但本楼尚未实际完成治疗，绝对禁止输出 `healParty` 提前回血！',
   );
 
   if (needPartyAddDetailRule) {
@@ -2701,8 +2701,10 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
 }
 
 /**
- * Safety net when the AI forgets to emit `"healParty": true` after a completed
- * Pokémon Center / Nurse Joy / inn overnight rest scene in prose.
+ * Strict local-window safety net when the AI forgets to emit `"healParty": true` AFTER a genuinely
+ * completed Pokémon Center medical machine session or a completed overnight sleep in prose.
+ * Never triggers on casual mentions ("let's go to the Pokémon Center later", "walked past the Pokémon Center")
+ * combined with unrelated phrases ("Poké Ball flashed", "breathing returned to normal") elsewhere in the text!
  */
 export function autoHealPartyFromStoryIfMatched(
   state: TrainerStateSnapshot,
@@ -2710,7 +2712,7 @@ export function autoHealPartyFromStoryIfMatched(
 ): boolean {
   if (!state?.party || state.party.length === 0) return false;
   const p = ctx.patch;
-  // Respect explicit AI healing / HP / status instructions
+  // Respect explicit AI healing / HP / status instructions (including explicit false)
   if (p?.healParty !== undefined) return false;
   if (
     Array.isArray(p?.partyUpdate) &&
@@ -2727,23 +2729,55 @@ export function autoHealPartyFromStoryIfMatched(
     return false;
   }
 
-  const user = String(ctx.userInput || '');
-  const prose = String(ctx.prose || '');
-  const loc = String(state.environment?.location || '');
-  const combinedCtx = `${user}\n${loc}\n${prose}`;
+  const prose = String(ctx.prose || '').trim();
+  if (prose.length < 12) return false;
 
-  const isHealVenue = /宝可梦中心|精灵中心|乔伊|回复机|恢复机|治疗机|疗养|旅馆|露营过夜|住宿|休息一晚/.test(combinedCtx);
-  if (!isHealVenue) return false;
+  // Global hard negation / interruption guard inside the healing scene
+  const negatedRe =
+    /还没(?:有)?(?:来得及|去|进行|完成)?(?:治疗|恢复|治好)|尚未(?:治疗|恢复|痊愈)|无法(?:治疗|恢复)|停电|暂未恢复|设备故障|暂停开放|排队等待/;
 
-  // Exclude negated / interrupted healing scenes
-  const negated = /还没(?:有)?(?:来得及|进行|完成)?(?:治疗|恢复|治好)|无法(?:治疗|恢复)|停电|暂未恢复|设备故障|暂停开放|排队等待/.test(prose);
-  if (negated) return false;
+  // Path A: Completed Pokémon Center / Nurse Joy medical machine healing within the SAME local window (<= 160 chars)
+  const medicalAnchorRe =
+    /(?:乔伊(?:小姐)?|吉利蛋|幸福蛋|差不多娃娃|恢复机器|回复机器|治疗机器|治疗仪|医疗舱|宝可梦中心(?:前台|柜台|大厅))/g;
+  const medicalCompletionRe =
+    /(?:(?:叮咚|叮叮|轻快.{0,6}提示音|恢复.{0,4}提示音|熟悉的.{0,6}旋律).{0,22}(?:响起|亮起|闪烁|完成|结束)|(?:治疗|恢复|回复|医疗)(?:流程|程序|工作)?(?:已经|全部|顺利)?(?:完成|结束|完毕)|乔伊(?:小姐)?.{0,26}(?:递回|交还|奉还|还给|双手递).{0,24}(?:精灵球|宝可梦|久等了|精神|健康|活力)|久等了.{0,18}(?:已经|全都|完全|全部)+(?:恢复|回复|痊愈|精神|健康)|(?:全队|所有|随身的|几只)(?:宝可梦|伙伴).{0,16}(?:伤势|体力|状态|疲惫).{0,12}(?:完全|全部|彻底|已经)+(?:恢复|回复|痊愈|治好))/;
+  const futureOrPassByOnlyRe =
+    /(?:等会儿|稍后|打完|结束.{0,6}后|再去|先去|准备去|打算去|计划去|路过|经过|远眺|远处.{0,8}看到|望见)(?:了)?(?:宝可梦中心|精灵中心)/;
 
-  const confirmedHealed =
-    /(?:完全|全部|全都|重新|彻底|顺利)?(?:恢复|回复)(?:了)?(?:活力|精神|体力|健康|如初|满血|满状态|元气|正常)|已经痊愈|伤势(?:已经)?(?:痊愈|治愈|好转)|充满(?:了)?(?:活力|元气|精神)|元气满满|全员(?:恢复|痊愈|精神)|治疗(?:完成|结束|完毕)|恢复机器.{0,16}(?:光芒|提示音|叮|闪烁|完成)|叮叮.{0,8}恢复|精灵球.{0,18}(?:亮起|发出|光芒|恢复)|好好睡了一觉|一夜(?:安眠|好眠|休整)|第二天(?:清晨|早上|醒来)/.test(
-      prose,
-    );
-  if (!confirmedHealed) return false;
+  let matchedCompletedHeal = false;
+  let m: RegExpExecArray | null;
+  while ((m = medicalAnchorRe.exec(prose)) !== null) {
+    const start = Math.max(0, m.index - 50);
+    const end = Math.min(prose.length, m.index + 150);
+    const win = prose.slice(start, end);
+    if (negatedRe.test(win)) continue;
+    if (futureOrPassByOnlyRe.test(win) && !/递回|交还|提示音|叮咚|治疗完成|恢复完毕/.test(win)) continue;
+    if (medicalCompletionRe.test(win)) {
+      matchedCompletedHeal = true;
+      break;
+    }
+  }
+
+  // Path B: Completed overnight sleep (must have bed/sleep venue + waking up next morning / full night's sleep in the SAME 170-char window)
+  if (!matchedCompletedHeal) {
+    const sleepVenueRe = /(?:旅馆|酒店|宾馆|客房|宿舍|卧室|床铺|帐篷|睡袋|休息室|客房床)/g;
+    const sleepCompletionRe =
+      /(?:好好睡了一觉|一觉睡到(?:天亮|自然醒|大天亮|清晨)|一夜(?:安眠|好眠|无梦|酣睡)|(?:第二天|次日)(?:清晨|早上|一早|清晨醒来|睁开眼)|睡饱(?:之后)?醒来)/;
+    const sleepInterruptedRe = /(?:失眠|没睡好|没能入睡|被惊醒|半夜惊醒|夜袭|警报惊醒)/;
+    let sm: RegExpExecArray | null;
+    while ((sm = sleepVenueRe.exec(prose)) !== null) {
+      const start = Math.max(0, sm.index - 60);
+      const end = Math.min(prose.length, sm.index + 160);
+      const win = prose.slice(start, end);
+      if (negatedRe.test(win) || sleepInterruptedRe.test(win)) continue;
+      if (sleepCompletionRe.test(win)) {
+        matchedCompletedHeal = true;
+        break;
+      }
+    }
+  }
+
+  if (!matchedCompletedHeal) return false;
 
   const cmdLv = state.trainer?.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
   let changed = false;

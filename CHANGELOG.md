@@ -1,8 +1,14 @@
 # 更新日志（Changelog）
 
-本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.7.14` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
+本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.7.15` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
 
 ---
+
+## [v1.7.15](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.7.15) - 2026-12-30
+
+- **修复提及宝可梦中心即误触发全队满血的问题**：
+  - 移除 `autoHealPartyFromStoryIfMatched` 对用户输入、`location` 与跨段落泛化词（如「精灵球亮起光芒」「恢复了正常」「充满活力」「元气满满」）的全局拼接匹配；
+  - 改为严格的同段局部窗口（`<=160` 字）双要素判定：必须同时出现「乔伊/医疗机器/中心前台」+「叮咚提示音/治疗完成/乔伊递回精灵球」（或住宿床铺 + 次日睡醒），彻底杜绝口头计划、路过、远眺或回忆宝可梦中心时误回满血；同步收紧提示词约束防止 AI 提前输出 `healParty`。
 
 ## [v1.7.14](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.7.14) - 2026-12-30
 
