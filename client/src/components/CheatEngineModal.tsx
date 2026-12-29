@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   Backpack,
   Check,
@@ -171,6 +172,7 @@ export const CheatEngineModal: React.FC<CheatEngineModalProps> = ({ onClose }) =
 
   // ---------------- Tab 1: Pokemon Editor state ----------------
   const [monLoc, setMonLoc] = useState<'party' | 'box'>('party');
+  const [monSearch, setMonSearch] = useState('');
   const [selectedUid, setSelectedUid] = useState<string>('');
   const [monDraft, setMonDraft] = useState<PokemonInstance | null>(null);
 
@@ -186,19 +188,50 @@ export const CheatEngineModal: React.FC<CheatEngineModalProps> = ({ onClose }) =
   const [moveNameCache, setMoveNameCache] = useState<Record<string, string>>({});
 
   const monList = currentSave ? (monLoc === 'box' ? currentSave.state.box : currentSave.state.party) : [];
+  const filteredMonList = useMemo(() => {
+    const kw = monSearch.trim().toLowerCase();
+    if (!kw) return monList;
+    return monList.filter(
+      m =>
+        (m.nameCn || '').toLowerCase().includes(kw) ||
+        (m.nickname || '').toLowerCase().includes(kw) ||
+        (m.speciesId || '').toLowerCase().includes(kw),
+    );
+  }, [monList, monSearch]);
+
+  const clearPokemonSubSearch = () => {
+    setSpeciesQuery('');
+    setSpeciesResults([]);
+    setAbilityQuery('');
+    setAbilityResults([]);
+    setItemQuery('');
+    setItemResults([]);
+    setMoveQuery('');
+    setMoveResults([]);
+  };
+
+  const handleBackToPicker = () => {
+    setSelectedUid('');
+    setMonDraft(null);
+    clearPokemonSubSearch();
+  };
 
   useEffect(() => {
-    if (!currentSave) return;
+    setSelectedUid('');
+    setMonDraft(null);
+    clearPokemonSubSearch();
+  }, [currentSave?.id]);
+
+  useEffect(() => {
+    if (!currentSave || !selectedUid) return;
     const list = monLoc === 'box' ? currentSave.state.box : currentSave.state.party;
-    if (list.length === 0) {
+    const existing = list.find(m => m.uid === selectedUid);
+    if (!existing) {
       setSelectedUid('');
       setMonDraft(null);
       return;
     }
-    const existing = list.find(m => m.uid === selectedUid);
-    const chosen = existing || list[0];
-    setSelectedUid(chosen.uid);
-    setMonDraft(cloneMon(chosen));
+    setMonDraft(cloneMon(existing));
   }, [currentSave?.id, monLoc, selectedUid]);
 
   // Keep move Chinese names populated for currently selected mon
@@ -329,6 +362,8 @@ export const CheatEngineModal: React.FC<CheatEngineModalProps> = ({ onClose }) =
         showToast(nextLoc === 'box' ? '📦 已移入电脑盒子' : '⚔️ 已调入当前队伍');
       } else {
         setSelectedUid('');
+        setMonDraft(null);
+        clearPokemonSubSearch();
         showToast('已删除该宝可梦');
       }
     } catch (err: any) {
@@ -571,71 +606,180 @@ export const CheatEngineModal: React.FC<CheatEngineModalProps> = ({ onClose }) =
           </div>
         </div>
 
-        {/* Scrollable Body */}
-        <div style={{ padding: 14, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12, flex: 1 }}>
+        {/* Scrollable Body (block wrapper avoids mobile WebView flex-shrink collapsing child strips) */}
+        <div style={{ padding: 14, overflowY: 'auto', flex: 1, minHeight: 0 }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           {/* ================= TAB 1: POKEMON EDITOR ================= */}
           {activeTab === 'pokemon' && (
             <>
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className={`btn ${monLoc === 'party' ? 'btn-primary' : ''}`}
-                  style={{ padding: '4px 10px', fontSize: 12 }}
-                  onClick={() => setMonLoc('party')}
-                >
-                  当前队伍 ({currentSave.state.party.length}/6)
-                </button>
-                <button
-                  type="button"
-                  className={`btn ${monLoc === 'box' ? 'btn-primary' : ''}`}
-                  style={{ padding: '4px 10px', fontSize: 12 }}
-                  onClick={() => setMonLoc('box')}
-                >
-                  电脑盒子 ({currentSave.state.box.length})
-                </button>
-                <span style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                  提示：需要新增任意宝可梦请前往「图鉴」详情页直接编入队伍。
-                </span>
-              </div>
-
-              {monList.length === 0 ? (
-                <div className="card" style={{ padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
-                  {monLoc === 'box' ? '电脑盒子暂时为空。' : '队伍暂无宝可梦。'}
-                </div>
-              ) : (
-                <div style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4 }}>
-                  {monList.map(m => {
-                    const active = m.uid === selectedUid;
-                    return (
-                      <button
-                        key={m.uid}
-                        type="button"
-                        className={`btn ${active ? 'btn-gold' : ''}`}
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          padding: '5px 10px',
-                          fontSize: 12,
-                          flexShrink: 0,
-                        }}
-                        onClick={() => {
-                          setSelectedUid(m.uid);
-                          setMonDraft(cloneMon(m));
-                        }}
-                      >
-                        <PokemonSprite speciesId={m.speciesId} num={m.speciesNum} shiny={m.shiny} pixel size={28} disableUserScale />
-                        <span>{m.nickname || m.nameCn}</span>
-                        <span style={{ opacity: 0.75, fontSize: 11 }}>Lv.{m.level}</span>
-                        <ItemIcon itemId={m.ballId || 'pokeball'} size={15} />
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {monDraft && (
+              {!monDraft ? (
+                /* Step 1: Pokémon Picker View */
                 <>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className={`btn ${monLoc === 'party' ? 'btn-primary' : ''}`}
+                      style={{ padding: '5px 11px', fontSize: 12 }}
+                      onClick={() => {
+                        setMonLoc('party');
+                        setMonSearch('');
+                      }}
+                    >
+                      当前队伍 ({currentSave.state.party.length}/6)
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${monLoc === 'box' ? 'btn-primary' : ''}`}
+                      style={{ padding: '5px 11px', fontSize: 12 }}
+                      onClick={() => {
+                        setMonLoc('box');
+                        setMonSearch('');
+                      }}
+                    >
+                      电脑盒子 ({currentSave.state.box.length})
+                    </button>
+                  </div>
+
+                  {monList.length > 6 && (
+                    <div style={{ position: 'relative' }}>
+                      <Search size={13} style={{ position: 'absolute', left: 9, top: 10, opacity: 0.6 }} />
+                      <input
+                        className="input"
+                        style={{ paddingLeft: 28, fontSize: 12 }}
+                        placeholder="搜索昵称 / 种族名筛选宝可梦..."
+                        value={monSearch}
+                        onChange={e => setMonSearch(e.target.value)}
+                      />
+                    </div>
+                  )}
+
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    点击任意宝可梦进入修改页面；如需新增任意宝可梦请前往「图鉴」详情页直接编入队伍。
+                  </div>
+
+                  {filteredMonList.length === 0 ? (
+                    <div className="card" style={{ padding: 22, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
+                      {monList.length === 0
+                        ? monLoc === 'box'
+                          ? '电脑盒子暂时为空。'
+                          : '队伍暂无宝可梦。'
+                        : '没有匹配的宝可梦。'}
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        display: 'grid',
+                        gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))',
+                        gap: 8,
+                      }}
+                    >
+                      {filteredMonList.map((m, idx) => {
+                        const ballName = BAG_ITEM_CATALOG[m.ballId || 'pokeball']?.nameCn || m.ballId || '精灵球';
+                        return (
+                          <button
+                            key={m.uid}
+                            type="button"
+                            className="card"
+                            onClick={() => {
+                              clearPokemonSubSearch();
+                              setSelectedUid(m.uid);
+                              setMonDraft(cloneMon(m));
+                            }}
+                            style={{
+                              width: '100%',
+                              padding: '10px 12px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: 10,
+                              textAlign: 'left',
+                              cursor: 'pointer',
+                              background: 'var(--bg-subtle)',
+                              color: 'var(--text-primary)',
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0, flex: 1 }}>
+                              <span
+                                className="tag-badge"
+                                style={{ fontSize: 10.5, padding: '2px 5px', flexShrink: 0 }}
+                              >
+                                #{idx + 1}
+                              </span>
+                              <PokemonSprite
+                                speciesId={m.speciesId}
+                                num={m.speciesNum}
+                                shiny={m.shiny}
+                                pixel
+                                size={44}
+                                disableUserScale
+                              />
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, flex: 1 }}>
+                                <div
+                                  style={{
+                                    fontSize: 13.5,
+                                    fontWeight: 800,
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                  }}
+                                >
+                                  {m.nickname ? `${m.nickname}（${m.nameCn}）` : m.nameCn}
+                                  {m.shiny ? ' ✨' : ''}
+                                </div>
+                                <div
+                                  style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    gap: 6,
+                                    flexWrap: 'wrap',
+                                    fontSize: 11.5,
+                                    color: 'var(--text-secondary)',
+                                  }}
+                                >
+                                  <span>Lv.{m.level}</span>
+                                  <span>
+                                    HP {m.currentHp ?? m.maxHp ?? '?'}/{m.maxHp ?? '?'}
+                                  </span>
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                                    <ItemIcon itemId={m.ballId || 'pokeball'} size={15} />
+                                    {ballName}
+                                  </span>
+                                </div>
+                              </div>
+                            </div>
+                            <span
+                              style={{
+                                fontSize: 12,
+                                fontWeight: 700,
+                                color: 'var(--accent)',
+                                flexShrink: 0,
+                              }}
+                            >
+                              编辑 →
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              ) : (
+                /* Step 2: Pokémon Editor View */
+                <>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '5px 11px', fontSize: 12 }}
+                      onClick={handleBackToPicker}
+                    >
+                      <ArrowLeft size={13} /> 返回选择宝可梦
+                    </button>
+                    <span className="tag-badge" style={{ fontSize: 11 }}>
+                      当前位置：{monLoc === 'party' ? '当前队伍' : '电脑盒子'}
+                    </span>
+                  </div>
+
                   {/* Quick Action Toolbar */}
                   <div
                     className="card"
@@ -988,7 +1132,7 @@ export const CheatEngineModal: React.FC<CheatEngineModalProps> = ({ onClose }) =
                         <button type="button" className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setMonDraft({ ...monDraft, ivs: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 } })}>全清 0</button>
                       </div>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 6 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(78px, 1fr))', gap: 6 }}>
                       {STAT_KEYS.map(k => (
                         <label key={k} style={{ fontSize: 11, display: 'flex', flexDirection: 'column', gap: 2 }}>
                           {STAT_LABELS[k]}
@@ -1022,7 +1166,7 @@ export const CheatEngineModal: React.FC<CheatEngineModalProps> = ({ onClose }) =
                         <button type="button" className="btn" style={{ padding: '2px 8px', fontSize: 11 }} onClick={() => setMonDraft({ ...monDraft, evs: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 } })}>全清 0</button>
                       </div>
                     </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, minmax(0, 1fr))', gap: 6 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(78px, 1fr))', gap: 6 }}>
                       {STAT_KEYS.map(k => (
                         <label key={k} style={{ fontSize: 11, display: 'flex', flexDirection: 'column', gap: 2 }}>
                           {STAT_LABELS[k]}
@@ -1377,7 +1521,7 @@ export const CheatEngineModal: React.FC<CheatEngineModalProps> = ({ onClose }) =
                           onChange={e => setCustomAuraDraft({ ...customAuraDraft, description: e.target.value })}
                         />
                       </label>
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0, 1fr))', gap: 6 }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(84px, 1fr))', gap: 6 }}>
                         {BATTLE_STAT_KEYS.map(k => (
                           <label key={k} style={{ fontSize: 11, display: 'flex', flexDirection: 'column', gap: 2 }}>
                             {STAT_LABELS[k]} 倍率
@@ -1857,6 +2001,7 @@ export const CheatEngineModal: React.FC<CheatEngineModalProps> = ({ onClose }) =
               )}
             </>
           )}
+          </div>
         </div>
       </div>
     </div>

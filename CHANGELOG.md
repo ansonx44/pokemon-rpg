@@ -1,8 +1,14 @@
 # 更新日志（Changelog）
 
-本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.7.9` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
+本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.7.10` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
 
 ---
+
+## [v1.7.10](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.7.10) - 2026-12-29
+
+- 修复手机端作弊器无法切换修改除首位外其他宝可梦的问题（因 flex 纵向滚动容器压扁横向选择栏）。
+- 将「宝可梦修改器」改为两步流程：**先展示队伍/盒子宝可梦卡片列表（含序号、精灵图、等级、HP、球种与搜索筛选），点击任意一只再进入独立修改页**，并新增「← 返回选择宝可梦」按钮。
+- 同步优化手机端个体值/努力值与自定义气场倍率网格为自适应列宽。
 
 ## [v1.7.9](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.7.9) - 2026-12-29
 
