@@ -71,6 +71,7 @@ export const BattleView: React.FC = () => {
   const { battle, setBattle, config, currentSave, setCurrentSave, startQuickBattle, setTab, showToast } = useAppStore();
   const [subMenu, setSubMenu] = useState<'moves' | 'switch' | 'bag'>('moves');
   const [rightTab, setRightTab] = useState<'report' | 'log'>('report');
+  const [mobileLogOpen, setMobileLogOpen] = useState(false);
   const [speed, setSpeed] = useState<SpeedPreset>('normal');
   const [selectedMechanic, setSelectedMechanic] = useState<'none' | 'mega' | 'zmove' | 'dynamax' | 'tera'>('none');
   const [teraType, setTeraType] = useState<string>('Fire');
@@ -93,10 +94,17 @@ export const BattleView: React.FC = () => {
   const [displayMon, setDisplayMon] = useState<{ p1?: ActiveMonView; p2?: ActiveMonView }>({});
   const timerRef = useRef<number | null>(null);
   const logListRef = useRef<HTMLDivElement>(null);
+  const arenaRef = useRef<HTMLDivElement>(null);
 
   const isPixel = config.spriteStyle === 'pixel';
   const isPlaying = playbackIdx >= 0 && playbackIdx < playbackQueue.length;
   const activeStep: BattleTurnStep | null = isPlaying ? playbackQueue[playbackIdx] : null;
+
+  useEffect(() => {
+    if (isPlaying && typeof window !== 'undefined' && window.innerWidth <= 1024) {
+      arenaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [isPlaying]);
 
   useEffect(() => {
     if (logListRef.current) {
@@ -586,7 +594,7 @@ export const BattleView: React.FC = () => {
       {/* LEFT: Arena + Controls */}
       <div className="battle-main">
         {/* Top Banner: Turn / Field / Speed Preset */}
-        <div className="card" style={{ padding: '10px 14px', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <div className="card battle-top-banner" style={{ padding: '10px 14px', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
             <span className="tag-badge">第 {battle.turn} 回合</span>
             {isDoubles && (
@@ -668,7 +676,7 @@ export const BattleView: React.FC = () => {
         </div>
 
         {/* Aura Strip */}
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 11.5 }}>
+        <div className="battle-aura-strip" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 11.5 }}>
           <div className="card" style={{ padding: '7px 10px' }}>
             <strong style={{ color: 'var(--accent)' }}>
               我方气场 {battle.playerAura ? `[${battle.playerAura.rank}级] ${battle.playerAura.title}` : '（暂未觉醒）'}
@@ -693,7 +701,7 @@ export const BattleView: React.FC = () => {
         </div>
 
         {/* Battle Visual Stage */}
-        <div className="battle-arena">
+        <div className="battle-arena" ref={arenaRef}>
           {isDoubles ? (
             <>
               {/* 2v2 Doubles Opponent Row */}
@@ -1334,21 +1342,37 @@ export const BattleView: React.FC = () => {
       </div>
 
       {/* RIGHT: Dual Panel — Detailed Damage Breakdown Report + Full Battle Log */}
-      <aside className="battle-log-panel">
-        <div style={{ padding: '8px 10px', borderBottom: 'var(--border-width) solid var(--border-color)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+      <aside className={`battle-log-panel${mobileLogOpen ? '' : ' mobile-collapsed'}`}>
+        <div style={{ padding: '8px 10px', borderBottom: 'var(--border-width) solid var(--border-color)', display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div style={{ flex: 1, display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+            <button
+              className={`btn ${rightTab === 'report' ? 'btn-primary' : ''}`}
+              style={{ padding: '6px 8px', fontSize: 12 }}
+              onClick={() => {
+                setRightTab('report');
+                setMobileLogOpen(true);
+              }}
+            >
+              <Calculator size={13} /> 伤害计算报表 ({battle.damageReports?.length || 0})
+            </button>
+            <button
+              className={`btn ${rightTab === 'log' ? 'btn-primary' : ''}`}
+              style={{ padding: '6px 8px', fontSize: 12 }}
+              onClick={() => {
+                setRightTab('log');
+                setMobileLogOpen(true);
+              }}
+            >
+              <ScrollText size={13} /> 完整战报 ({battle.logs.length})
+            </button>
+          </div>
           <button
-            className={`btn ${rightTab === 'report' ? 'btn-primary' : ''}`}
-            style={{ padding: '6px 8px', fontSize: 12 }}
-            onClick={() => setRightTab('report')}
+            type="button"
+            className="btn battle-log-mobile-toggle"
+            style={{ padding: '6px 8px', fontSize: 11.5, flexShrink: 0, whiteSpace: 'nowrap' }}
+            onClick={() => setMobileLogOpen(prev => !prev)}
           >
-            <Calculator size={13} /> 伤害计算报表 ({battle.damageReports?.length || 0})
-          </button>
-          <button
-            className={`btn ${rightTab === 'log' ? 'btn-primary' : ''}`}
-            style={{ padding: '6px 8px', fontSize: 12 }}
-            onClick={() => setRightTab('log')}
-          >
-            <ScrollText size={13} /> 完整战报 ({battle.logs.length})
+            {mobileLogOpen ? '收起战报 ▲' : '展开战报 ▼'}
           </button>
         </div>
 

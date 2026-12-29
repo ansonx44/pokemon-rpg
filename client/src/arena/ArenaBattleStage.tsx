@@ -117,6 +117,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
   const [battle, setBattle] = useState<BattleSnapshot | null>(null);
   const [subMenu, setSubMenu] = useState<'moves' | 'switch' | 'bag'>('moves');
   const [rightTab, setRightTab] = useState<'report' | 'log'>('report');
+  const [mobileLogOpen, setMobileLogOpen] = useState(false);
   const [speed, setSpeed] = useState<SpeedPreset>('normal');
   const [selectedMechanic, setSelectedMechanic] = useState<'none' | 'mega' | 'zmove' | 'dynamax' | 'tera'>('none');
   const [teraType, setTeraType] = useState<string>('Steel');
@@ -131,9 +132,16 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
   const [displayMon, setDisplayMon] = useState<{ p1?: ActiveMonView; p2?: ActiveMonView }>({});
   const timerRef = useRef<number | null>(null);
   const logListRef = useRef<HTMLDivElement>(null);
+  const arenaRef = useRef<HTMLDivElement>(null);
 
   const isPlaying = playbackIdx >= 0 && playbackIdx < playbackQueue.length;
   const activeStep: BattleTurnStep | null = isPlaying ? playbackQueue[playbackIdx] : null;
+
+  useEffect(() => {
+    if (isPlaying && typeof window !== 'undefined' && window.innerWidth <= 1024) {
+      arenaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [isPlaying]);
 
   useEffect(() => {
     if (defaultCustomEnemy) setBattleMode('custom_enemy');
@@ -1052,7 +1060,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
         </div>
 
         {/* Battle Visual Stage */}
-        <div className="battle-arena">
+        <div className="battle-arena" ref={arenaRef}>
           {isDoubles ? (
             <>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
@@ -1503,11 +1511,14 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
       </div>
 
       {/* RIGHT: Damage Breakdown Report + Battle Log */}
-      <aside className="battle-log-panel">
-        <div style={{ display: 'flex', borderBottom: '1px solid var(--border-color)', flexShrink: 0 }}>
+      <aside className={`battle-log-panel${mobileLogOpen ? '' : ' mobile-collapsed'}`}>
+        <div style={{ display: 'flex', alignItems: 'center', borderBottom: '1px solid var(--border-color)', flexShrink: 0 }}>
           <button
             type="button"
-            onClick={() => setRightTab('report')}
+            onClick={() => {
+              setRightTab('report');
+              setMobileLogOpen(true);
+            }}
             style={{
               flex: 1,
               padding: '9px 8px',
@@ -1527,7 +1538,10 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setRightTab('log')}
+            onClick={() => {
+              setRightTab('log');
+              setMobileLogOpen(true);
+            }}
             style={{
               flex: 1,
               padding: '9px 8px',
@@ -1544,6 +1558,14 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
             }}
           >
             <ScrollText size={13} /> 战局日志 ({battle.logs.length})
+          </button>
+          <button
+            type="button"
+            className="btn battle-log-mobile-toggle"
+            style={{ margin: '0 6px', padding: '4px 8px', fontSize: 11.5, flexShrink: 0, whiteSpace: 'nowrap' }}
+            onClick={() => setMobileLogOpen(prev => !prev)}
+          >
+            {mobileLogOpen ? '收起战报 ▲' : '展开战报 ▼'}
           </button>
         </div>
 

@@ -109,6 +109,7 @@ import {
   applyStatePatch,
   autoHealPartyFromStoryIfMatched,
   buildStoryPromptMessages,
+  inferFallbackBattleTriggerFromProse,
   inspectWorldbookEntries,
   parseAiStoryOutput,
   previewSystemPrompt,
@@ -1963,6 +1964,10 @@ app.post('/api/story/turn', async (req, res) => {
       result.thought,
       activePack.features.autoApplyTlPatch,
     );
+    if (!parsed.battleTrigger && !save.lastBattleSummary) {
+      const inferred = inferFallbackBattleTriggerFromProse(parsed.prose, save);
+      if (inferred) parsed.battleTrigger = inferred;
+    }
     const updatedState = applyStatePatch(save.state, statePatch);
     autoHealPartyFromStoryIfMatched(updatedState, {
       userInput: userInput.trim(),
@@ -2056,11 +2061,20 @@ app.patch('/api/saves/:id/messages/:msgId', (req, res) => {
   if (!clean) return res.status(400).json({ error: '修改内容不能为空' });
 
   const target = save.messages[idx];
-  const nextMsg = {
+  const hasBattleTag = /<(?:battle_trigger|battleTrigger|battle_start|trigger_battle|combat_trigger)\b/i.test(clean);
+  let nextMsg = {
     ...target,
     prose: clean,
     rawText: clean,
   };
+  if (target.role === 'assistant' && hasBattleTag) {
+    const { parsed } = parseAiStoryOutput(clean, '', false);
+    nextMsg = {
+      ...nextMsg,
+      prose: parsed.prose || clean,
+      battleTrigger: parsed.battleTrigger,
+    };
+  }
   const nextMessages = save.messages.map((m, i) => (i === idx ? nextMsg : m));
   const updated = store.writeSave({
     ...save,
@@ -2159,6 +2173,10 @@ app.post('/api/story/regenerate', async (req, res) => {
       result.thought,
       activePack.features.autoApplyTlPatch,
     );
+    if (!parsed.battleTrigger && !baseLastBattle) {
+      const inferred = inferFallbackBattleTriggerFromProse(parsed.prose, { ...save, state: baseState });
+      if (inferred) parsed.battleTrigger = inferred;
+    }
     const updatedState = applyStatePatch(baseState, statePatch);
     autoHealPartyFromStoryIfMatched(updatedState, {
       userInput,
@@ -2445,16 +2463,28 @@ app.post('/api/battle/start', async (req, res) => {
             bagItems: save?.state.bag || { superpotion: 3, fullrestore: 2 },
           };
         } else {
-        const customSpecies: string[] =
+        const battleKind: BattleKind = req.body?.kind || 'trainer';
+        const nearbyPool = (save?.state.nearbyPokemon || [])
+          .map(n => store.findSpecies(n.speciesId || n.nameCn)?.id)
+          .filter((x): x is string => Boolean(x));
+        const fallbackSpecies =
+          battleKind === 'wild'
+            ? [nearbyPool[0] || 'eevee']
+            : nearbyPool.length >= 2
+              ? nearbyPool.slice(0, 2)
+              : ['eevee', 'growlithe'];
+        const rawSpeciesInput: string[] =
           Array.isArray(req.body?.speciesIds) && req.body.speciesIds.length > 0
             ? req.body.speciesIds
-            : ['starmie', 'gyarados'];
+            : fallbackSpecies;
+        const customSpecies: string[] = rawSpeciesInput
+          .map(sid => store.findSpecies(String(sid))?.id || String(sid).trim())
+          .filter(Boolean);
         const customLevels: number[] = Array.isArray(req.body?.levels) ? req.body.levels : [];
-        const battleKind: BattleKind = req.body?.kind || 'gym';
         const oppAura =
           battleKind === 'wild'
             ? null
-            : matchedDiyChar?.aura || BUILTIN_AURAS.find(a => a.id === (req.body?.auraId || 'aura_misty')) || BUILTIN_AURAS[2];
+            : matchedDiyChar?.aura || BUILTIN_AURAS.find(a => a.id === (req.body?.auraId || '')) || null;
         const oppMechLimit =
           battleKind === 'wild'
             ? 0
@@ -2463,6 +2493,22 @@ app.post('/api/battle/start', async (req, res) => {
               : battleKind === 'champion' || battleKind === 'e4'
                 ? 3
                 : 2;
+        const defaultOpponentName =
+          battleKind === 'wild'
+            ? `野生${store.findSpecies(customSpecies[0])?.nameCn || customSpecies[0]}`
+            : '旅途训练家';
+        const defaultOpponentTitle =
+          battleKind === 'wild'
+            ? '野外遭遇'
+            : battleKind === 'gym'
+              ? '道馆馆主'
+              : battleKind === 'e4'
+                ? '四天王'
+                : battleKind === 'champion'
+                  ? '地区冠军'
+                  : battleKind === 'boss_legendary'
+                    ? '传说降临'
+                    : '宝可梦训练家';
         config = {
           kind: battleKind,
           format: requestedFormat,
@@ -2475,18 +2521,18 @@ app.post('/api/battle/start', async (req, res) => {
           playerAura,
           playerMechanicsLimit: 2,
           playerTeam,
-          opponentName: req.body?.opponentName || matchedDiyChar?.name || '小霞',
-          opponentTitle: req.body?.opponentTitle || matchedDiyChar?.title || '华蓝道馆馆主',
+          opponentName: req.body?.opponentName || matchedDiyChar?.name || defaultOpponentName,
+          opponentTitle: req.body?.opponentTitle || matchedDiyChar?.title || defaultOpponentTitle,
           opponentTactic: req.body?.opponentTactic || (battleKind === 'wild' ? '野生本能' : '战术压制与联防'),
           opponentAura: oppAura,
           opponentMechanicsLimit: oppMechLimit,
           opponentTeam: customSpecies.map((sid, idx) =>
-            createPokemonInstance(sid, customLevels[idx] || Math.max(15, baseLv + idx * 2), {
+            createPokemonInstance(sid, customLevels[idx] || Math.max(10, baseLv + idx * 2), {
               isPartner: battleKind !== 'wild' && idx === customSpecies.length - 1,
               partnerTier: battleKind === 'champion' ? 'champion' : battleKind === 'e4' ? 'e4' : battleKind === 'gym' ? 'gym' : 'none',
             }),
           ),
-          fieldId: req.body?.fieldId || matchedDiyChar?.fieldId || 'flooded_cave',
+          fieldId: req.body?.fieldId || matchedDiyChar?.fieldId || save?.state.environment?.fieldId || 'standard',
           canCatch: battleKind === 'wild' || battleKind === 'boss_legendary',
           canRun: battleKind === 'wild' || battleKind === 'boss_legendary',
           aiDifficulty: resolveBattleAiDifficulty(battleKind, globalAiMode, explicitDiff),

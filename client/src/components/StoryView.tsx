@@ -44,7 +44,20 @@ import {
   getPartnerTierLabelCn,
   resolveTrainerAuras,
 } from '@shared/constants';
-import type { AuraHookType, AuraRank, BattleStatKey, GameSave, ParsedStoryMessage, PokedexMove, PokemonInstance, StatKey, StoryIllustrationItem } from '@shared/types';
+import type {
+  AuraHookType,
+  AuraRank,
+  BattleKind,
+  BattleStatKey,
+  DynamicFieldId,
+  GameSave,
+  ParsedStoryMessage,
+  PendingBattleTrigger,
+  PokedexMove,
+  PokemonInstance,
+  StatKey,
+  StoryIllustrationItem,
+} from '@shared/types';
 import {
   DEFAULT_STORY_FONT_SIZE,
   MAX_STORY_FONT_SIZE,
@@ -324,6 +337,42 @@ export const StoryView: React.FC = () => {
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [badgeModalOpen, setBadgeModalOpen] = useState(false);
   const [galleryModalOpen, setGalleryModalOpen] = useState(false);
+  const [manualBattleOpen, setManualBattleOpen] = useState(false);
+  const [manualBattleDraft, setManualBattleDraft] = useState<{
+    kind: BattleKind;
+    format: 'singles' | 'doubles';
+    opponentName: string;
+    opponentTitle: string;
+    speciesText: string;
+    level: number;
+    fieldId: DynamicFieldId;
+  }>({
+    kind: 'wild',
+    format: 'singles',
+    opponentName: '',
+    opponentTitle: '',
+    speciesText: '',
+    level: 10,
+    fieldId: 'standard',
+  });
+  const openManualBattleModal = (prefill?: Partial<PendingBattleTrigger>) => {
+    const partyLevels = (currentSave?.state.party || []).map(p => p.level || 5);
+    const avgLv =
+      partyLevels.length > 0
+        ? Math.max(3, Math.round(partyLevels.reduce((a, b) => a + b, 0) / partyLevels.length))
+        : 10;
+    setManualBattleDraft({
+      kind: prefill?.kind || 'wild',
+      format: prefill?.format === 'doubles' ? 'doubles' : 'singles',
+      opponentName: prefill?.opponentName || '',
+      opponentTitle: prefill?.opponentTitle || '',
+      speciesText: Array.isArray(prefill?.speciesIds) ? prefill!.speciesIds!.join(', ') : '',
+      level: Array.isArray(prefill?.levels) && prefill!.levels![0] ? prefill!.levels![0] : avgLv,
+      fieldId: prefill?.fieldId || currentSave?.state.environment?.fieldId || 'standard',
+    });
+    sfx.play('click');
+    setManualBattleOpen(true);
+  };
   const [hudBadgeView, setHudBadgeView] = useState<string | null>(null);
   const [bagCategoryFilter, setBagCategoryFilter] = useState('全部');
   const [activeBagTmKey, setActiveBagTmKey] = useState<string | null>(null);
@@ -1031,38 +1080,56 @@ export const StoryView: React.FC = () => {
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
+              flexWrap: 'wrap',
               gap: 12,
-              borderColor: 'var(--danger)',
-              background: 'rgba(244, 63, 94, 0.12)',
+              borderColor: m.battleTrigger.inferred ? 'var(--gold)' : 'var(--danger)',
+              background: m.battleTrigger.inferred ? 'rgba(245, 158, 11, 0.10)' : 'rgba(244, 63, 94, 0.12)',
             }}
           >
-            <div>
-              <div style={{ fontWeight: 900, fontSize: 14, color: 'var(--danger)' }}>
-                ⚔️ 触发原版回合制对战：{m.battleTrigger.opponentTitle ? `${m.battleTrigger.opponentTitle} ` : ''}
+            <div style={{ flex: '1 1 220px', minWidth: 0 }}>
+              <div
+                style={{
+                  fontWeight: 900,
+                  fontSize: 14,
+                  color: m.battleTrigger.inferred ? 'var(--gold)' : 'var(--danger)',
+                }}
+              >
+                {m.battleTrigger.inferred ? '⚡ 检测到疑似进入战斗（AI 未发标签 · 已自动识别）：' : '⚔️ 触发原版回合制对战：'}
+                {m.battleTrigger.opponentTitle ? `${m.battleTrigger.opponentTitle} ` : ''}
                 {m.battleTrigger.opponentName}
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3 }}>
                 {m.battleTrigger.reason || '进入独立 Showdown 魔改战斗引擎结算，战后结果将自动回流 AI 剧情！'}
               </div>
             </div>
-            <button
-              className="btn btn-danger"
-              onClick={() => {
-                sfx.play('battle_start');
-                startQuickBattle({
-                  kind: m.battleTrigger!.kind,
-                  format: m.battleTrigger!.format,
-                  opponentName: m.battleTrigger!.opponentName,
-                  opponentTitle: m.battleTrigger!.opponentTitle,
-                  fieldId: m.battleTrigger!.fieldId,
-                  speciesIds: m.battleTrigger!.speciesIds,
-                  levels: m.battleTrigger!.levels,
-                  auraId: m.battleTrigger!.auraId,
-                });
-              }}
-            >
-              <Swords size={15} /> 进入战斗！
-            </button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '7px 11px', fontSize: 12.5 }}
+                onClick={() => openManualBattleModal(m.battleTrigger)}
+              >
+                🛠️ 调整对手
+              </button>
+              <button
+                className="btn btn-danger"
+                onClick={() => {
+                  sfx.play('battle_start');
+                  startQuickBattle({
+                    kind: m.battleTrigger!.kind,
+                    format: m.battleTrigger!.format,
+                    opponentName: m.battleTrigger!.opponentName,
+                    opponentTitle: m.battleTrigger!.opponentTitle,
+                    fieldId: m.battleTrigger!.fieldId,
+                    speciesIds: m.battleTrigger!.speciesIds,
+                    levels: m.battleTrigger!.levels,
+                    auraId: m.battleTrigger!.auraId,
+                  });
+                }}
+              >
+                <Swords size={15} /> 进入战斗！
+              </button>
+            </div>
           </div>
         )}
       </div>
@@ -1093,6 +1160,15 @@ export const StoryView: React.FC = () => {
               onClick={() => setTab('worldbook')}
             >
               <BookMarked size={12} color="var(--gold)" /> 世界书
+            </button>
+            <button
+              type="button"
+              className="btn"
+              style={{ padding: '4px 9px', fontSize: 12 }}
+              title="若 AI 剧情已进入战斗但漏发了战斗按钮，可随时手动发起本场回合制对战"
+              onClick={() => openManualBattleModal()}
+            >
+              <Swords size={12} color="var(--danger)" /> 手动开战
             </button>
             {Boolean(config.illustration?.enabled) && (
               <button
@@ -3427,6 +3503,190 @@ export const StoryView: React.FC = () => {
                 })}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Manual / Fallback Battle Launch Modal */}
+      {manualBattleOpen && (
+        <div className="modal-backdrop" style={{ zIndex: 1050 }} onClick={() => setManualBattleOpen(false)}>
+          <div
+            className="modal-panel"
+            style={{
+              width: 'min(520px, 94vw)',
+              maxHeight: '85vh',
+              overflowY: 'auto',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Swords size={16} color="var(--danger)" /> 手动发起 / 调整本场对战
+              </strong>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '4px 9px', fontSize: 12 }}
+                onClick={() => setManualBattleOpen(false)}
+              >
+                关闭
+              </button>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              若 AI 在剧情里描述了开战却漏发按钮，或自动识别的对手/等级不够准确，可在这里直接补开或微调，战后战报仍会自动回流 AI 剧情。
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                <span style={{ fontWeight: 700 }}>对战类型</span>
+                <select
+                  className="input"
+                  value={manualBattleDraft.kind}
+                  onChange={e => setManualBattleDraft(d => ({ ...d, kind: e.target.value as BattleKind }))}
+                >
+                  <option value="wild">野外遭遇（可捕捉）</option>
+                  <option value="trainer">训练家 / 反派</option>
+                  <option value="gym">道馆馆主</option>
+                  <option value="e4">四天王</option>
+                  <option value="champion">地区冠军</option>
+                  <option value="boss_legendary">传说神兽 / 霸主</option>
+                </select>
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                <span style={{ fontWeight: 700 }}>赛制</span>
+                <select
+                  className="input"
+                  value={manualBattleDraft.format}
+                  onChange={e =>
+                    setManualBattleDraft(d => ({ ...d, format: e.target.value === 'doubles' ? 'doubles' : 'singles' }))
+                  }
+                >
+                  <option value="singles">1v1 单打</option>
+                  <option value="doubles">2v2 双打</option>
+                </select>
+              </label>
+            </div>
+
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              <span style={{ fontWeight: 700 }}>对手名称</span>
+              <input
+                className="input"
+                placeholder="如 瓢太 / 小霞 / 竹兰 / 野生大岩蛇；填官方馆主名且留空宝可梦可自动配队"
+                value={manualBattleDraft.opponentName}
+                onChange={e => setManualBattleDraft(d => ({ ...d, opponentName: e.target.value }))}
+              />
+            </label>
+
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              <span style={{ fontWeight: 700 }}>对手宝可梦（可选）</span>
+              <input
+                className="input"
+                placeholder="可选，中文名或英文ID，逗号分隔，如：小拳石, 大岩蛇"
+                value={manualBattleDraft.speciesText}
+                onChange={e => setManualBattleDraft(d => ({ ...d, speciesText: e.target.value }))}
+              />
+            </label>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                <span style={{ fontWeight: 700 }}>参考等级（1–100）</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={100}
+                  className="input"
+                  value={manualBattleDraft.level}
+                  onChange={e =>
+                    setManualBattleDraft(d => ({
+                      ...d,
+                      level: Math.max(1, Math.min(100, Number(e.target.value) || 10)),
+                    }))
+                  }
+                />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                <span style={{ fontWeight: 700 }}>动态场地</span>
+                <select
+                  className="input"
+                  value={manualBattleDraft.fieldId}
+                  onChange={e => setManualBattleDraft(d => ({ ...d, fieldId: e.target.value as DynamicFieldId }))}
+                >
+                  <option value="standard">标准场地</option>
+                  <option value="dense_forest">茂密森林</option>
+                  <option value="wind_valley">疾风山谷</option>
+                  <option value="ice_rink">极寒冰面</option>
+                  <option value="flooded_cave">水淹洞窟</option>
+                  <option value="volcanic_crater">火山熔岩</option>
+                  <option value="ancient_ruins">古代遗迹</option>
+                  <option value="urban_street">都市街道</option>
+                </select>
+              </label>
+            </div>
+
+            {(state.nearbyPokemon || []).length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+                <span style={{ fontSize: 11.5, fontWeight: 700, color: 'var(--text-secondary)' }}>
+                  从附近雷达快速填入野生遭遇：
+                </span>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {(state.nearbyPokemon || []).map(np => (
+                    <button
+                      key={np.id}
+                      type="button"
+                      className="btn"
+                      style={{ padding: '3px 8px', fontSize: 11.5 }}
+                      onClick={() =>
+                        setManualBattleDraft(d => ({
+                          ...d,
+                          kind: 'wild',
+                          format: 'singles',
+                          opponentName: `野生${np.nameCn}`,
+                          opponentTitle: np.shiny ? '闪光异色个体' : '野外遭遇',
+                          speciesText: np.speciesId || np.nameCn,
+                          level: np.level || d.level,
+                        }))
+                      }
+                    >
+                      {np.shiny ? '✨ ' : ''}
+                      {np.nameCn} Lv.{np.level || '?'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+              <button type="button" className="btn" onClick={() => setManualBattleOpen(false)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                onClick={() => {
+                  const parsedSpecies = manualBattleDraft.speciesText
+                    .split(/[,，、/\s]+/)
+                    .map(s => s.trim())
+                    .filter(Boolean);
+                  const lv = Math.max(1, Math.min(100, Math.round(manualBattleDraft.level || 10)));
+                  sfx.play('battle_start');
+                  setManualBattleOpen(false);
+                  void startQuickBattle({
+                    kind: manualBattleDraft.kind,
+                    format: manualBattleDraft.format,
+                    opponentName: manualBattleDraft.opponentName.trim() || undefined,
+                    opponentTitle: manualBattleDraft.opponentTitle.trim() || undefined,
+                    speciesIds: parsedSpecies.length > 0 ? parsedSpecies : undefined,
+                    levels: parsedSpecies.length > 0 ? parsedSpecies.map(() => lv) : undefined,
+                    fieldId: manualBattleDraft.fieldId,
+                  });
+                }}
+              >
+                <Swords size={14} /> 立即开战！
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -987,6 +987,7 @@ export interface PendingBattleTrigger {
   levels?: number[];
   auraId?: string;
   reason?: string;
+  inferred?: boolean;
 }
 
 export interface NearbyPokemonEntry {

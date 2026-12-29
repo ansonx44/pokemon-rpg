@@ -35,6 +35,7 @@ import {
 import { resolveBadgeCase } from '../../shared/badges';
 import { buildAwardReferencePromptBlock } from '../../shared/medal-evaluator';
 import { resolveIdentityUiProfile } from '../../shared/identity-ui';
+import { OFFICIAL_TRAINER_ROSTER } from '../../shared/trainers-roster';
 import { store } from '../data/store';
 import { diyRegistry } from '../data/diy-registry';
 import { getNearbyEcologyHintForPrompt, scanEcologyNearbyPokemon } from '../data/nearby-encounters';
@@ -857,6 +858,16 @@ export function buildStoryPromptMessages(
     }
   }
 
+  // 8. High-attention post-history <battle_trigger> anchor so lightweight models (Hydrogen/Flash/DeepSeek) never forget to hand off battles
+  const battleAnchor =
+    '【开战交接锚点】：若本回合进入宝可梦对战（野外遭遇/训练家/道馆/天王/冠军/反派/神兽挑战），请停在双方派出宝可梦的对峙瞬间，严禁自行文字打完，务必在正文最末尾（思考区之外）输出 `<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","opponentName":"对手名","opponentTitle":"称号","speciesIds":["pikachu"],"levels":[15],"reason":"开战缘由"}</battle_trigger>`。';
+  const finalTail = messages[messages.length - 1];
+  if (finalTail && finalTail.role === 'system') {
+    finalTail.content = `${finalTail.content}\n\n${battleAnchor}`;
+  } else {
+    messages.push({ role: 'system', content: battleAnchor });
+  }
+
   return messages;
 }
 
@@ -907,7 +918,7 @@ export function previewSystemPrompt(save: GameSave | null, pack: StoryPresetPack
 }
 
 const KNOWN_STRUCT_BOUNDARY =
-  '(?:<\\/?(?:recorder_output|recorder_thinking|recorder_body|recorder_after_format|recorder_done|gametxt|tp|summary|special_status|current_event|progress|tl_patch|state_patch|battle_trigger|bgm|utaha_whisper|lore_search|utaha_drafting~?|UpdateVariable|think|thinking|action_options|options|choices)\\b|【(?:在场女性NPC专属状态栏|文字自校|正文自审|勘误补丁)】|$)';
+  '(?:<\\/?(?:recorder_output|recorder_thinking|recorder_body|recorder_after_format|recorder_done|gametxt|tp|summary|special_status|current_event|progress|tl_patch|state_patch|battle_trigger|battleTrigger|battle_start|trigger_battle|combat_trigger|bgm|utaha_whisper|lore_search|utaha_drafting~?|UpdateVariable|think|thinking|action_options|options|choices)\\b|【(?:在场女性NPC专属状态栏|文字自校|正文自审|勘误补丁)】|$)';
 
 /**
  * Parse Utaha 1029 <options> / generic <action_options> / <choices> blocks into clean clickable options.
@@ -1007,20 +1018,398 @@ function tryParseEmbeddedJson<T>(source?: string): T | undefined {
   if (!source) return undefined;
   const cleaned = source.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/i, '').trim();
   if (!cleaned) return undefined;
-  try {
-    return JSON.parse(cleaned) as T;
-  } catch {
-    const firstBrace = cleaned.indexOf('{');
-    const lastBrace = cleaned.lastIndexOf('}');
-    if (firstBrace >= 0 && lastBrace > firstBrace) {
+
+  const tryParseWithRepair = (candidate: string): T | undefined => {
+    try {
+      return JSON.parse(candidate) as T;
+    } catch {
+      // Repair common LLM JSON mistakes: comments, smart quotes, single quotes, trailing commas, unquoted simple keys
+      const repaired = candidate
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/(^|[^:\\])\/\/[^\n\r]*/g, '$1')
+        .replace(/[“”]/g, '"')
+        .replace(/[‘’]/g, "'")
+        .replace(/,\s*([}\]])/g, '$1')
+        .replace(/([{,]\s*)([a-zA-Z_][a-zA-Z0-9_]*)\s*:/g, '$1"$2":')
+        .replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, (_m, inner: string) => `"${inner.replace(/"/g, '\\"')}"`);
       try {
-        return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as T;
+        return JSON.parse(repaired) as T;
       } catch {
-        // fall through
+        return undefined;
       }
     }
+  };
+
+  const direct = tryParseWithRepair(cleaned);
+  if (direct !== undefined) return direct;
+
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    return tryParseWithRepair(cleaned.slice(firstBrace, lastBrace + 1));
+  }
+  return undefined;
+}
+
+const BATTLE_TRIGGER_TAG_PATTERN = 'battle_trigger|battleTrigger|battle_start|trigger_battle|combat_trigger';
+
+function extractTagCandidatesTolerant(text: string, tagPattern: string): { candidates: string[]; rest: string } {
+  const candidates: string[] = [];
+  let rest = text;
+
+  const closedRe = new RegExp(`<(${tagPattern})(?:\\s[^>]*)?>([\\s\\S]*?)<\\/\\1\\s*>`, 'gi');
+  rest = rest.replace(closedRe, (_, _tag: string, inner: string) => {
+    const cleaned = String(inner || '').trim();
+    if (cleaned) candidates.push(cleaned);
+    return '';
+  });
+
+  const openRe = new RegExp(`<(?:${tagPattern})(?:\\s[^>]*)?>([\\s\\S]*?)(?=${KNOWN_STRUCT_BOUNDARY})`, 'gi');
+  rest = rest.replace(openRe, (_, inner: string) => {
+    const cleaned = String(inner || '').replace(/\s*\*{3,}\s*$/, '').trim();
+    if (cleaned) candidates.push(cleaned);
+    return '';
+  });
+
+  const strayCloseRe = new RegExp(`<\\/(?:${tagPattern})\\s*>?`, 'gi');
+  rest = rest.replace(strayCloseRe, '');
+
+  return { candidates, rest };
+}
+
+function salvageTruncatedBattleJson(raw: string): Record<string, any> | undefined {
+  const s = String(raw || '').replace(/[“”]/g, '"').replace(/[‘’]/g, "'");
+  if (!s) return undefined;
+  const pickStr = (keys: string[]): string | undefined => {
+    const pat = keys.join('|');
+    const m = s.match(new RegExp(`["']?(?:${pat})["']?\\s*[:：]\\s*["']([^"'\\n\\r}]+)`, 'i'));
+    return m ? m[1].trim() : undefined;
+  };
+  const out: Record<string, any> = {};
+  const kind = pickStr(['kind', 'type', 'battleType']);
+  if (kind) out.kind = kind;
+  const format = pickStr(['format']);
+  if (format) out.format = format;
+  const opponentName = pickStr(['opponentName', 'opponent', 'enemy', 'trainer', 'name']);
+  if (opponentName) out.opponentName = opponentName;
+  const opponentTitle = pickStr(['opponentTitle', 'title']);
+  if (opponentTitle) out.opponentTitle = opponentTitle;
+  const fieldId = pickStr(['fieldId', 'field', 'terrain']);
+  if (fieldId) out.fieldId = fieldId;
+  const auraId = pickStr(['auraId']);
+  if (auraId) out.auraId = auraId;
+  const reason = pickStr(['reason', 'desc', 'message']);
+  if (reason) out.reason = reason;
+
+  const spArrMatch = s.match(/["']?(?:speciesIds|species|pokemon|team|monsters)["']?\s*[:：]\s*\[([^\]]*)/i);
+  if (spArrMatch) {
+    const items: string[] = [];
+    const tokenRe = /["']([^"']+)["']/g;
+    let tm: RegExpExecArray | null;
+    while ((tm = tokenRe.exec(spArrMatch[1])) !== null) {
+      if (tm[1].trim()) items.push(tm[1].trim());
+    }
+    if (items.length > 0) out.speciesIds = items;
+  }
+
+  const lvArrMatch = s.match(/["']?(?:levels|level)["']?\s*[:：]\s*\[([^\]]*)/i);
+  if (lvArrMatch) {
+    const lvs = lvArrMatch[1].match(/\d+/g)?.map(n => Number(n)).filter(n => n > 0 && n <= 100);
+    if (lvs && lvs.length > 0) out.levels = lvs;
+  } else {
+    const lvSingle = s.match(/["']?levels?["']?\s*[:：]\s*(?:["']?(?:Lv\.?\s*)?)?(\d{1,3})/i);
+    if (lvSingle) {
+      const n = Number(lvSingle[1]);
+      if (n > 0 && n <= 100) out.levels = [n];
+    }
+  }
+
+  if (!out.opponentName && (!Array.isArray(out.speciesIds) || out.speciesIds.length === 0)) {
     return undefined;
   }
+  return out;
+}
+
+function normalizeBattleTrigger(rawObj: any): PendingBattleTrigger | undefined {
+  if (!rawObj || typeof rawObj !== 'object' || Array.isArray(rawObj)) return undefined;
+  store.load();
+
+  const rawOpponent = String(rawObj.opponentName ?? rawObj.opponent ?? rawObj.enemy ?? rawObj.trainer ?? rawObj.name ?? '').trim();
+  const rawTitle = String(rawObj.opponentTitle ?? rawObj.title ?? '').trim() || undefined;
+  const rawReason = String(rawObj.reason ?? rawObj.desc ?? rawObj.message ?? '').trim() || undefined;
+  const rawField = String(rawObj.fieldId ?? rawObj.field ?? rawObj.terrain ?? '').trim() || undefined;
+  const rawAura = String(rawObj.auraId ?? '').trim() || undefined;
+
+  // Reject schema placeholder templates leaked verbatim from prompt examples
+  const rawKindStr = String(rawObj.kind ?? rawObj.type ?? rawObj.battleType ?? '').trim();
+  if (/wild\|trainer/i.test(rawKindStr) || rawOpponent === '对手名') return undefined;
+
+  const derivedLevels: number[] = [];
+  let speciesIds: string[] = [];
+  const rawSpecies = rawObj.speciesIds ?? rawObj.species ?? rawObj.pokemon ?? rawObj.team ?? rawObj.monsters;
+  if (Array.isArray(rawSpecies)) {
+    for (const entry of rawSpecies) {
+      if (typeof entry === 'string') {
+        const clean = entry.trim();
+        if (!clean) continue;
+        speciesIds.push(store.findSpecies(clean)?.id || clean);
+      } else if (entry && typeof entry === 'object') {
+        const name = String(entry.speciesId ?? entry.species ?? entry.nameCn ?? entry.name ?? '').trim();
+        if (name) speciesIds.push(store.findSpecies(name)?.id || name);
+        const lv = Number(String(entry.level ?? '').replace(/[^\d]/g, ''));
+        if (lv >= 1 && lv <= 100) derivedLevels.push(Math.round(lv));
+      }
+    }
+  } else if (typeof rawSpecies === 'string' && rawSpecies.trim()) {
+    speciesIds = rawSpecies
+      .split(/[,，、;\s]+/)
+      .map(x => x.trim())
+      .filter(Boolean)
+      .map(x => store.findSpecies(x)?.id || x);
+  }
+  speciesIds = speciesIds.slice(0, 6);
+
+  let levels: number[] = [];
+  const rawLevels = rawObj.levels ?? rawObj.level;
+  if (Array.isArray(rawLevels)) {
+    levels = rawLevels
+      .map(v => Number(String(v ?? '').replace(/[^\d]/g, '')))
+      .filter(n => Number.isFinite(n) && n >= 1 && n <= 100)
+      .map(n => Math.round(n));
+  } else if (typeof rawLevels === 'number' || typeof rawLevels === 'string') {
+    const n = Number(String(rawLevels).replace(/[^\d]/g, ''));
+    if (Number.isFinite(n) && n >= 1 && n <= 100) levels = [Math.round(n)];
+  }
+  if (levels.length === 0 && derivedLevels.length > 0) levels = derivedLevels;
+
+  const kl = rawKindStr.toLowerCase();
+  let kind: PendingBattleTrigger['kind'] = 'trainer';
+  if (/^(?:wild|pve)$|野生/.test(kl)) kind = 'wild';
+  else if (/^(?:gym|gym_leader)$|道馆|馆主/.test(kl)) kind = 'gym';
+  else if (/^(?:e4|elite|elite4)$|天王/.test(kl)) kind = 'e4';
+  else if (/^champion$|冠军/.test(kl)) kind = 'champion';
+  else if (/^(?:boss_legendary|legendary|boss|totem)$|神兽|传说|霸主/.test(kl)) kind = 'boss_legendary';
+  else if (/^trainer$|训练家|反派|劲敌/.test(kl)) kind = 'trainer';
+  else if (/^野生/.test(rawOpponent)) kind = 'wild';
+
+  const fmtRaw = String(rawObj.format ?? '').toLowerCase();
+  const format: 'singles' | 'doubles' | undefined =
+    /double|2v2|双打/.test(fmtRaw) ? 'doubles' : /single|1v1|单打/.test(fmtRaw) ? 'singles' : undefined;
+
+  let opponentName = rawOpponent;
+  if (!opponentName && speciesIds.length > 0) {
+    const spCn = store.findSpecies(speciesIds[0])?.nameCn || speciesIds[0];
+    opponentName = kind === 'wild' ? `野生${spCn}` : spCn;
+  }
+  if (!opponentName && speciesIds.length === 0) return undefined;
+
+  return {
+    kind,
+    format,
+    opponentName,
+    opponentTitle: rawTitle,
+    fieldId: rawField as PendingBattleTrigger['fieldId'],
+    speciesIds: speciesIds.length > 0 ? speciesIds : undefined,
+    levels: levels.length > 0 ? levels : undefined,
+    auraId: rawAura,
+    reason: rawReason,
+  };
+}
+
+function tryParseBattleCandidate(cand: string): PendingBattleTrigger | undefined {
+  if (!cand || /wild\|trainer/i.test(cand)) return undefined;
+  const parsed = tryParseEmbeddedJson<any>(cand) || salvageTruncatedBattleJson(cand);
+  return normalizeBattleTrigger(parsed);
+}
+
+function extractAndParseBattleTrigger(
+  working: string,
+  rawText: string,
+): { battleTrigger?: PendingBattleTrigger; rest: string } {
+  const fromWorking = extractTagCandidatesTolerant(working, BATTLE_TRIGGER_TAG_PATTERN);
+  let rest = fromWorking.rest;
+
+  for (let i = fromWorking.candidates.length - 1; i >= 0; i--) {
+    const normalized = tryParseBattleCandidate(fromWorking.candidates[i]);
+    if (normalized) return { battleTrigger: normalized, rest };
+  }
+
+  // Fallback 1: bare JSON code block mentioning opponentName/speciesIds near the end of prose
+  const bareCodeRe = /```(?:json)?\s*(\{[\s\S]*?(?:"opponentName"|"opponent"|"speciesIds")[\s\S]*?\})\s*```/gi;
+  const codeMatches = Array.from(rest.matchAll(bareCodeRe));
+  for (let i = codeMatches.length - 1; i >= 0; i--) {
+    const m = codeMatches[i];
+    const normalized = tryParseBattleCandidate(m[1]);
+    if (normalized) {
+      rest = rest.replace(m[0], '').trim();
+      return { battleTrigger: normalized, rest };
+    }
+  }
+
+  // Fallback 2: check original rawText (e.g. if tag leaked inside a stripped thinking/drafting block)
+  const fromRaw = extractTagCandidatesTolerant(rawText || '', BATTLE_TRIGGER_TAG_PATTERN);
+  for (let i = fromRaw.candidates.length - 1; i >= 0; i--) {
+    const normalized = tryParseBattleCandidate(fromRaw.candidates[i]);
+    if (normalized) return { battleTrigger: normalized, rest };
+  }
+
+  return { rest };
+}
+
+let cachedSpeciesByCnLength: { id: string; nameCn: string }[] | null = null;
+function getSpeciesSortedByCnLength(): { id: string; nameCn: string }[] {
+  store.load();
+  if (!cachedSpeciesByCnLength || cachedSpeciesByCnLength.length === 0) {
+    cachedSpeciesByCnLength = store.speciesList
+      .filter(s => s.nameCn && s.nameCn.length >= 2)
+      .map(s => ({ id: s.id, nameCn: s.nameCn }))
+      .sort((a, b) => b.nameCn.length - a.nameCn.length);
+  }
+  return cachedSpeciesByCnLength;
+}
+
+/**
+ * Zero-token fallback detector when lightweight models (Hydrogen/Flash/DeepSeek) describe entering
+ * a Pokémon battle vividly in prose yet forget to emit `<battle_trigger>`.
+ */
+export function inferFallbackBattleTriggerFromProse(
+  prose: string,
+  save: GameSave,
+): PendingBattleTrigger | undefined {
+  const cleanProse = String(prose || '').trim();
+  if (cleanProse.length < 25) return undefined;
+
+  const tail = cleanProse.slice(-1100);
+  const startCueRe =
+    /(?:出来吧|上吧|拜托了|交给你了|去吧|就决定是你了|抛出.{0,12}精灵球|红白球.{0,10}(?:弹开|炸开|闪光)|白光.{0,12}(?:现身|凝聚)|正式(?:开战|开始对战|打响)|道馆战.{0,8}开始|发起.{0,8}(?:挑战|对战|袭击)|扑了过来|摆出.{0,6}(?:战斗|进攻|迎战)架势|准备迎战|切磋一下|进入(?:宝可梦)?对战|⚔️\s*战斗)/g;
+  let lastStartIdx = -1;
+  let sm: RegExpExecArray | null;
+  while ((sm = startCueRe.exec(tail)) !== null) {
+    lastStartIdx = sm.index;
+  }
+  if (lastStartIdx < 0) return undefined;
+
+  // Reject if a clear post-battle resolution occurred AFTER the last start cue
+  const endCueRe =
+    /(?:战斗结束了|赢得了.{0,8}(?:徽章|胜利)|收服了|收回了精灵球|回到宝可梦中心|分出了胜负|战败了|晕倒了|逃跑了)/g;
+  let lastEndIdx = -1;
+  let em: RegExpExecArray | null;
+  while ((em = endCueRe.exec(tail)) !== null) {
+    lastEndIdx = em.index;
+  }
+  if (lastEndIdx > lastStartIdx) return undefined;
+
+  const fallbackReason =
+    '未检测到 AI 的 <battle_trigger> 标签，已从本楼剧情自动识别对手（可直接开战或点击调整对手）';
+  const region = save.state.environment?.region || '';
+
+  // Priority A: Canonical official trainer (Gym Leader / E4 / Champion / Frontier Brain)
+  const regionShort = region.replace(/地区$/g, '');
+  const matchedOfficial: { profile: (typeof OFFICIAL_TRAINER_ROSTER)[number]; pos: number; sameRegion: boolean }[] = [];
+  for (const prof of OFFICIAL_TRAINER_ROSTER) {
+    const names = [prof.name, ...(prof.aliases || [])].filter(n => n && n.length >= 2);
+    let bestPos = -1;
+    for (const nm of names) {
+      const idx = tail.lastIndexOf(nm);
+      if (idx > bestPos) bestPos = idx;
+    }
+    if (bestPos >= 0) {
+      const sameRegion = Boolean(regionShort && prof.region.includes(regionShort));
+      matchedOfficial.push({ profile: prof, pos: bestPos, sameRegion });
+    }
+  }
+  if (matchedOfficial.length > 0) {
+    matchedOfficial.sort((a, b) => {
+      if (a.sameRegion !== b.sameRegion) return a.sameRegion ? -1 : 1;
+      return b.pos - a.pos;
+    });
+    const best = matchedOfficial[0].profile;
+    return {
+      kind: best.kind,
+      opponentName: best.name,
+      opponentTitle: best.title,
+      fieldId: best.fieldId,
+      reason: fallbackReason,
+      inferred: true,
+    };
+  }
+
+  // Priority B: Enabled DLC / DIY characters
+  const enabledDiy = diyRegistry.listEnabledCharacters();
+  for (const ch of enabledDiy) {
+    if (ch.name && ch.name.length >= 2 && tail.includes(ch.name)) {
+      return {
+        kind: 'trainer',
+        opponentName: ch.name,
+        opponentTitle: ch.title,
+        fieldId: ch.fieldId as PendingBattleTrigger['fieldId'],
+        reason: fallbackReason,
+        inferred: true,
+      };
+    }
+  }
+
+  // Priority C: Wild or generic trainer/villain + enemy Pokémon species (excluding player's own party!)
+  const ownNames = new Set<string>();
+  for (const p of save.state.party || []) {
+    if (p.nameCn) ownNames.add(p.nameCn);
+    if (p.nickname) ownNames.add(p.nickname);
+  }
+  const foundSpecies: { id: string; nameCn: string; pos: number }[] = [];
+  const usedIds = new Set<string>();
+  for (const sp of getSpeciesSortedByCnLength()) {
+    if (ownNames.has(sp.nameCn) || usedIds.has(sp.id)) continue;
+    const pos = tail.lastIndexOf(sp.nameCn);
+    if (pos >= 0) {
+      // Avoid substring collision with an already-matched longer species name at the same span
+      const overlaps = foundSpecies.some(f => pos >= f.pos && pos < f.pos + f.nameCn.length);
+      if (overlaps) continue;
+      usedIds.add(sp.id);
+      foundSpecies.push({ id: sp.id, nameCn: sp.nameCn, pos });
+    }
+  }
+  foundSpecies.sort((a, b) => b.pos - a.pos);
+  const topSpecies = foundSpecies.slice(0, 2);
+
+  const trainerCueMatch = tail.match(
+    /(火箭队手下|火箭队干部|火箭队|银河队手下|银河队干部|银河队|水舰队|熔岩队|等离子队|闪焰队|骷髅队|呐喊队|天星队|短裤小子|捕虫少年|精英训练家|盗猎者|黑衣人|馆主|挑战者|训练家)/,
+  );
+  const partyLevels = (save.state.party || []).map(p => p.level || 5);
+  const avgLv =
+    partyLevels.length > 0
+      ? Math.max(3, Math.round(partyLevels.reduce((a, b) => a + b, 0) / partyLevels.length))
+      : 10;
+
+  if (trainerCueMatch) {
+    return {
+      kind: 'trainer',
+      opponentName: trainerCueMatch[1],
+      opponentTitle: '剧情遭遇训练家',
+      speciesIds: topSpecies.length > 0 ? topSpecies.map(s => s.id) : undefined,
+      levels: topSpecies.length > 0 ? topSpecies.map(() => avgLv) : undefined,
+      reason: fallbackReason,
+      inferred: true,
+    };
+  }
+
+  if (topSpecies.length > 0) {
+    const first = topSpecies[0];
+    const nearbyHit = (save.state.nearbyPokemon || []).find(
+      n => n.speciesId === first.id || n.nameCn === first.nameCn,
+    );
+    const lv = nearbyHit?.level || Math.max(2, avgLv - 1);
+    return {
+      kind: 'wild',
+      opponentName: `野生${first.nameCn}`,
+      opponentTitle: nearbyHit?.shiny ? '闪光异色个体' : '野外遭遇',
+      speciesIds: [first.id],
+      levels: [lv],
+      reason: fallbackReason,
+      inferred: true,
+    };
+  }
+
+  return undefined;
 }
 
 export interface StatePatchPayload {
@@ -1297,8 +1686,8 @@ export function parseAiStoryOutput(
   }
   const tlPatchRes = extractTagTolerant(working, 'tl_patch');
   working = tlPatchRes.rest;
-  const battleTrigRes = extractTagTolerant(working, 'battle_trigger');
-  working = battleTrigRes.rest;
+  const battleTrigExtract = extractAndParseBattleTrigger(working, rawText || '');
+  working = battleTrigExtract.rest;
   const statePatchRes = extractTagTolerant(working, 'state_patch');
   working = statePatchRes.rest;
   // Strip legacy MVU <UpdateVariable> and extract Utaha <options> / <action_options> / <choices> for clickable UI buttons!
@@ -1378,9 +1767,7 @@ export function parseAiStoryOutput(
     }
   }
 
-  const battleTrigger = tryParseEmbeddedJson<PendingBattleTrigger>(
-    battleTrigRes.content || extractTagTolerant(rawText || '', 'battle_trigger').content,
-  );
+  const battleTrigger = battleTrigExtract.battleTrigger;
   const statePatch = tryParseEmbeddedJson<StatePatchPayload>(
     statePatchRes.content || extractTagTolerant(rawText || '', 'state_patch').content,
   );
@@ -1417,7 +1804,7 @@ export function repairSaveMessagesIfNeeded(save: GameSave): { save: GameSave; ch
   const nextMessages = save.messages.map(m => {
     if (m.role !== 'assistant' || !m.rawText) return m;
     const hasLeak =
-      /<\/?(?:state_patch|current_event|progress|summary|tp|special_status|tl_patch|battle_trigger|options|action_options|choices|image_prompt|images|recorder_output|recorder_thinking|recorder_body|recorder_after_format|gametxt|recorder_done|utaha_drafting~?)\b/i.test(
+      /<\/?(?:state_patch|current_event|progress|summary|tp|special_status|tl_patch|battle_trigger|battleTrigger|battle_start|trigger_battle|combat_trigger|options|action_options|choices|image_prompt|images|recorder_output|recorder_thinking|recorder_body|recorder_after_format|gametxt|recorder_done|utaha_drafting~?)\b/i.test(
         m.prose,
       ) ||
       /【在场女性NPC专属状态栏】|【文字自校】|\[[^\[\]\/\n]{1,24}\][^\n]*👤\s*当前行动[:：]/i.test(m.prose);
