@@ -823,6 +823,8 @@ export interface BattleTurnStep {
   ballCaught?: boolean;
   ballShakeIndex?: number;
   ballPhase?: 'throw' | 'absorb' | 'shake' | 'caught' | 'breakout';
+  mechanicType?: 'mega' | 'dynamax' | 'tera' | 'zmove' | 'dynamax_end';
+  mechanicTeraType?: string;
   effectiveness?: number;
   isCrit?: boolean;
   missed?: boolean;

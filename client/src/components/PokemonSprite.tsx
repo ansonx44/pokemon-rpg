@@ -43,6 +43,7 @@ interface Props {
   shiny?: boolean;
   pixel?: boolean;
   className?: string;
+  style?: React.CSSProperties;
   alt?: string;
   size?: number;
   customSpriteUrl?: string;
@@ -58,6 +59,7 @@ export const PokemonSprite: React.FC<Props> = ({
   shiny = false,
   pixel = false,
   className = '',
+  style,
   alt = '',
   size,
   customSpriteUrl,
@@ -144,12 +146,14 @@ export const PokemonSprite: React.FC<Props> = ({
               maxWidth: '100%',
               objectFit: 'contain',
               imageRendering: pixel ? 'pixelated' : 'auto',
+              ...style,
             }
           : {
               imageRendering: pixel ? 'pixelated' : 'auto',
               ...(rawScaleMul !== 1
                 ? { transform: `scale(${rawScaleMul})`, transformOrigin: 'center bottom' }
                 : {}),
+              ...style,
             }
       }
       onError={() => {

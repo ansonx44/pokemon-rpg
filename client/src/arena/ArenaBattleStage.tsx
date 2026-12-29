@@ -217,7 +217,12 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
       }));
     }
     const baseDelay = SPEED_MS[speed];
-    const stepDelay = step?.kind === 'move_hit' ? Math.round(baseDelay * 1.15) : baseDelay;
+    const stepDelay =
+      step?.kind === 'mechanic'
+        ? Math.max(1250, Math.round(baseDelay * 1.55))
+        : step?.kind === 'move_hit'
+          ? Math.round(baseDelay * 1.15)
+          : baseDelay;
     timerRef.current = window.setTimeout(() => {
       if (playbackIdx + 1 < playbackQueue.length) {
         setPlaybackIdx(idx => idx + 1);
@@ -900,6 +905,53 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
               ? 'anim-mega-glow'
               : '';
 
+  const activeMechType =
+    activeStep?.kind === 'mechanic' && activeStep.mechanicType && activeStep.mechanicType !== 'dynamax_end'
+      ? activeStep.mechanicType
+      : undefined;
+  const activeTeraColor =
+    activeStep?.mechanicTeraType ? (TYPE_COLORS[activeStep.mechanicTeraType] || '#38bdf8') : '#38bdf8';
+
+  const getPersistentMechClass = (mon: ActiveMonView): string => {
+    const cls: string[] = [];
+    if (mon.isMega) cls.push('sprite-is-mega');
+    if (mon.isDynamax) cls.push('sprite-is-dynamax');
+    if (mon.terastallized) cls.push('sprite-is-tera');
+    return cls.join(' ');
+  };
+
+  const getPersistentMechStyle = (mon: ActiveMonView): React.CSSProperties | undefined =>
+    mon.terastallized ? ({ '--tera-color': TYPE_COLORS[mon.terastallized] || '#38bdf8' } as React.CSSProperties) : undefined;
+
+  const getSlotMechAnim = (side: 'player' | 'opponent', slotIdx: number): string => {
+    if (!activeMechType || activeStep?.actorSide !== side) return '';
+    if ((activeStep?.targetSlot ?? 0) !== slotIdx) return '';
+    return `anim-mech-${activeMechType}`;
+  };
+
+  const renderMechanicOverlay = (side: 'player' | 'opponent', slotIdx: number) => {
+    if (!activeMechType || activeStep?.actorSide !== side) return null;
+    if ((activeStep?.targetSlot ?? 0) !== slotIdx) return null;
+    const emblem =
+      activeMechType === 'mega'
+        ? '🧬'
+        : activeMechType === 'dynamax'
+          ? '⚡'
+          : activeMechType === 'tera'
+            ? '💎'
+            : 'Z';
+    return (
+      <div
+        key={`amech_${activeStep!.id}`}
+        className={`mech-fx mech-fx-${activeMechType}`}
+        style={activeMechType === 'tera' ? ({ '--tera-color': activeTeraColor } as React.CSSProperties) : undefined}
+      >
+        <div className="mech-fx-ring" />
+        <div className="mech-fx-emblem">{emblem}</div>
+      </div>
+    );
+  };
+
   const hideOppForBall =
     activeStep?.kind === 'ball_shake' || (activeStep?.kind === 'catch' && activeStep.ballCaught);
 
@@ -1061,6 +1113,13 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
 
         {/* Battle Visual Stage */}
         <div className="battle-arena" ref={arenaRef}>
+          {activeMechType && (
+            <div
+              key={`aflash_${activeStep!.id}`}
+              className={`arena-mech-flash ${activeMechType}`}
+              style={activeMechType === 'tera' ? ({ '--tera-color': activeTeraColor } as React.CSSProperties) : undefined}
+            />
+          )}
           {isDoubles ? (
             <>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
@@ -1095,7 +1154,19 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                         </div>
                         {renderMonHud(slotMon, `${battle.opponentName}`, 'opponent')}
                       </div>
-                      <PokemonSprite speciesId={slotMon.speciesId} num={slotMon.speciesNum} alt={slotMon.nameCn} shiny={slotMon.shiny} size={86} pixel={isPixel} />
+                      <div className="sprite-stage-slot" style={{ width: 92, height: 92, flexShrink: 0, position: 'relative' }}>
+                        {renderMechanicOverlay('opponent', sIdx)}
+                        <PokemonSprite
+                          speciesId={slotMon.speciesId}
+                          num={slotMon.speciesNum}
+                          alt={slotMon.nameCn}
+                          shiny={slotMon.shiny}
+                          size={86}
+                          pixel={isPixel}
+                          className={`battle-sprite ${getSlotMechAnim('opponent', sIdx)} ${getPersistentMechClass(slotMon)}`}
+                          style={getPersistentMechStyle(slotMon)}
+                        />
+                      </div>
                     </div>
                   );
                 })}
@@ -1126,7 +1197,20 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                         opacity: slotMon.fainted ? 0.45 : 1,
                       }}
                     >
-                      <PokemonSprite speciesId={slotMon.speciesId} num={slotMon.speciesNum} alt={slotMon.nameCn} shiny={slotMon.shiny} back size={86} pixel={isPixel} />
+                      <div className="sprite-stage-slot" style={{ width: 92, height: 92, flexShrink: 0, position: 'relative' }}>
+                        {renderMechanicOverlay('player', sIdx)}
+                        <PokemonSprite
+                          speciesId={slotMon.speciesId}
+                          num={slotMon.speciesNum}
+                          alt={slotMon.nameCn}
+                          shiny={slotMon.shiny}
+                          back
+                          size={86}
+                          pixel={isPixel}
+                          className={`battle-sprite ${getSlotMechAnim('player', sIdx)} ${getPersistentMechClass(slotMon)}`}
+                          style={getPersistentMechStyle(slotMon)}
+                        />
+                      </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 10.5, fontWeight: 800, color: isCommanding ? 'var(--accent)' : 'var(--text-muted)', marginBottom: 3 }}>
                           我方 {sIdx + 1}号位 {isCommanding ? '⚡ 指挥中' : pendingAct ? '✓ 已就绪' : slotMon.fainted ? '(濒死)' : ''}
@@ -1153,8 +1237,9 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                       <ItemIcon itemId={activeStep.ballId || 'ultraball'} size={36} />
                     </div>
                   )}
+                  {renderMechanicOverlay('opponent', 0)}
                   {!hideOppForBall && (
-                    <div className={oSpriteAnim} style={{ transform: oMon.isDynamax ? 'scale(1.24)' : undefined, transition: 'transform 0.3s' }}>
+                    <div className={`${oSpriteAnim} ${getSlotMechAnim('opponent', 0)} ${getPersistentMechClass(oMon)}`} style={getPersistentMechStyle(oMon)}>
                       <PokemonSprite speciesId={oMon.speciesId} num={oMon.speciesNum} alt={oMon.nameCn} shiny={oMon.shiny} size={114} pixel={isPixel} />
                     </div>
                   )}
@@ -1173,7 +1258,8 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                       {activeStep.healAmount && activeStep.healAmount > 0 ? `+${activeStep.healAmount} HP` : '状态恢复!'}
                     </div>
                   )}
-                  <div className={pSpriteAnim} style={{ transform: pMon.isDynamax ? 'scale(1.24)' : undefined, transition: 'transform 0.3s' }}>
+                  {renderMechanicOverlay('player', 0)}
+                  <div className={`${pSpriteAnim} ${getSlotMechAnim('player', 0)} ${getPersistentMechClass(pMon)}`} style={getPersistentMechStyle(pMon)}>
                     <PokemonSprite speciesId={pMon.speciesId} num={pMon.speciesNum} alt={pMon.nameCn} shiny={pMon.shiny} back size={118} pixel={isPixel} />
                   </div>
                 </div>
@@ -1461,7 +1547,11 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
             {/* Bag Submenu */}
             {subMenu === 'bag' && !battle.awaitingForceSwitch && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {battle.canCatch && (
+                {!battle.canCatch ? (
+                  <div style={{ fontSize: 12, color: 'var(--text-secondary)', padding: '6px 8px', borderRadius: 6, border: '1px dashed var(--border-color)' }}>
+                    🚫 训练家正式对战中无法捕捉对手的宝可梦。
+                  </div>
+                ) : (
                   <div>
                     <div style={{ fontSize: 12, fontWeight: 800, marginBottom: 5, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       <span>🔴 投掷精灵球（各球最新时代规则）：</span>

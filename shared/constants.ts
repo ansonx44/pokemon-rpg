@@ -525,7 +525,7 @@ export const BUILTIN_AURAS: AuraSpec[] = [
   },
 ];
 
-export const BAG_ITEM_CATALOG: Record<string, { nameCn: string; category: 'ball' | 'medicine' | 'status' | 'key'; desc: string; price: number; ballRate?: number; healHp?: number; healPercent?: number; cureStatus?: boolean }> = {
+export const BAG_ITEM_CATALOG: Record<string, { nameCn: string; category: 'ball' | 'medicine' | 'status' | 'key'; desc: string; price: number; ballRate?: number; healHp?: number; healPercent?: number; cureStatus?: boolean; cureStatuses?: string[]; revive?: boolean }> = {
   // === Full 28 Official Poké Balls (Rules aligned to each ball's LAST mainline appearance: Gen 9 / Gen 4 Park Ball) ===
   pokeball: { nameCn: '精灵球', category: 'ball', desc: '标准精灵球（Gen 9：×1.0）', price: 200, ballRate: 1.0 },
   greatball: { nameCn: '超级球', category: 'ball', desc: '高性能球（Gen 9：×1.5）', price: 600, ballRate: 1.5 },
@@ -558,9 +558,19 @@ export const BAG_ITEM_CATALOG: Record<string, { nameCn: string; category: 'ball'
   potion: { nameCn: '伤药', category: 'medicine', desc: '回复 30 点 HP', price: 200, healHp: 30 },
   superpotion: { nameCn: '好伤药', category: 'medicine', desc: '回复 70 点 HP', price: 700, healHp: 70 },
   hyperpotion: { nameCn: '厉害伤药', category: 'medicine', desc: '回复 160 点 HP', price: 1500, healHp: 160 },
+  maxpotion: { nameCn: '全满药', category: 'medicine', desc: '完全回复全部 HP', price: 2500, healPercent: 1 },
   fullrestore: { nameCn: '全复药', category: 'medicine', desc: '回满全部 HP 并解除所有异常状态', price: 3000, healPercent: 1, cureStatus: true },
+  revive: { nameCn: '活力碎片', category: 'medicine', desc: '让濒死的宝可梦复活并恢复 50% HP', price: 2000, revive: true, healPercent: 0.5 },
+  maxrevive: { nameCn: '活力块', category: 'medicine', desc: '让濒死的宝可梦复活并回满全部 HP', price: 4000, revive: true, healPercent: 1 },
   fullheal: { nameCn: '万灵药', category: 'status', desc: '解除全部异常状态', price: 600, cureStatus: true },
+  antidote: { nameCn: '解毒药', category: 'status', desc: '解除中毒 / 剧毒状态', price: 200, cureStatus: true, cureStatuses: ['psn', 'tox'] },
+  paralyzeheal: { nameCn: '解麻药', category: 'status', desc: '解除麻痹状态', price: 200, cureStatus: true, cureStatuses: ['par'] },
+  burnheal: { nameCn: '灼伤药', category: 'status', desc: '解除灼伤状态', price: 250, cureStatus: true, cureStatuses: ['brn'] },
+  iceheal: { nameCn: '解冻药', category: 'status', desc: '解除冰冻状态', price: 250, cureStatus: true, cureStatuses: ['frz'] },
+  awakening: { nameCn: '解眠药', category: 'status', desc: '解除睡眠状态', price: 250, cureStatus: true, cureStatuses: ['slp'] },
   oranberry: { nameCn: '橙橙果', category: 'medicine', desc: '野生常见树果，回复 25 点 HP', price: 50, healHp: 25 },
+  sitrusberry: { nameCn: '文柚果', category: 'medicine', desc: '回复 25% 最大 HP', price: 600, healPercent: 0.25 },
+  lumberry: { nameCn: '木子果', category: 'status', desc: '解除全部异常状态', price: 800, cureStatus: true },
   phone: { nameCn: '手机', category: 'key', desc: '内置正辉宝可梦寄放系统与全地区地图', price: 0 },
   pokedex_device: { nameCn: '宝可梦图鉴', category: 'key', desc: '记录全国各地宝可梦生态与招式资料', price: 0 },
   megaring: { nameCn: 'Mega手镯', category: 'key', desc: '蕴含钥石，可在战斗中触发超级进化', price: 0 },

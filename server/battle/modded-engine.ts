@@ -373,6 +373,10 @@ export class ModdedPokemonBattle {
     store.load();
     this.battleId = `bat_${crypto.randomBytes(6).toString('hex')}`;
     this.config = config;
+    // Hard-enforce canonical Pokémon rule: trainer/gym/E4/champion battles can NEVER catch opponent Pokémon
+    if (config.kind !== 'wild' && config.kind !== 'boss_legendary') {
+      this.config.canCatch = false;
+    }
     this.field = DYNAMIC_FIELDS[config.fieldId] || DYNAMIC_FIELDS.standard;
     this.playerVitality = config.playerVitality;
     this.bagItems = { ...(config.bagItems || {}) };
@@ -771,6 +775,7 @@ export class ModdedPokemonBattle {
     }
 
     const auras = this.getSideAuras(side);
+    const actorSlotTag = (side.active.indexOf(mon) === 1 ? 1 : 0) as 0 | 1;
 
     if (mechanic === 'mega') {
       if (meta.isMega) return null;
@@ -802,6 +807,8 @@ export class ModdedPokemonBattle {
         this.pushStep({
           kind: 'mechanic',
           actorSide: isP1 ? 'player' : 'opponent',
+          targetSlot: actorSlotTag,
+          mechanicType: 'mega',
           switchedMon: this.toActiveMonView(mon, side.pokemon.indexOf(mon), (isP1 ? this.battle.p2 : this.battle.p1).active[0]),
           bannerText: `${freeBond ? '羁绊超级进化' : '超级进化'}！${this.displayName(mon)} → ${cn}`,
           subText: `特性变更：${store.getAbilityCn(mon.ability)} · 战力全面解放`,
@@ -827,6 +834,8 @@ export class ModdedPokemonBattle {
         this.pushStep({
           kind: 'mechanic',
           actorSide: isP1 ? 'player' : 'opponent',
+          targetSlot: actorSlotTag,
+          mechanicType: 'mega',
           switchedMon: this.toActiveMonView(mon, side.pokemon.indexOf(mon), (isP1 ? this.battle.p2 : this.battle.p1).active[0]),
           bannerText: `${freeBond ? '羁绊全民Mega' : '全民超级进化'}！${spec.nameCn} 觉醒！`,
           subText: `种族值 +100 叠加 · 当前特性：${finalAbCn}`,
@@ -850,6 +859,8 @@ export class ModdedPokemonBattle {
       this.pushStep({
         kind: 'mechanic',
         actorSide: isP1 ? 'player' : 'opponent',
+        targetSlot: actorSlotTag,
+        mechanicType: 'dynamax',
         playerHp: isP1 ? mon.hp : undefined,
         playerMaxHp: isP1 ? mon.maxhp : undefined,
         opponentHp: !isP1 ? mon.hp : undefined,
@@ -877,6 +888,9 @@ export class ModdedPokemonBattle {
       this.pushStep({
         kind: 'mechanic',
         actorSide: isP1 ? 'player' : 'opponent',
+        targetSlot: actorSlotTag,
+        mechanicType: 'tera',
+        mechanicTeraType: chosenType,
         switchedMon: this.toActiveMonView(mon, side.pokemon.indexOf(mon), (isP1 ? this.battle.p2 : this.battle.p1).active[0]),
         bannerText: `太晶化！${this.displayName(mon)} 转化为【${TYPE_CN[chosenType] || chosenType}】属性！`,
         subText: `防御属性切换为${TYPE_CN[chosenType] || chosenType}，同系招式 STAB 提升至最高 ×2.0`,
@@ -886,6 +900,7 @@ export class ModdedPokemonBattle {
     }
 
     if (mechanic === 'zmove') {
+      if (meta.usedZMove) return null;
       meta.usedZMove = true;
       if (isP1) this.playerMechanicsUsed++;
       else this.opponentMechanicsUsed++;
@@ -896,6 +911,8 @@ export class ModdedPokemonBattle {
       this.pushStep({
         kind: 'mechanic',
         actorSide: isP1 ? 'player' : 'opponent',
+        targetSlot: actorSlotTag,
+        mechanicType: 'zmove',
         bannerText: `Z 招式全力共鸣！${this.displayName(mon)} 蓄力爆发！`,
         subText: `本回合招式威力大幅跃升（×1.65 攻防乘区爆发）`,
       });
@@ -1030,61 +1047,9 @@ export class ModdedPokemonBattle {
       return this.handlePokeballThrow(action, false);
     }
 
-    // Handle Bag Medicine Item
+    // Handle Bag Medicine / Status / Revive Item (Unified bug-free handler)
     if (action.type === 'item') {
-      const itemId = action.itemId || 'potion';
-      const itemInfo = BAG_ITEM_CATALOG[itemId];
-      if (!itemInfo || (this.bagItems[itemId] || 0) <= 0) {
-        this.pushLog('system', '道具数量不足！');
-        return this.getSnapshot();
-      }
-      const targetMon = typeof action.targetSlot === 'number' ? p1.pokemon[action.targetSlot] : p1Act;
-      if (!targetMon || targetMon.fainted) {
-        this.pushLog('system', '无法对濒死宝可梦使用该回复道具。');
-        return this.getSnapshot();
-      }
-      this.bagItems[itemId]--;
-      const beforeHp = targetMon.hp;
-      const hadStatus = Boolean(targetMon.status);
-      if (itemInfo.cureStatus && targetMon.status) {
-        targetMon.cureStatus();
-      }
-      let healed = 0;
-      if (itemInfo.healPercent) {
-        healed = targetMon.maxhp - targetMon.hp;
-        targetMon.hp = targetMon.maxhp;
-        this.pushLog('system', `对 ${this.displayName(targetMon)} 使用了【${itemInfo.nameCn}】，回复了 ${healed} 点 HP 并解除异常！`);
-      } else if (itemInfo.healHp) {
-        targetMon.hp = Math.min(targetMon.maxhp, targetMon.hp + itemInfo.healHp);
-        healed = targetMon.hp - beforeHp;
-        this.pushLog('system', `对 ${this.displayName(targetMon)} 使用了【${itemInfo.nameCn}】，回复了 ${healed} 点 HP！`);
-      } else if (itemInfo.cureStatus) {
-        this.pushLog('system', `对 ${this.displayName(targetMon)} 使用了【${itemInfo.nameCn}】，异常状态已解除！`);
-      }
-
-      if (targetMon === p1Act) {
-        this.trackedHp.p1 = targetMon.hp;
-      }
-      this.pushStep({
-        kind: 'item_use',
-        actorSide: 'player',
-        targetSide: 'player',
-        playerHp: p1Act?.hp,
-        playerMaxHp: p1Act?.maxhp,
-        opponentHp: p2Act?.hp,
-        opponentMaxHp: p2Act?.maxhp,
-        healAmount: healed,
-        bannerText: `${this.config.playerName} 使用了【${itemInfo.nameCn}】！`,
-        subText:
-          healed > 0
-            ? `${this.displayName(targetMon)} 回复了 +${healed} HP（${beforeHp} → ${targetMon.hp}/${targetMon.maxhp}）${hadStatus && itemInfo.cureStatus ? '，并解除异常！' : ''}`
-            : `${this.displayName(targetMon)} 的状态恢复了正常！`,
-      });
-
-      // Opponent executes its move while player used an item
-      this.executeOpponentSoloTurn();
-      this.postTurnProcessing();
-      return this.getSnapshot();
+      return this.handleBagItemUse(action, false);
     }
 
     // 1. Opponent AI locks its action & mechanic FIRST on the pre-turn public state!
@@ -1720,26 +1685,14 @@ export class ModdedPokemonBattle {
     this.processSideAuraHooks(p1, p2, p1PreHp, p2PreHp, p1PreBoosts, p2PreBoosts, turnRawLogs);
     this.processSideAuraHooks(p2, p1, p2PreHp, p1PreHp, p2PreBoosts, p1PreBoosts, turnRawLogs);
 
-    // 4. Dynamic Field end-of-turn effects
-    this.applyFieldEndTurn(p1Act);
-    this.applyFieldEndTurn(p2Act);
-
-    // 5. Dynamax turn countdown
+    // 4. Dynamic Field end-of-turn effects (both slots in doubles!)
     for (const side of [p1, p2]) {
-      const act = side.active[0];
-      if (!act || act.fainted) continue;
-      const meta = this.metaBySim.get(act);
-      if (meta?.isDynamax) {
-        meta.dynamaxTurnsLeft--;
-        if (meta.dynamaxTurnsLeft <= 0) {
-          meta.isDynamax = false;
-          this.recomputeModdedStats(act, meta, this.getSideAuras(side), false);
-          this.pushLog('mechanic', `${this.displayName(act)} 的极巨化时间结束，恢复了原本的体型！`);
-        }
+      for (const act of side.active) {
+        if (act && !act.fainted) this.applyFieldEndTurn(act);
       }
     }
 
-    // 6. Optional No-PP rule: refill PP each turn
+    // 5. Optional No-PP rule: refill PP each turn (Dynamax countdown moved to postTurnProcessing so item/ball turns also tick!)
     if (this.config.allowNoPP) {
       for (const side of [p1, p2]) {
         for (const mon of side.pokemon) {
@@ -2394,8 +2347,9 @@ export class ModdedPokemonBattle {
       p2Act = p2.active[0];
     }
 
-    if (!this.config.canCatch || !p2Act || p2Act.fainted || p2Act.hp <= 0) {
-      this.pushLog('catch', '无法对训练家的宝可梦或已退场目标使用精灵球！');
+    const isCatchableKind = this.config.kind === 'wild' || this.config.kind === 'boss_legendary';
+    if (!this.config.canCatch || !isCatchableKind || !p2Act || p2Act.fainted || p2Act.hp <= 0) {
+      this.pushLog('catch', !isCatchableKind ? '训练家对战中无法捕捉对手的宝可梦！' : '无法对训练家的宝可梦或已退场目标使用精灵球！');
       return this.getSnapshot();
     }
 
@@ -2646,6 +2600,117 @@ export class ModdedPokemonBattle {
       subText: `下次投球捕获阈值 +15%（当前累计加成 +${meta2.breakBallBonus}%）`,
     });
 
+    if (isDoubles) {
+      this.executeOpponentDoublesSoloTurn();
+    } else {
+      this.executeOpponentSoloTurn();
+    }
+    this.postTurnProcessing();
+    return this.getSnapshot();
+  }
+
+  private handleBagItemUse(action: BattlePlayerAction, isDoubles: boolean): BattleSnapshot {
+    const p1 = this.battle.p1;
+    const p2 = this.battle.p2;
+    const p1Act = p1.active.find(m => m && !m.fainted && m.hp > 0) || p1.active[0];
+    const p2Act = p2.active.find(m => m && !m.fainted && m.hp > 0) || p2.active[0];
+
+    const itemId = action.itemId || 'potion';
+    const itemInfo = BAG_ITEM_CATALOG[itemId];
+    if (!itemInfo || (this.bagItems[itemId] || 0) <= 0) {
+      this.pushLog('system', '道具数量不足！');
+      return this.getSnapshot();
+    }
+
+    if (itemInfo.revive) {
+      const targetMon =
+        typeof action.targetSlot === 'number'
+          ? p1.pokemon[action.targetSlot]
+          : p1.pokemon.find(m => m && (m.fainted || m.hp <= 0));
+      if (!targetMon || (!targetMon.fainted && targetMon.hp > 0)) {
+        this.pushLog('system', '当前没有濒死的宝可梦需要复活（未消耗道具）。');
+        return this.getSnapshot();
+      }
+      this.bagItems[itemId]--;
+      targetMon.fainted = false;
+      targetMon.status = '';
+      const revivedHp = Math.max(1, Math.round(targetMon.maxhp * (itemInfo.healPercent || 0.5)));
+      targetMon.hp = Math.min(targetMon.maxhp, revivedHp);
+      (p1 as any).pokemonLeft = p1.pokemon.filter(p => p && !p.fainted && p.hp > 0).length;
+      this.pushLog('system', `对濒死的 ${this.displayName(targetMon)} 使用了【${itemInfo.nameCn}】，已复活并回复至 ${targetMon.hp}/${targetMon.maxhp} HP！`);
+      this.pushStep({
+        kind: 'item_use',
+        actorSide: 'player',
+        targetSide: 'player',
+        playerHp: p1Act?.hp,
+        playerMaxHp: p1Act?.maxhp,
+        opponentHp: p2Act?.hp,
+        opponentMaxHp: p2Act?.maxhp,
+        healAmount: targetMon.hp,
+        bannerText: `${this.config.playerName} 使用了【${itemInfo.nameCn}】！`,
+        subText: `${this.displayName(targetMon)} 重新振作起来（HP ${targetMon.hp}/${targetMon.maxhp}）`,
+      });
+    } else {
+      const targetMon =
+        typeof action.targetSlot === 'number'
+          ? p1.pokemon[action.targetSlot]
+          : p1.active.find(m => m && !m.fainted && m.hp > 0) || p1.active[0];
+      if (!targetMon || targetMon.fainted || targetMon.hp <= 0) {
+        this.pushLog('system', '该宝可梦已濒死，请使用活力碎片 / 活力块复活（未消耗道具）。');
+        return this.getSnapshot();
+      }
+      const canHeal = Boolean((itemInfo.healHp || itemInfo.healPercent) && targetMon.hp < targetMon.maxhp);
+      const matchesStatus = Boolean(
+        itemInfo.cureStatus &&
+          targetMon.status &&
+          (!itemInfo.cureStatuses || itemInfo.cureStatuses.includes(String(targetMon.status))),
+      );
+      if (!canHeal && !matchesStatus) {
+        this.pushLog('system', `当前目标无需使用【${itemInfo.nameCn}】（满血或状态不匹配，未消耗道具）。`);
+        return this.getSnapshot();
+      }
+
+      this.bagItems[itemId]--;
+      const beforeHp = targetMon.hp;
+      let cured = false;
+      if (matchesStatus && targetMon.status) {
+        targetMon.cureStatus();
+        cured = true;
+      }
+      let healed = 0;
+      if (itemInfo.healPercent) {
+        const amt = Math.max(1, Math.round(targetMon.maxhp * itemInfo.healPercent));
+        targetMon.hp = Math.min(targetMon.maxhp, targetMon.hp + amt);
+        healed = targetMon.hp - beforeHp;
+      } else if (itemInfo.healHp) {
+        targetMon.hp = Math.min(targetMon.maxhp, targetMon.hp + itemInfo.healHp);
+        healed = targetMon.hp - beforeHp;
+      }
+      if (targetMon === p1.active[0]) {
+        this.trackedHp.p1 = targetMon.hp;
+      }
+      const detail =
+        healed > 0 && cured
+          ? `回复 ${healed} HP 并解除异常`
+          : healed > 0
+            ? `回复 ${healed} HP`
+            : '解除异常状态';
+      this.pushLog('system', `对 ${this.displayName(targetMon)} 使用了【${itemInfo.nameCn}】，${detail}！`);
+      this.pushStep({
+        kind: 'item_use',
+        actorSide: 'player',
+        targetSide: 'player',
+        playerHp: p1Act?.hp,
+        playerMaxHp: p1Act?.maxhp,
+        opponentHp: p2Act?.hp,
+        opponentMaxHp: p2Act?.maxhp,
+        healAmount: healed,
+        bannerText: `${this.config.playerName} 使用了【${itemInfo.nameCn}】！`,
+        subText: `${this.displayName(targetMon)} ${detail}（HP ${beforeHp} → ${targetMon.hp}/${targetMon.maxhp}）`,
+      });
+    }
+
+    // Properly advance ONLY opponent counter-turn (prevents free player moves in 2v2 doubles!)
     if (isDoubles) {
       this.executeOpponentDoublesSoloTurn();
     } else {
@@ -3393,6 +3458,39 @@ export class ModdedPokemonBattle {
       if (foe.fainted) this.settleExpForDefeated(foe);
     }
     this.checkBattleEnd();
+    if (this.ended) return;
+
+    // Dynamax turn countdown runs on EVERY completed turn (moves, items, ball breakouts, singles & doubles slot 0/1)
+    const p1 = this.battle.p1;
+    const p2 = this.battle.p2;
+    for (const side of [p1, p2]) {
+      for (let slotIdx = 0; slotIdx < side.active.length; slotIdx++) {
+        const act = side.active[slotIdx];
+        if (!act || act.fainted) continue;
+        const meta = this.metaBySim.get(act);
+        if (meta?.isDynamax) {
+          meta.dynamaxTurnsLeft--;
+          if (meta.dynamaxTurnsLeft <= 0) {
+            meta.isDynamax = false;
+            this.recomputeModdedStats(act, meta, this.getSideAuras(side), false);
+            const isP1 = side.id === 'p1';
+            this.pushLog('mechanic', `${this.displayName(act)} 的极巨化时间结束，恢复了原本的体型！`);
+            this.pushStep({
+              kind: 'mechanic',
+              actorSide: isP1 ? 'player' : 'opponent',
+              targetSlot: (slotIdx === 1 ? 1 : 0) as 0 | 1,
+              mechanicType: 'dynamax_end',
+              playerHp: isP1 && slotIdx === 0 ? act.hp : undefined,
+              playerMaxHp: isP1 && slotIdx === 0 ? act.maxhp : undefined,
+              opponentHp: !isP1 && slotIdx === 0 ? act.hp : undefined,
+              opponentMaxHp: !isP1 && slotIdx === 0 ? act.maxhp : undefined,
+              switchedMon: this.toActiveMonView(act, side.pokemon.indexOf(act), (isP1 ? p2 : p1).active[0]),
+              bannerText: `${this.displayName(act)} 的极巨化时间结束，恢复了原本的体型！`,
+            });
+          }
+        }
+      }
+    }
   }
 
   private settleExpForDefeated(foe: SimPokemon) {
@@ -3924,51 +4022,9 @@ export class ModdedPokemonBattle {
       return this.handlePokeballThrow(action, true);
     }
 
-    // 2. Bag Medicine Item in Doubles (heals targetSlot, opponent takes a round)
+    // 2. Bag Medicine / Status / Revive Item in Doubles (no free player moves!)
     if (action.type === 'item') {
-      const itemId = action.itemId || 'potion';
-      const itemInfo = BAG_ITEM_CATALOG[itemId];
-      if (!itemInfo || (this.bagItems[itemId] || 0) <= 0) {
-        this.pushLog('system', '背包中该药品数量不足！');
-        return this.getSnapshot();
-      }
-      const targetMon =
-        typeof action.targetSlot === 'number'
-          ? p1.pokemon[action.targetSlot]
-          : p1.active.find(m => m && !m.fainted) || p1.active[0];
-      if (!targetMon || targetMon.fainted) {
-        this.pushLog('system', '无法对濒死目标使用该回复药！');
-        return this.getSnapshot();
-      }
-      this.bagItems[itemId]--;
-      const beforeHp = targetMon.hp;
-      let healed = 0;
-      if (itemInfo.healPercent) {
-        const amt = Math.max(1, Math.round(targetMon.maxhp * itemInfo.healPercent));
-        targetMon.hp = Math.min(targetMon.maxhp, targetMon.hp + amt);
-        healed = targetMon.hp - beforeHp;
-      } else if (itemInfo.healHp) {
-        targetMon.hp = Math.min(targetMon.maxhp, targetMon.hp + itemInfo.healHp);
-        healed = targetMon.hp - beforeHp;
-      }
-      if (itemInfo.cureStatus && targetMon.status) targetMon.cureStatus();
-      this.pushLog('system', `【双打道具】对 ${this.displayName(targetMon)} 使用了【${itemInfo.nameCn}】${healed > 0 ? `，回复 ${healed} HP` : ''}！`);
-      this.pushStep({
-        kind: 'item_use',
-        actorSide: 'player',
-        healAmount: healed,
-        bannerText: `${this.config.playerName} 使用了【${itemInfo.nameCn}】！`,
-        subText: `${this.displayName(targetMon)} HP ${beforeHp} → ${targetMon.hp}/${targetMon.maxhp}`,
-      });
-      // Advance turn with player passing & opponent executing doubles moves
-      const oppDoubles = this.buildOpponentDoublesChoice();
-      this.lastOpponentIntent = oppDoubles.intents.join(' / ');
-      this.battle.choose('p1', 'default');
-      if (!this.battle.choose('p2', oppDoubles.choice)) this.battle.choose('p2', 'default');
-      this.drainSimLogs();
-      this.autoOpponentDoublesForceSwitch();
-      this.postTurnProcessing();
-      return this.getSnapshot();
+      return this.handleBagItemUse(action, true);
     }
 
     // 3. Normal Doubles 2v2 Turn: Lock opponent choice first (zero input-reading)

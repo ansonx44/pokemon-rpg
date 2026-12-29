@@ -950,6 +950,152 @@ body {
 .pokeball-star.s2 { --tx: 0px; --ty: -56px; animation-delay: 0.08s; }
 .pokeball-star.s3 { --tx: 34px; --ty: -42px; animation-delay: 0.16s; }
 
+/* ==================== 4-MECHANIC CINEMATIC FX ==================== */
+@keyframes mechStageFlash {
+  0% { opacity: 0; }
+  25% { opacity: 1; }
+  70% { opacity: 0.72; }
+  100% { opacity: 0; }
+}
+
+@keyframes mechRingExpand {
+  0% { opacity: 0; transform: scale(0.35) rotate(0deg); }
+  28% { opacity: 1; transform: scale(1.05) rotate(90deg); }
+  100% { opacity: 0; transform: scale(1.9) rotate(240deg); }
+}
+
+@keyframes mechMegaSprite {
+  0% { transform: scale(1); filter: brightness(1); }
+  25% { transform: scale(1.06); filter: brightness(2.2) drop-shadow(0 0 24px #a855f7) drop-shadow(0 0 12px #38bdf8); }
+  55% { transform: scale(1.12); filter: brightness(1.6) drop-shadow(0 0 28px #ec4899) drop-shadow(0 0 16px #facc15); }
+  100% { transform: scale(1); filter: brightness(1.08) drop-shadow(0 0 12px rgba(168, 85, 247, 0.75)); }
+}
+
+@keyframes mechDynamaxSprite {
+  0% { transform: scale(1); filter: brightness(1); }
+  30% { transform: scale(0.92); filter: brightness(1.4) drop-shadow(0 0 24px #e11d48); }
+  65% { transform: scale(1.32); filter: brightness(1.55) drop-shadow(0 0 34px #f43f5e); }
+  100% { transform: scale(1.18); filter: drop-shadow(0 0 14px rgba(225, 29, 72, 0.8)); }
+}
+
+@keyframes mechTeraSprite {
+  0% { transform: scale(1); filter: brightness(1); }
+  30% { transform: scale(1.08); filter: brightness(2.3) drop-shadow(0 0 26px var(--tera-color, #38bdf8)); }
+  65% { transform: scale(1.04); filter: brightness(1.5) saturate(1.45) drop-shadow(0 0 22px var(--tera-color, #38bdf8)); }
+  100% { transform: scale(1); filter: saturate(1.2) drop-shadow(0 0 12px var(--tera-color, #38bdf8)); }
+}
+
+@keyframes mechZmoveSprite {
+  0% { transform: scale(1); filter: brightness(1); }
+  30% { transform: scale(1.14) translateY(-6px); filter: brightness(2.2) drop-shadow(0 0 30px #facc15); }
+  70% { transform: scale(1.08); filter: brightness(1.7) drop-shadow(0 0 24px #f97316); }
+  100% { transform: scale(1); filter: none; }
+}
+
+@keyframes mechCrownPop {
+  0% { opacity: 0; transform: translate(-50%, 8px) scale(0.3); }
+  35% { opacity: 1; transform: translate(-50%, -26px) scale(1.35); }
+  75% { opacity: 1; transform: translate(-50%, -32px) scale(1.1); }
+  100% { opacity: 0; transform: translate(-50%, -44px) scale(0.8); }
+}
+
+.arena-mech-flash {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+  border-radius: inherit;
+  animation: mechStageFlash 1.15s ease-out forwards;
+}
+.arena-mech-flash.mega {
+  background: radial-gradient(circle at center, rgba(236, 72, 153, 0.35), rgba(56, 189, 248, 0.25) 45%, rgba(168, 85, 247, 0.32) 100%);
+}
+.arena-mech-flash.dynamax {
+  background: radial-gradient(circle at center, rgba(244, 63, 94, 0.42), rgba(159, 18, 57, 0.38) 65%, rgba(15, 23, 42, 0.55) 100%);
+}
+.arena-mech-flash.tera {
+  background: radial-gradient(circle at center, rgba(255, 255, 255, 0.4), color-mix(in srgb, var(--tera-color, #38bdf8) 42%, transparent) 60%, transparent 100%);
+}
+.arena-mech-flash.zmove {
+  background: radial-gradient(circle at center, rgba(254, 240, 138, 0.48), rgba(249, 115, 22, 0.32) 60%, transparent 100%);
+}
+
+.mech-fx {
+  position: absolute;
+  inset: -14px;
+  z-index: 8;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mech-fx-ring {
+  position: absolute;
+  width: 112px;
+  height: 112px;
+  border-radius: 50%;
+  border: 4px solid transparent;
+  animation: mechRingExpand 1.05s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.mech-fx-mega .mech-fx-ring {
+  border-top-color: #ec4899;
+  border-right-color: #facc15;
+  border-bottom-color: #38bdf8;
+  border-left-color: #a855f7;
+  box-shadow: 0 0 26px rgba(168, 85, 247, 0.85), inset 0 0 18px rgba(56, 189, 248, 0.65);
+}
+
+.mech-fx-dynamax .mech-fx-ring {
+  width: 132px;
+  height: 132px;
+  border-width: 6px;
+  border-style: dashed;
+  border-color: #f43f5e;
+  box-shadow: 0 0 32px rgba(225, 29, 72, 0.92), inset 0 0 24px rgba(159, 18, 57, 0.8);
+}
+
+.mech-fx-tera .mech-fx-ring {
+  border-radius: 18px;
+  border-width: 4px;
+  border-color: var(--tera-color, #38bdf8);
+  box-shadow: 0 0 30px var(--tera-color, #38bdf8), inset 0 0 22px rgba(255, 255, 255, 0.65);
+}
+
+.mech-fx-zmove .mech-fx-ring {
+  border-width: 5px;
+  border-color: #facc15;
+  box-shadow: 0 0 34px rgba(250, 204, 21, 0.95), inset 0 0 24px rgba(249, 115, 22, 0.78);
+}
+
+.mech-fx-emblem {
+  position: absolute;
+  top: 22%;
+  left: 50%;
+  font-size: 28px;
+  font-weight: 900;
+  color: #fff;
+  letter-spacing: 1px;
+  text-shadow: 0 0 18px rgba(255, 255, 255, 0.95), 0 2px 6px rgba(0, 0, 0, 0.65);
+  animation: mechCrownPop 1.05s ease-out forwards;
+}
+
+.mech-fx-zmove .mech-fx-emblem {
+  font-size: 40px;
+  color: #facc15;
+  text-shadow: 0 0 22px #f97316, 0 3px 0 #7c2d12;
+}
+
+.anim-mech-mega { animation: mechMegaSprite 1.1s ease-out forwards; }
+.anim-mech-dynamax { animation: mechDynamaxSprite 1.15s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
+.anim-mech-tera { animation: mechTeraSprite 1.1s ease-out forwards; }
+.anim-mech-zmove { animation: mechZmoveSprite 1.05s ease-out forwards; }
+
+.sprite-is-mega { filter: drop-shadow(0 0 10px rgba(168, 85, 247, 0.65)); }
+.sprite-is-dynamax { transform: scale(1.18); filter: drop-shadow(0 0 12px rgba(225, 29, 72, 0.78)); }
+.sprite-is-tera { filter: saturate(1.15) drop-shadow(0 0 11px var(--tera-color, #38bdf8)); }
+
 .floating-dmg.heal {
   color: #34d399;
   text-shadow: 0 2px 0 #052e16, 0 0 14px rgba(52, 211, 153, 0.9);

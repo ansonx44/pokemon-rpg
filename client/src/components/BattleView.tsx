@@ -84,6 +84,7 @@ export const BattleView: React.FC = () => {
   const [doublesCursor, setDoublesCursor] = useState<0 | 1>(0);
   const [doublesTarget, setDoublesTarget] = useState<number>(1);
   const [doublesPending, setDoublesPending] = useState<BattlePlayerSlotAction[]>([]);
+  const [itemTargetSlot, setItemTargetSlot] = useState<number>(0);
   const [judgingPhysics, setJudgingPhysics] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -200,11 +201,13 @@ export const BattleView: React.FC = () => {
             ? step.ballCaught
               ? Math.max(1350, Math.round(baseDelay * 1.65))
               : Math.max(950, Math.round(baseDelay * 1.15))
-            : step?.kind === 'result'
-              ? Math.max(950, Math.round(baseDelay * 1.15))
-              : step?.kind === 'move_hit'
-                ? Math.round(baseDelay * 1.15)
-                : baseDelay;
+            : step?.kind === 'mechanic'
+              ? Math.max(1250, Math.round(baseDelay * 1.55))
+              : step?.kind === 'result'
+                ? Math.max(950, Math.round(baseDelay * 1.15))
+                : step?.kind === 'move_hit'
+                  ? Math.round(baseDelay * 1.15)
+                  : baseDelay;
     timerRef.current = window.setTimeout(() => {
       if (playbackIdx + 1 < playbackQueue.length) {
         setPlaybackIdx(i => i + 1);
@@ -608,6 +611,53 @@ export const BattleView: React.FC = () => {
     ballTargetSlot === slotIdx &&
     (ballPhase === 'shake' || (activeStep?.kind === 'catch' && Boolean(activeStep.ballCaught)));
 
+  const activeMechType =
+    activeStep?.kind === 'mechanic' && activeStep.mechanicType && activeStep.mechanicType !== 'dynamax_end'
+      ? activeStep.mechanicType
+      : undefined;
+  const activeTeraColor =
+    activeStep?.mechanicTeraType ? (TYPE_COLORS[activeStep.mechanicTeraType] || '#38bdf8') : '#38bdf8';
+
+  const getPersistentMechClass = (mon: ActiveMonView): string => {
+    const cls: string[] = [];
+    if (mon.isMega) cls.push('sprite-is-mega');
+    if (mon.isDynamax) cls.push('sprite-is-dynamax');
+    if (mon.terastallized) cls.push('sprite-is-tera');
+    return cls.join(' ');
+  };
+
+  const getPersistentMechStyle = (mon: ActiveMonView): React.CSSProperties | undefined =>
+    mon.terastallized ? ({ '--tera-color': TYPE_COLORS[mon.terastallized] || '#38bdf8' } as React.CSSProperties) : undefined;
+
+  const getSlotMechAnim = (side: 'player' | 'opponent', slotIdx: number): string => {
+    if (!activeMechType || activeStep?.actorSide !== side) return '';
+    if ((activeStep?.targetSlot ?? 0) !== slotIdx) return '';
+    return `anim-mech-${activeMechType}`;
+  };
+
+  const renderMechanicOverlay = (side: 'player' | 'opponent', slotIdx: number) => {
+    if (!activeMechType || activeStep?.actorSide !== side) return null;
+    if ((activeStep?.targetSlot ?? 0) !== slotIdx) return null;
+    const emblem =
+      activeMechType === 'mega'
+        ? '🧬'
+        : activeMechType === 'dynamax'
+          ? '⚡'
+          : activeMechType === 'tera'
+            ? '💎'
+            : 'Z';
+    return (
+      <div
+        key={`mech_${activeStep!.id}`}
+        className={`mech-fx mech-fx-${activeMechType}`}
+        style={activeMechType === 'tera' ? ({ '--tera-color': activeTeraColor } as React.CSSProperties) : undefined}
+      >
+        <div className="mech-fx-ring" />
+        <div className="mech-fx-emblem">{emblem}</div>
+      </div>
+    );
+  };
+
   const renderPokeballOverlay = (slotIdx: number) => {
     if (!isBallStep || ballTargetSlot !== slotIdx || !ballPhase) return null;
     return (
@@ -772,6 +822,13 @@ export const BattleView: React.FC = () => {
 
         {/* Battle Visual Stage */}
         <div className="battle-arena" ref={arenaRef}>
+          {activeMechType && (
+            <div
+              key={`flash_${activeStep!.id}`}
+              className={`arena-mech-flash ${activeMechType}`}
+              style={activeMechType === 'tera' ? ({ '--tera-color': activeTeraColor } as React.CSSProperties) : undefined}
+            />
+          )}
           {isDoubles ? (
             <>
               {/* 2v2 Doubles Opponent Row */}
@@ -808,6 +865,7 @@ export const BattleView: React.FC = () => {
                         {renderMonHud(slotMon, `${battle.opponentName}`, 'opponent')}
                       </div>
                       <div className="sprite-stage-slot" style={{ width: 92, height: 92, flexShrink: 0, position: 'relative' }}>
+                        {renderMechanicOverlay('opponent', sIdx)}
                         {renderPokeballOverlay(sIdx)}
                         {!shouldHideOppSlot(sIdx) && (
                           <PokemonSprite
@@ -816,7 +874,8 @@ export const BattleView: React.FC = () => {
                             shiny={slotMon.shiny}
                             pixel={isPixel}
                             size={86}
-                            className={`battle-sprite ${getOppSlotAnim(sIdx)}`}
+                            className={`battle-sprite ${getOppSlotAnim(sIdx)} ${getSlotMechAnim('opponent', sIdx)} ${getPersistentMechClass(slotMon)}`}
+                            style={getPersistentMechStyle(slotMon)}
                             alt={slotMon.nameCn}
                           />
                         )}
@@ -853,15 +912,20 @@ export const BattleView: React.FC = () => {
                         opacity: slotMon.fainted ? 0.45 : 1,
                       }}
                     >
-                      <PokemonSprite
-                        speciesId={slotMon.speciesId}
-                        num={slotMon.speciesNum}
-                        shiny={slotMon.shiny}
-                        back
-                        pixel={isPixel}
-                        size={86}
-                        alt={slotMon.nameCn}
-                      />
+                      <div className="sprite-stage-slot" style={{ width: 92, height: 92, flexShrink: 0, position: 'relative' }}>
+                        {renderMechanicOverlay('player', sIdx)}
+                        <PokemonSprite
+                          speciesId={slotMon.speciesId}
+                          num={slotMon.speciesNum}
+                          shiny={slotMon.shiny}
+                          back
+                          pixel={isPixel}
+                          size={86}
+                          className={`battle-sprite ${getSlotMechAnim('player', sIdx)} ${getPersistentMechClass(slotMon)}`}
+                          style={getPersistentMechStyle(slotMon)}
+                          alt={slotMon.nameCn}
+                        />
+                      </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 10.5, fontWeight: 800, color: isCommanding ? 'var(--accent)' : 'var(--text-muted)', marginBottom: 3 }}>
                           我方 {sIdx + 1}号位 {isCommanding ? '⚡ 指挥中' : pendingAct ? '✓ 已就绪' : slotMon.fainted ? '(濒死)' : ''}
@@ -887,6 +951,7 @@ export const BattleView: React.FC = () => {
                       {activeStep.missed ? 'MISS!' : activeStep.effectiveness === 0 ? '无效' : `-${activeStep.damageAmount ?? 0}`}
                     </div>
                   )}
+                  {renderMechanicOverlay('opponent', 0)}
                   {renderPokeballOverlay(0)}
                   {!shouldHideOppSlot(0) && (
                     <PokemonSprite
@@ -894,7 +959,8 @@ export const BattleView: React.FC = () => {
                       num={oMon.speciesNum}
                       shiny={oMon.shiny}
                       pixel={isPixel}
-                      className={`battle-sprite ${getOppSlotAnim(0)}`}
+                      className={`battle-sprite ${getOppSlotAnim(0)} ${getSlotMechAnim('opponent', 0)} ${getPersistentMechClass(oMon)}`}
+                      style={getPersistentMechStyle(oMon)}
                       alt={oMon.nameCn}
                     />
                   )}
@@ -917,13 +983,15 @@ export const BattleView: React.FC = () => {
                       {activeStep.healAmount && activeStep.healAmount > 0 ? `+${activeStep.healAmount} HP` : '状态治愈!'}
                     </div>
                   )}
+                  {renderMechanicOverlay('player', 0)}
                   <PokemonSprite
                     speciesId={pMon.speciesId}
                     num={pMon.speciesNum}
                     shiny={pMon.shiny}
                     back
                     pixel={isPixel}
-                    className={`battle-sprite ${p1Anim}`}
+                    className={`battle-sprite ${p1Anim} ${getSlotMechAnim('player', 0)} ${getPersistentMechClass(pMon)}`}
+                    style={getPersistentMechStyle(pMon)}
                     alt={pMon.nameCn}
                   />
                 </div>
@@ -1015,7 +1083,10 @@ export const BattleView: React.FC = () => {
                 <button
                   className={`btn ${subMenu === 'bag' ? 'btn-primary' : ''}`}
                   disabled={battle.awaitingForceSwitch || isPlaying}
-                  onClick={() => setSubMenu('bag')}
+                  onClick={() => {
+                    setItemTargetSlot(pMon.slot);
+                    setSubMenu('bag');
+                  }}
                 >
                   <Backpack size={14} /> 背包 / 精灵球
                 </button>
@@ -1333,65 +1404,97 @@ export const BattleView: React.FC = () => {
                   <div style={{ fontWeight: 800, fontSize: 12.5, marginBottom: 4 }}>
                     🔴 精灵球 {battle.canCatch ? '（可捕获当前目标 · 按各球最新时代规则结算）' : '（正式对战禁止投球）'}
                   </div>
-                  {battle.canCatch && (
-                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 6, fontSize: 10.5 }}>
-                      <span className="tag-badge">第 {battle.turn} 回合{battle.turn === 1 ? ' · 先机球×5' : ` · 计时球×${Math.min(4, 1 + (battle.turn - 1) * 0.3).toFixed(1)}`}</span>
-                      {battle.targetInWater && (
-                        <span className="tag-badge" style={{ background: 'rgba(56,189,248,0.2)', color: '#38bdf8' }}>
-                          🌊 对方在水中（潜水球×3.5 / 诱饵球×4）
-                        </span>
-                      )}
-                      {battle.isDarkOrCave && (
-                        <span className="tag-badge" style={{ background: 'rgba(168,85,247,0.2)', color: '#c084fc' }}>
-                          🌙 夜晚/洞窟（黑暗球×3）
-                        </span>
-                      )}
-                    </div>
-                  )}
-                  {isDoubles && (
+                  {!battle.canCatch ? (
                     <div
+                      className="card"
                       style={{
-                        marginBottom: 6,
-                        padding: '4px 8px',
-                        borderRadius: 6,
-                        fontSize: 11.5,
-                        background: 'rgba(239, 68, 68, 0.12)',
-                        border: '1px solid var(--danger)',
+                        padding: '12px 10px',
+                        fontSize: 12,
+                        color: 'var(--text-secondary)',
+                        textAlign: 'center',
+                        borderStyle: 'dashed',
                       }}
                     >
-                      🎯 投球目标：<strong>对手 {doublesTarget}号位（{oSlots[doublesTarget - 1]?.nameCn || '对手'}）</strong>（点击上方敌方卡片切换目标）
+                      🚫 当前为训练家正式对战，无法捕捉对手的宝可梦。
                     </div>
-                  )}
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
-                    {ballsInBag.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>没有可用精灵球</div>}
-                    {ballsInBag.map(([id, count]) => (
-                      <button
-                        key={id}
-                        className="btn"
-                        style={{ justifyContent: 'space-between' }}
-                        disabled={busy || isPlaying || !battle.canCatch}
-                        onClick={() => {
-                          doAction({ type: 'ball', itemId: id, target: isDoubles ? doublesTarget : undefined });
-                          setSubMenu('moves');
-                        }}
-                      >
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-                          <ItemIcon itemId={id} nameCn={BAG_ITEM_CATALOG[id]?.nameCn || id} size={22} />
-                          <span>
-                            {BAG_ITEM_CATALOG[id]?.nameCn || id}
-                            <small style={{ color: 'var(--text-muted)', marginLeft: 6 }}>
-                              {BAG_ITEM_CATALOG[id]?.desc}
-                            </small>
+                  ) : (
+                    <>
+                      <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 6, fontSize: 10.5 }}>
+                        <span className="tag-badge">第 {battle.turn} 回合{battle.turn === 1 ? ' · 先机球×5' : ` · 计时球×${Math.min(4, 1 + (battle.turn - 1) * 0.3).toFixed(1)}`}</span>
+                        {battle.targetInWater && (
+                          <span className="tag-badge" style={{ background: 'rgba(56,189,248,0.2)', color: '#38bdf8' }}>
+                            🌊 对方在水中（潜水球×3.5 / 诱饵球×4）
                           </span>
-                        </span>
-                        <strong>×{count}</strong>
-                      </button>
-                    ))}
-                  </div>
+                        )}
+                        {battle.isDarkOrCave && (
+                          <span className="tag-badge" style={{ background: 'rgba(168,85,247,0.2)', color: '#c084fc' }}>
+                            🌙 夜晚/洞窟（黑暗球×3）
+                          </span>
+                        )}
+                      </div>
+                      {isDoubles && (
+                        <div
+                          style={{
+                            marginBottom: 6,
+                            padding: '4px 8px',
+                            borderRadius: 6,
+                            fontSize: 11.5,
+                            background: 'rgba(239, 68, 68, 0.12)',
+                            border: '1px solid var(--danger)',
+                          }}
+                        >
+                          🎯 投球目标：<strong>对手 {doublesTarget}号位（{oSlots[doublesTarget - 1]?.nameCn || '对手'}）</strong>（点击上方敌方卡片切换目标）
+                        </div>
+                      )}
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
+                        {ballsInBag.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>没有可用精灵球</div>}
+                        {ballsInBag.map(([id, count]) => (
+                          <button
+                            key={id}
+                            className="btn"
+                            style={{ justifyContent: 'space-between' }}
+                            disabled={busy || isPlaying}
+                            onClick={() => {
+                              doAction({ type: 'ball', itemId: id, target: isDoubles ? doublesTarget : undefined });
+                              setSubMenu('moves');
+                            }}
+                          >
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                              <ItemIcon itemId={id} nameCn={BAG_ITEM_CATALOG[id]?.nameCn || id} size={22} />
+                              <span>
+                                {BAG_ITEM_CATALOG[id]?.nameCn || id}
+                                <small style={{ color: 'var(--text-muted)', marginLeft: 6 }}>
+                                  {BAG_ITEM_CATALOG[id]?.desc}
+                                </small>
+                              </span>
+                            </span>
+                            <strong>×{count}</strong>
+                          </button>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </div>
                 <div>
-                  <div style={{ fontWeight: 800, fontSize: 12.5, marginBottom: 6 }}>💊 回复与解异常道具</div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ fontWeight: 800, fontSize: 12.5, marginBottom: 6 }}>💊 回复 / 解异常 / 复活道具</div>
+                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 6 }}>
+                    {battle.playerBench.map(mon => {
+                      const selected = itemTargetSlot === mon.slot;
+                      return (
+                        <button
+                          key={mon.uid}
+                          type="button"
+                          className={`btn ${selected ? 'btn-primary' : ''}`}
+                          style={{ padding: '3px 7px', fontSize: 11 }}
+                          onClick={() => setItemTargetSlot(mon.slot)}
+                        >
+                          {mon.nameCn} {mon.fainted ? '(濒死)' : `${mon.hp}/${mon.maxHp}`}
+                          {!mon.fainted && mon.status ? `·${mon.status.toUpperCase()}` : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 200, overflowY: 'auto' }}>
                     {medsInBag.length === 0 && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>没有可用回复药剂</div>}
                     {medsInBag.map(([id, count]) => (
                       <button
@@ -1400,7 +1503,7 @@ export const BattleView: React.FC = () => {
                         style={{ justifyContent: 'space-between' }}
                         disabled={busy || isPlaying}
                         onClick={() => {
-                          doAction({ type: 'item', itemId: id, targetSlot: pMon.slot });
+                          doAction({ type: 'item', itemId: id, targetSlot: itemTargetSlot });
                           setSubMenu('moves');
                         }}
                       >
