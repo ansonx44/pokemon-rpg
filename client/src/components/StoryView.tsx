@@ -35,6 +35,7 @@ import {
   AURA_RANK_SPECS,
   BAG_ITEM_CATALOG,
   BUILTIN_NAI_STYLE_PRESETS,
+  DYNAMIC_FIELDS,
   MOVE_TARGET_CN,
   NATURES_CN,
   TYPE_CN,
@@ -348,6 +349,8 @@ export const StoryView: React.FC = () => {
     speciesText: string;
     level: number;
     fieldId: DynamicFieldId;
+    targetInWater: 'auto' | 'yes' | 'no';
+    isDarkOrCave: 'auto' | 'yes' | 'no';
   }>({
     kind: 'wild',
     format: 'singles',
@@ -356,6 +359,8 @@ export const StoryView: React.FC = () => {
     speciesText: '',
     level: 10,
     fieldId: 'standard',
+    targetInWater: 'auto',
+    isDarkOrCave: 'auto',
   });
   const openManualBattleModal = (prefill?: Partial<PendingBattleTrigger>) => {
     const partyLevels = (currentSave?.state.party || []).map(p => p.level || 5);
@@ -371,6 +376,10 @@ export const StoryView: React.FC = () => {
       speciesText: Array.isArray(prefill?.speciesIds) ? prefill!.speciesIds!.join(', ') : '',
       level: Array.isArray(prefill?.levels) && prefill!.levels![0] ? prefill!.levels![0] : avgLv,
       fieldId: prefill?.fieldId || currentSave?.state.environment?.fieldId || 'standard',
+      targetInWater:
+        prefill?.targetInWater === true ? 'yes' : prefill?.targetInWater === false ? 'no' : 'auto',
+      isDarkOrCave:
+        prefill?.isDarkOrCave === true ? 'yes' : prefill?.isDarkOrCave === false ? 'no' : 'auto',
     });
     sfx.play('click');
     setManualBattleOpen(true);
@@ -1073,7 +1082,11 @@ export const StoryView: React.FC = () => {
           />
         )}
 
-        {m.battleTrigger && (
+        {m.battleTrigger && (() => {
+          const isBattleResolved = Boolean(
+            m.battleTrigger.resolved || !isLatest || currentSave.lastBattleSummary,
+          );
+          return (
           <div
             className="card"
             style={{
@@ -1084,8 +1097,13 @@ export const StoryView: React.FC = () => {
               justifyContent: 'space-between',
               flexWrap: 'wrap',
               gap: 12,
-              borderColor: m.battleTrigger.inferred ? 'var(--gold)' : 'var(--danger)',
-              background: m.battleTrigger.inferred ? 'rgba(245, 158, 11, 0.10)' : 'rgba(244, 63, 94, 0.12)',
+              borderColor: isBattleResolved ? 'var(--border-color)' : m.battleTrigger.inferred ? 'var(--gold)' : 'var(--danger)',
+              background: isBattleResolved
+                ? 'rgba(100, 116, 139, 0.08)'
+                : m.battleTrigger.inferred
+                  ? 'rgba(245, 158, 11, 0.10)'
+                  : 'rgba(244, 63, 94, 0.12)',
+              opacity: isBattleResolved ? 0.8 : 1,
             }}
           >
             <div style={{ flex: '1 1 220px', minWidth: 0 }}>
@@ -1093,21 +1111,33 @@ export const StoryView: React.FC = () => {
                 style={{
                   fontWeight: 900,
                   fontSize: 14,
-                  color: m.battleTrigger.inferred ? 'var(--gold)' : 'var(--danger)',
+                  color: isBattleResolved ? 'var(--text-secondary)' : m.battleTrigger.inferred ? 'var(--gold)' : 'var(--danger)',
                 }}
               >
-                {m.battleTrigger.inferred ? '⚡ 检测到疑似进入战斗（AI 未发标签 · 已自动识别）：' : '⚔️ 触发原版回合制对战：'}
+                {isBattleResolved
+                  ? '✅ 本场对战已结算：'
+                  : m.battleTrigger.inferred
+                    ? '⚡ 检测到疑似进入战斗（AI 未发标签 · 已自动识别）：'
+                    : '⚔️ 触发原版回合制对战：'}
                 {m.battleTrigger.opponentTitle ? `${m.battleTrigger.opponentTitle} ` : ''}
                 {m.battleTrigger.opponentName}
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3 }}>
-                {m.battleTrigger.reason || '进入独立 Showdown 魔改战斗引擎结算，战后结果将自动回流 AI 剧情！'}
+                {isBattleResolved
+                  ? '战斗已结束，已屏蔽重复开战入口以防误触。'
+                  : m.battleTrigger.reason || '进入独立 Showdown 魔改战斗引擎结算，战后结果将自动回流 AI 剧情！'}
               </div>
             </div>
+            {isBattleResolved ? (
+              <span className="tag-badge" style={{ fontSize: 11.5, color: 'var(--success)' }}>
+                已完成
+              </span>
+            ) : (
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <button
                 type="button"
                 className="btn"
+                disabled={streaming}
                 style={{ padding: '7px 11px', fontSize: 12.5 }}
                 onClick={() => openManualBattleModal(m.battleTrigger)}
               >
@@ -1115,6 +1145,7 @@ export const StoryView: React.FC = () => {
               </button>
               <button
                 className="btn btn-danger"
+                disabled={streaming}
                 onClick={() => {
                   sfx.play('battle_start');
                   startQuickBattle({
@@ -1123,6 +1154,12 @@ export const StoryView: React.FC = () => {
                     opponentName: m.battleTrigger!.opponentName,
                     opponentTitle: m.battleTrigger!.opponentTitle,
                     fieldId: m.battleTrigger!.fieldId,
+                    ...(typeof m.battleTrigger!.targetInWater === 'boolean'
+                      ? { targetInWater: m.battleTrigger!.targetInWater }
+                      : {}),
+                    ...(typeof m.battleTrigger!.isDarkOrCave === 'boolean'
+                      ? { isDarkOrCave: m.battleTrigger!.isDarkOrCave }
+                      : {}),
                     speciesIds: m.battleTrigger!.speciesIds,
                     levels: m.battleTrigger!.levels,
                     auraId: m.battleTrigger!.auraId,
@@ -1132,8 +1169,10 @@ export const StoryView: React.FC = () => {
                 <Swords size={15} /> 进入战斗！
               </button>
             </div>
+            )}
           </div>
-        )}
+          );
+        })()}
       </div>
     );
   };
@@ -3614,14 +3653,46 @@ export const StoryView: React.FC = () => {
                   value={manualBattleDraft.fieldId}
                   onChange={e => setManualBattleDraft(d => ({ ...d, fieldId: e.target.value as DynamicFieldId }))}
                 >
-                  <option value="standard">标准场地</option>
-                  <option value="dense_forest">茂密森林</option>
-                  <option value="wind_valley">疾风山谷</option>
-                  <option value="ice_rink">极寒冰面</option>
-                  <option value="flooded_cave">水淹洞窟</option>
-                  <option value="volcanic_crater">火山熔岩</option>
-                  <option value="ancient_ruins">古代遗迹</option>
-                  <option value="urban_street">都市街道</option>
+                  {Object.values(DYNAMIC_FIELDS).map(f => (
+                    <option key={f.id} value={f.id}>{f.icon} {f.nameCn}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                <span style={{ fontWeight: 700 }}>🌊 对方是否在水中（潜水/诱饵球）</span>
+                <select
+                  className="input"
+                  value={manualBattleDraft.targetInWater}
+                  onChange={e =>
+                    setManualBattleDraft(d => ({
+                      ...d,
+                      targetInWater: e.target.value as 'auto' | 'yes' | 'no',
+                    }))
+                  }
+                >
+                  <option value="auto">自动（仅海面/湖畔场地）</option>
+                  <option value="yes">是（对方身处水中/冲浪）</option>
+                  <option value="no">否（陆地对峙）</option>
+                </select>
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                <span style={{ fontWeight: 700 }}>🌙 是否洞窟/暗处（黑暗球）</span>
+                <select
+                  className="input"
+                  value={manualBattleDraft.isDarkOrCave}
+                  onChange={e =>
+                    setManualBattleDraft(d => ({
+                      ...d,
+                      isDarkOrCave: e.target.value as 'auto' | 'yes' | 'no',
+                    }))
+                  }
+                >
+                  <option value="auto">自动（洞窟场地/夜间时段）</option>
+                  <option value="yes">是（黑暗/洞窟环境）</option>
+                  <option value="no">否（明亮户外）</option>
                 </select>
               </label>
             </div>
@@ -3681,6 +3752,12 @@ export const StoryView: React.FC = () => {
                     speciesIds: parsedSpecies.length > 0 ? parsedSpecies : undefined,
                     levels: parsedSpecies.length > 0 ? parsedSpecies.map(() => lv) : undefined,
                     fieldId: manualBattleDraft.fieldId,
+                    ...(manualBattleDraft.targetInWater === 'auto'
+                      ? {}
+                      : { targetInWater: manualBattleDraft.targetInWater === 'yes' }),
+                    ...(manualBattleDraft.isDarkOrCave === 'auto'
+                      ? {}
+                      : { isDarkOrCave: manualBattleDraft.isDarkOrCave === 'yes' }),
                   });
                 }}
               >

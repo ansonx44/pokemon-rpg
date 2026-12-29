@@ -914,49 +914,21 @@ body {
 .pokeball-fx {
   position: absolute;
   z-index: 9;
-  width: 46px;
-  height: 46px;
-  border-radius: 50%;
-  border: 3px solid #111827;
-  background: linear-gradient(180deg, #ef4444 0%, #ef4444 46%, #111827 46%, #111827 54%, #ffffff 54%, #ffffff 100%);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.5);
+  width: 30px;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.55));
 }
 
-.pokeball-fx::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 12px;
-  height: 12px;
-  transform: translate(-50%, -50%);
-  border-radius: 50%;
-  background: #ffffff;
-  border: 3px solid #111827;
+.pokeball-fx img,
+.pokeball-fx svg {
+  width: 30px !important;
+  height: 30px !important;
+  object-fit: contain;
 }
-
-.pokeball-fx.greatball { background: linear-gradient(180deg, #2563eb 0%, #2563eb 46%, #111827 46%, #111827 54%, #ffffff 54%, #ffffff 100%); }
-.pokeball-fx.ultraball { background: linear-gradient(180deg, #1f2937 0%, #facc15 46%, #111827 46%, #111827 54%, #ffffff 54%, #ffffff 100%); }
-.pokeball-fx.masterball { background: linear-gradient(180deg, #7c3aed 0%, #a855f7 46%, #111827 46%, #111827 54%, #ffffff 54%, #ffffff 100%); }
-.pokeball-fx.quickball { background: linear-gradient(180deg, #0ea5e9 0%, #facc15 46%, #111827 46%, #111827 54%, #ffffff 54%, #ffffff 100%); }
-.pokeball-fx.duskball { background: linear-gradient(180deg, #15803d 0%, #111827 46%, #ef4444 46%, #ef4444 54%, #1f2937 54%, #1f2937 100%); }
-.pokeball-fx.luxuryball { background: linear-gradient(180deg, #18181b 0%, #ca8a04 46%, #ef4444 46%, #ef4444 54%, #18181b 54%, #18181b 100%); }
-.pokeball-fx.healball { background: linear-gradient(180deg, #f472b6 0%, #fbcfe8 46%, #60a5fa 46%, #60a5fa 54%, #fdf2f8 54%, #fdf2f8 100%); }
-.pokeball-fx.timerball { background: linear-gradient(180deg, #f8fafc 0%, #ef4444 46%, #111827 46%, #111827 54%, #f8fafc 54%, #f8fafc 100%); }
-.pokeball-fx.netball { background: linear-gradient(180deg, #0891b2 0%, #1e293b 46%, #111827 46%, #111827 54%, #ffffff 54%, #ffffff 100%); }
-.pokeball-fx.diveball { background: linear-gradient(180deg, #0284c7 0%, #bae6fd 46%, #111827 46%, #111827 54%, #e0f2fe 54%, #e0f2fe 100%); }
-.pokeball-fx.nestball { background: linear-gradient(180deg, #65a30d 0%, #fde047 46%, #111827 46%, #111827 54%, #fef9c3 54%, #fef9c3 100%); }
-.pokeball-fx.premierball { background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 46%, #ef4444 46%, #ef4444 54%, #ffffff 54%, #ffffff 100%); }
-.pokeball-fx.friendball { background: linear-gradient(180deg, #16a34a 0%, #facc15 46%, #ef4444 46%, #ef4444 54%, #ffffff 54%, #ffffff 100%); }
-.pokeball-fx.loveball { background: linear-gradient(180deg, #ec4899 0%, #fbcfe8 46%, #111827 46%, #111827 54%, #ffffff 54%, #ffffff 100%); }
-.pokeball-fx.moonball { background: linear-gradient(180deg, #1e293b 0%, #38bdf8 46%, #facc15 46%, #facc15 54%, #f8fafc 54%, #f8fafc 100%); }
-.pokeball-fx.heavyball { background: linear-gradient(180deg, #64748b 0%, #3b82f6 46%, #111827 46%, #111827 54%, #cbd5e1 54%, #cbd5e1 100%); }
-.pokeball-fx.fastball { background: linear-gradient(180deg, #ea580c 0%, #facc15 46%, #111827 46%, #111827 54%, #ffffff 54%, #ffffff 100%); }
-.pokeball-fx.levelball { background: linear-gradient(180deg, #1c1917 0%, #f59e0b 46%, #ef4444 46%, #ef4444 54%, #ffffff 54%, #ffffff 100%); }
-.pokeball-fx.lureball { background: linear-gradient(180deg, #0284c7 0%, #ef4444 46%, #111827 46%, #111827 54%, #ffffff 54%, #ffffff 100%); }
-.pokeball-fx.dreamball { background: linear-gradient(180deg, #db2777 0%, #f9a8d4 46%, #7c3aed 46%, #7c3aed 54%, #fdf2f8 54%, #fdf2f8 100%); }
-.pokeball-fx.beastball { background: linear-gradient(180deg, #1d4ed8 0%, #facc15 46%, #38bdf8 46%, #38bdf8 54%, #1e3a8a 54%, #1e3a8a 100%); }
-.pokeball-fx.repeatball { background: linear-gradient(180deg, #dc2626 0%, #facc15 46%, #111827 46%, #111827 54%, #ffffff 54%, #ffffff 100%); }
 
 .pokeball-fx.throw { animation: ballArcIn 0.68s cubic-bezier(0.22, 1, 0.36, 1) forwards; }
 .pokeball-fx.absorb { animation: ballAbsorb 0.65s ease-out forwards; }
@@ -980,14 +952,260 @@ body {
 .pokeball-star {
   position: absolute;
   color: #facc15;
-  font-size: 20px;
+  font-size: 16px;
   font-weight: 900;
-  text-shadow: 0 0 10px rgba(250, 204, 21, 0.95);
+  text-shadow: 0 0 8px rgba(250, 204, 21, 0.95);
   animation: catchStarPop 0.95s ease-out forwards;
 }
-.pokeball-star.s1 { --tx: -34px; --ty: -42px; animation-delay: 0s; }
-.pokeball-star.s2 { --tx: 0px; --ty: -56px; animation-delay: 0.08s; }
-.pokeball-star.s3 { --tx: 34px; --ty: -42px; animation-delay: 0.16s; }
+.pokeball-star.s1 { --tx: -24px; --ty: -30px; animation-delay: 0s; }
+.pokeball-star.s2 { --tx: 0px; --ty: -40px; animation-delay: 0.08s; }
+.pokeball-star.s3 { --tx: 24px; --ty: -30px; animation-delay: 0.16s; }
+
+/* ==================== 16 DYNAMIC FIELD STAGE VISUALS ==================== */
+.arena-field-banner {
+  position: relative;
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  margin-bottom: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.62);
+  border: 1px solid var(--field-accent, rgba(255, 255, 255, 0.25));
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 700;
+  backdrop-filter: blur(6px);
+  cursor: pointer;
+  max-width: 100%;
+}
+
+.arena-field-banner-rules {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: rgba(248, 250, 252, 0.88);
+}
+
+.arena-field-fx {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0.6;
+}
+
+@keyframes fieldDriftDown {
+  0% { background-position: 0% 0%, 40% -20%; }
+  100% { background-position: 12% 100%, 52% 80%; }
+}
+
+@keyframes fieldDriftRight {
+  0% { background-position: 0% 20%; }
+  100% { background-position: 200% 20%; }
+}
+
+@keyframes fieldDriftUp {
+  0% { background-position: 0% 100%, 60% 110%; }
+  100% { background-position: -6% 0%, 54% 10%; }
+}
+
+@keyframes fieldPulseGlow {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 0.72; }
+}
+
+.battle-arena[data-field="dense_forest"] {
+  --field-accent: #22c55e;
+  background: linear-gradient(180deg, #0b2416 0%, #14432a 48%, #1d5732 54%, #0f2c1b 100%);
+}
+.battle-arena[data-field="dense_forest"] .arena-field-fx {
+  background-image:
+    radial-gradient(circle 4px at 20% 20%, rgba(134, 239, 172, 0.75) 0 100%, transparent 100%),
+    radial-gradient(circle 3px at 72% 45%, rgba(74, 222, 128, 0.65) 0 100%, transparent 100%);
+  background-size: 160px 160px, 210px 210px;
+  animation: fieldDriftDown 11s linear infinite;
+}
+
+.battle-arena[data-field="wind_valley"] {
+  --field-accent: #38bdf8;
+  background: linear-gradient(180deg, #0c2c4a 0%, #1e5f87 46%, #475569 54%, #1e293b 100%);
+}
+.battle-arena[data-field="wind_valley"] .arena-field-fx {
+  background-image: repeating-linear-gradient(
+    -12deg,
+    transparent 0 28px,
+    rgba(224, 242, 254, 0.22) 28px 30px,
+    transparent 30px 64px
+  );
+  background-size: 200% 100%;
+  animation: fieldDriftRight 4.5s linear infinite;
+}
+
+.battle-arena[data-field="ice_rink"] {
+  --field-accent: #67e8f9;
+  background: linear-gradient(180deg, #0b2545 0%, #164e63 46%, #38bdf8 54%, #0e7490 100%);
+}
+.battle-arena[data-field="ice_rink"] .arena-field-fx {
+  background-image:
+    radial-gradient(circle 2.5px at 25% 15%, rgba(255, 255, 255, 0.9) 0 100%, transparent 100%),
+    radial-gradient(circle 2px at 75% 55%, rgba(207, 250, 254, 0.8) 0 100%, transparent 100%);
+  background-size: 120px 120px, 160px 160px;
+  animation: fieldDriftDown 8s linear infinite;
+}
+
+.battle-arena[data-field="flooded_cave"] {
+  --field-accent: #0ea5e9;
+  background: linear-gradient(180deg, #0f172a 0%, #1e293b 45%, #0c4a6e 53%, #082f49 100%);
+}
+.battle-arena[data-field="flooded_cave"] .arena-field-fx {
+  background-image:
+    radial-gradient(ellipse 90px 16px at 30% 78%, rgba(125, 211, 252, 0.26) 0, transparent 70%),
+    radial-gradient(ellipse 110px 18px at 72% 86%, rgba(56, 189, 248, 0.22) 0, transparent 70%);
+  animation: fieldPulseGlow 4.2s ease-in-out infinite;
+}
+
+.battle-arena[data-field="rocky_cave"] {
+  --field-accent: #a8a29e;
+  background: linear-gradient(180deg, #1c1917 0%, #292524 46%, #44403c 54%, #292524 100%);
+}
+.battle-arena[data-field="rocky_cave"] .arena-field-fx {
+  background-image: radial-gradient(circle 2px at 35% 30%, rgba(214, 211, 209, 0.35) 0 100%, transparent 100%);
+  background-size: 130px 130px;
+  animation: fieldDriftDown 14s linear infinite;
+}
+
+.battle-arena[data-field="volcanic_crater"] {
+  --field-accent: #f97316;
+  background: linear-gradient(180deg, #2b0f0a 0%, #5c1910 46%, #9a3412 54%, #431407 100%);
+}
+.battle-arena[data-field="volcanic_crater"] .arena-field-fx {
+  background-image:
+    radial-gradient(circle 3px at 22% 80%, rgba(253, 186, 116, 0.9) 0 100%, transparent 100%),
+    radial-gradient(circle 2.5px at 68% 60%, rgba(251, 146, 60, 0.85) 0 100%, transparent 100%);
+  background-size: 140px 140px, 190px 190px;
+  animation: fieldDriftUp 7s linear infinite;
+}
+
+.battle-arena[data-field="ancient_ruins"] {
+  --field-accent: #a855f7;
+  background: linear-gradient(180deg, #1e1b4b 0%, #312e81 46%, #3f3a59 54%, #1e1b33 100%);
+}
+.battle-arena[data-field="ancient_ruins"] .arena-field-fx {
+  background-image:
+    radial-gradient(circle 3px at 30% 40%, rgba(216, 180, 254, 0.72) 0 100%, transparent 100%),
+    radial-gradient(circle 2px at 78% 65%, rgba(196, 181, 253, 0.65) 0 100%, transparent 100%);
+  background-size: 150px 150px, 190px 190px;
+  animation: fieldDriftUp 10s linear infinite;
+}
+
+.battle-arena[data-field="urban_street"] {
+  --field-accent: #94a3b8;
+  background: linear-gradient(180deg, #1e3a5f 0%, #475569 47%, #64748b 53%, #334155 100%);
+}
+
+.battle-arena[data-field="open_ocean"] {
+  --field-accent: #0284c7;
+  background: linear-gradient(180deg, #0c4a6e 0%, #0369a1 44%, #0284c7 52%, #075985 100%);
+}
+.battle-arena[data-field="open_ocean"] .arena-field-fx {
+  background-image: repeating-linear-gradient(
+    0deg,
+    transparent 0 26px,
+    rgba(186, 230, 253, 0.22) 26px 29px,
+    transparent 29px 56px
+  );
+  background-size: 100% 180px;
+  animation: fieldDriftRight 6s linear infinite;
+}
+
+.battle-arena[data-field="lake_river"] {
+  --field-accent: #06b6d4;
+  background: linear-gradient(180deg, #134e4a 0%, #0e7490 46%, #0891b2 54%, #155e75 100%);
+}
+.battle-arena[data-field="lake_river"] .arena-field-fx {
+  background-image:
+    radial-gradient(ellipse 80px 14px at 26% 72%, rgba(207, 250, 254, 0.3) 0, transparent 70%),
+    radial-gradient(ellipse 96px 16px at 74% 84%, rgba(165, 243, 252, 0.24) 0, transparent 70%);
+  animation: fieldPulseGlow 3.8s ease-in-out infinite;
+}
+
+.battle-arena[data-field="scorching_desert"] {
+  --field-accent: #d97706;
+  background: linear-gradient(180deg, #78350f 0%, #b45309 46%, #d97706 54%, #92400e 100%);
+}
+.battle-arena[data-field="scorching_desert"] .arena-field-fx {
+  background-image: repeating-linear-gradient(
+    -8deg,
+    transparent 0 22px,
+    rgba(254, 243, 199, 0.24) 22px 24px,
+    transparent 24px 52px
+  );
+  background-size: 200% 100%;
+  animation: fieldDriftRight 5s linear infinite;
+}
+
+.battle-arena[data-field="flower_meadow"] {
+  --field-accent: #f472b6;
+  background: linear-gradient(180deg, #1e3a5f 0%, #166534 48%, #22c55e 54%, #15803d 100%);
+}
+.battle-arena[data-field="flower_meadow"] .arena-field-fx {
+  background-image:
+    radial-gradient(circle 3.5px at 22% 24%, rgba(251, 207, 232, 0.88) 0 100%, transparent 100%),
+    radial-gradient(circle 3px at 72% 48%, rgba(244, 114, 182, 0.72) 0 100%, transparent 100%);
+  background-size: 150px 150px, 190px 190px;
+  animation: fieldDriftDown 9s linear infinite;
+}
+
+.battle-arena[data-field="power_plant"] {
+  --field-accent: #eab308;
+  background: linear-gradient(180deg, #0f172a 0%, #1e293b 46%, #422006 54%, #1c1917 100%);
+}
+.battle-arena[data-field="power_plant"] .arena-field-fx {
+  background-image:
+    linear-gradient(90deg, rgba(250, 204, 21, 0.16) 1px, transparent 1px),
+    linear-gradient(0deg, rgba(250, 204, 21, 0.12) 1px, transparent 1px);
+  background-size: 38px 38px;
+  animation: fieldPulseGlow 2.4s ease-in-out infinite;
+}
+
+.battle-arena[data-field="toxic_swamp"] {
+  --field-accent: #84cc16;
+  background: linear-gradient(180deg, #1a2e05 0%, #365314 46%, #3b0764 54%, #1f2937 100%);
+}
+.battle-arena[data-field="toxic_swamp"] .arena-field-fx {
+  background-image:
+    radial-gradient(circle 4px at 30% 82%, rgba(163, 230, 53, 0.65) 0 100%, transparent 100%),
+    radial-gradient(circle 3px at 75% 70%, rgba(192, 132, 252, 0.58) 0 100%, transparent 100%);
+  background-size: 150px 150px, 200px 200px;
+  animation: fieldDriftUp 8.5s linear infinite;
+}
+
+.battle-arena[data-field="haunted_manor"] {
+  --field-accent: #8b5cf6;
+  background: linear-gradient(180deg, #090616 0%, #1e1038 46%, #312e81 54%, #0f172a 100%);
+}
+.battle-arena[data-field="haunted_manor"] .arena-field-fx {
+  background-image:
+    radial-gradient(circle 5px at 26% 62%, rgba(196, 181, 253, 0.5) 0, transparent 70%),
+    radial-gradient(circle 6px at 74% 38%, rgba(129, 140, 248, 0.45) 0, transparent 70%);
+  background-size: 180px 180px, 220px 220px;
+  animation: fieldDriftUp 12s linear infinite;
+}
+
+.battle-arena[data-field]:not([data-field="standard"]) .sprite-stage-slot::before {
+  border-color: var(--field-accent, rgba(255, 255, 255, 0.3));
+  box-shadow: 0 0 12px color-mix(in srgb, var(--field-accent, #64748b) 40%, transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .arena-field-fx {
+    animation: none !important;
+  }
+}
 
 /* ==================== 4-MECHANIC CINEMATIC FX ==================== */
 @keyframes mechStageFlash {

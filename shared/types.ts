@@ -622,13 +622,26 @@ export type DynamicFieldId =
   | 'flooded_cave'
   | 'volcanic_crater'
   | 'ancient_ruins'
-  | 'urban_street';
+  | 'urban_street'
+  | 'rocky_cave'
+  | 'open_ocean'
+  | 'lake_river'
+  | 'scorching_desert'
+  | 'flower_meadow'
+  | 'power_plant'
+  | 'toxic_swamp'
+  | 'haunted_manor';
 
 export interface DynamicFieldSpec {
   id: DynamicFieldId;
   nameCn: string;
+  icon: string;
   description: string;
   rules: string[];
+  accentColor?: string;
+  waterSurface?: boolean; // True open water / aquatic surface (auto-triggers Dive/Lure Ball)
+  isCave?: boolean;       // Dark cave / indoor haunted environment (auto-triggers Dusk Ball)
+  typeMultipliers?: Partial<Record<string, number>>; // Authoritative move-type damage multipliers
 }
 
 export type BondCommandType = 'dodge' | 'standup' | 'endure' | 'now' | 'bond_mega';
@@ -674,6 +687,7 @@ export interface BattleConfig {
   locationName?: string;
   timeOfDay?: string;
   targetInWater?: boolean;
+  isDarkOrCave?: boolean;
   ownedSpeciesNums?: number[];
   canCatch: boolean;
   canRun: boolean;
@@ -811,12 +825,15 @@ export interface BattleTurnStep {
   actorSide?: 'player' | 'opponent';
   targetSide?: 'player' | 'opponent';
   targetSlot?: 0 | 1;
+  actorUid?: string;
+  targetUid?: string;
   bannerText: string;
   subText?: string;
   playerHp?: number;
   playerMaxHp?: number;
   opponentHp?: number;
   opponentMaxHp?: number;
+  hpByUid?: Record<string, { hp: number; maxHp: number; fainted?: boolean }>;
   damageAmount?: number;
   healAmount?: number;
   ballId?: string;
@@ -989,6 +1006,9 @@ export interface PendingBattleTrigger {
   opponentName: string;
   opponentTitle?: string;
   fieldId?: DynamicFieldId;
+  targetInWater?: boolean;
+  isDarkOrCave?: boolean;
+  resolved?: boolean;
   speciesIds?: string[];
   levels?: number[];
   auraId?: string;

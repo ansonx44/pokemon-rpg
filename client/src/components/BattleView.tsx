@@ -86,7 +86,9 @@ export const BattleView: React.FC = () => {
   const [playbackQueue, setPlaybackQueue] = useState<BattleTurnStep[]>([]);
   const [playbackIdx, setPlaybackIdx] = useState(-1);
   const [displayHp, setDisplayHp] = useState<{ p1?: number; p1Max?: number; p2?: number; p2Max?: number }>({});
+  const [displayHpByUid, setDisplayHpByUid] = useState<Record<string, { hp: number; maxHp: number; fainted?: boolean }>>({});
   const [displayMon, setDisplayMon] = useState<{ p1?: ActiveMonView; p2?: ActiveMonView }>({});
+  const [fieldRulesExpanded, setFieldRulesExpanded] = useState(false);
   const timerRef = useRef<number | null>(null);
   const logListRef = useRef<HTMLDivElement>(null);
   const arenaRef = useRef<HTMLDivElement>(null);
@@ -184,6 +186,9 @@ export const BattleView: React.FC = () => {
         p2: step.opponentHp ?? prev.p2,
         p2Max: step.opponentMaxHp ?? prev.p2Max,
       }));
+      if (step.hpByUid) {
+        setDisplayHpByUid(prev => ({ ...prev, ...step.hpByUid }));
+      }
     }
     const baseDelay = SPEED_MS[speed];
     const stepDelay =
@@ -209,6 +214,7 @@ export const BattleView: React.FC = () => {
         setPlaybackIdx(-1);
         setPlaybackQueue([]);
         setDisplayHp({});
+        setDisplayHpByUid({});
         setDisplayMon({});
       }
     }, Math.max(120, stepDelay));
@@ -223,6 +229,7 @@ export const BattleView: React.FC = () => {
     setPlaybackIdx(-1);
     setPlaybackQueue([]);
     setDisplayHp({});
+    setDisplayHpByUid({});
     setDisplayMon({});
   };
 
@@ -258,6 +265,17 @@ export const BattleView: React.FC = () => {
     const prevP1Max = battle.playerActive.maxHp;
     const prevP2Hp = battle.opponentActive.hp;
     const prevP2Max = battle.opponentActive.maxHp;
+    const preTurnHpByUid: Record<string, { hp: number; maxHp: number; fainted?: boolean }> = {};
+    for (const m of [
+      battle.playerActive,
+      battle.opponentActive,
+      ...(battle.playerActiveSlots || []),
+      ...(battle.opponentActiveSlots || []),
+    ]) {
+      if (m?.uid) {
+        preTurnHpByUid[m.uid] = { hp: m.hp, maxHp: m.maxHp, fainted: m.fainted };
+      }
+    }
 
     try {
       const next = await api.battleAction(battle.battleId, {
@@ -278,10 +296,12 @@ export const BattleView: React.FC = () => {
       if (speed !== 'instant' && next.turnEvents && next.turnEvents.length > 0) {
         setDisplayMon({ p1: prevP1Mon, p2: prevP2Mon });
         setDisplayHp({ p1: prevP1Hp, p1Max: prevP1Max, p2: prevP2Hp, p2Max: prevP2Max });
+        setDisplayHpByUid(preTurnHpByUid);
         setPlaybackQueue(next.turnEvents);
         setPlaybackIdx(0);
       } else {
         setDisplayHp({});
+        setDisplayHpByUid({});
         setDisplayMon({});
       }
 
@@ -302,8 +322,17 @@ export const BattleView: React.FC = () => {
   };
 
   const renderMonHud = (mon: ActiveMonView, sideLabel: string, side: 'player' | 'opponent', useLiveDisplayHp = true) => {
-    const shownHp = useLiveDisplayHp ? (side === 'player' ? (displayHp.p1 ?? mon.hp) : (displayHp.p2 ?? mon.hp)) : mon.hp;
-    const shownMax = useLiveDisplayHp ? (side === 'player' ? (displayHp.p1Max ?? mon.maxHp) : (displayHp.p2Max ?? mon.maxHp)) : mon.maxHp;
+    const uidEntry = useLiveDisplayHp && isPlaying ? displayHpByUid[mon.uid] : undefined;
+    const shownHp = uidEntry
+      ? uidEntry.hp
+      : useLiveDisplayHp
+        ? (side === 'player' ? (displayHp.p1 ?? mon.hp) : (displayHp.p2 ?? mon.hp))
+        : mon.hp;
+    const shownMax = uidEntry
+      ? uidEntry.maxHp
+      : useLiveDisplayHp
+        ? (side === 'player' ? (displayHp.p1Max ?? mon.maxHp) : (displayHp.p2Max ?? mon.maxHp))
+        : mon.maxHp;
     const pct = Math.max(0, Math.min(100, Math.round((shownHp / Math.max(1, shownMax)) * 100)));
     const hpClass = pct > 50 ? 'hp-high' : pct > 20 ? 'hp-mid' : 'hp-low';
     const boostTags = Object.entries(mon.boosts)
@@ -556,12 +585,19 @@ export const BattleView: React.FC = () => {
 
   const renderPokeballOverlay = (slotIdx: number) => {
     if (!isBallStep || ballTargetSlot !== slotIdx || !ballPhase) return null;
+    const bId = activeStep!.ballId || 'pokeball';
     return (
       <>
         <div
           key={`${activeStep!.id}_${ballPhase}`}
-          className={`pokeball-fx ${activeStep!.ballId || 'pokeball'} ${ballPhase}`}
-        />
+          className={`pokeball-fx ${bId} ${ballPhase}`}
+        >
+          <ItemIcon
+            itemId={bId}
+            nameCn={BAG_ITEM_CATALOG[bId]?.nameCn || '精灵球'}
+            size={30}
+          />
+        </div>
         {ballPhase === 'caught' && (
           <div key={`stars_${activeStep!.id}`} className="pokeball-stars">
             <span className="pokeball-star s1">✦</span>
@@ -678,16 +714,6 @@ export const BattleView: React.FC = () => {
               <option value="instant">瞬间跳过动画</option>
             </select>
             <Heart size={13} color="var(--danger)" /> {battle.playerVitality}/{battle.playerMaxVitality}
-            <button
-              className="btn"
-              style={{ padding: '4px 9px', fontSize: 11.5 }}
-              onClick={() => {
-                api.closeBattle(battle.battleId).catch(() => {});
-                setBattle(null);
-              }}
-            >
-              切换试炼
-            </button>
           </div>
         </div>
 
@@ -717,7 +743,27 @@ export const BattleView: React.FC = () => {
         </div>
 
         {/* Battle Visual Stage */}
-        <div className="battle-arena" ref={arenaRef}>
+        <div
+          className="battle-arena"
+          ref={arenaRef}
+          data-field={battle.field.id}
+          style={battle.field.accentColor ? ({ '--field-accent': battle.field.accentColor } as React.CSSProperties) : undefined}
+        >
+          <div className="arena-field-fx" aria-hidden="true" />
+          <div
+            className="arena-field-banner"
+            onClick={() => setFieldRulesExpanded(v => !v)}
+            title={battle.field.description}
+          >
+            <span>{battle.field.icon || '🏟️'} {battle.field.nameCn}</span>
+            {battle.targetInWater && <span style={{ color: '#7dd3fc' }}>🌊 水域</span>}
+            {battle.isDarkOrCave && <span style={{ color: '#d8b4fe' }}>🌙 洞窟/暗处</span>}
+            {fieldRulesExpanded && (
+              <span className="arena-field-banner-rules">
+                · {battle.field.rules.join('；')}
+              </span>
+            )}
+          </div>
           {activeMechType && (
             <div
               key={`flash_${activeStep!.id}`}
@@ -731,31 +777,49 @@ export const BattleView: React.FC = () => {
               <div className="doubles-arena-row">
                 {oSlots.map((slotMon, sIdx) => {
                   const targetNum = sIdx + 1;
-                  const isTargeted = doublesTarget === targetNum && !slotMon.fainted;
+                  const liveEntry = isPlaying ? displayHpByUid[slotMon.uid] : undefined;
+                  const isSlotFainted = liveEntry ? Boolean(liveEntry.fainted || liveEntry.hp <= 0) : slotMon.fainted;
+                  const isTargeted = doublesTarget === targetNum && !isSlotFainted;
+                  const slotAnim =
+                    activeStep?.kind === 'move_announce' && activeStep.actorUid === slotMon.uid
+                      ? 'anim-lunge-left'
+                      : activeStep?.kind === 'move_hit' && activeStep.targetUid === slotMon.uid && !activeStep.missed
+                        ? 'anim-hit-shake'
+                        : activeStep?.kind === 'faint' && activeStep.targetUid === slotMon.uid
+                          ? 'anim-faint-drop'
+                          : '';
                   return (
                     <div
                       key={`opp_slot_${slotMon.uid}_${sIdx}`}
                       className="doubles-slot-card is-opponent"
                       onClick={() => {
-                        if (!slotMon.fainted) {
+                        if (!isSlotFainted) {
                           sfx.play('click');
                           setDoublesTarget(targetNum);
                         }
                       }}
                       style={{
-                        cursor: slotMon.fainted ? 'default' : 'pointer',
+                        cursor: isSlotFainted ? 'default' : 'pointer',
                         border: isTargeted ? '2px solid var(--danger)' : '1px dashed var(--border-color)',
                         background: isTargeted ? 'rgba(239,68,68,0.12)' : 'rgba(0,0,0,0.08)',
-                        opacity: slotMon.fainted ? 0.45 : 1,
+                        opacity: isSlotFainted ? 0.45 : 1,
                       }}
                     >
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 10, fontWeight: 800, color: isTargeted ? 'var(--danger)' : 'var(--text-muted)', marginBottom: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          敌方{targetNum}号 {isTargeted ? '🎯' : slotMon.fainted ? '(倒)' : ''}
+                          敌方{targetNum}号 {isTargeted ? '🎯' : isSlotFainted ? '(倒)' : ''}
                         </div>
-                        {renderMonHud(slotMon, '敌方', 'opponent', false)}
+                        {renderMonHud(slotMon, '敌方', 'opponent', true)}
                       </div>
                       <div className="sprite-stage-slot doubles-sprite-slot">
+                        {activeStep?.kind === 'move_hit' && activeStep.targetUid === slotMon.uid && (
+                          <div
+                            key={activeStep.id}
+                            className={`floating-dmg ${activeStep.missed ? 'miss' : activeStep.isCrit ? 'crit' : ''}`}
+                          >
+                            {activeStep.missed ? 'MISS!' : activeStep.effectiveness === 0 ? '无效' : `-${activeStep.damageAmount ?? 0}`}
+                          </div>
+                        )}
                         {renderMechanicOverlay('opponent', sIdx)}
                         {renderPokeballOverlay(sIdx)}
                         {!shouldHideOppSlot(sIdx) && (
@@ -765,7 +829,7 @@ export const BattleView: React.FC = () => {
                             shiny={slotMon.shiny}
                             pixel={isPixel}
                             size={82}
-                            className={`battle-sprite ${getOppSlotAnim(sIdx)} ${getSlotMechAnim('opponent', sIdx)} ${getPersistentMechClass(slotMon)}`}
+                            className={`battle-sprite ${slotAnim || getOppSlotAnim(sIdx)} ${getSlotMechAnim('opponent', sIdx)} ${getPersistentMechClass(slotMon)}`}
                             style={getPersistentMechStyle(slotMon)}
                             alt={slotMon.nameCn}
                           />
@@ -779,26 +843,44 @@ export const BattleView: React.FC = () => {
               {/* 2v2 Doubles Player Row */}
               <div className="doubles-arena-row" style={{ marginTop: 6 }}>
                 {pSlots.map((slotMon, sIdx) => {
-                  const isCommanding = doublesCursor === sIdx && !slotMon.fainted;
+                  const liveEntry = isPlaying ? displayHpByUid[slotMon.uid] : undefined;
+                  const isSlotFainted = liveEntry ? Boolean(liveEntry.fainted || liveEntry.hp <= 0) : slotMon.fainted;
+                  const isCommanding = doublesCursor === sIdx && !isSlotFainted;
                   const pendingAct = doublesPending.find(x => x.slot === sIdx);
+                  const slotAnim =
+                    activeStep?.kind === 'move_announce' && activeStep.actorUid === slotMon.uid
+                      ? 'anim-lunge-right'
+                      : activeStep?.kind === 'move_hit' && activeStep.targetUid === slotMon.uid && !activeStep.missed
+                        ? 'anim-hit-shake'
+                        : activeStep?.kind === 'faint' && activeStep.targetUid === slotMon.uid
+                          ? 'anim-faint-drop'
+                          : '';
                   return (
                     <div
                       key={`ply_slot_${slotMon.uid}_${sIdx}`}
                       className="doubles-slot-card is-player"
                       onClick={() => {
-                        if (!slotMon.fainted && !battle.awaitingForceSwitch) {
+                        if (!isSlotFainted && !battle.awaitingForceSwitch) {
                           sfx.play('click');
                           setDoublesCursor(sIdx as 0 | 1);
                         }
                       }}
                       style={{
-                        cursor: slotMon.fainted ? 'default' : 'pointer',
+                        cursor: isSlotFainted ? 'default' : 'pointer',
                         border: isCommanding ? '2px solid var(--accent)' : '1px solid var(--border-color)',
                         background: isCommanding ? 'rgba(59,130,246,0.12)' : 'rgba(0,0,0,0.06)',
-                        opacity: slotMon.fainted ? 0.45 : 1,
+                        opacity: isSlotFainted ? 0.45 : 1,
                       }}
                     >
                       <div className="sprite-stage-slot doubles-sprite-slot">
+                        {activeStep?.kind === 'move_hit' && activeStep.targetUid === slotMon.uid && (
+                          <div
+                            key={activeStep.id}
+                            className={`floating-dmg ${activeStep.missed ? 'miss' : activeStep.isCrit ? 'crit' : ''}`}
+                          >
+                            {activeStep.missed ? 'MISS!' : activeStep.effectiveness === 0 ? '无效' : `-${activeStep.damageAmount ?? 0}`}
+                          </div>
+                        )}
                         {renderMechanicOverlay('player', sIdx)}
                         <PokemonSprite
                           speciesId={slotMon.speciesId}
@@ -807,16 +889,16 @@ export const BattleView: React.FC = () => {
                           back
                           pixel={isPixel}
                           size={82}
-                          className={`battle-sprite ${getSlotMechAnim('player', sIdx)} ${getPersistentMechClass(slotMon)}`}
+                          className={`battle-sprite ${slotAnim} ${getSlotMechAnim('player', sIdx)} ${getPersistentMechClass(slotMon)}`}
                           style={getPersistentMechStyle(slotMon)}
                           alt={slotMon.nameCn}
                         />
                       </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 10, fontWeight: 800, color: isCommanding ? 'var(--accent)' : 'var(--text-muted)', marginBottom: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          我方{sIdx + 1}号 {isCommanding ? '⚡' : pendingAct ? '✓' : slotMon.fainted ? '(倒)' : ''}
+                          我方{sIdx + 1}号 {isCommanding ? '⚡' : pendingAct ? '✓' : isSlotFainted ? '(倒)' : ''}
                         </div>
-                        {renderMonHud(slotMon, '我方', 'player', false)}
+                        {renderMonHud(slotMon, '我方', 'player', true)}
                       </div>
                     </div>
                   );
@@ -941,9 +1023,6 @@ export const BattleView: React.FC = () => {
                 }}
               >
                 <ArrowLeft size={15} /> 带着战报返回 AI 剧情续写演出
-              </button>
-              <button className="btn" onClick={() => setBattle(null)}>
-                再来一场试炼对战
               </button>
             </div>
           </div>

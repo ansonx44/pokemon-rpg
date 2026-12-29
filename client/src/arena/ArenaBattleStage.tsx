@@ -129,7 +129,9 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
   const [playbackQueue, setPlaybackQueue] = useState<BattleTurnStep[]>([]);
   const [playbackIdx, setPlaybackIdx] = useState(-1);
   const [displayHp, setDisplayHp] = useState<{ p1?: number; p1Max?: number; p2?: number; p2Max?: number }>({});
+  const [displayHpByUid, setDisplayHpByUid] = useState<Record<string, { hp: number; maxHp: number; fainted?: boolean }>>({});
   const [displayMon, setDisplayMon] = useState<{ p1?: ActiveMonView; p2?: ActiveMonView }>({});
+  const [fieldRulesExpanded, setFieldRulesExpanded] = useState(false);
   const timerRef = useRef<number | null>(null);
   const logListRef = useRef<HTMLDivElement>(null);
   const arenaRef = useRef<HTMLDivElement>(null);
@@ -215,6 +217,9 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
         p2: step.opponentHp !== undefined ? step.opponentHp : prev.p2,
         p2Max: step.opponentMaxHp !== undefined ? step.opponentMaxHp : prev.p2Max,
       }));
+      if (step.hpByUid) {
+        setDisplayHpByUid(prev => ({ ...prev, ...step.hpByUid }));
+      }
     }
     const baseDelay = SPEED_MS[speed];
     const stepDelay =
@@ -230,6 +235,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
         setPlaybackIdx(-1);
         setPlaybackQueue([]);
         setDisplayHp({});
+        setDisplayHpByUid({});
         setDisplayMon({});
       }
     }, Math.max(120, stepDelay));
@@ -244,6 +250,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
     setPlaybackIdx(-1);
     setPlaybackQueue([]);
     setDisplayHp({});
+    setDisplayHpByUid({});
     setDisplayMon({});
   };
 
@@ -295,6 +302,17 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
     const prevP1Max = battle.playerActive.maxHp;
     const prevP2Hp = battle.opponentActive.hp;
     const prevP2Max = battle.opponentActive.maxHp;
+    const preTurnHpByUid: Record<string, { hp: number; maxHp: number; fainted?: boolean }> = {};
+    for (const m of [
+      battle.playerActive,
+      battle.opponentActive,
+      ...(battle.playerActiveSlots || []),
+      ...(battle.opponentActiveSlots || []),
+    ]) {
+      if (m?.uid) {
+        preTurnHpByUid[m.uid] = { hp: m.hp, maxHp: m.maxHp, fainted: m.fainted };
+      }
+    }
 
     try {
       const next = await arenaApi.battleAction(battle.battleId, payload);
@@ -306,10 +324,12 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
       if (speed !== 'instant' && next.turnEvents && next.turnEvents.length > 0) {
         setDisplayMon({ p1: prevP1Mon, p2: prevP2Mon });
         setDisplayHp({ p1: prevP1Hp, p1Max: prevP1Max, p2: prevP2Hp, p2Max: prevP2Max });
+        setDisplayHpByUid(preTurnHpByUid);
         setPlaybackQueue(next.turnEvents);
         setPlaybackIdx(0);
       } else {
         setDisplayHp({});
+        setDisplayHpByUid({});
         setDisplayMon({});
       }
     } catch (err: any) {
@@ -679,7 +699,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                 <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>对战场地</label>
                 <select className="select" value={fieldId} onChange={e => setFieldId(e.target.value as DynamicFieldId)}>
                   {meta.fields.map(f => (
-                    <option key={f.id} value={f.id}>{f.nameCn}</option>
+                    <option key={f.id} value={f.id}>{f.icon ? `${f.icon} ` : ''}{f.nameCn}</option>
                   ))}
                 </select>
               </div>
@@ -742,8 +762,17 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
 
   // ==================== LIVE BATTLE STAGE ====================
   const renderMonHud = (mon: ActiveMonView, sideLabel: string, side: 'player' | 'opponent', useLiveDisplayHp = true) => {
-    const shownHp = useLiveDisplayHp ? (side === 'player' ? (displayHp.p1 ?? mon.hp) : (displayHp.p2 ?? mon.hp)) : mon.hp;
-    const shownMax = useLiveDisplayHp ? (side === 'player' ? (displayHp.p1Max ?? mon.maxHp) : (displayHp.p2Max ?? mon.maxHp)) : mon.maxHp;
+    const uidEntry = useLiveDisplayHp && isPlaying ? displayHpByUid[mon.uid] : undefined;
+    const shownHp = uidEntry
+      ? uidEntry.hp
+      : useLiveDisplayHp
+        ? (side === 'player' ? (displayHp.p1 ?? mon.hp) : (displayHp.p2 ?? mon.hp))
+        : mon.hp;
+    const shownMax = uidEntry
+      ? uidEntry.maxHp
+      : useLiveDisplayHp
+        ? (side === 'player' ? (displayHp.p1Max ?? mon.maxHp) : (displayHp.p2Max ?? mon.maxHp))
+        : mon.maxHp;
     const pct = Math.max(0, Math.min(100, Math.round((shownHp / Math.max(1, shownMax)) * 100)));
     const hpClass = pct > 50 ? 'hp-high' : pct > 20 ? 'hp-mid' : 'hp-low';
     const boostTags = Object.entries(mon.boosts)
@@ -1112,7 +1141,27 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
         </div>
 
         {/* Battle Visual Stage */}
-        <div className="battle-arena" ref={arenaRef}>
+        <div
+          className="battle-arena"
+          ref={arenaRef}
+          data-field={battle.field.id}
+          style={battle.field.accentColor ? ({ '--field-accent': battle.field.accentColor } as React.CSSProperties) : undefined}
+        >
+          <div className="arena-field-fx" aria-hidden="true" />
+          <div
+            className="arena-field-banner"
+            onClick={() => setFieldRulesExpanded(v => !v)}
+            title={battle.field.description}
+          >
+            <span>{battle.field.icon || '🏟️'} {battle.field.nameCn}</span>
+            {battle.targetInWater && <span style={{ color: '#7dd3fc' }}>🌊 水域</span>}
+            {battle.isDarkOrCave && <span style={{ color: '#d8b4fe' }}>🌙 洞窟/暗处</span>}
+            {fieldRulesExpanded && (
+              <span className="arena-field-banner-rules">
+                · {battle.field.rules.join('；')}
+              </span>
+            )}
+          </div>
           {activeMechType && (
             <div
               key={`aflash_${activeStep!.id}`}
@@ -1147,7 +1196,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                         <div style={{ fontSize: 10, fontWeight: 800, color: isTargeted ? 'var(--danger)' : 'var(--text-muted)', marginBottom: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           敌方{targetNum}号 {isTargeted ? '🎯' : slotMon.fainted ? '(倒)' : ''}
                         </div>
-                        {renderMonHud(slotMon, '敌方', 'opponent', false)}
+                        {renderMonHud(slotMon, '敌方', 'opponent', true)}
                       </div>
                       <div className="sprite-stage-slot doubles-sprite-slot">
                         {renderMechanicOverlay('opponent', sIdx)}
@@ -1205,7 +1254,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                         <div style={{ fontSize: 10, fontWeight: 800, color: isCommanding ? 'var(--accent)' : 'var(--text-muted)', marginBottom: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                           我方{sIdx + 1}号 {isCommanding ? '⚡' : pendingAct ? '✓' : slotMon.fainted ? '(倒)' : ''}
                         </div>
-                        {renderMonHud(slotMon, '我方', 'player', false)}
+                        {renderMonHud(slotMon, '我方', 'player', true)}
                       </div>
                     </div>
                   );
@@ -1224,7 +1273,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                   )}
                   {(activeStep?.kind === 'ball_throw' || activeStep?.kind === 'ball_shake' || (activeStep?.kind === 'catch' && activeStep.ballCaught)) && (
                     <div className={`pokeball-fx ${activeStep.kind === 'ball_throw' ? 'throw' : activeStep.kind === 'ball_shake' ? 'shake' : 'caught'}`}>
-                      <ItemIcon itemId={activeStep.ballId || 'ultraball'} size={36} />
+                      <ItemIcon itemId={activeStep.ballId || 'pokeball'} nameCn={BAG_ITEM_CATALOG[activeStep.ballId || 'pokeball']?.nameCn || '精灵球'} size={30} />
                     </div>
                   )}
                   {renderMechanicOverlay('opponent', 0)}

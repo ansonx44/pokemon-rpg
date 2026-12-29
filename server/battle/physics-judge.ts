@@ -213,10 +213,15 @@ export function evaluateLocalPhysicsPreset(ctx: PhysicsJudgeContext): PhysicsVer
   let nextField: DynamicFieldId | undefined;
   if (ok) {
     if (ctx.moveType === 'Fire') nextField = 'volcanic_crater';
-    else if (ctx.moveType === 'Water' || ctx.moveType === 'Electric') nextField = 'flooded_cave';
+    else if (ctx.moveType === 'Water') nextField = 'lake_river';
+    else if (ctx.moveType === 'Electric') nextField = 'power_plant';
     else if (ctx.moveType === 'Ice') nextField = 'ice_rink';
     else if (ctx.moveType === 'Grass') nextField = 'dense_forest';
     else if (ctx.moveType === 'Flying') nextField = 'wind_valley';
+    else if (ctx.moveType === 'Ground' || ctx.moveType === 'Rock') nextField = 'scorching_desert';
+    else if (ctx.moveType === 'Poison') nextField = 'toxic_swamp';
+    else if (ctx.moveType === 'Fairy') nextField = 'flower_meadow';
+    else if (ctx.moveType === 'Ghost' || ctx.moveType === 'Dark') nextField = 'haunted_manor';
     else nextField = 'ancient_ruins';
   }
   const nextFieldName = nextField ? DYNAMIC_FIELDS[nextField]?.nameCn : ctx.field.nameCn;
@@ -357,7 +362,7 @@ export async function evaluateFreeformPhysicsWithAi(
     '6. 数值严格保守合理：damageMultiplier 在 0.6~1.38；incomingDamageMultiplier 在 0.6~1.35；threshold 在 15~88；selfRecoilPercent 在 0~0.15。',
     '7. 只输出一个合法 JSON 对象，不要任何多余文字或 Markdown 代码块：',
     '{"title":"4~8字战术简称","patternKey":"dive_momentum","feasible":true,"isMoveClash":false,"threshold":62,"onSuccess":{"damageMultiplier":1.18,"incomingDamageMultiplier":0.9,"critBonus":false,"forceDodge":false,"selfBoosts":{"spe":1},"foeBoosts":{},"selfRecoilPercent":0,"fieldChange":"","narration":"1~2句帅气完整的动画演出描写(25~75字，战后会交给剧情AI续写)","reason":"简短量化说明"},"onFail":{"damageMultiplier":0.76,"incomingDamageMultiplier":1.15,"selfRecoilPercent":0.06,"narration":"1句生动的失败受挫演出(20~60字)","reason":"失败代价说明"}}',
-    '其中 fieldChange 若改写场地仅限: standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street 或留空。',
+    '其中 fieldChange 若改写场地仅限: standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street|rocky_cave|open_ocean|lake_river|scorching_desert|flower_meadow|power_plant|toxic_swamp|haunted_manor 或留空。',
   ].join('\n');
 
   const userPrompt = [

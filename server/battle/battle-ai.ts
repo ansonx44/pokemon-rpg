@@ -6,7 +6,7 @@ import type {
   PokemonInstance,
   TrainerBattleStyleId,
 } from '../../shared/types';
-import { getTypeEffectiveness } from '../../shared/constants';
+import { DYNAMIC_FIELDS, getTypeEffectiveness } from '../../shared/constants';
 import { store } from '../data/store';
 
 export interface AiMonMetaView {
@@ -701,7 +701,7 @@ export function estimateMoveDamage(
     // Mod multipliers (scaled by modAwareness so low-tier AI ignores subtleties while Gym/E4/Champ accounts for everything)
     if (modAw > 0) {
       // Dynamic field type boosts/nerfs aligned with DYNAMIC_FIELDS
-      const fieldTypeMult = DYNAMIC_FIELD_TYPE_MULT[ctx.field.id]?.[moveType];
+      const fieldTypeMult = (DYNAMIC_FIELDS[ctx.field.id]?.typeMultipliers || DYNAMIC_FIELD_TYPE_MULT[ctx.field.id])?.[moveType];
       if (fieldTypeMult && fieldTypeMult !== 1) {
         mult *= 1 + (fieldTypeMult - 1) * modAw;
       }

@@ -1,5 +1,5 @@
 import { Dex } from '@pkmn/sim';
-import { BAG_ITEM_CATALOG } from '../../shared/constants';
+import { BAG_ITEM_CATALOG, DYNAMIC_FIELDS } from '../../shared/constants';
 import { store } from '../data/store';
 
 /**
@@ -35,9 +35,6 @@ const MOON_STONE_FAMILY_NUMS = new Set<number>([
   517, 518,     // Munna -> Musharna
 ]);
 
-const WATER_ENV_RE = /海|湖|河|池|滩|水|湾|泉|港|溪|礁|潜|冲浪|渡|岸|泽|湿|洋|泳|雨林溪|flooded|water|ocean|lake|river|sea|surf|beach|pond/i;
-const DARK_OR_CAVE_ENV_RE = /洞|窟|矿|隧道|地底|地下|深渊|夜|晚|凌晨|黄昏|暗|墓|塔底|幽|cave|cavern|tunnel|night|dusk|mine|underground|flooded_cave/i;
-
 export interface BallCatchContext {
   ballId: string;
   turn: number; // 1-based current battle turn
@@ -45,6 +42,7 @@ export interface BallCatchContext {
   locationName?: string;
   timeOfDay?: string;
   targetInWater?: boolean;
+  isDarkOrCave?: boolean;
   ownedSpeciesNums?: Set<number>;
   playerActive?: {
     speciesId: string;
@@ -112,24 +110,23 @@ export function detectTargetInWater(ctx: {
 }): boolean {
   if (ctx.targetInWater === true) return true;
   if (ctx.targetInWater === false) return false;
-  if (ctx.fieldId === 'flooded_cave') return true;
-  if (ctx.locationName && WATER_ENV_RE.test(ctx.locationName)) return true;
-  return false;
+  const field = ctx.fieldId ? DYNAMIC_FIELDS[ctx.fieldId] : undefined;
+  return Boolean(field?.waterSurface);
 }
 
 export function detectDarkOrCaveEnvironment(ctx: {
+  isDarkOrCave?: boolean;
   fieldId?: string;
   locationName?: string;
   timeOfDay?: string;
 }): boolean {
-  if (ctx.fieldId === 'flooded_cave' || ctx.fieldId === 'volcanic_crater' || ctx.fieldId === 'ancient_ruins') {
-    // flooded_cave is explicitly a cave; volcanic/ruins only if named cave/night
-    if (ctx.fieldId === 'flooded_cave') return true;
-  }
-  const combined = `${ctx.locationName || ''} ${ctx.timeOfDay || ''}`;
-  if (DARK_OR_CAVE_ENV_RE.test(combined)) return true;
-  // Parse HH:MM clock string (18:00 ~ 05:59 counts as night/dusk in Gen IX)
-  const m = String(ctx.timeOfDay || '').match(/(\d{1,2})\s*:\s*(\d{2})/);
+  if (ctx.isDarkOrCave === true) return true;
+  if (ctx.isDarkOrCave === false) return false;
+  const field = ctx.fieldId ? DYNAMIC_FIELDS[ctx.fieldId] : undefined;
+  if (field?.isCave) return true;
+  const tod = String(ctx.timeOfDay || '');
+  if (/夜|晚|深夜|凌晨|黄昏|傍晚|night|dusk|midnight/i.test(tod)) return true;
+  const m = tod.match(/(\d{1,2})\s*:\s*(\d{2})/);
   if (m) {
     const hour = parseInt(m[1], 10);
     if (hour >= 18 || hour < 6) return true;
@@ -163,6 +160,7 @@ export function evaluatePokeballCatchRule(ctx: BallCatchContext): BallRuleEvalua
     locationName: ctx.locationName,
   });
   const isDarkOrCave = detectDarkOrCaveEnvironment({
+    isDarkOrCave: ctx.isDarkOrCave,
     fieldId: ctx.fieldId,
     locationName: ctx.locationName,
     timeOfDay: ctx.timeOfDay,

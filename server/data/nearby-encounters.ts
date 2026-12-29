@@ -1209,13 +1209,21 @@ function inferBiomeFromText(location: string, region: string, fieldId: string): 
   if (/市|镇|鎮|村|广场|百货|大学|学校|学院/.test(txt)) return 'urban_town';
 
   switch (fieldId) {
-    case 'flooded_cave': return 'mine_cave';
-    case 'volcanic_crater': return 'volcano_desert';
+    case 'flooded_cave':
+    case 'rocky_cave': return 'mine_cave';
+    case 'volcanic_crater':
+    case 'scorching_desert': return 'volcano_desert';
     case 'ice_rink': return 'snow_ice';
     case 'dense_forest': return 'forest';
-    case 'ancient_ruins': return 'ruins_ghost';
+    case 'flower_meadow': return 'meadow_route';
+    case 'ancient_ruins':
+    case 'haunted_manor': return 'ruins_ghost';
     case 'wind_valley': return 'mountain_cliff';
     case 'urban_street': return 'urban_town';
+    case 'open_ocean': return 'ocean_coast';
+    case 'lake_river': return 'freshwater';
+    case 'power_plant': return 'power_industrial';
+    case 'toxic_swamp': return 'swamp_marsh';
     default: return 'meadow_route';
   }
 }

@@ -2931,6 +2931,9 @@ app.post('/api/battle/start', async (req, res) => {
       if (typeof req.body?.targetInWater === 'boolean') {
         config.targetInWater = req.body.targetInWater;
       }
+      if (typeof req.body?.isDarkOrCave === 'boolean') {
+        config.isDarkOrCave = req.body.isDarkOrCave;
+      }
       const ownedNums = new Set<number>();
       for (const m of [...save.state.party, ...save.state.box]) {
         if (m.speciesNum && m.speciesNum > 0) ownedNums.add(m.speciesNum);
@@ -3113,9 +3116,21 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
       const nextWins =
         (save.battleWins || 0) +
         (snap.summary.winner === 'player' || snap.summary.winner === 'caught' ? 1 : 0);
+      // Mark the latest unresolved battleTrigger on save.messages as resolved so returning to StoryView never re-triggers it accidentally
+      const nextMessages = save.messages.map(m => ({ ...m }));
+      for (let i = nextMessages.length - 1; i >= 0; i--) {
+        if (nextMessages[i].battleTrigger && !nextMessages[i].battleTrigger!.resolved) {
+          nextMessages[i] = {
+            ...nextMessages[i],
+            battleTrigger: { ...nextMessages[i].battleTrigger!, resolved: true },
+          };
+          break;
+        }
+      }
       const nextSaveDraft: GameSave = {
         ...save,
         state: nextState,
+        messages: nextMessages,
         lastBattleSummary: snap.summary,
         seenSpecies: Array.from(seenSet),
         battleWins: nextWins,

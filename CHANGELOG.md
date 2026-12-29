@@ -1,8 +1,16 @@
 # 更新日志（Changelog）
 
-本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.7.10` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
+本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.7.11` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
 
 ---
+
+## [v1.7.11](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.7.11) - 2026-12-29
+
+- **显式水域/暗处判定（不再猜地名）**：移除 `WATER_ENV_RE` / `DARK_OR_CAVE_ENV_RE` 地名正则误判，避免「水脉市」「积水洞窟」等地误触发潜水球/诱饵球；新增显式 `targetInWater` / `isDarkOrCave` 判定字段（支持 `<battle_trigger>` 与手动开战弹窗开关），未显式指定时仅依据场地的 `waterSurface` / `isCave` 及昼夜时间段自动判定。
+- **动态场地扩充至 16 种 + 真实属性倍率与舞台特效**：在原 8 种基础上新增「幽暗矿洞、苍茫海面、清澈湖畔、烈日荒漠、缤纷花海、雷鸣发电厂、毒雾沼泽、幽影洋馆」，所有场地接入实战伤害倍率与伤害报表，并在对战舞台展示专属背景色调、轻量化环境特效与可展开规则胶囊。
+- **丢球动画优化**：精灵球捕获动画缩小为清爽的 `30×30`，并直接渲染与所投球种完全匹配的真实球 sprite（支持全部 28 种精灵球）。
+- **修复双打提前扣血**：战斗回放改为按 `uid` 记录每一步精确血量快照（`hpByUid` / `actorUid` / `targetUid`），2v2 双打中目标血条只会在攻击真正命中的那一拍扣除，不再于出手前提前掉血。
+- **战后防误触优化**：战斗结束后自动将该楼 `<battle_trigger>` 标记为已结算并在剧情页屏蔽「调整对手 / 进入战斗！」按钮；移除战斗结算后的「再来一场试炼对战」及顶栏「切换试炼」按钮。
 
 ## [v1.7.10](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.7.10) - 2026-12-29
 

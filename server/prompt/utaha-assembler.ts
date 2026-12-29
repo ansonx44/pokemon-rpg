@@ -890,7 +890,7 @@ export function buildStoryPromptMessages(
 
   // 8. High-attention post-history <battle_trigger> anchor so lightweight models (Hydrogen/Flash/DeepSeek) never forget to hand off battles
   const battleAnchor =
-    '【开战交接锚点】：若本回合进入宝可梦对战（野外遭遇/训练家/道馆/天王/冠军/反派/神兽挑战），请停在双方派出宝可梦的对峙瞬间，严禁自行文字打完，务必在正文最末尾（思考区之外）输出 `<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","opponentName":"对手名","opponentTitle":"称号","speciesIds":["pikachu"],"levels":[15],"reason":"开战缘由"}</battle_trigger>`。';
+    '【开战交接锚点】：若本回合进入宝可梦对战（野外遭遇/训练家/道馆/天王/冠军/反派/神兽挑战），请停在双方派出宝可梦的对峙瞬间，严禁自行文字打完，务必在正文最末尾（思考区之外）输出 `<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","opponentName":"对手名","opponentTitle":"称号","fieldId":"standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street|rocky_cave|open_ocean|lake_river|scorching_desert|flower_meadow|power_plant|toxic_swamp|haunted_manor","targetInWater":false,"isDarkOrCave":false,"speciesIds":["pikachu"],"levels":[15],"reason":"开战缘由"}</battle_trigger>`（仅在对手真正在水中/水面/冲浪/垂钓时设 `targetInWater:true`；仅在洞窟/室内暗处/夜晚时设 `isDarkOrCave:true`）。';
   const finalTail = messages[messages.length - 1];
   if (finalTail && finalTail.role === 'system') {
     finalTail.content = `${finalTail.content}\n\n${battleAnchor}`;
@@ -1244,12 +1244,26 @@ function normalizeBattleTrigger(rawObj: any): PendingBattleTrigger | undefined {
   }
   if (!opponentName && speciesIds.length === 0) return undefined;
 
+  const parseOptBool = (val: any): boolean | undefined => {
+    if (typeof val === 'boolean') return val;
+    if (typeof val === 'string') {
+      const s = val.trim().toLowerCase();
+      if (s === 'true' || s === '1' || s === 'yes') return true;
+      if (s === 'false' || s === '0' || s === 'no') return false;
+    }
+    return undefined;
+  };
+  const targetInWater = parseOptBool(rawObj.targetInWater ?? rawObj.inWater);
+  const isDarkOrCave = parseOptBool(rawObj.isDarkOrCave ?? rawObj.inCave ?? rawObj.isDark);
+
   return {
     kind,
     format,
     opponentName,
     opponentTitle: rawTitle,
     fieldId: rawField as PendingBattleTrigger['fieldId'],
+    ...(targetInWater !== undefined ? { targetInWater } : {}),
+    ...(isDarkOrCave !== undefined ? { isDarkOrCave } : {}),
     speciesIds: speciesIds.length > 0 ? speciesIds : undefined,
     levels: levels.length > 0 ? levels : undefined,
     auraId: rawAura,

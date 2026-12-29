@@ -91,7 +91,7 @@ export function buildEngineDivisionBlock(): PresetPromptBlock {
       '',
       '【结构化输出协议（严禁写进 <utaha_drafting~> 思考区内，必须在 </utaha_drafting~> 之后的故事末尾输出）】：',
       '- 触发战斗（仅需开战时输出）：',
-      '<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","opponentName":"对手名","opponentTitle":"称号","fieldId":"standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street","speciesIds":["pikachu"],"levels":[18],"auraId":"aura_brock","reason":"开战缘由"}</battle_trigger>',
+      '<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","opponentName":"对手名","opponentTitle":"称号","fieldId":"standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street|rocky_cave|open_ocean|lake_river|scorching_desert|flower_meadow|power_plant|toxic_swamp|haunted_manor","targetInWater":false,"isDarkOrCave":false,"speciesIds":["pikachu"],"levels":[18],"auraId":"aura_brock","reason":"开战缘由"}</battle_trigger>（`targetInWater` 仅在对手确实身处水中/水面/冲浪/垂钓时填 `true`；`isDarkOrCave` 仅在洞窟/室内暗处/夜晚时填 `true`）',
       '- 状态同步（有变化时输出，只填变更项）：',
       '<state_patch>{"region":"关都地区","location":"华蓝市","time":"15:20","moneyDelta":300,"vitalityDelta":0,"badgesAdd":[],"approvalsAdd":0,"itemsDelta":{"技能机·铁尾":1},"relationships":{"小霞":{"affinityDelta":5,"note":"并肩击退了捣乱者"}},"questMain":"","questSideAdd":[],"worldNearby":"","worldNews":""}</state_patch>',
       '- 【任务与新闻更新规范】：`questSideAdd` 每次只填一条独立支线（或传字符串数组 `["支线1","支线2"]`），**严禁把多条支线用分号 `;` / `；` 合并在同一条字符串中**；`worldNearby` 有多条动态时用换行 `\\n` 分隔；`worldNews`（地区/世界新闻快讯）应随旅途推进、跨日、换城市、道馆战、赛事或突发事件**频繁更新**（每 2~3 回合或每次换地点/跨时段至少更新 1~2 条贴合当前地区与世界观的鲜活新闻，避免长期空白）。',

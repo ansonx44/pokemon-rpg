@@ -339,6 +339,7 @@ export class ModdedPokemonBattle {
   private nextReportId = 1;
   private lastSpeedComparison?: { first: string; second: string; detail: string };
   private trackedHp = { p1: 0, p1Max: 1, p2: 0, p2Max: 1 };
+  private trackedHpByUid: Record<string, { hp: number; maxHp: number; fainted?: boolean }> = {};
   private turnTempFlags: {
     p1Z: boolean;
     p2Z: boolean;
@@ -443,6 +444,7 @@ export class ModdedPokemonBattle {
     for (const act of p2Actives) {
       this.applyEntryHooks(act, this.battle.p2, this.battle.p1, [config.opponentAura, config.opponentBossAura], false);
     }
+    this.syncTrackedHpFromBattle();
   }
 
   private toShowdownSet(mon: PokemonInstance) {
@@ -732,6 +734,38 @@ export class ModdedPokemonBattle {
     });
   }
 
+  private syncTrackedHpFromBattle() {
+    const p1Act = this.battle.p1.active[0];
+    const p2Act = this.battle.p2.active[0];
+    this.trackedHp = {
+      p1: p1Act?.hp ?? 0,
+      p1Max: p1Act?.maxhp ?? 1,
+      p2: p2Act?.hp ?? 0,
+      p2Max: p2Act?.maxhp ?? 1,
+    };
+    const nextMap: Record<string, { hp: number; maxHp: number; fainted?: boolean }> = {};
+    for (const side of [this.battle.p1, this.battle.p2]) {
+      for (const mon of side.pokemon) {
+        const meta = this.metaBySim.get(mon);
+        if (!meta) continue;
+        nextMap[meta.source.uid] = {
+          hp: Math.max(0, mon.hp),
+          maxHp: Math.max(1, mon.maxhp),
+          fainted: Boolean(mon.fainted || mon.hp <= 0),
+        };
+      }
+    }
+    this.trackedHpByUid = nextMap;
+  }
+
+  private snapshotTrackedHpByUid(): Record<string, { hp: number; maxHp: number; fainted?: boolean }> {
+    const copy: Record<string, { hp: number; maxHp: number; fainted?: boolean }> = {};
+    for (const [uid, entry] of Object.entries(this.trackedHpByUid)) {
+      copy[uid] = { hp: entry.hp, maxHp: entry.maxHp, fainted: entry.fainted };
+    }
+    return copy;
+  }
+
   private pushStep(step: Omit<BattleTurnStep, 'id' | 'turn'>) {
     const p1Act = this.battle.p1.active[0];
     const p2Act = this.battle.p2.active[0];
@@ -742,6 +776,7 @@ export class ModdedPokemonBattle {
       playerMaxHp: step.playerMaxHp ?? p1Act?.maxhp,
       opponentHp: step.opponentHp ?? p2Act?.hp,
       opponentMaxHp: step.opponentMaxHp ?? p2Act?.maxhp,
+      hpByUid: step.hpByUid ?? this.snapshotTrackedHpByUid(),
       ...step,
     });
   }
@@ -976,12 +1011,7 @@ export class ModdedPokemonBattle {
     const p2 = this.battle.p2;
     const p1Act = p1.active[0];
     const p2Act = p2.active[0];
-    this.trackedHp = {
-      p1: p1Act?.hp ?? 0,
-      p1Max: p1Act?.maxhp ?? 1,
-      p2: p2Act?.hp ?? 0,
-      p2Max: p2Act?.maxhp ?? 1,
-    };
+    this.syncTrackedHpFromBattle();
 
     // Dedicated 2v2 Doubles branch (preserves 100% of singles path untouched below!)
     if (this.effectiveFormat === 'doubles' && action.type !== 'run') {
@@ -1417,6 +1447,12 @@ export class ModdedPokemonBattle {
             }
           }
         }
+      }
+
+      // Dynamic field type damage multipliers (all 16 fields)
+      const fieldMult = this.field.typeMultipliers?.[effMoveType];
+      if (fieldMult && fieldMult !== 1 && effMoveCat !== 'Status') {
+        boostTemp(act, fieldMult, 1);
       }
 
       // DIY Ability & DIY Item pre-turn offensive / speed multipliers
@@ -2010,20 +2046,46 @@ export class ModdedPokemonBattle {
 
   private applyFieldEndTurn(mon: SimPokemon | undefined) {
     if (!mon || mon.fainted) return;
+    const syncMonHp = () => {
+      const uid = this.metaBySim.get(mon)?.source.uid;
+      if (uid) {
+        this.trackedHpByUid[uid] = { hp: Math.max(0, mon.hp), maxHp: Math.max(1, mon.maxhp), fainted: Boolean(mon.fainted || mon.hp <= 0) };
+      }
+    };
     if (this.field.id === 'dense_forest' && mon.types.includes('Grass') && mon.hp < mon.maxhp) {
       const heal = Math.max(1, Math.round(mon.maxhp / 16));
       mon.hp = Math.min(mon.maxhp, mon.hp + heal);
+      syncMonHp();
       this.pushLog('field', `【幽深密林】草木滋养，${this.displayName(mon)} 回复了 ${heal} 点 HP！`);
+    } else if (this.field.id === 'flower_meadow' && mon.types.some(t => t === 'Fairy' || t === 'Grass') && mon.hp < mon.maxhp) {
+      const heal = Math.max(1, Math.round(mon.maxhp / 16));
+      mon.hp = Math.min(mon.maxhp, mon.hp + heal);
+      syncMonHp();
+      this.pushLog('field', `【缤纷花海】花香疗愈，${this.displayName(mon)} 回复了 ${heal} 点 HP！`);
     } else if (this.field.id === 'volcanic_crater' && !mon.types.some(t => ['Fire', 'Rock', 'Steel', 'Ground'].includes(t))) {
       const dmg = Math.max(1, Math.round(mon.maxhp / 16));
       mon.hp = Math.max(0, mon.hp - dmg);
       this.pushLog('field', `【炽热火山口】灼热气浪烤灼，${this.displayName(mon)} 损失了 ${dmg} 点 HP！`);
       if (mon.hp <= 0) this.markFainted(mon);
+      syncMonHp();
+    } else if (this.field.id === 'scorching_desert' && !mon.types.some(t => ['Ground', 'Rock', 'Steel'].includes(t))) {
+      const dmg = Math.max(1, Math.round(mon.maxhp / 16));
+      mon.hp = Math.max(0, mon.hp - dmg);
+      this.pushLog('field', `【烈日荒漠】风沙磨蚀，${this.displayName(mon)} 损失了 ${dmg} 点 HP！`);
+      if (mon.hp <= 0) this.markFainted(mon);
+      syncMonHp();
+    } else if (this.field.id === 'toxic_swamp' && !mon.types.some(t => ['Poison', 'Steel', 'Grass'].includes(t)) && Math.random() < 0.2) {
+      const dmg = Math.max(1, Math.round(mon.maxhp / 16));
+      mon.hp = Math.max(0, mon.hp - dmg);
+      this.pushLog('field', `【毒雾沼泽】泥沼侵蚀，${this.displayName(mon)} 损失了 ${dmg} 点 HP！`);
+      if (mon.hp <= 0) this.markFainted(mon);
+      syncMonHp();
     } else if (this.field.id === 'wind_valley' && !mon.types.includes('Flying') && mon.species.weightkg <= 30 && Math.random() < 0.2) {
       const dmg = Math.max(1, Math.round(mon.maxhp / 16));
       mon.hp = Math.max(0, mon.hp - dmg);
       this.pushLog('field', `【烈风峡谷】狂风卷起轻盈的 ${this.displayName(mon)}，造成 ${dmg} 点碰撞伤害！`);
       if (mon.hp <= 0) this.markFainted(mon);
+      syncMonHp();
     }
   }
 
@@ -2371,10 +2433,11 @@ export class ModdedPokemonBattle {
     const rule = evaluatePokeballCatchRule({
       ballId,
       turn: Math.max(1, this.battle.turn),
-      fieldId: this.config.fieldId,
+      fieldId: this.field.id,
       locationName: this.config.locationName,
       timeOfDay: this.config.timeOfDay,
       targetInWater: this.config.targetInWater,
+      isDarkOrCave: this.config.isDarkOrCave,
       ownedSpeciesNums: this.config.ownedSpeciesNums ? new Set(this.config.ownedSpeciesNums) : undefined,
       playerActive: p1Act
         ? {
@@ -3024,6 +3087,8 @@ export class ModdedPokemonBattle {
       attackerSide: 'player' | 'opponent';
       attackerMon?: SimPokemon;
       defenderMon?: SimPokemon;
+      attackerUid?: string;
+      defenderUid?: string;
       moveId: string;
       moveCn: string;
       moveType: string;
@@ -3087,10 +3152,15 @@ export class ModdedPokemonBattle {
           : [];
         const eff = defenderMon && moveBasePower > 0 ? getTypeEffectiveness(moveType, defEffTypes) : 1;
 
+        const attackerUid = attackerMon ? this.metaBySim.get(attackerMon)?.source.uid : undefined;
+        const defenderUid = defenderMon ? this.metaBySim.get(defenderMon)?.source.uid : undefined;
+
         activeMove = {
           attackerSide: actorSide,
           attackerMon,
           defenderMon,
+          attackerUid,
+          defenderUid,
           moveId,
           moveCn,
           moveType,
@@ -3112,6 +3182,8 @@ export class ModdedPokemonBattle {
           kind: 'move_announce',
           actorSide,
           targetSide: isP1 ? 'opponent' : 'player',
+          actorUid: attackerUid,
+          targetUid: defenderUid,
           playerHp: this.trackedHp.p1,
           playerMaxHp: this.trackedHp.p1Max,
           opponentHp: this.trackedHp.p2,
@@ -3133,10 +3205,14 @@ export class ModdedPokemonBattle {
         }
         const target = this.resolveSlotName(parts[2]);
         this.pushLog('damage', `似乎对 ${target} 没有效果……`);
+        const targetMonImm = this.resolveSimMonFromToken(parts[2]);
+        const targetUidImm = targetMonImm ? this.metaBySim.get(targetMonImm)?.source.uid : activeMove?.defenderUid;
         this.pushStep({
           kind: 'move_hit',
           actorSide: activeMove?.attackerSide,
           targetSide: (parts[2] || '').startsWith('p1') ? 'player' : 'opponent',
+          actorUid: activeMove?.attackerUid,
+          targetUid: targetUidImm,
           playerHp: this.trackedHp.p1,
           playerMaxHp: this.trackedHp.p1Max,
           opponentHp: this.trackedHp.p2,
@@ -3152,6 +3228,8 @@ export class ModdedPokemonBattle {
           kind: 'move_hit',
           actorSide: activeMove?.attackerSide,
           targetSide: activeMove?.attackerSide === 'player' ? 'opponent' : 'player',
+          actorUid: activeMove?.attackerUid,
+          targetUid: activeMove?.defenderUid,
           playerHp: this.trackedHp.p1,
           playerMaxHp: this.trackedHp.p1Max,
           opponentHp: this.trackedHp.p2,
@@ -3162,23 +3240,32 @@ export class ModdedPokemonBattle {
       } else if (cmd === '-damage') {
         const targetIsP1 = (parts[2] || '').startsWith('p1');
         const targetSide: 'player' | 'opponent' = targetIsP1 ? 'player' : 'opponent';
+        const targetMon = this.resolveSimMonFromToken(parts[2]);
+        const targetUid = targetMon ? this.metaBySim.get(targetMon)?.source.uid : undefined;
         const targetName = this.resolveSlotName(parts[2]);
         const hpStr = parts[3] || '';
         const fromTag = parts[4] ? parts[4].replace('[from] ', '') : '';
         const src = fromTag ? `（${fromTag}）` : '';
         this.pushLog('damage', `${targetName} 受到了伤害（HP: ${hpStr}）${src}`);
 
-        const prevHp = targetIsP1 ? this.trackedHp.p1 : this.trackedHp.p2;
-        const fallbackMax = targetIsP1 ? this.trackedHp.p1Max : this.trackedHp.p2Max;
+        const prevEntry = targetUid ? this.trackedHpByUid[targetUid] : undefined;
+        const prevHp = prevEntry ? prevEntry.hp : (targetIsP1 ? this.trackedHp.p1 : this.trackedHp.p2);
+        const fallbackMax = prevEntry ? prevEntry.maxHp : (targetIsP1 ? this.trackedHp.p1Max : this.trackedHp.p2Max);
         const { hp: nextHp, maxHp } = this.parseHpFromToken(hpStr, fallbackMax);
         const dmg = Math.max(0, prevHp - nextHp);
 
-        if (targetIsP1) {
-          this.trackedHp.p1 = nextHp;
-          this.trackedHp.p1Max = maxHp;
-        } else {
-          this.trackedHp.p2 = nextHp;
-          this.trackedHp.p2Max = maxHp;
+        if (targetUid) {
+          this.trackedHpByUid[targetUid] = { hp: nextHp, maxHp, fainted: nextHp <= 0 };
+        }
+        const isPrimarySlot = !targetMon || targetMon === (targetIsP1 ? this.battle.p1.active[0] : this.battle.p2.active[0]);
+        if (isPrimarySlot) {
+          if (targetIsP1) {
+            this.trackedHp.p1 = nextHp;
+            this.trackedHp.p1Max = maxHp;
+          } else {
+            this.trackedHp.p2 = nextHp;
+            this.trackedHp.p2Max = maxHp;
+          }
         }
 
         // If this is a direct move hit on the opposing side (not recoil/item chip), generate full DamageBreakdownReport!
@@ -3231,6 +3318,11 @@ export class ModdedPokemonBattle {
             mults.push({ label: '击中要害', factor: '×1.5', detail: '无视攻降与防升' });
           }
 
+          // Field type multiplier
+          const fieldTypeMult = this.field.typeMultipliers?.[activeMove.moveType];
+          if (fieldTypeMult && fieldTypeMult !== 1) {
+            mults.push({ label: `场地·${this.field.nameCn}`, factor: `×${fieldTypeMult}` });
+          }
           // Mechanics / Z / Dynamax / Bond / Aura
           if ((activeMove.attackerSide === 'player' && this.turnTempFlags.p1Z) || (activeMove.attackerSide === 'opponent' && this.turnTempFlags.p2Z)) {
             mults.push({ label: 'Z招式爆发', factor: '×1.65' });
@@ -3320,6 +3412,8 @@ export class ModdedPokemonBattle {
             kind: 'move_hit',
             actorSide: activeMove.attackerSide,
             targetSide,
+            actorUid: activeMove.attackerUid,
+            targetUid,
             playerHp: this.trackedHp.p1,
             playerMaxHp: this.trackedHp.p1Max,
             opponentHp: this.trackedHp.p2,
@@ -3335,6 +3429,7 @@ export class ModdedPokemonBattle {
           this.pushStep({
             kind: 'status',
             targetSide,
+            targetUid,
             playerHp: this.trackedHp.p1,
             playerMaxHp: this.trackedHp.p1Max,
             opponentHp: this.trackedHp.p2,
@@ -3346,10 +3441,19 @@ export class ModdedPokemonBattle {
         }
       } else if (cmd === '-heal') {
         const targetIsP1 = (parts[2] || '').startsWith('p1');
+        const targetMonHeal = this.resolveSimMonFromToken(parts[2]);
+        const targetUidHeal = targetMonHeal ? this.metaBySim.get(targetMonHeal)?.source.uid : undefined;
         const target = this.resolveSlotName(parts[2]);
-        const { hp: nextHp, maxHp } = this.parseHpFromToken(parts[3] || '', targetIsP1 ? this.trackedHp.p1Max : this.trackedHp.p2Max);
-        if (targetIsP1) this.trackedHp.p1 = nextHp;
-        else this.trackedHp.p2 = nextHp;
+        const prevMaxHeal = (targetUidHeal && this.trackedHpByUid[targetUidHeal]?.maxHp) || (targetIsP1 ? this.trackedHp.p1Max : this.trackedHp.p2Max);
+        const { hp: nextHp, maxHp } = this.parseHpFromToken(parts[3] || '', prevMaxHeal);
+        if (targetUidHeal) {
+          this.trackedHpByUid[targetUidHeal] = { hp: nextHp, maxHp, fainted: false };
+        }
+        const isPrimaryHeal = !targetMonHeal || targetMonHeal === (targetIsP1 ? this.battle.p1.active[0] : this.battle.p2.active[0]);
+        if (isPrimaryHeal) {
+          if (targetIsP1) this.trackedHp.p1 = nextHp;
+          else this.trackedHp.p2 = nextHp;
+        }
         this.pushLog('status', `${target} 回复了体力（HP: ${parts[3]}）`);
       } else if (cmd === '-status') {
         const target = this.resolveSlotName(parts[2]);
@@ -3379,12 +3483,19 @@ export class ModdedPokemonBattle {
         const parsedHp = parts[4]
           ? this.parseHpFromToken(parts[4], fallbackMax)
           : { hp: switchedSim?.hp ?? fallbackMax, maxHp: fallbackMax };
-        if (isP1) {
-          this.trackedHp.p1 = parsedHp.hp;
-          this.trackedHp.p1Max = parsedHp.maxHp;
-        } else {
-          this.trackedHp.p2 = parsedHp.hp;
-          this.trackedHp.p2Max = parsedHp.maxHp;
+        const switchedUid = switchedSim ? this.metaBySim.get(switchedSim)?.source.uid : undefined;
+        if (switchedUid) {
+          this.trackedHpByUid[switchedUid] = { hp: parsedHp.hp, maxHp: parsedHp.maxHp, fainted: parsedHp.hp <= 0 };
+        }
+        const isPrimarySw = !switchedSim || switchedSim === (isP1 ? this.battle.p1.active[0] : this.battle.p2.active[0]);
+        if (isPrimarySw) {
+          if (isP1) {
+            this.trackedHp.p1 = parsedHp.hp;
+            this.trackedHp.p1Max = parsedHp.maxHp;
+          } else {
+            this.trackedHp.p2 = parsedHp.hp;
+            this.trackedHp.p2Max = parsedHp.maxHp;
+          }
         }
         let switchedMon: ActiveMonView | undefined;
         if (switchedSim) {
@@ -3397,6 +3508,7 @@ export class ModdedPokemonBattle {
         this.pushStep({
           kind: 'switch',
           actorSide: isP1 ? 'player' : 'opponent',
+          actorUid: switchedUid,
           playerHp: this.trackedHp.p1,
           playerMaxHp: this.trackedHp.p1Max,
           opponentHp: this.trackedHp.p2,
@@ -3407,12 +3519,22 @@ export class ModdedPokemonBattle {
       } else if (cmd === 'faint') {
         const target = this.resolveSlotName(parts[2]);
         const isP1 = (parts[2] || '').startsWith('p1');
-        if (isP1) this.trackedHp.p1 = 0;
-        else this.trackedHp.p2 = 0;
+        const faintSim = this.resolveSimMonFromToken(parts[2]);
+        const faintUid = faintSim ? this.metaBySim.get(faintSim)?.source.uid : undefined;
+        if (faintUid) {
+          const prevMax = this.trackedHpByUid[faintUid]?.maxHp || faintSim?.maxhp || 1;
+          this.trackedHpByUid[faintUid] = { hp: 0, maxHp: prevMax, fainted: true };
+        }
+        const isPrimaryFaint = !faintSim || faintSim === (isP1 ? this.battle.p1.active[0] : this.battle.p2.active[0]);
+        if (isPrimaryFaint) {
+          if (isP1) this.trackedHp.p1 = 0;
+          else this.trackedHp.p2 = 0;
+        }
         this.pushLog('status', `${target} 失去了战斗能力！`);
         this.pushStep({
           kind: 'faint',
           targetSide: isP1 ? 'player' : 'opponent',
+          targetUid: faintUid,
           playerHp: this.trackedHp.p1,
           playerMaxHp: this.trackedHp.p1Max,
           opponentHp: this.trackedHp.p2,
@@ -3428,14 +3550,19 @@ export class ModdedPokemonBattle {
     if (!token) return null;
     const isP1 = token.startsWith('p1');
     const isP2 = token.startsWith('p2');
-    const rawName = token.includes(': ') ? token.split(': ')[1] : token;
     const side = isP1 ? this.battle.p1 : isP2 ? this.battle.p2 : null;
     if (!side) return null;
-    return (
-      side.pokemon.find(p => p.name === rawName || p.species.name === rawName) ||
-      side.active[0] ||
-      null
-    );
+    const slotMatch = token.match(/^p[12]([ab])/);
+    const slotIdx = slotMatch ? (slotMatch[1] === 'b' ? 1 : 0) : -1;
+    const rawName = token.includes(': ') ? token.split(': ')[1] : '';
+    if (rawName) {
+      const slotAct = slotIdx >= 0 ? side.active[slotIdx] : undefined;
+      if (slotAct && (slotAct.name === rawName || slotAct.species.name === rawName)) return slotAct;
+      const exact = side.pokemon.find(p => p.name === rawName || p.species.name === rawName);
+      if (exact) return exact;
+    }
+    if (slotIdx >= 0 && side.active[slotIdx]) return side.active[slotIdx]!;
+    return side.active[0] || null;
   }
 
   private resolveSlotName(token?: string): string {
@@ -4287,11 +4414,12 @@ export class ModdedPokemonBattle {
       canRun: this.config.canRun,
       targetInWater: detectTargetInWater({
         targetInWater: this.config.targetInWater,
-        fieldId: this.config.fieldId,
+        fieldId: this.field.id,
         locationName: this.config.locationName,
       }),
       isDarkOrCave: detectDarkOrCaveEnvironment({
-        fieldId: this.config.fieldId,
+        isDarkOrCave: this.config.isDarkOrCave,
+        fieldId: this.field.id,
         locationName: this.config.locationName,
         timeOfDay: this.config.timeOfDay,
       }),
