@@ -296,7 +296,16 @@ function instantiateFromSpec(
     learnedMoves: [...moves],
     itemId,
     itemCn: itemId ? store.getItemCn(itemId) : '',
-    ballId: kind === 'champion' || kind === 'e4' ? 'ultraball' : 'pokeball',
+    ballId:
+      kind === 'champion'
+        ? (isAce ? 'cherishball' : 'luxuryball')
+        : kind === 'e4'
+          ? (isAce ? 'luxuryball' : 'ultraball')
+          : kind === 'gym'
+            ? (isAce ? 'premierball' : 'ultraball')
+            : isAce
+              ? 'greatball'
+              : 'pokeball',
     happiness: isAce ? 220 : 140,
     teraType,
     isPartner: isAce,

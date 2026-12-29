@@ -724,6 +724,7 @@ export interface ActiveMonView {
   isPartner: boolean;
   partnerTier: PartnerTier;
   bossKind: BossKind;
+  ballId: string;
   isMega: boolean;
   isDynamax: boolean;
   dynamaxTurnsLeft: number;
@@ -824,9 +825,11 @@ export interface BattleTurnStep {
     | 'result';
   actorSide?: 'player' | 'opponent';
   targetSide?: 'player' | 'opponent';
+  actorSlot?: 0 | 1;
   targetSlot?: 0 | 1;
   actorUid?: string;
   targetUid?: string;
+  isWildEntry?: boolean;
   bannerText: string;
   subText?: string;
   playerHp?: number;
@@ -894,6 +897,9 @@ export interface BattleSnapshot {
   winner?: BattleSummary['winner'];
   awaitingForceSwitch: boolean;
   awaitingForceSwitchSlots?: number[];
+  awaitingShiftSwitch?: {
+    nextOpponentNameCn: string;
+  };
   field: DynamicFieldSpec;
   weather: string;
   terrain: string;
@@ -953,7 +959,7 @@ export interface BattlePlayerSlotAction {
 }
 
 export interface BattlePlayerAction {
-  type: 'move' | 'switch' | 'ball' | 'item' | 'run' | 'doubles_turn';
+  type: 'move' | 'switch' | 'ball' | 'item' | 'run' | 'doubles_turn' | 'shift_switch' | 'shift_keep';
   moveIndex?: number; // 0..3
   switchIndex?: number; // 0..5 in playerTeam
   target?: number;

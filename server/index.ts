@@ -2339,6 +2339,16 @@ app.post('/api/story/turn', async (req, res) => {
       prose: parsed.prose,
       patch: statePatch,
     });
+    // Auto-refresh nearby wild Pokémon on every story floor when AI omits nearbyPokemon or repeats an identical list
+    const prevNearbySig = (save.state.nearbyPokemon || []).map(p => `${p.speciesId}:${p.level}:${p.status}`).join('|');
+    const curNearbySig = (updatedState.nearbyPokemon || []).map(p => `${p.speciesId}:${p.level}:${p.status}`).join('|');
+    const aiProvidedFreshNearby =
+      Array.isArray(statePatch?.nearbyPokemon) &&
+      statePatch!.nearbyPokemon!.length > 0 &&
+      curNearbySig !== prevNearbySig;
+    if (!aiProvidedFreshNearby) {
+      updatedState.nearbyPokemon = scanLocalNearbyPokemon(updatedState);
+    }
 
     const stateBeforeTurn = JSON.parse(JSON.stringify(save.state)) as TrainerStateSnapshot;
     const battleBeforeTurn = save.lastBattleSummary ? JSON.parse(JSON.stringify(save.lastBattleSummary)) : null;
@@ -2548,6 +2558,15 @@ app.post('/api/story/regenerate', async (req, res) => {
       prose: parsed.prose,
       patch: statePatch,
     });
+    const prevRegenNearbySig = (baseState.nearbyPokemon || []).map(p => `${p.speciesId}:${p.level}:${p.status}`).join('|');
+    const curRegenNearbySig = (updatedState.nearbyPokemon || []).map(p => `${p.speciesId}:${p.level}:${p.status}`).join('|');
+    const aiProvidedFreshRegenNearby =
+      Array.isArray(statePatch?.nearbyPokemon) &&
+      statePatch!.nearbyPokemon!.length > 0 &&
+      curRegenNearbySig !== prevRegenNearbySig;
+    if (!aiProvidedFreshRegenNearby) {
+      updatedState.nearbyPokemon = scanLocalNearbyPokemon(updatedState);
+    }
 
     const isAbnormalFinish =
       result.finishReason && !/^(?:stop|end_turn)$/i.test(result.finishReason);

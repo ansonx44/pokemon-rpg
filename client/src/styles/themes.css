@@ -924,6 +924,32 @@ body {
   100% { opacity: 1; transform: scale(1) translateY(0); filter: none; }
 }
 
+@keyframes wildEntryLeap {
+  0% { opacity: 0; transform: translateX(46px) translateY(-16px) scale(0.82); filter: brightness(0.65); }
+  58% { opacity: 1; transform: translateX(-6px) translateY(3px) scale(1.06); filter: brightness(1.08); }
+  80% { transform: translateX(3px) translateY(-2px) scale(0.98); }
+  100% { opacity: 1; transform: translateX(0) translateY(0) scale(1); filter: none; }
+}
+
+@keyframes ballSendoutArc {
+  0% { opacity: 0; transform: translate(-26px, 18px) scale(0.65) rotate(-140deg); }
+  36% { opacity: 1; transform: translate(0, -8px) scale(1.05) rotate(12deg); }
+  56% { opacity: 1; transform: translate(0, 4px) scale(1.12) rotate(0deg); filter: brightness(1.8); }
+  100% { opacity: 0; transform: translate(0, 2px) scale(0.35); filter: brightness(2.6); }
+}
+
+@keyframes sendoutBurstRing {
+  0%, 34% { opacity: 0; transform: scale(0.2); }
+  54% { opacity: 0.95; transform: scale(0.95); }
+  100% { opacity: 0; transform: scale(1.75); }
+}
+
+@keyframes ballSendoutMon {
+  0%, 36% { opacity: 0; transform: scale(0.18) translateY(10px); filter: brightness(3) contrast(0.4); }
+  70% { opacity: 1; transform: scale(1.08) translateY(-3px); filter: brightness(1.45); }
+  100% { opacity: 1; transform: scale(1) translateY(0); filter: none; }
+}
+
 .anim-lunge-right,
 .anim-attack-right { animation: lungeRight 0.55s cubic-bezier(0.22, 1, 0.36, 1); }
 .anim-lunge-left,
@@ -934,6 +960,46 @@ body {
 .anim-heal-pulse { animation: healGlow 0.8s ease; }
 .anim-faint-drop { animation: faintDrop 0.65s ease forwards; }
 .anim-switch-in { animation: switchInPop 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+.anim-wild-entry { animation: wildEntryLeap 0.68s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.anim-ball-sendout-mon { animation: ballSendoutMon 0.74s cubic-bezier(0.22, 1, 0.36, 1) both; }
+
+.pokeball-sendout-fx {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.pokeball-sendout-ball {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.5));
+  animation: ballSendoutArc 0.66s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.pokeball-sendout-ball img,
+.pokeball-sendout-ball svg {
+  width: 28px !important;
+  height: 28px !important;
+  object-fit: contain;
+}
+
+.pokeball-sendout-burst {
+  position: absolute;
+  width: 82px;
+  height: 82px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.92) 0%, rgba(186, 230, 253, 0.55) 45%, transparent 72%);
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 22px rgba(255, 255, 255, 0.85);
+  animation: sendoutBurstRing 0.72s ease-out forwards;
+}
 
 .pokeball-fx {
   position: absolute;

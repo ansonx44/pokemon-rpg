@@ -128,9 +128,11 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
   // Step-by-step cinematic playback state
   const [playbackQueue, setPlaybackQueue] = useState<BattleTurnStep[]>([]);
   const [playbackIdx, setPlaybackIdx] = useState(-1);
+  const [isOpeningIntro, setIsOpeningIntro] = useState(false);
   const [displayHp, setDisplayHp] = useState<{ p1?: number; p1Max?: number; p2?: number; p2Max?: number }>({});
   const [displayHpByUid, setDisplayHpByUid] = useState<Record<string, { hp: number; maxHp: number; fainted?: boolean }>>({});
   const [displayMon, setDisplayMon] = useState<{ p1?: ActiveMonView; p2?: ActiveMonView }>({});
+  const [displaySlots, setDisplaySlots] = useState<{ player?: ActiveMonView[]; opponent?: ActiveMonView[] }>({});
   const [fieldRulesExpanded, setFieldRulesExpanded] = useState(false);
   const timerRef = useRef<number | null>(null);
   const logListRef = useRef<HTMLDivElement>(null);
@@ -156,8 +158,8 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
   }, [battle?.logs.length, battle?.damageReports?.length, rightTab]);
 
   useEffect(() => {
-    if (battle?.awaitingForceSwitch && !isPlaying) setSubMenu('switch');
-  }, [battle?.awaitingForceSwitch, isPlaying]);
+    if ((battle?.awaitingForceSwitch || battle?.awaitingShiftSwitch) && !isPlaying) setSubMenu('switch');
+  }, [battle?.awaitingForceSwitch, battle?.awaitingShiftSwitch, isPlaying]);
 
   useEffect(() => {
     if (battle?.playerActive?.types?.[0]) {
@@ -198,6 +200,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
       else if (step.kind === 'ball_throw') sfx.play('ball_throw');
       else if (step.kind === 'ball_shake') sfx.play('ball_shake');
       else if (step.kind === 'catch') sfx.play(step.ballCaught ? 'catch_success' : 'catch_fail');
+      else if (step.kind === 'switch') sfx.play(step.isWildEntry ? 'move_physical' : 'ball_throw');
       else if (step.kind === 'item_use' || step.kind === 'item') sfx.play('heal');
       else if (step.kind === 'faint') sfx.play('faint');
       else if (step.kind === 'status') sfx.play((step.bannerText || '').includes('下降') ? 'stat_down' : 'stat_up');
@@ -205,10 +208,23 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
 
       if ((step.kind === 'switch' || step.kind === 'mechanic') && step.switchedMon) {
         const nextMon = step.switchedMon;
+        const slotIdx = step.actorSlot ?? step.targetSlot ?? 0;
         if (step.actorSide === 'player') {
-          setDisplayMon(prev => ({ ...prev, p1: nextMon }));
+          if (slotIdx === 0) setDisplayMon(prev => ({ ...prev, p1: nextMon }));
+          setDisplaySlots(prev => {
+            if (!prev.player) return prev;
+            const arr = [...prev.player];
+            if (slotIdx < arr.length) arr[slotIdx] = nextMon;
+            return { ...prev, player: arr };
+          });
         } else if (step.actorSide === 'opponent') {
-          setDisplayMon(prev => ({ ...prev, p2: nextMon }));
+          if (slotIdx === 0) setDisplayMon(prev => ({ ...prev, p2: nextMon }));
+          setDisplaySlots(prev => {
+            if (!prev.opponent) return prev;
+            const arr = [...prev.opponent];
+            if (slotIdx < arr.length) arr[slotIdx] = nextMon;
+            return { ...prev, opponent: arr };
+          });
         }
       }
       setDisplayHp(prev => ({
@@ -234,9 +250,11 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
       } else {
         setPlaybackIdx(-1);
         setPlaybackQueue([]);
+        setIsOpeningIntro(false);
         setDisplayHp({});
         setDisplayHpByUid({});
         setDisplayMon({});
+        setDisplaySlots({});
       }
     }, Math.max(120, stepDelay));
 
@@ -249,9 +267,11 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
     if (timerRef.current) window.clearTimeout(timerRef.current);
     setPlaybackIdx(-1);
     setPlaybackQueue([]);
+    setIsOpeningIntro(false);
     setDisplayHp({});
     setDisplayHpByUid({});
     setDisplayMon({});
+    setDisplaySlots({});
   };
 
   const launchBattle = async (overridePayload?: Record<string, unknown>) => {
@@ -282,10 +302,19 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
       setSelectedMechanic('none');
       setSelectedBond(undefined);
       setPhysicsPreset('none');
-      setPlaybackIdx(-1);
-      setPlaybackQueue([]);
       setDisplayHp({});
+      setDisplayHpByUid({});
       setDisplayMon({});
+      setDisplaySlots({});
+      if (speed !== 'instant' && snap.turnEvents && snap.turnEvents.length > 0) {
+        setIsOpeningIntro(true);
+        setPlaybackQueue(snap.turnEvents);
+        setPlaybackIdx(0);
+      } else {
+        setIsOpeningIntro(false);
+        setPlaybackIdx(-1);
+        setPlaybackQueue([]);
+      }
     } catch (err: any) {
       showToast(`开战失败：${err?.message || err}`);
     } finally {
@@ -298,6 +327,8 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
     setBusy(true);
     const prevP1Mon = battle.playerActive;
     const prevP2Mon = battle.opponentActive;
+    const prevPSlots = battle.playerActiveSlots ? [...battle.playerActiveSlots] : [prevP1Mon];
+    const prevOSlots = battle.opponentActiveSlots ? [...battle.opponentActiveSlots] : [prevP2Mon];
     const prevP1Hp = battle.playerActive.hp;
     const prevP1Max = battle.playerActive.maxHp;
     const prevP2Hp = battle.opponentActive.hp;
@@ -322,15 +353,19 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
       setPhysicsPreset('none');
 
       if (speed !== 'instant' && next.turnEvents && next.turnEvents.length > 0) {
+        setIsOpeningIntro(false);
         setDisplayMon({ p1: prevP1Mon, p2: prevP2Mon });
+        setDisplaySlots({ player: prevPSlots, opponent: prevOSlots });
         setDisplayHp({ p1: prevP1Hp, p1Max: prevP1Max, p2: prevP2Hp, p2Max: prevP2Max });
         setDisplayHpByUid(preTurnHpByUid);
         setPlaybackQueue(next.turnEvents);
         setPlaybackIdx(0);
       } else {
+        setIsOpeningIntro(false);
         setDisplayHp({});
         setDisplayHpByUid({});
         setDisplayMon({});
+        setDisplaySlots({});
       }
     } catch (err: any) {
       showToast(`指令执行失败：${err?.message || err}`);
@@ -929,7 +964,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
         : activeStep?.kind === 'faint' && activeStep.targetSide === 'opponent'
           ? 'anim-faint-drop'
           : activeStep?.kind === 'switch' && activeStep.actorSide === 'opponent'
-            ? 'anim-switch-in'
+            ? (activeStep.isWildEntry ? 'anim-wild-entry' : 'anim-ball-sendout-mon')
             : activeStep?.kind === 'mechanic' && activeStep.actorSide === 'opponent'
               ? 'anim-mega-glow'
               : '';
@@ -984,9 +1019,40 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
   const hideOppForBall =
     activeStep?.kind === 'ball_shake' || (activeStep?.kind === 'catch' && activeStep.ballCaught);
 
+  const isPendingOpeningEntry = (side: 'player' | 'opponent', slotIdx: number): boolean => {
+    if (!isOpeningIntro || !isPlaying) return false;
+    return playbackQueue
+      .slice(playbackIdx + 1)
+      .some(s => s.kind === 'switch' && s.actorSide === side && (s.actorSlot ?? 0) === slotIdx);
+  };
+
+  const renderSendoutOverlay = (side: 'player' | 'opponent', slotIdx: number, fallbackBallId?: string) => {
+    if (
+      activeStep?.kind !== 'switch' ||
+      activeStep.actorSide !== side ||
+      (activeStep.actorSlot ?? 0) !== slotIdx ||
+      activeStep.isWildEntry
+    ) {
+      return null;
+    }
+    const bId = activeStep.ballId || fallbackBallId || 'pokeball';
+    return (
+      <div key={`asendout_${activeStep.id}`} className="pokeball-sendout-fx">
+        <div className="pokeball-sendout-ball">
+          <ItemIcon itemId={bId} nameCn={BAG_ITEM_CATALOG[bId]?.nameCn || '精灵球'} size={28} />
+        </div>
+        <div className="pokeball-sendout-burst" />
+      </div>
+    );
+  };
+
   const isDoubles = battle.format === 'doubles' && (battle.playerActiveSlots?.length || 0) >= 2;
-  const pSlots = isDoubles ? (battle.playerActiveSlots || [pMon]) : [pMon];
-  const oSlots = isDoubles ? (battle.opponentActiveSlots || [oMon]) : [oMon];
+  const pSlots = isDoubles
+    ? (isPlaying && displaySlots.player ? displaySlots.player : (battle.playerActiveSlots || [pMon]))
+    : [pMon];
+  const oSlots = isDoubles
+    ? (isPlaying && displaySlots.opponent ? displaySlots.opponent : (battle.opponentActiveSlots || [oMon]))
+    : [oMon];
   const cmdMon = isDoubles ? (pSlots[doublesCursor] || pMon) : pMon;
   const activeUids = new Set(pSlots.filter(m => m && !m.fainted).map(m => m.uid));
 
@@ -1200,6 +1266,8 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                       </div>
                       <div className="sprite-stage-slot doubles-sprite-slot">
                         {renderMechanicOverlay('opponent', sIdx)}
+                        {renderSendoutOverlay('opponent', sIdx, slotMon.ballId)}
+                        {!isPendingOpeningEntry('opponent', sIdx) && (
                         <PokemonSprite
                           speciesId={slotMon.speciesId}
                           num={slotMon.speciesNum}
@@ -1210,6 +1278,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                           className={`battle-sprite ${getSlotMechAnim('opponent', sIdx)} ${getPersistentMechClass(slotMon)}`}
                           style={getPersistentMechStyle(slotMon)}
                         />
+                        )}
                       </div>
                     </div>
                   );
@@ -1238,6 +1307,8 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                     >
                       <div className="sprite-stage-slot doubles-sprite-slot">
                         {renderMechanicOverlay('player', sIdx)}
+                        {renderSendoutOverlay('player', sIdx, slotMon.ballId)}
+                        {!isPendingOpeningEntry('player', sIdx) && (
                         <PokemonSprite
                           speciesId={slotMon.speciesId}
                           num={slotMon.speciesNum}
@@ -1249,6 +1320,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                           className={`battle-sprite ${getSlotMechAnim('player', sIdx)} ${getPersistentMechClass(slotMon)}`}
                           style={getPersistentMechStyle(slotMon)}
                         />
+                        )}
                       </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontSize: 10, fontWeight: 800, color: isCommanding ? 'var(--accent)' : 'var(--text-muted)', marginBottom: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
@@ -1277,7 +1349,8 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                     </div>
                   )}
                   {renderMechanicOverlay('opponent', 0)}
-                  {!hideOppForBall && (
+                  {renderSendoutOverlay('opponent', 0, oMon.ballId)}
+                  {!hideOppForBall && !isPendingOpeningEntry('opponent', 0) && (
                     <div className={`${oSpriteAnim} ${getSlotMechAnim('opponent', 0)} ${getPersistentMechClass(oMon)}`} style={getPersistentMechStyle(oMon)}>
                       <PokemonSprite speciesId={oMon.speciesId} num={oMon.speciesNum} alt={oMon.nameCn} shiny={oMon.shiny} size={114} pixel={isPixel} />
                     </div>
@@ -1298,9 +1371,12 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                     </div>
                   )}
                   {renderMechanicOverlay('player', 0)}
-                  <div className={`${pSpriteAnim} ${getSlotMechAnim('player', 0)} ${getPersistentMechClass(pMon)}`} style={getPersistentMechStyle(pMon)}>
-                    <PokemonSprite speciesId={pMon.speciesId} num={pMon.speciesNum} alt={pMon.nameCn} shiny={pMon.shiny} back size={118} pixel={isPixel} />
-                  </div>
+                  {renderSendoutOverlay('player', 0, pMon.ballId)}
+                  {!isPendingOpeningEntry('player', 0) && (
+                    <div className={`${pSpriteAnim} ${getSlotMechAnim('player', 0)} ${getPersistentMechClass(pMon)}`} style={getPersistentMechStyle(pMon)}>
+                      <PokemonSprite speciesId={pMon.speciesId} num={pMon.speciesNum} alt={pMon.nameCn} shiny={pMon.shiny} back size={118} pixel={isPixel} />
+                    </div>
+                  )}
                 </div>
                 {renderMonHud(pMon, `${battle.playerName}`, 'player')}
               </div>
@@ -1378,7 +1454,7 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                 <button
                   type="button"
                   className={`btn ${subMenu === 'moves' ? 'btn-primary' : ''}`}
-                  disabled={battle.awaitingForceSwitch || isPlaying}
+                  disabled={battle.awaitingForceSwitch || Boolean(battle.awaitingShiftSwitch) || isPlaying}
                   onClick={() => setSubMenu('moves')}
                 >
                   <Swords size={14} /> 招式攻击
@@ -1394,12 +1470,12 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                 <button
                   type="button"
                   className={`btn ${subMenu === 'bag' ? 'btn-primary' : ''}`}
-                  disabled={battle.awaitingForceSwitch || isPlaying}
+                  disabled={battle.awaitingForceSwitch || Boolean(battle.awaitingShiftSwitch) || isPlaying}
                   onClick={() => setSubMenu('bag')}
                 >
                   <Backpack size={14} /> 测试背包
                 </button>
-                {battle.canRun && !battle.awaitingForceSwitch && (
+                {battle.canRun && !battle.awaitingForceSwitch && !battle.awaitingShiftSwitch && (
                   <button type="button" className="btn" disabled={busy || isPlaying} onClick={() => doAction({ type: 'run' })}>
                     <LogOut size={14} /> 逃跑
                   </button>
@@ -1440,8 +1516,41 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
               )}
             </div>
 
+            {battle.awaitingShiftSwitch && !isPlaying && (
+              <div
+                style={{
+                  padding: '8px 11px',
+                  borderRadius: 8,
+                  border: '1px solid var(--gold)',
+                  background: 'rgba(245, 158, 11, 0.14)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                  fontSize: 12,
+                }}
+              >
+                <span style={{ fontWeight: 800 }}>
+                  🔄 {battle.opponentName} 即将派出【{battle.awaitingShiftSwitch.nextOpponentNameCn}】！是否先更换我方宝可梦？
+                </span>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={busy || isPlaying}
+                  style={{ padding: '4px 11px', fontSize: 12 }}
+                  onClick={() => {
+                    doAction({ type: 'shift_keep' });
+                    setSubMenu('moves');
+                  }}
+                >
+                  <Swords size={13} /> 不换人，继续迎战
+                </button>
+              </div>
+            )}
+
             {/* Moves Submenu */}
-            {subMenu === 'moves' && !battle.awaitingForceSwitch && (
+            {subMenu === 'moves' && !battle.awaitingForceSwitch && !battle.awaitingShiftSwitch && (
               <>
                 <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center', fontSize: 11.5 }}>
                   <span style={{ color: 'var(--text-secondary)', fontWeight: 700 }}>
@@ -1561,7 +1670,10 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                       disabled={busy || isPlaying || mon.fainted || isCurrent}
                       style={{ justifyContent: 'flex-start', padding: '8px 10px' }}
                       onClick={() => {
-                        if (isDoubles && !battle.awaitingForceSwitch) {
+                        if (battle.awaitingShiftSwitch) {
+                          doAction({ type: 'shift_switch', switchIndex: mon.slot });
+                          setSubMenu('moves');
+                        } else if (isDoubles && !battle.awaitingForceSwitch) {
                           submitDoublesSlotAction({ slot: doublesCursor, type: 'switch', switchIndex: mon.slot });
                         } else {
                           doAction({ type: 'switch', switchIndex: mon.slot });
