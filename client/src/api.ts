@@ -11,6 +11,7 @@ import type {
   Chatu8ContextPreset,
   Chatu8TailMessagesConfig,
   Chatu8ToolCallConfig,
+  CustomRuleEntry,
   CustomUiConfig,
   CustomUiSavedSlot,
   DiyAbilityEntry,
@@ -33,6 +34,7 @@ import type {
   PokedexItem,
   PokedexMove,
   PokedexSpecies,
+  PokemonInstance,
   PokemonSpriteStyle,
   SavePhoneData,
   StoryIllustrationConfig,
@@ -519,11 +521,39 @@ export const api = {
       `/api/saves/${encodeURIComponent(saveId)}/nearby-pokemon/scan`,
       { method: 'POST' },
     ),
-  toggleSaveBadge: (saveId: string, badgeId: string, owned: boolean) =>
-    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/badges/toggle`, {
+  getCheatItemPresets: () =>
+    req<{
+      items: {
+        key: string;
+        nameCn: string;
+        category: 'ball' | 'medicine' | 'status' | 'key' | 'shop_item' | 'stone' | 'berry' | 'tm';
+        descCn: string;
+        iconItemId?: string;
+      }[];
+    }>('/api/cheat/item-presets'),
+  cheatUpdatePokemon: (
+    saveId: string,
+    body: {
+      uid: string;
+      location: 'party' | 'box';
+      action?: 'update' | 'move' | 'delete' | 'full_heal';
+      patch?: Partial<PokemonInstance>;
+    },
+  ) =>
+    req<{ save: GameSave; pokemon?: PokemonInstance; calculatedStats?: any }>(
+      `/api/saves/${encodeURIComponent(saveId)}/cheat/pokemon`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    ),
+  cheatUpdateTrainer: (saveId: string, body: Record<string, unknown>) =>
+    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/cheat/trainer`, {
       method: 'PUT',
-      body: JSON.stringify({ badgeId, owned }),
+      body: JSON.stringify(body),
     }),
+  cheatSaveRules: (saveId: string, rules: CustomRuleEntry[]) =>
+    req<{ save: GameSave; rules: CustomRuleEntry[] }>(
+      `/api/saves/${encodeURIComponent(saveId)}/cheat/rules`,
+      { method: 'PUT', body: JSON.stringify({ rules }) },
+    ),
 
   // Pokedex Search & Encyclopedia APIs
   getPokedexMeta: () =>

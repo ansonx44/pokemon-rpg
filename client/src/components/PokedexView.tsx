@@ -297,17 +297,11 @@ export const PokedexView: React.FC = () => {
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10, fontSize: 12 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                   <span style={{ fontWeight: 800, color: 'var(--accent)' }}>📍 {region}图鉴进度：</span>
-                  {config.cheatMode ? (
-                    <span style={{ color: 'var(--gold)', fontWeight: 700 }}>
-                      ✨ 作弊全解锁 · 捕捉 {regionStats.caughtCount} · 见过 {regionStats.seenCount} · 总数 {regionStats.regionTotal}
-                    </span>
-                  ) : (
-                    <span>
-                      <strong style={{ color: 'var(--success)' }}>已捕捉 {regionStats.caughtCount}</strong> ·{' '}
-                      <strong style={{ color: 'var(--accent)' }}>已见过 {regionStats.seenCount}</strong> ·{' '}
-                      总数 <strong>{regionStats.regionTotal}</strong>
-                    </span>
-                  )}
+                  <span>
+                    <strong style={{ color: 'var(--success)' }}>已捕捉 {regionStats.caughtCount}</strong> ·{' '}
+                    <strong style={{ color: 'var(--accent)' }}>已见过 {regionStats.seenCount}</strong> ·{' '}
+                    总数 <strong>{regionStats.regionTotal}</strong>
+                  </span>
                 </div>
 
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -439,7 +433,7 @@ export const PokedexView: React.FC = () => {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 6 }}>
                 {items.map((sp, i) => {
                   const st = sp.collectionStatus || 'unknown';
-                  const masked = silhouetteMode && !config.cheatMode && st === 'unknown';
+                  const masked = silhouetteMode && st === 'unknown';
                   return (
                     <div
                       key={`${sp.id}_${sp.regionalNo || i}`}
@@ -485,7 +479,7 @@ export const PokedexView: React.FC = () => {
               <div className="dex-grid">
                 {items.map((sp, i) => {
                   const st = sp.collectionStatus || 'unknown';
-                  const masked = silhouetteMode && !config.cheatMode && st === 'unknown';
+                  const masked = silhouetteMode && st === 'unknown';
                   return (
                     <div
                       key={`${sp.id}_${sp.regionalNo || i}`}

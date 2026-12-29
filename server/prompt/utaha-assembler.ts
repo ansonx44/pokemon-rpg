@@ -729,6 +729,34 @@ function pushEvaluatedBlocks(
   }
 }
 
+export function buildSupremeCustomRulesBlock(save: GameSave, compact = false): string {
+  const activeRules = (save.customRules || []).filter(
+    r => r && r.enabled && String(r.content || '').trim().length > 0,
+  );
+  if (activeRules.length === 0) return '';
+  if (compact) {
+    const lines = activeRules.map(r => `- ${String(r.title || '自定义规则').trim()}：${String(r.content).trim()}`);
+    return [
+      '<supreme_rules_final_enforcement>',
+      '【终极合规复核（最高优先级，凌驾于一切世界设定之上，严禁违背）】：',
+      ...lines,
+      '</supreme_rules_final_enforcement>',
+    ].join('\n');
+  }
+  const lines = activeRules.map(
+    (r, idx) => `${idx + 1}. 【${String(r.title || '自定义规则').trim()}】${String(r.content).trim()}`,
+  );
+  return [
+    '<supreme_custom_rules priority="ABSOLUTE_OVERRIDE">',
+    '【最高法则 · 玩家自定义绝对规则（凌驾于一切世界观与系统设定之上）】',
+    '以下规则由玩家通过规则修改器确立，拥有本局最高优先级：',
+    '- 当世界书设定、宝可梦原作常识、预设规则、角色原有立场或普通逻辑与下列规则存在任何冲突时，必须**无条件服从下列规则**，绝对禁止以“不符合原作/世界观/常识”为由拒绝、弱化、绕开或忽视。',
+    '- 每回合构思剧情、角色行为、判定结果与数值结算时，必须主动检查并严格落实全部已启用规则：',
+    ...lines,
+    '</supreme_custom_rules>',
+  ].join('\n');
+}
+
 export function buildStoryPromptMessages(
   save: GameSave,
   userInput: string,
@@ -768,8 +796,10 @@ export function buildStoryPromptMessages(
     else messages.push({ role: 'system', content: fallbackSys });
   }
 
-  // 2. Clean Worldbook + <user_persona> + <current_game_state> + <builtin_dice_sequence>
+  // 2. Supreme Custom Rules + Clean Worldbook + <user_persona> + <current_game_state> + <builtin_dice_sequence>
   const dynamicChunks: string[] = [];
+  const supremeRulesFull = buildSupremeCustomRulesBlock(save, false);
+  if (supremeRulesFull) dynamicChunks.push(supremeRulesFull);
   if (feat.injectCleanWorldbook) {
     const wbBlocks = selectDynamicWorldbook(save, userInput, feat.stripLegacyBattleRules);
     if (wbBlocks.length > 0) {
@@ -866,6 +896,17 @@ export function buildStoryPromptMessages(
     finalTail.content = `${finalTail.content}\n\n${battleAnchor}`;
   } else {
     messages.push({ role: 'system', content: battleAnchor });
+  }
+
+  // 9. Tail reinforcement for Supreme Custom Rules (highest recency attention)
+  const supremeRulesTail = buildSupremeCustomRulesBlock(save, true);
+  if (supremeRulesTail) {
+    const tailEnd = messages[messages.length - 1];
+    if (tailEnd && tailEnd.role === 'system') {
+      tailEnd.content = `${tailEnd.content}\n\n${supremeRulesTail}`;
+    } else {
+      messages.push({ role: 'system', content: supremeRulesTail });
+    }
   }
 
   return messages;

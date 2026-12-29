@@ -6,14 +6,18 @@ import http from 'node:http';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import type {
+  AuraMode,
+  AuraSpec,
   BattleAiDifficulty,
   BattleConfig,
   BattleKind,
   BattlePlayerAction,
+  CustomRuleEntry,
   GameSave,
   OpeningConfig,
   OpeningPokemonDraft,
   PokemonInstance,
+  StatKey,
   StoryPresetPack,
   TrainerStateSnapshot,
 } from '../shared/types';
@@ -26,6 +30,7 @@ import {
   DEFAULT_BOX_NAMES,
   DEFAULT_START_COMMAND_LEVEL,
   DYNAMIC_FIELDS,
+  NATURES_CN,
   TYPE_CHART,
   TYPE_CN,
   applyCard145Approvals,
@@ -1529,7 +1534,408 @@ app.post('/api/saves/:id/add-pokemon', (req, res) => {
     save.state.box.push(mon);
     ensureBoxLayout(save.state);
   }
+  if (mon.speciesNum) {
+    const seen = new Set(save.seenSpecies || []);
+    seen.add(mon.speciesNum);
+    save.seenSpecies = Array.from(seen);
+  }
   res.json(store.writeSave(save));
+});
+
+// ---------- Cheat Engine Endpoints (Pokemon / Trainer / Supreme Rules) ----------
+app.get('/api/cheat/item-presets', (_req, res) => {
+  const seen = new Set<string>();
+  const items: {
+    key: string;
+    nameCn: string;
+    category: 'ball' | 'medicine' | 'status' | 'key' | 'shop_item' | 'stone' | 'berry' | 'tm';
+    descCn: string;
+    iconItemId?: string;
+  }[] = [];
+
+  for (const [id, info] of Object.entries(BAG_ITEM_CATALOG)) {
+    seen.add(id);
+    items.push({
+      key: id,
+      nameCn: info.nameCn,
+      category: info.category,
+      descCn: info.desc || '',
+      iconItemId: id,
+    });
+  }
+
+  for (const shop of DEVON_SHOP_CATALOG) {
+    const k = shop.bagKey || shop.id;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const cat: 'ball' | 'medicine' | 'status' | 'key' | 'shop_item' | 'stone' | 'berry' | 'tm' =
+      shop.category === 'ball'
+        ? 'ball'
+        : shop.category === 'medicine'
+          ? 'medicine'
+          : shop.category === 'tm'
+            ? 'tm'
+            : shop.category === 'stone' || shop.nameCn.includes('石')
+              ? 'stone'
+              : shop.category === 'berry' || shop.nameCn.includes('果')
+                ? 'berry'
+                : 'shop_item';
+    items.push({
+      key: k,
+      nameCn: shop.nameCn,
+      category: cat,
+      descCn: shop.descCn || '',
+      iconItemId: shop.iconItemId || shop.id,
+    });
+  }
+
+  res.json({ items });
+});
+
+app.put('/api/saves/:id/cheat/pokemon', (req, res) => {
+  if (!store.getConfig().cheatMode) {
+    return res.status(403).json({ error: '请先在「存档与档案」开启作弊模式后再使用宝可梦修改器！' });
+  }
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+
+  const uid = String(req.body?.uid || '').trim();
+  const location: 'party' | 'box' = req.body?.location === 'box' ? 'box' : 'party';
+  const action: 'update' | 'move' | 'delete' | 'full_heal' = req.body?.action || 'update';
+  const patch = (req.body?.patch && typeof req.body.patch === 'object' ? req.body.patch : {}) as Partial<PokemonInstance>;
+
+  if (!uid) return res.status(400).json({ error: '缺少宝可梦 UID' });
+  const list = location === 'box' ? save.state.box : save.state.party;
+  const idx = list.findIndex(p => p.uid === uid);
+  if (idx < 0) return res.status(404).json({ error: '未找到目标宝可梦' });
+
+  const mon = list[idx];
+  const cmdLv = save.state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
+
+  if (action === 'delete') {
+    if (location === 'party' && save.state.party.length <= 1) {
+      return res.status(400).json({ error: '队伍至少需要保留 1 只宝可梦，无法删除最后一只！' });
+    }
+    list.splice(idx, 1);
+    syncWildTotemBossStatus(save.state);
+    const updated = store.writeSave(save);
+    return res.json({ save: updated });
+  }
+
+  if (action === 'move') {
+    if (location === 'party') {
+      if (save.state.party.length <= 1) {
+        return res.status(400).json({ error: '队伍至少需要保留 1 只宝可梦！' });
+      }
+      save.state.party.splice(idx, 1);
+      healPokemonForBox(mon, cmdLv);
+      save.state.box.push(mon);
+      ensureBoxLayout(save.state);
+    } else {
+      if (save.state.party.length >= 6) {
+        return res.status(400).json({ error: '当前队伍已满 6 只，请先移出 1 只再调入！' });
+      }
+      save.state.box.splice(idx, 1);
+      delete mon.boxIndex;
+      delete mon.boxSlot;
+      save.state.party.push(mon);
+    }
+    syncWildTotemBossStatus(save.state);
+    const updated = store.writeSave(save);
+    return res.json({ save: updated, pokemon: mon });
+  }
+
+  if (action === 'full_heal') {
+    const calc = calculatePokemonStatsSummary(mon, cmdLv);
+    mon.maxHp = calc.stats.hp;
+    mon.currentHp = calc.stats.hp;
+    mon.status = '';
+    const updated = store.writeSave(save);
+    return res.json({ save: updated, pokemon: mon, calculatedStats: calc });
+  }
+
+  // Full field update
+  const clampInt = (v: unknown, min: number, max: number, fallback: number) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.max(min, Math.min(max, Math.round(n)));
+  };
+
+  if (typeof patch.speciesId === 'string' && patch.speciesId.trim()) {
+    const rawSp = patch.speciesId.trim();
+    const normSp = rawSp.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const sp = store.findSpecies(rawSp) || store.speciesById.get(normSp);
+    if (sp) {
+      mon.speciesId = sp.id;
+      mon.speciesNum = sp.num;
+      mon.nameCn = sp.nameCn;
+      if (sp.num) {
+        const seen = new Set(save.seenSpecies || []);
+        seen.add(sp.num);
+        save.seenSpecies = Array.from(seen);
+      }
+    }
+  }
+  if (typeof patch.nameCn === 'string' && patch.nameCn.trim() && !patch.speciesId) {
+    mon.nameCn = patch.nameCn.trim();
+  }
+  if ('nickname' in patch) {
+    const nick = typeof patch.nickname === 'string' ? patch.nickname.trim() : '';
+    mon.nickname = nick || undefined;
+  }
+  if (patch.level !== undefined) {
+    mon.level = clampInt(patch.level, 1, 100, mon.level);
+    mon.nextLevelExp = Math.round(16 * mon.level + 0.6 * mon.level * mon.level);
+  }
+  if (patch.exp !== undefined) {
+    mon.exp = clampInt(patch.exp, 0, 9999999, mon.exp);
+  }
+  if (patch.gender === 'M' || patch.gender === 'F' || patch.gender === 'N') {
+    mon.gender = patch.gender;
+  }
+  if (patch.shiny !== undefined) {
+    mon.shiny = Boolean(patch.shiny);
+  }
+  if (typeof patch.ballId === 'string' && patch.ballId.trim()) {
+    mon.ballId = normalizePokeballId(patch.ballId);
+  }
+  if (patch.happiness !== undefined) {
+    mon.happiness = clampInt(patch.happiness, 0, 255, mon.happiness);
+  }
+  if (patch.status !== undefined) {
+    const validStatuses = new Set(['', 'par', 'brn', 'psn', 'tox', 'slp', 'frz']);
+    if (validStatuses.has(patch.status)) {
+      mon.status = patch.status;
+    }
+  }
+  if (typeof patch.nature === 'string' && patch.nature in NATURES_CN) {
+    mon.nature = patch.nature;
+  }
+  if (patch.isIllegalAbility !== undefined) {
+    mon.isIllegalAbility = Boolean(patch.isIllegalAbility);
+  }
+  if (typeof patch.abilityId === 'string' && patch.abilityId.trim()) {
+    const rawAb = patch.abilityId.trim();
+    const normAb = rawAb.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const ab = store.abilitiesById[normAb] || Object.values(store.abilitiesById).find(a => a.nameCn === rawAb);
+    mon.abilityId = ab?.id || normAb || rawAb;
+    mon.abilityCn = (typeof patch.abilityCn === 'string' && patch.abilityCn.trim()) || ab?.nameCn || store.getAbilityCn(mon.abilityId);
+  } else if (typeof patch.abilityCn === 'string' && patch.abilityCn.trim()) {
+    mon.abilityCn = patch.abilityCn.trim();
+  }
+  if ('itemId' in patch) {
+    const rawIt = typeof patch.itemId === 'string' ? patch.itemId.trim() : '';
+    if (!rawIt) {
+      mon.itemId = '';
+      mon.itemCn = '';
+    } else {
+      const normIt = rawIt.toLowerCase().replace(/[^a-z0-9]/g, '');
+      const it = store.itemsById[normIt] || Object.values(store.itemsById).find(x => x.nameCn === rawIt);
+      mon.itemId = it?.id || normIt || rawIt;
+      mon.itemCn =
+        (typeof patch.itemCn === 'string' && patch.itemCn.trim()) ||
+        it?.nameCn ||
+        BAG_ITEM_CATALOG[mon.itemId]?.nameCn ||
+        store.getItemCn(mon.itemId);
+    }
+  } else if (typeof patch.itemCn === 'string') {
+    mon.itemCn = patch.itemCn.trim();
+  }
+  if (typeof patch.teraType === 'string' && patch.teraType.trim()) {
+    mon.teraType = patch.teraType.trim();
+  }
+  if (patch.ivs && typeof patch.ivs === 'object') {
+    const keys: StatKey[] = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
+    mon.ivs = { ...mon.ivs };
+    for (const k of keys) {
+      if (patch.ivs[k] !== undefined) {
+        mon.ivs[k] = clampInt(patch.ivs[k], 0, 31, mon.ivs[k] ?? 31);
+      }
+    }
+  }
+  if (patch.evs && typeof patch.evs === 'object') {
+    const keys: StatKey[] = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
+    mon.evs = { ...mon.evs };
+    for (const k of keys) {
+      if (patch.evs[k] !== undefined) {
+        mon.evs[k] = clampInt(patch.evs[k], 0, 252, mon.evs[k] ?? 0);
+      }
+    }
+  }
+  if (Array.isArray(patch.moves)) {
+    const normList = Array.from(
+      new Set(
+        patch.moves
+          .map(m => normalizeMoveId(String(m || '')) || String(m || '').trim().toLowerCase().replace(/[^a-z0-9]/g, ''))
+          .filter(Boolean),
+      ),
+    ).slice(0, 4);
+    if (normList.length > 0) {
+      mon.moves = normList;
+    }
+  }
+  if (Array.isArray(patch.learnedMoves)) {
+    const pool = new Set<string>(mon.moves);
+    for (const m of patch.learnedMoves) {
+      const id = normalizeMoveId(String(m || '')) || String(m || '').trim().toLowerCase().replace(/[^a-z0-9]/g, '');
+      if (id) pool.add(id);
+    }
+    mon.learnedMoves = Array.from(pool);
+  } else {
+    mon.learnedMoves = Array.from(new Set([...(mon.learnedMoves || []), ...mon.moves]));
+  }
+  if (patch.isPartner !== undefined) {
+    mon.isPartner = Boolean(patch.isPartner);
+  }
+  if (patch.partnerTier && ['none', 'iv31', 'elite', 'gym', 'e4', 'champion'].includes(patch.partnerTier)) {
+    mon.partnerTier = patch.partnerTier;
+  }
+  if (Array.isArray(patch.partnerFocus)) {
+    const validStats = new Set<StatKey>(['hp', 'atk', 'def', 'spa', 'spd', 'spe']);
+    mon.partnerFocus = Array.from(new Set(patch.partnerFocus.filter((k): k is StatKey => validStats.has(k))));
+  }
+  if (patch.bossKind && ['none', 'alpha', 'totem', 'legendary'].includes(patch.bossKind)) {
+    mon.bossKind = patch.bossKind;
+  }
+  if (typeof patch.innateEggMoveNote === 'string') {
+    mon.innateEggMoveNote = patch.innateEggMoveNote.trim();
+  }
+  if (typeof patch.boxNote === 'string') {
+    mon.boxNote = patch.boxNote.trim() || undefined;
+  }
+
+  const calc = calculatePokemonStatsSummary(mon, cmdLv);
+  mon.maxHp = calc.stats.hp;
+  if (patch.currentHp !== undefined) {
+    mon.currentHp = clampInt(patch.currentHp, 0, calc.stats.hp, calc.stats.hp);
+  } else if (mon.currentHp === undefined || mon.currentHp > calc.stats.hp) {
+    mon.currentHp = calc.stats.hp;
+  }
+
+  syncWildTotemBossStatus(save.state);
+  const updated = store.writeSave(save);
+  res.json({ save: updated, pokemon: mon, calculatedStats: calc });
+});
+
+app.put('/api/saves/:id/cheat/trainer', (req, res) => {
+  if (!store.getConfig().cheatMode) {
+    return res.status(403).json({ error: '请先在「存档与档案」开启作弊模式后再使用训练家修改器！' });
+  }
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+
+  const body = req.body || {};
+  const tr = save.state.trainer;
+
+  if (body.money !== undefined && Number.isFinite(Number(body.money))) {
+    tr.money = Math.max(0, Math.min(999999999, Math.round(Number(body.money))));
+  }
+  if (body.maxVitality !== undefined && Number.isFinite(Number(body.maxVitality))) {
+    tr.maxVitality = Math.max(1, Math.min(999, Math.round(Number(body.maxVitality))));
+  }
+  if (body.vitality !== undefined && Number.isFinite(Number(body.vitality))) {
+    const cap = Math.max(1, tr.maxVitality || 100);
+    tr.vitality = Math.max(0, Math.min(cap, Math.round(Number(body.vitality))));
+  } else if (tr.vitality > tr.maxVitality) {
+    tr.vitality = tr.maxVitality;
+  }
+
+  if (body.auraMode === 'ai_auto' || body.auraMode === 'preset' || body.auraMode === 'custom') {
+    const mode: AuraMode = body.auraMode;
+    tr.auraMode = mode;
+    if (!Array.isArray(tr.auras)) tr.auras = [];
+    if (mode === 'ai_auto') {
+      tr.auraId = '';
+      tr.activeAuraId = '';
+      tr.customAura = null;
+    } else if (mode === 'preset') {
+      const targetId = String(body.auraId || '').trim();
+      const found = BUILTIN_AURAS.find(a => a.id === targetId);
+      if (found) {
+        tr.auraId = found.id;
+        tr.activeAuraId = found.id;
+        tr.customAura = null;
+        if (!tr.auras.some(a => a.id === found.id)) {
+          tr.auras.push({ ...found });
+        }
+      }
+    } else if (mode === 'custom' && body.customAura && typeof body.customAura === 'object') {
+      const raw = body.customAura as Partial<AuraSpec>;
+      const specInput: AuraSpec = {
+        id: String(raw.id || 'custom_cheat_aura').trim() || 'custom_cheat_aura',
+        ownerName: String(raw.ownerName || tr.name || '训练家').trim(),
+        rank: raw.rank && ['C', 'B', 'A', 'S'].includes(raw.rank) ? raw.rank : 'A',
+        title: String(raw.title || '自定义气场').trim() || '自定义气场',
+        description: String(raw.description || '').trim(),
+        statMultipliers: raw.statMultipliers && typeof raw.statMultipliers === 'object' ? raw.statMultipliers : {},
+        hooks: Array.isArray(raw.hooks) ? raw.hooks : [],
+      };
+      const spec = normalizeAuraSpec(specInput);
+      if (spec) {
+        tr.customAura = spec;
+        tr.auraId = spec.id;
+        tr.activeAuraId = spec.id;
+        const existIdx = tr.auras.findIndex(a => a.id === spec.id);
+        if (existIdx >= 0) tr.auras[existIdx] = spec;
+        else tr.auras.push(spec);
+      }
+    }
+  }
+
+  if (!save.state.bag || typeof save.state.bag !== 'object') {
+    save.state.bag = {};
+  }
+  if (body.bagPatch && typeof body.bagPatch === 'object') {
+    for (const [rawKey, rawQty] of Object.entries(body.bagPatch as Record<string, unknown>)) {
+      const k = String(rawKey || '').trim();
+      if (!k) continue;
+      const qty = Math.round(Number(rawQty));
+      if (!Number.isFinite(qty) || qty <= 0) {
+        delete save.state.bag[k];
+      } else {
+        save.state.bag[k] = Math.min(9999, qty);
+      }
+    }
+  }
+  if (body.bagAdd && typeof body.bagAdd === 'object') {
+    const k = String(body.bagAdd.itemKey || '').trim();
+    const delta = Math.round(Number(body.bagAdd.delta));
+    if (k && Number.isFinite(delta) && delta !== 0) {
+      const next = (save.state.bag[k] || 0) + delta;
+      if (next <= 0) delete save.state.bag[k];
+      else save.state.bag[k] = Math.min(9999, next);
+    }
+  }
+
+  const updated = store.writeSave(save);
+  res.json({ save: updated });
+});
+
+app.put('/api/saves/:id/cheat/rules', (req, res) => {
+  if (!store.getConfig().cheatMode) {
+    return res.status(403).json({ error: '请先在「存档与档案」开启作弊模式后再使用规则修改器！' });
+  }
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+
+  const rawRules = Array.isArray(req.body?.rules) ? req.body.rules : [];
+  const sanitized: CustomRuleEntry[] = [];
+  for (const r of rawRules) {
+    if (!r || typeof r !== 'object') continue;
+    const title = String(r.title || '').trim();
+    const content = String(r.content || '').trim();
+    if (!title && !content) continue;
+    sanitized.push({
+      id: String(r.id || '').trim() || `rule_${crypto.randomBytes(4).toString('hex')}`,
+      title: title || '自定义规则',
+      content,
+      enabled: Boolean(r.enabled),
+      updatedAt: String(r.updatedAt || '').trim() || new Date().toISOString(),
+    });
+  }
+  save.customRules = sanitized;
+  const updated = store.writeSave(save);
+  res.json({ save: updated, rules: sanitized });
 });
 
 // ---------- Non-Battle Move Loadout & TM Learning Endpoints ----------
@@ -1874,47 +2280,6 @@ app.put('/api/saves/:id/pokemon/:uid/moves', (req, res) => {
 
 // Note: Bag TM usage is intentionally handled via Story LLM narration + <state_patch>
 // (itemsDelta -1 & learnMoves) rather than direct local mutation.
-
-// Cheat-mode Badge & Honor Medal Case toggle (supports all 80 Gym Badges + 85 Contest/Champion/Tower/Career/Org/Wild/Memorial Medals)
-app.put('/api/saves/:id/badges/toggle', (req, res) => {
-  if (!store.getConfig().cheatMode) {
-    return res.status(403).json({ error: '请先在「存档与档案」开启作弊模式后再手动编辑勋章盒！' });
-  }
-  const save = store.getSave(req.params.id);
-  if (!save) return res.status(404).json({ error: '存档不存在' });
-  const badgeId = String(req.body?.badgeId || '').trim();
-  const owned = Boolean(req.body?.owned);
-  const found = findAnyBadgeOrMedalById(badgeId);
-  if (!found) return res.status(404).json({ error: '未找到对应的徽章或荣誉奖章' });
-
-  const resolved = resolveBadgeCase(save.state.trainer.badges, save.state.environment.region);
-  const alreadyOwned = found.kind === 'gym' ? resolved.ownedBadgeIds.has(badgeId) : resolved.ownedHonorIds.has(badgeId);
-
-  if (owned && !alreadyOwned) {
-    save.state.trainer.badges = [...(save.state.trainer.badges || []), found.label];
-    save.state.trainer.commandLevel = applyCard145Approvals(
-      save.state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL,
-      1,
-    );
-  } else if (!owned && alreadyOwned) {
-    const remaining: string[] = [];
-    for (const g of ALL_OFFICIAL_BADGES) {
-      if ((found.kind !== 'gym' || g.id !== badgeId) && resolved.ownedBadgeIds.has(g.id)) {
-        remaining.push(canonicalBadgeLabel(g));
-      }
-    }
-    for (const h of ALL_HONOR_MEDALS) {
-      if ((found.kind !== 'honor' || h.id !== badgeId) && resolved.ownedHonorIds.has(h.id)) {
-        remaining.push(canonicalHonorMedalLabel(h));
-      }
-    }
-    save.state.trainer.badges = [...remaining, ...resolved.extraCustomBadges];
-  }
-
-  syncWildTotemBossStatus(save.state);
-  const updated = store.writeSave(save);
-  res.json({ save: updated });
-});
 
 // ---------- Story Generation (SSE Streaming with Active StoryPresetPack) ----------
 app.post('/api/story/turn', async (req, res) => {

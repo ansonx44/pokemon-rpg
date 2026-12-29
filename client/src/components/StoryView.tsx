@@ -27,6 +27,7 @@ import {
   Edit3,
   Save,
   Image as ImageIcon,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -287,6 +288,7 @@ export const StoryView: React.FC = () => {
     startQuickBattle,
     showToast,
     setTab,
+    setCheatModalOpen,
     setStoryFontSize,
     pendingOpeningPrompt,
     setPendingOpeningPrompt,
@@ -1268,17 +1270,16 @@ export const StoryView: React.FC = () => {
 
           {config.cheatMode && (
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-              <button className="btn" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => startQuickBattle({ presetBattle: 'wild' })}>
-                <Trees size={13} /> 野外遭遇
-              </button>
-              <button className="btn" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => startQuickBattle({ presetBattle: 'misty' })}>
-                <Swords size={13} /> 挑战小霞
-              </button>
-              <button className="btn btn-gold" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => startQuickBattle({ presetBattle: 'cynthia' })}>
-                <Crown size={13} /> 冠军竹兰
-              </button>
-              <button className="btn btn-danger" style={{ padding: '5px 10px', fontSize: 12 }} onClick={() => startQuickBattle({ presetBattle: 'dialga' })}>
-                <Flame size={13} /> 神兽帝牙卢卡
+              <button
+                type="button"
+                className="btn btn-gold"
+                style={{ padding: '4px 10px', fontSize: 12 }}
+                onClick={() => {
+                  sfx.play('click');
+                  setCheatModalOpen(true);
+                }}
+              >
+                <Wrench size={13} /> 作弊器
               </button>
             </div>
           )}
@@ -2309,7 +2310,6 @@ export const StoryView: React.FC = () => {
         return (
           <BadgeCaseModal
             save={currentSave}
-            cheatMode={Boolean(config.cheatMode)}
             initialCategory={modalInitCat}
             initialRegion={modalInitReg}
             onClose={() => setBadgeModalOpen(false)}

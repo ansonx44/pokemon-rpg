@@ -7,9 +7,6 @@ import {
   RefreshCw,
   Backpack,
   LogOut,
-  Crown,
-  Flame,
-  Trees,
   ArrowLeft,
   Heart,
   Gauge,
@@ -28,7 +25,6 @@ import {
 import type {
   ActiveMonView,
   BattleAiDifficulty,
-  BattleAiMode,
   BattlePlayerSlotAction,
   BattleTurnStep,
   BondCommandType,
@@ -68,7 +64,7 @@ const SPEED_MS: Record<SpeedPreset, number> = {
 };
 
 export const BattleView: React.FC = () => {
-  const { battle, setBattle, config, currentSave, setCurrentSave, startQuickBattle, setTab, showToast } = useAppStore();
+  const { battle, setBattle, config, currentSave, setCurrentSave, setTab, showToast } = useAppStore();
   const [subMenu, setSubMenu] = useState<'moves' | 'switch' | 'bag'>('moves');
   const [rightTab, setRightTab] = useState<'report' | 'log'>('report');
   const [mobileLogOpen, setMobileLogOpen] = useState(false);
@@ -79,8 +75,6 @@ export const BattleView: React.FC = () => {
   const [physicsPreset, setPhysicsPreset] = useState<PhysicsPresetId>('none');
   const [physicsText, setPhysicsText] = useState('');
   const [enableEnemyPhysics, setEnableEnemyPhysics] = useState<boolean>(Boolean(config.judgeAi?.enableEnemyPhysics));
-  const [trialAiMode, setTrialAiMode] = useState<BattleAiMode>(config.battleAiMode || 'auto');
-  const [trialFormat, setTrialFormat] = useState<'singles' | 'doubles'>('singles');
   const [doublesCursor, setDoublesCursor] = useState<0 | 1>(0);
   const [doublesTarget, setDoublesTarget] = useState<number>(1);
   const [doublesPending, setDoublesPending] = useState<BattlePlayerSlotAction[]>([]);
@@ -239,113 +233,15 @@ export const BattleView: React.FC = () => {
           <h2 className="page-canvas-header" style={{ margin: '0 0 8px', color: 'var(--text-on-app)' }}>
             ⚔️ 宝可梦原版向 + 特色魔改战斗舞台
           </h2>
-          {!config.cheatMode ? (
-            <div className="card" style={{ padding: 24, marginTop: 14, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
-              <div style={{ fontSize: 15, fontWeight: 800 }}>当前没有进行中的宝可梦对战</div>
-              <div style={{ fontSize: 13, color: 'var(--text-secondary)', maxWidth: 540, lineHeight: 1.7 }}>
-                在「故事冒险」中推进剧情、触发野外宝可梦遭遇或训练家/道馆/传说对战时，程序会自动把战斗移交至本魔改回合制引擎，战后真实战报自动回流续写剧情！
-              </div>
-              <button className="btn btn-primary" onClick={() => setTab('story')}>
-                <ArrowLeft size={15} /> 返回故事冒险
-              </button>
+          <div className="card" style={{ padding: 24, marginTop: 14, textAlign: 'center', display: 'flex', flexDirection: 'column', gap: 12, alignItems: 'center' }}>
+            <div style={{ fontSize: 15, fontWeight: 800 }}>当前没有进行中的宝可梦对战</div>
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)', maxWidth: 540, lineHeight: 1.7 }}>
+              在「故事冒险」中推进剧情、触发野外宝可梦遭遇或训练家/道馆/传说对战时，程序会自动把战斗移交至本魔改回合制引擎，战后真实战报自动回流续写剧情！
             </div>
-          ) : (
-            <>
-              <div className="card" style={{ padding: '10px 14px', marginTop: 10, display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-                <div style={{ fontSize: 12.5, color: 'var(--text-secondary)' }}>
-                  🔧 <strong>作弊 / 自由试炼模式已开启</strong>：可选定任意 AI 强度档位直接测试本地战术引擎与特色规则：
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <div style={{ display: 'inline-flex', gap: 4 }}>
-                    <button
-                      type="button"
-                      className={`btn ${trialFormat === 'singles' ? 'btn-primary' : ''}`}
-                      style={{ padding: '4px 9px', fontSize: 12 }}
-                      onClick={() => { sfx.play('click'); setTrialFormat('singles'); }}
-                    >
-                      ⚔️ 单打 1v1
-                    </button>
-                    <button
-                      type="button"
-                      className={`btn ${trialFormat === 'doubles' ? 'btn-gold' : ''}`}
-                      style={{ padding: '4px 9px', fontSize: 12 }}
-                      onClick={() => { sfx.play('click'); setTrialFormat('doubles'); }}
-                    >
-                      ⚔️⚔️ 双打 2v2
-                    </button>
-                  </div>
-                  <span style={{ fontSize: 12, fontWeight: 700 }}>🧠 试炼 AI 强度：</span>
-                  <select
-                    className="select"
-                    style={{ width: 210, padding: '4px 8px', fontSize: 12, fontWeight: 700 }}
-                    value={trialAiMode}
-                    onChange={e => setTrialAiMode(e.target.value as BattleAiMode)}
-                  >
-                    <option value="auto">✨ 按对手身份自动分档</option>
-                    {BATTLE_AI_DIFFICULTY_ORDER.map(id => (
-                      <option key={id} value={id}>
-                        {BATTLE_AI_DIFFICULTY_META[id].label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14, marginTop: 14 }}>
-                <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ fontWeight: 900, fontSize: 16, color: 'var(--accent)' }}>🌊 华蓝道馆 · 小霞</div>
-                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', flex: 1 }}>
-                    积水洞窟场地 · A级气场「激流连打」（首回合速×2 + 高速水流追击30%）· 搭档暴鲤龙双机制压制（默认 Lv.4 道馆主 AI）。
-                  </div>
-                  <button
-                    className="btn btn-primary"
-                    onClick={() => { sfx.play('battle_start'); startQuickBattle({ presetBattle: 'misty', format: trialFormat, ...(trialAiMode !== 'auto' ? { aiDifficulty: trialAiMode } : {}) }); }}
-                  >
-                    <Swords size={15} /> 开始道馆挑战
-                  </button>
-                </div>
-
-                <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ fontWeight: 900, fontSize: 16, color: 'var(--gold)' }}>👑 神奥冠军 · 竹兰</div>
-                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', flex: 1 }}>
-                    古代神殿遗迹 · S级气场「神话霸权」（同步偷强化 + 绝佳减伤30% + 全能力×1.2）· 冠军600档搭档烈咬陆鲨（默认 Lv.6 冠军大师 AI）。
-                  </div>
-                  <button
-                    className="btn btn-gold"
-                    onClick={() => { sfx.play('battle_start'); startQuickBattle({ presetBattle: 'cynthia', format: trialFormat, ...(trialAiMode !== 'auto' ? { aiDifficulty: trialAiMode } : {}) }); }}
-                  >
-                    <Crown size={15} /> 挑战冠军竹兰
-                  </button>
-                </div>
-
-                <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ fontWeight: 900, fontSize: 16, color: 'var(--danger)' }}>⏳ 神兽降临 · 帝牙卢卡</div>
-                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', flex: 1 }}>
-                    神兽 HP×2 + 2/3 &amp; 1/3 两阶段锁血破盾 + S级「时光支配」（全能力×1.5 + 时光倒流复活1次）· 可扔球收服（默认 Lv.6 大师 AI）。
-                  </div>
-                  <button
-                    className="btn btn-danger"
-                    onClick={() => startQuickBattle({ presetBattle: 'dialga', ...(trialAiMode !== 'auto' ? { aiDifficulty: trialAiMode } : {}) })}
-                  >
-                    <Flame size={15} /> 迎战时间之神
-                  </button>
-                </div>
-
-                <div className="card" style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ fontWeight: 900, fontSize: 16, color: 'var(--success)' }}>🌿 野外宝可梦遭遇战</div>
-                  <div style={{ fontSize: 12.5, color: 'var(--text-secondary)', flex: 1 }}>
-                    幽深密林动态场地 · 15% 概率遭遇自带非法强力特性的闪光异色个体 · 支持 D-2 投球收服与破球递增（默认 Lv.1 野生 AI）。
-                  </div>
-                  <button
-                    className="btn"
-                    onClick={() => startQuickBattle({ presetBattle: 'wild', ...(trialAiMode !== 'auto' ? { aiDifficulty: trialAiMode } : {}) })}
-                  >
-                    <Trees size={15} /> 踏入草丛探索
-                  </button>
-                </div>
-              </div>
-            </>
-          )}
+            <button className="btn btn-primary" onClick={() => setTab('story')}>
+              <ArrowLeft size={15} /> 返回故事冒险
+            </button>
+          </div>
         </div>
       </div>
     );

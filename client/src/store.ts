@@ -71,9 +71,11 @@ interface AppStore {
   bgmRequest: BgmPlayRequest | null;
   storyGen: StoryGenState;
   illLoadingByMsg: Record<string, string>;
+  cheatModalOpen: boolean;
 
   setTab: (tab: ActiveTab) => void;
   setSettingsSubTab: (sub: SettingsSubTab) => void;
+  setCheatModalOpen: (open: boolean) => void;
   showToast: (msg: string) => void;
   requestBgm: (
     query: string,
@@ -147,9 +149,11 @@ export const useAppStore = create<AppStore>((set, get) => ({
   bgmRequest: null,
   storyGen: EMPTY_STORY_GEN,
   illLoadingByMsg: {},
+  cheatModalOpen: false,
 
   setTab: tab => set({ tab }),
   setSettingsSubTab: settingsSubTab => set({ settingsSubTab }),
+  setCheatModalOpen: cheatModalOpen => set({ cheatModalOpen }),
   requestBgm: (query, opts) => {
     if (get().config.bgmPlayerEnabled === false) return;
     set({

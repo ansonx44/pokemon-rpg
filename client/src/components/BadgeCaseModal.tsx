@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Award, MapPin, Sparkles, Star, Wrench, X } from 'lucide-react';
+import { Award, MapPin, Sparkles, Star, X } from 'lucide-react';
 import {
   ALL_HONOR_MEDALS,
   BADGE_GALLERY_TABS,
@@ -262,7 +262,6 @@ export const HonorMedalIcon: React.FC<{
 
 interface BadgeCaseModalProps {
   save: GameSave;
-  cheatMode: boolean;
   initialCategory?: BadgeGalleryCategoryId;
   initialRegion?: string;
   onClose: () => void;
@@ -277,11 +276,9 @@ type SelectedItem =
 
 export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
   save,
-  cheatMode,
   initialCategory,
   initialRegion,
   onClose,
-  onSaveUpdated,
   showToast,
 }) => {
   const idProfile = useMemo(
@@ -301,7 +298,6 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
   );
   const [selected, setSelected] = useState<SelectedItem>(null);
   const [polishedId, setPolishedId] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
 
   const resolved = useMemo(
     () => resolveBadgeCase(save.state.trainer.badges, save.state.environment.region),
@@ -361,19 +357,6 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
     window.setTimeout(() => {
       setPolishedId(cur => (cur === id ? null : cur));
     }, 650);
-  };
-
-  const handleCheatToggle = async (id: string, displayName: string, shouldOwn: boolean) => {
-    setBusy(true);
-    try {
-      const res = await api.toggleSaveBadge(save.id, id, shouldOwn);
-      onSaveUpdated(res.save);
-      showToast(shouldOwn ? `✨ [作弊] 已点亮「${displayName}」！` : `已取消点亮「${displayName}」`);
-    } catch (err: any) {
-      showToast(`操作失败：${err?.message || err}`);
-    } finally {
-      setBusy(false);
-    }
   };
 
   const totalPct = Math.round((resolved.totalOwned / TOTAL_ALL_COLLECTIBLE_BADGES) * 100);
@@ -687,17 +670,6 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
                   )}
                 </div>
               </div>
-              {cheatMode && (
-                <button
-                  type="button"
-                  className={`btn ${isOwned ? '' : 'btn-gold'}`}
-                  style={{ fontSize: 12, padding: '6px 12px', flexShrink: 0 }}
-                  disabled={busy}
-                  onClick={() => handleCheatToggle(b.id, `${b.region}·${b.nameCn}`, !isOwned)}
-                >
-                  <Wrench size={13} /> {isOwned ? '[作弊] 取消点亮' : '[作弊] 点亮此徽章'}
-                </button>
-              )}
             </div>
           );
         })()}
@@ -776,17 +748,6 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
                   )}
                 </div>
               </div>
-              {cheatMode && (
-                <button
-                  type="button"
-                  className={`btn ${isOwned ? '' : 'btn-gold'}`}
-                  style={{ fontSize: 12, padding: '6px 12px', flexShrink: 0 }}
-                  disabled={busy}
-                  onClick={() => handleCheatToggle(m.id, displayName, !isOwned)}
-                >
-                  <Wrench size={13} /> {isOwned ? '[作弊] 取消点亮' : '[作弊] 点亮此奖章'}
-                </button>
-              )}
             </div>
           );
         })()}

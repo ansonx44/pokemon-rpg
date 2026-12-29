@@ -1055,6 +1055,14 @@ export interface TrainerStateSnapshot {
   nearbyPokemon?: NearbyPokemonEntry[];
 }
 
+export interface CustomRuleEntry {
+  id: string;
+  title: string;
+  content: string;
+  enabled: boolean;
+  updatedAt: string;
+}
+
 export interface GameSave {
   id: string;
   name: string;
@@ -1068,6 +1076,7 @@ export interface GameSave {
   battleWins?: number; // Cumulative victorious battles (for auto-unlockable milestones)
   visitedRegions?: string[]; // Distinct regions visited across the journey
   phone?: SavePhoneData; // Card Phone Suite persistent save data
+  customRules?: CustomRuleEntry[]; // Cheat-engine absolute override rules injected with top priority
 }
 
 // ============================================================================

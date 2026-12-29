@@ -219,7 +219,7 @@ interface RegionMapViewerProps {
 }
 
 export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = false, onCloseModal }) => {
-  const { currentSave, config, setCurrentSave, setPendingStoryDraft, setTab, showToast } = useAppStore();
+  const { currentSave, setPendingStoryDraft, setTab, showToast } = useAppStore();
   const [maps, setMaps] = useState<RegionMapData[]>([]);
   const [regionsIndex, setRegionsIndex] = useState<Record<string, string>>({});
   const [activeRegion, setActiveRegion] = useState('');
@@ -594,28 +594,6 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
     setTab('story');
   };
 
-  const handleCheatTeleport = async (spotName: string) => {
-    if (!currentSave || !activeMap) return;
-    const regTitle = `${activeMap.name}地区`;
-    const fullLoc = activeIsland ? `${activeIsland.name} · ${spotName}` : spotName;
-    const updated = await api.saveGame({
-      ...currentSave,
-      state: {
-        ...currentSave.state,
-        environment: {
-          ...currentSave.state.environment,
-          region: regTitle,
-          location: fullLoc,
-        },
-      },
-    });
-    setCurrentSave(updated);
-    showToast(`[作弊瞬移] 已抵达【${regTitle} · ${fullLoc}】！`);
-    setSelectedSpot(null);
-    if (onCloseModal) onCloseModal();
-    setTab('story');
-  };
-
   const handleJumpSpecialStage = (stage: SpecialStageShortcut) => {
     setSelectedSpecialStage(stage);
     if (stage.regionName) {
@@ -650,26 +628,6 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
   const handlePlanSpecialTravel = (stage: SpecialStageShortcut) => {
     setPendingStoryDraft(`我决定跨越航线/旅途，启程前往剧场版与特别舞台【${stage.travelRegion} · ${stage.travelLocation}】！`);
     showToast(`已将前往「${stage.label}」的意向填入行动框（将自动唤醒对应世界书设定）！`);
-    setSelectedSpecialStage(null);
-    if (onCloseModal) onCloseModal();
-    setTab('story');
-  };
-
-  const handleCheatSpecialTeleport = async (stage: SpecialStageShortcut) => {
-    if (!currentSave) return;
-    const updated = await api.saveGame({
-      ...currentSave,
-      state: {
-        ...currentSave.state,
-        environment: {
-          ...currentSave.state.environment,
-          region: stage.travelRegion,
-          location: stage.travelLocation,
-        },
-      },
-    });
-    setCurrentSave(updated);
-    showToast(`[作弊瞬移] 已抵达【${stage.travelRegion} · ${stage.travelLocation}】！`);
     setSelectedSpecialStage(null);
     if (onCloseModal) onCloseModal();
     setTab('story');
@@ -799,16 +757,6 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
               >
                 <Navigation size={12} /> 填入前往行动
               </button>
-              {config.cheatMode && currentSave && (
-                <button
-                  type="button"
-                  className="btn btn-gold"
-                  style={{ padding: '4px 10px', fontSize: 11.5 }}
-                  onClick={() => handleCheatSpecialTeleport(selectedSpecialStage)}
-                >
-                  ✈️ [作弊] 瞬移到此舞台
-                </button>
-              )}
               <button
                 type="button"
                 className="btn"
@@ -1031,16 +979,6 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
               >
                 <Navigation size={12} /> 填入前往行动
               </button>
-              {config.cheatMode && currentSave && (
-                <button
-                  type="button"
-                  className="btn btn-gold"
-                  style={{ padding: '4px 10px', fontSize: 12 }}
-                  onClick={() => handleCheatTeleport(selectedSpot.name)}
-                >
-                  ✈️ [作弊] 立即瞬移到此地
-                </button>
-              )}
             </div>
           </div>
         )}

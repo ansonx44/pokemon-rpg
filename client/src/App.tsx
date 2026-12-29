@@ -17,6 +17,7 @@ import {
   Menu,
   X,
   Lock,
+  Wrench,
 } from 'lucide-react';
 import { isAiProviderConfigured } from '@shared/constants';
 import { normalizeSpriteScale, normalizeStoryFontSize, resolveActiveUiAppearance } from '@shared/ui-themes';
@@ -32,6 +33,7 @@ import { UiSettingsView } from './components/UiSettingsView';
 import { SettingsView } from './components/SettingsView';
 import { UpdateCheckButton } from './components/UpdateCheckButton';
 import { BgmPlayerWidget } from './components/BgmPlayerWidget';
+import { CheatEngineModal } from './components/CheatEngineModal';
 import { applyAppLanguageToDom, stopAppLanguageObserver } from './utils/tradChinese';
 
 const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
@@ -59,6 +61,8 @@ export const App: React.FC = () => {
     hasBattle,
     storyStreaming,
     currentSaveId,
+    cheatModalOpen,
+    setCheatModalOpen,
     toast,
     showToast,
   } = useAppStore(
@@ -76,6 +80,8 @@ export const App: React.FC = () => {
       battleEnded: Boolean(s.battle?.ended),
       storyStreaming: s.storyGen.streaming,
       currentSaveId: s.currentSave?.id || null,
+      cheatModalOpen: s.cheatModalOpen,
+      setCheatModalOpen: s.setCheatModalOpen,
       toast: s.toast,
       showToast: s.showToast,
     })),
@@ -210,6 +216,18 @@ export const App: React.FC = () => {
         </nav>
 
         <div className="topbar-quick-actions">
+          {config.cheatMode && currentSaveId && (
+            <button
+              type="button"
+              className="theme-toggle"
+              style={{ borderColor: 'var(--gold)', color: 'var(--gold)' }}
+              title="打开作弊器（宝可梦修改器 / 训练家修改器 / 规则修改器）"
+              onClick={() => setCheatModalOpen(true)}
+            >
+              <Wrench size={13} />
+              <span>作弊器</span>
+            </button>
+          )}
           <button
             type="button"
             className="theme-toggle desktop-only-action"
@@ -490,6 +508,10 @@ export const App: React.FC = () => {
             </button>
           </form>
         </div>
+      )}
+
+      {cheatModalOpen && currentSaveId && (
+        <CheatEngineModal onClose={() => setCheatModalOpen(false)} />
       )}
 
       {toast && (

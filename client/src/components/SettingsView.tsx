@@ -22,6 +22,7 @@ import {
   Edit3,
   Smartphone,
   User,
+  Wrench,
 } from 'lucide-react';
 import type {
   AiProfilesMap,
@@ -81,6 +82,7 @@ export const SettingsView: React.FC = () => {
     setTab,
     settingsSubTab,
     setSettingsSubTab,
+    setCheatModalOpen,
     showToast,
   } = useAppStore();
 
@@ -1368,20 +1370,32 @@ export const SettingsView: React.FC = () => {
                 🔧 高级调试选项（作弊模式：{config.cheatMode ? '已开启' : '关闭'}）
               </summary>
               <div className="card" style={{ marginTop: 8, padding: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-                  <strong style={{ color: 'var(--gold)' }}>作弊 / 自由试炼模式</strong>：开启后将解锁「图鉴直接将任意宝可梦编入队伍（含搭档/非法特性）」、「剧情与战斗页快捷挑战小霞/竹兰/帝牙卢卡/野外遭遇」以及「地图一键瞬移」。默认关闭以保持原汁原味冒险体验。
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', flex: 1, minWidth: 220 }}>
+                  <strong style={{ color: 'var(--gold)' }}>作弊模式</strong>：开启后将解锁「作弊器」（宝可梦全数据修改器、训练家修改器、凌驾世界观的规则修改器）与「图鉴直接将任意宝可梦编入队伍」。默认关闭以保持原汁原味冒险体验。
                 </div>
-                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 800, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(config.cheatMode)}
-                    onChange={async e => {
-                      await updateConfig({ cheatMode: e.target.checked });
-                      showToast(e.target.checked ? '已开启作弊模式（图鉴加队 & 快捷试炼已解锁）' : '已关闭作弊模式，恢复正常冒险体验');
-                    }}
-                  />
-                  启用作弊模式
-                </label>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  {config.cheatMode && currentSave && (
+                    <button
+                      type="button"
+                      className="btn btn-gold"
+                      style={{ padding: '5px 11px', fontSize: 12 }}
+                      onClick={() => setCheatModalOpen(true)}
+                    >
+                      <Wrench size={13} /> 打开作弊器
+                    </button>
+                  )}
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12.5, fontWeight: 800, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(config.cheatMode)}
+                      onChange={async e => {
+                        await updateConfig({ cheatMode: e.target.checked });
+                        showToast(e.target.checked ? '已开启作弊模式（作弊器与图鉴加队已解锁）' : '已关闭作弊模式，恢复正常冒险体验');
+                      }}
+                    />
+                    启用作弊模式
+                  </label>
+                </div>
               </div>
             </details>
           </div>
