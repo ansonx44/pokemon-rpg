@@ -741,9 +741,9 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
   }
 
   // ==================== LIVE BATTLE STAGE ====================
-  const renderMonHud = (mon: ActiveMonView, sideLabel: string, side: 'player' | 'opponent') => {
-    const shownHp = side === 'player' ? (displayHp.p1 ?? mon.hp) : (displayHp.p2 ?? mon.hp);
-    const shownMax = side === 'player' ? (displayHp.p1Max ?? mon.maxHp) : (displayHp.p2Max ?? mon.maxHp);
+  const renderMonHud = (mon: ActiveMonView, sideLabel: string, side: 'player' | 'opponent', useLiveDisplayHp = true) => {
+    const shownHp = useLiveDisplayHp ? (side === 'player' ? (displayHp.p1 ?? mon.hp) : (displayHp.p2 ?? mon.hp)) : mon.hp;
+    const shownMax = useLiveDisplayHp ? (side === 'player' ? (displayHp.p1Max ?? mon.maxHp) : (displayHp.p2Max ?? mon.maxHp)) : mon.maxHp;
     const pct = Math.max(0, Math.min(100, Math.round((shownHp / Math.max(1, shownMax)) * 100)));
     const hpClass = pct > 50 ? 'hp-high' : pct > 20 ? 'hp-mid' : 'hp-low';
     const boostTags = Object.entries(mon.boosts)
@@ -752,8 +752,8 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
 
     return (
       <div className="mon-hud-box">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-          <div style={{ fontWeight: 900, fontSize: 15, display: 'flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4 }}>
+          <div className="mon-hud-title" style={{ fontWeight: 900, fontSize: 15, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', minWidth: 0 }}>
             <span>{mon.nameCn}</span>
             {mon.shiny && <span>✨</span>}
             {mon.isMega && <span className="tag-badge" style={{ background: '#f59e0b', color: '#111' }}>MEGA</span>}
@@ -764,16 +764,16 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
               </span>
             )}
           </div>
-          <span style={{ fontWeight: 800, fontSize: 13 }}>Lv.{mon.level}</span>
+          <span style={{ fontWeight: 800, fontSize: 12, flexShrink: 0 }}>Lv.{mon.level}</span>
         </div>
 
-        <div style={{ display: 'flex', gap: 4, alignItems: 'center', marginTop: 5, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 4, alignItems: 'center', marginTop: 4, flexWrap: 'wrap' }}>
           {mon.types.map((t, i) => (
             <span key={t + i} className="type-pill" style={{ background: TYPE_COLORS[t] || '#64748b' }}>
               {mon.typesCn[i] || t}
             </span>
           ))}
-          <span style={{ fontSize: 11.5, opacity: 0.85, marginLeft: 4 }}>特性：{mon.abilityCn}</span>
+          <span className="mon-hud-ability" style={{ fontSize: 11.5, opacity: 0.85, marginLeft: 4 }}>特性：{mon.abilityCn}</span>
           {mon.status && (
             <span className="tag-badge" style={{ background: '#dc2626', color: '#fff' }}>
               {mon.status}
@@ -781,19 +781,19 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
           )}
         </div>
 
-        <div style={{ marginTop: 8 }}>
+        <div style={{ marginTop: 6 }}>
           <div className="hp-track">
             <div className={`hp-fill ${hpClass}`} style={{ width: `${pct}%` }} />
           </div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11.5, marginTop: 3 }}>
-            <span>{sideLabel} HP</span>
-            <strong>
-              {shownHp} / {shownMax} ({pct}%)
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, fontSize: 11, marginTop: 3 }}>
+            <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>{sideLabel} HP</span>
+            <strong style={{ flexShrink: 0, whiteSpace: 'nowrap' }}>
+              {shownHp}/{shownMax} ({pct}%)
             </strong>
           </div>
         </div>
 
-        <div style={{ marginTop: 5, fontSize: 10.5, opacity: 0.8, display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+        <div className="mon-hud-stats-line" style={{ marginTop: 5, fontSize: 10.5, opacity: 0.8, display: 'flex', gap: 7, flexWrap: 'wrap' }}>
           <span>攻{mon.stats.atk}</span>
           <span>防{mon.stats.def}</span>
           <span>特攻{mon.stats.spa}</span>
@@ -1122,13 +1122,14 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
           )}
           {isDoubles ? (
             <>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div className="doubles-arena-row">
                 {oSlots.map((slotMon, sIdx) => {
                   const targetNum = sIdx + 1;
                   const isTargeted = doublesTarget === targetNum && !slotMon.fainted;
                   return (
                     <div
                       key={`arena_opp_${slotMon.uid}_${sIdx}`}
+                      className="doubles-slot-card is-opponent"
                       onClick={() => {
                         if (!slotMon.fainted) {
                           sfx.play('click');
@@ -1136,12 +1137,6 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                         }
                       }}
                       style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        padding: 8,
-                        borderRadius: 10,
                         cursor: slotMon.fainted ? 'default' : 'pointer',
                         border: isTargeted ? '2px solid var(--danger)' : '1px dashed var(--border-color)',
                         background: isTargeted ? 'rgba(239,68,68,0.12)' : 'rgba(0,0,0,0.08)',
@@ -1149,19 +1144,19 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                       }}
                     >
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 10.5, fontWeight: 800, color: isTargeted ? 'var(--danger)' : 'var(--text-muted)', marginBottom: 3 }}>
-                          对手 {targetNum}号位 {isTargeted ? '🎯 已瞄准' : slotMon.fainted ? '(濒死)' : '(点击选目标)'}
+                        <div style={{ fontSize: 10, fontWeight: 800, color: isTargeted ? 'var(--danger)' : 'var(--text-muted)', marginBottom: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          敌方{targetNum}号 {isTargeted ? '🎯' : slotMon.fainted ? '(倒)' : ''}
                         </div>
-                        {renderMonHud(slotMon, `${battle.opponentName}`, 'opponent')}
+                        {renderMonHud(slotMon, '敌方', 'opponent', false)}
                       </div>
-                      <div className="sprite-stage-slot" style={{ width: 92, height: 92, flexShrink: 0, position: 'relative' }}>
+                      <div className="sprite-stage-slot doubles-sprite-slot">
                         {renderMechanicOverlay('opponent', sIdx)}
                         <PokemonSprite
                           speciesId={slotMon.speciesId}
                           num={slotMon.speciesNum}
                           alt={slotMon.nameCn}
                           shiny={slotMon.shiny}
-                          size={86}
+                          size={82}
                           pixel={isPixel}
                           className={`battle-sprite ${getSlotMechAnim('opponent', sIdx)} ${getPersistentMechClass(slotMon)}`}
                           style={getPersistentMechStyle(slotMon)}
@@ -1171,13 +1166,14 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                   );
                 })}
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 6 }}>
+              <div className="doubles-arena-row" style={{ marginTop: 6 }}>
                 {pSlots.map((slotMon, sIdx) => {
                   const isCommanding = doublesCursor === sIdx && !slotMon.fainted;
                   const pendingAct = doublesPending.find(x => x.slot === sIdx);
                   return (
                     <div
                       key={`arena_ply_${slotMon.uid}_${sIdx}`}
+                      className="doubles-slot-card is-player"
                       onClick={() => {
                         if (!slotMon.fainted && !battle.awaitingForceSwitch) {
                           sfx.play('click');
@@ -1185,19 +1181,13 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                         }
                       }}
                       style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 8,
-                        padding: 8,
-                        borderRadius: 10,
                         cursor: slotMon.fainted ? 'default' : 'pointer',
                         border: isCommanding ? '2px solid var(--accent)' : '1px solid var(--border-color)',
                         background: isCommanding ? 'rgba(59,130,246,0.12)' : 'rgba(0,0,0,0.06)',
                         opacity: slotMon.fainted ? 0.45 : 1,
                       }}
                     >
-                      <div className="sprite-stage-slot" style={{ width: 92, height: 92, flexShrink: 0, position: 'relative' }}>
+                      <div className="sprite-stage-slot doubles-sprite-slot">
                         {renderMechanicOverlay('player', sIdx)}
                         <PokemonSprite
                           speciesId={slotMon.speciesId}
@@ -1205,17 +1195,17 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                           alt={slotMon.nameCn}
                           shiny={slotMon.shiny}
                           back
-                          size={86}
+                          size={82}
                           pixel={isPixel}
                           className={`battle-sprite ${getSlotMechAnim('player', sIdx)} ${getPersistentMechClass(slotMon)}`}
                           style={getPersistentMechStyle(slotMon)}
                         />
                       </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 10.5, fontWeight: 800, color: isCommanding ? 'var(--accent)' : 'var(--text-muted)', marginBottom: 3 }}>
-                          我方 {sIdx + 1}号位 {isCommanding ? '⚡ 指挥中' : pendingAct ? '✓ 已就绪' : slotMon.fainted ? '(濒死)' : ''}
+                        <div style={{ fontSize: 10, fontWeight: 800, color: isCommanding ? 'var(--accent)' : 'var(--text-muted)', marginBottom: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          我方{sIdx + 1}号 {isCommanding ? '⚡' : pendingAct ? '✓' : slotMon.fainted ? '(倒)' : ''}
                         </div>
-                        {renderMonHud(slotMon, `${battle.playerName}`, 'player')}
+                        {renderMonHud(slotMon, '我方', 'player', false)}
                       </div>
                     </div>
                   );

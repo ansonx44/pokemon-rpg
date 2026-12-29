@@ -746,6 +746,45 @@ body {
   height: 28px;
 }
 
+.doubles-arena-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 10px;
+  width: 100%;
+  z-index: 2;
+}
+
+.doubles-slot-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 10px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.doubles-slot-card .mon-hud-box {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 7px 9px;
+}
+
+.doubles-sprite-slot {
+  width: 92px;
+  height: 92px;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.doubles-sprite-slot::before {
+  width: 80px;
+  height: 22px;
+  bottom: 4px;
+}
+
 .battle-sprite {
   max-width: 148px;
   max-height: 142px;
@@ -5546,6 +5585,95 @@ body {
   .battle-arena {
     min-height: 205px;
     padding: 8px 10px;
+  }
+
+  .arena-row {
+    gap: 8px;
+  }
+
+  .mon-hud-box {
+    width: auto;
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: 62%;
+    padding: 7px 9px;
+  }
+
+  .sprite-stage-slot {
+    width: 116px;
+    height: 96px;
+    flex-shrink: 0;
+  }
+
+  .sprite-stage-slot::before {
+    width: 104px;
+    height: 26px;
+    bottom: 5px;
+  }
+
+  .doubles-arena-row {
+    gap: 6px;
+  }
+
+  .doubles-slot-card {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 4px;
+    padding: 6px;
+  }
+
+  .doubles-slot-card.is-opponent {
+    flex-direction: column-reverse;
+  }
+
+  .doubles-sprite-slot {
+    width: 72px;
+    height: 68px;
+    margin: 0 auto;
+  }
+
+  .doubles-sprite-slot::before {
+    width: 64px;
+    height: 18px;
+    bottom: 2px;
+  }
+
+  .doubles-sprite-slot img.battle-sprite {
+    max-width: 68px;
+    max-height: 66px;
+  }
+
+  .doubles-slot-card .mon-hud-box {
+    width: 100%;
+    max-width: 100%;
+    flex: none;
+    padding: 5px 6px;
+    font-size: 11px;
+  }
+
+  .doubles-slot-card .mon-hud-title {
+    font-size: 12.5px !important;
+  }
+
+  .doubles-slot-card .mon-hud-stats-line {
+    display: none !important;
+  }
+
+  .doubles-slot-card .mon-hud-ability {
+    display: none !important;
+  }
+
+  .battle-menu-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+
+  .battle-menu-tabs .btn {
+    padding: 6px 8px;
+    font-size: 12px;
+    white-space: nowrap;
   }
 
   .page-scroll {
