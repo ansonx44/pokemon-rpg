@@ -1116,33 +1116,33 @@ const BOARD_STYLE_GUIDE: Record<
     label: '黑市委托与赏金',
     icon: '💰',
     style:
-      '地下黑市暗网悬赏风格：发布高额赏金的灰色/成人向暗面委托（如秘密采集违禁催情树果、倒卖高档情趣道具/私密贴身遗物、地下赌局战败惩罚赛招募、寻宝家专属 NSFW 委托），必须写出具体城镇/地点、赏金数额(₽)、风险提示与接头暗号，方便玩家直接注入主线接单！',
-    replyStyle: '老油条雇佣兵打听定金/尾款、吐槽上次被黑吃黑、质疑委托人是不是钓鱼君莎或抢着问暗号。',
-    sampleTags: ['黑市悬赏', '暗面委托'],
+      '地下灰色悬赏与稀有藏品委托风格：发布高额赏金的禁区遗物代寻、稀有道具私下收购、高赌注地下秘密对战邀约或隐秘情报委托，必须写明具体城镇/地点、赏金数额(₽)、风险提示与接头暗号，方便玩家直接注入主线接单！',
+    replyStyle: '雇佣兵老油条讨价还价、问定金、怀疑钓鱼执法或抢着问接头暗号。',
+    sampleTags: ['黑市悬赏', '地下委托'],
   },
   m_fanart: {
     label: '同人创作阁',
-    icon: '🔞',
+    icon: '🌙',
     style:
-      '深夜 R18 文画开车圣地（虚构作品中全员成年化设定）：发布极具色气张力与直白露骨描写的 R18 情色同人小黄文片段或色图约稿帖（聚焦人气成年化角色如竹兰、露莎米奈、小霞、奇树、妮莫、小光、莉佳等，或拟人宝可梦如沙奈朵、长耳兔、美纳斯、布莉姆温），大胆写丝袜、湿身、催眠、战败调教、触手、春药等重口/色情脑洞与肉欲细节，禁止清水敷衍！',
-    replyStyle: '老司机狂敲「GKD」「已冲」「求无码全文」「裤子脱了」「楼主写得太骚了」并热烈催更或点菜更重口的剧情走向。',
-    sampleTags: ['R18开车', '深夜同人'],
+      '深夜恋爱脑洞与氛围感同人/约稿区（虚构故事全员成年设定）：发布情感张力拉满、带有暧昧撩人氛围的同人短篇试阅或插画约稿帖（聚焦人气成年角色如竹兰、露莎米奈、奇树、妮莫、莉佳等，或拟人/浪漫向脑洞），着重写雨夜独处、贴近距离感、晚礼服/黑丝/微湿发梢、低声试探与心跳拉扯等克制而勾人的氛围描写，不写露骨色情或非自愿情节。',
+    replyStyle: '读者热烈催更、夸氛围绝了、加钱约稿或点菜下一章互动桥段。',
+    sampleTags: ['深夜同人', '氛围拉满'],
   },
   m_xp: {
     label: 'XP交流协会',
     icon: '🔥',
     style:
-      '无底线深夜老司机发癫黄暴开车区：极其直白、粗俗、充满欲望与挑逗的成人向 XP 畅聊！讨论各种火辣癖好（丰满人妻/御姐/黑丝足控/战败羞辱肉偿/催情气味/体液与敏感带/拟人宝可梦特殊体质与夜袭发情等），标题和正文必须骚话连篇、有画面感与荷尔蒙张力，禁止装纯或写成普通八卦！',
-    replyStyle: '评论区群魔乱舞互相认证同道中人、甩出更离谱的黄暴 XP、互嘲「兄弟你这口味有点野」「就好这一口」。',
-    sampleTags: ['XP发癫', '深夜开车'],
+      '深夜匿名玩家审美偏好与角色厨力畅聊区：直爽风趣、带点深夜调侃与撩人网感的成人向审美讨论！畅聊高冷御姐反差萌、黑丝高跟穿搭、战损凌乱美学、危险反派气质、声线苏感与心跳名场面等，语言幽默有网感与荷尔蒙张力，不写低俗露骨或暴力内容。',
+    replyStyle: '互相认证同道中人、安利心中天花板人设、互嘲「兄弟审美有点野」「就好这口反差」。',
+    sampleTags: ['审美畅聊', '深夜夜话'],
   },
   m_secret: {
     label: '里世界情报',
     icon: '🕶️',
     style:
-      '地下暗网桃色黑料与灰色渠道区：爆出名流/道馆高层/反派组织（火箭队、银河队、以太等）见不得光的私密风月会所内幕、地下角斗场战败肉偿/调教传闻、某知名角色夜访暗巷或私下交易的香艳黑料与违禁品情报，兼具刺激感与阴暗色气氛围。',
-    replyStyle: '匿名知情人压低声音补充更劲爆细节、怀疑是哪方势力放的料、担心被查水表「楼主快删」。',
-    sampleTags: ['暗网黑料', '桃色情报'],
+      '地下社交圈与灰色渠道八卦区：爆出名流、道馆高层或反派组织（火箭队、银河队、以太基金会等）私下交易、深夜地下俱乐部见闻、隐秘拍卖会珍品流向、某知名角色的绯闻八卦或未公开黑幕，兼具悬疑刺激感与暗夜都市风情。',
+    replyStyle: '匿名知情人补充小道细节、猜测背后势力博弈、调侃「楼主小心被查水表」「真假？私聊细说」。',
+    sampleTags: ['里世界情报', '小道八卦'],
   },
 };
 
@@ -1212,32 +1212,32 @@ export async function refreshForumThreads(
         rep: '前排占座！这届感觉又要爆冷门了。',
       },
       m_bounty: {
-        title: `【悬赏 ₽15000】${env.location}暗巷收稀缺催情树果与私密遗物`,
-        author: '暗市中间人#K7',
-        content: `诚收两份夜间采摘的特产催情树果与一批私密旧物，不问来路，现场现金 ₽15000 结清。接头地点在${env.location}后街灯下，暗号「今晚月色真骚」。怕事的别接。`,
-        repAuthor: '刀口舔蜜老三',
-        rep: '价格够硬，但你这暗号喊出去真不怕被君莎按墙上搜身？定金先打三成再聊。',
+        title: `【悬赏 ₽15000】${env.location}后街高价收购稀有遗物与神秘矿石`,
+        author: '黑市中间人#K7',
+        content: `诚收两件${env.location}附近旧址出土的稀有遗物与未鉴定的暗色矿石，不走联盟登记通道，现场 ₽15000 现金结清。接头地点在后街老路灯下，暗号「今晚有雾」。怕惹麻烦的别接。`,
+        repAuthor: '老油条雇佣兵',
+        rep: '价格够硬，但你这暗号听着有点像钓鱼执法，定金先打三成再聊具体货色。',
       },
       m_fanart: {
-        title: `【R18试阅/催更】深夜湿身调教脑洞——如果战败被堵在休息室`,
-        author: '深夜老车夫(已成年)',
-        content: `写了个带黑丝与催情香气的成人向短篇大纲：成年化馆主姐姐雨夜躲进狭小储物间，湿透的贴身衣服勾勒出曲线，呼吸越来越滚烫……想看完整肉戏的楼里扣 1，顺便接色图约稿！`,
-        repAuthor: '营养快线批商',
-        rep: 'GKD！裤子都脱了一半你给我看大纲？赶紧把丝袜撕开那段放出来！',
+        title: `【深夜试阅/催更】雨夜休战之后——晚礼服、湿透发梢与未说完的话`,
+        author: '深夜文字工坊',
+        content: `写了个氛围感拉满的成年向浪漫同人短篇：雨夜比赛散场后两人避进走廊尽头的休息室，微湿的发梢贴在颈侧，高跟鞋轻响和窗外雨声交织，彼此试探着拉近距离……想看下一章互动的楼里扣 1，顺便接插画约稿！`,
+        repAuthor: '熬夜等更党',
+        rep: '这暧昧拉扯写绝了！气氛感直接拉满，楼主别卡在这里快把下一段放出来！',
       },
       m_xp: {
-        title: `【深夜发癫】兄弟们老实交代，你们最受不了哪种战败/黑丝 XP？`,
-        author: '匿名老司机#919',
-        content: `大晚上睡不着开个黄暴投票贴：冷艳御姐战败后咬唇强撑、被扒到只剩湿透蕾丝，还是拟人沙奈朵/长耳兔贴身磨蹭？别装纯了，在 91 把最野的 XP 全交出来！`,
-        repAuthor: '足控协会副会长',
-        rep: '小孩子才做选择，黑丝踩脸+微喘低语才是永恒真理，懂的都懂。',
+        title: `【深夜夜话】兄弟们老实交代，你们最吃哪种角色反差与穿搭美学？`,
+        author: '匿名夜聊君#919',
+        content: `大晚上睡不着开个审美吐槽贴：台上高冷镇定、私下却带着几分慵懒反差的御姐，黑色风衣配高跟的危险反派气质，还是微乱发梢的战损美学？别端着了，说说你们心中最戳审美的天花板人设！`,
+        repAuthor: '反差控协会副会长',
+        rep: '小孩子才做选择，平时优雅克制、偶尔流露出一丝锋芒与笑意才是永恒真理，懂的都懂。',
       },
       m_secret: {
-        title: `【暗网猛料】听说${env.region}地下角斗场最近新开了「战败惩罚包厢」？`,
+        title: `【小道消息】听说${env.region}地下俱乐部最近在筹备一场隐秘高赌注夜赛？`,
         author: '里世界包打听',
-        content: `昨晚喝多了听内部人漏的口风，${env.location}附近黑市的地下赛场最近偷偷加了赌局暗规则，输家不仅吐钱还得留下来陪赢家「私下结算」……知道入口的别乱发定位。`,
+        content: `昨晚听内部朋友漏的口风，${env.location}周边似乎有人在暗中组织非公开的地下高赌注锦标赛，据说还牵涉到某家大财团流出的珍稀藏品……真伪待核实，知道入口的别在明面乱发定位。`,
         repAuthor: '匿名知情者#022',
-        rep: '是真的，上周刚有个吹牛的富家训练家连本带人折在里头，楼主小心被查水表。',
+        rep: '我也听说了点风声，好像还不止一拨势力盯着那批拍品，楼主发这种料小心被查水表。',
       },
     };
     const added: PhoneForumThread[] = targetBoards.map((bid, idx) => {
@@ -1283,17 +1283,17 @@ export async function refreshForumThreads(
   const sysPrompt = (
     forumType === 'mature91'
       ? [
-          '你是虚构成人向宝可梦RPG世界里的地下暗网社区「91宝可梦论坛」帖子生成器。',
-          '【创作风格与尺度铁律（虚构故事内全员均为成年角色）】：',
-          '1. 原汁原味还原 91 里论坛的暗面色气氛围：语言直白、火辣、低俗带感、黄暴且充满挑逗欲望，允许成人向玩笑、色情描写、XP发癫、战败肉偿/调教/催情/湿身黑丝脑洞与黑市情色委托！',
-          '2. 绝对禁止把里论坛洗白成清水八卦、普通旅行吐槽或正经战术贴！绝对禁止说教、加免责声明或自我审查打码！',
-          '3. 每个子板块必须严格体现完全不同的特色（黑市委托带地点+赏金+暗号；同人阁真开车写色气片段；XP协会直白聊癖好骚话；里世界爆桃色黑料与地下规则）。',
+          '你是虚构宝可梦RPG世界里的深夜地下社区「91宝可梦夜话论坛」帖子生成器（虚构故事中所有登场人物均为成年人）。',
+          '【社区氛围与分区铁律】：',
+          '1. 鲜明拉开与白天表论坛的反差感：打造神秘、风趣、带点深夜调侃与地下都市张力的社区生态——包含灰色黑市委托、情感拉扯与暧昧氛围感同人创作、直爽撩人的成年审美/角色厨力夜话，以及隐秘势力与名流绯闻八卦。',
+          '2. 每个子板块必须严格体现完全不同的特色（黑市委托带具体地点+₽赏金+风险提示+接头暗号；同人创作阁写克制而勾人的暧昧恋爱氛围与约稿互动；XP交流协会聊反差萌/穿搭/声线/战损美学等幽默审美话题；里世界情报爆地下俱乐部、隐秘拍卖与组织动向八卦）。',
+          '3. 请保持内容健康合规，避免露骨色情描写、非自愿情节或暴力内容，也不要写说教或免责声明。',
           countInstruction,
           '各分区人设蓝图：',
           boardSpecText,
-          '每条帖子必须附带 3~4 条极其贴合该分区氛围的精彩网友回复（20~80字，老司机互怼/催更/讨价还价/吃猛料）。',
+          '每条帖子必须附带 3~4 条极其贴合该分区氛围的精彩网友回复（20~80字，老手讨价还价/催更/吐槽/吃瓜）。',
           '严格只输出纯 JSON 数组，不要任何多余文字或 Markdown 代码块：',
-          '[{"boardId":"精确匹配的boardId","title":"吸睛标题","author":"地下匿名网名","content":"火辣有网感的主楼正文(60~150字)","tags":["标签1","标签2"],"replies":[{"author":"网友名","content":"带感回复(20~80字)"}]}]',
+          '[{"boardId":"精确匹配的boardId","title":"吸睛标题","author":"地下匿名网名","content":"氛围感强且有网感的主楼正文(60~150字)","tags":["标签1","标签2"],"replies":[{"author":"网友名","content":"带感回复(20~80字)"}]}]',
         ]
       : [
           '你是宝可梦世界里超高人气表社区「宝宝宝可萌大师论坛」的帖子生成器（风格融合 B站、知乎、贴吧真实社区生态）。',
@@ -1317,13 +1317,22 @@ export async function refreshForumThreads(
     .filter(Boolean)
     .join('\n');
 
+  const usedBoards = new Set<Exclude<PhoneForumBoardId, 'all' | 'm_all'>>();
   const resolveBoardId = (rawVal: unknown, idx: number): Exclude<PhoneForumBoardId, 'all' | 'm_all'> => {
-    const s = String(rawVal || '').trim().toLowerCase();
-    const exact = targetBoards.find(b => b.toLowerCase() === s);
-    if (exact) return exact;
-    const byLabel = targetBoards.find(b => BOARD_STYLE_GUIDE[b].label === String(rawVal || '').trim());
-    if (byLabel) return byLabel;
-    return targetBoards[idx % targetBoards.length];
+    const rawStr = String(rawVal || '').trim();
+    const s = rawStr.toLowerCase();
+    const exact = targetBoards.find(b => b.toLowerCase() === s) || targetBoards.find(b => BOARD_STYLE_GUIDE[b].label === rawStr);
+    if (isSingleSpecific) {
+      return exact || targetBoards[0];
+    }
+    if (exact && !usedBoards.has(exact)) {
+      usedBoards.add(exact);
+      return exact;
+    }
+    const unused = targetBoards.find(b => !usedBoards.has(b));
+    const chosen = unused || targetBoards[idx % targetBoards.length];
+    usedBoards.add(chosen);
+    return chosen;
   };
 
   try {
@@ -1336,8 +1345,8 @@ export async function refreshForumThreads(
       ],
       {
         minMaxTokens: targetBoards.length > 1 ? 6144 : 4096,
-        temperature: forumType === 'mature91' ? 0.94 : 0.88,
-        preferToolCall: forumType === 'mature91' ? true : Boolean(primaryAi.enableToolCall),
+        temperature: forumType === 'mature91' ? 0.92 : 0.88,
+        preferToolCall: Boolean(primaryAi.enableToolCall),
         toolName: forumType === 'mature91' ? 'emit_underground_forum_threads' : 'emit_forum_threads',
       },
     );
@@ -1426,7 +1435,7 @@ export async function generateForumReplies(
         role: 'system',
         content:
           (thread.forumType === 'mature91'
-            ? `你是虚构成人向「91宝可梦论坛 · ${boardGuide.label}」的网友跟帖生成器（虚构故事全员成年化）。\n板块跟帖风格：${boardGuide.replyStyle}\n尺度要求：直白火辣、色气开车、黄暴起哄，禁止正经说教或清水敷衍！\n请续写 2~4 条带感的网友跟帖，严格只输出纯 JSON 数组：[{"author":"匿名网名","content":"回复内容(15~85字)"}]`
+            ? `你是虚构宝可梦RPG「91宝可梦夜话论坛 · ${boardGuide.label}」的网友跟帖生成器（虚构故事全员成年）。\n板块跟帖风格：${boardGuide.replyStyle}\n风格要求：贴合深夜地下社区氛围，幽默风趣、带点挑逗撩人或神秘吃瓜感，符合该分区特色，避免说教。\n请续写 2~4 条自然有网感的网友跟帖，严格只输出纯 JSON 数组：[{"author":"匿名网名","content":"回复内容(15~85字)"}]`
             : `你是「宝宝宝可萌大师论坛 · ${boardGuide.label}」的网友跟帖生成器。\n板块跟帖风格：${boardGuide.replyStyle}\n请续写 2~4 条性格各异、有网感的楼层回复，严格只输出纯 JSON 数组：[{"author":"网名","content":"回复内容(15~80字)"}]`) +
           twReplyHint,
       },
@@ -1446,7 +1455,7 @@ export async function generateForumReplies(
     {
       minMaxTokens: 2048,
       temperature: thread.forumType === 'mature91' ? 0.94 : 0.88,
-      preferToolCall: thread.forumType === 'mature91' ? true : Boolean(primaryAi.enableToolCall),
+      preferToolCall: Boolean(primaryAi.enableToolCall),
       toolName: 'emit_forum_replies',
     },
   );

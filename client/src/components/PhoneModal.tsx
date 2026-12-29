@@ -516,7 +516,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                     disabled={busy}
                     title={
                       forumType === 'mature91'
-                        ? '一键为 91 里论坛全部 4 个子板块（黑市委托 / R18同人 / XP交流 / 里世界情报）各刷 1 条热帖'
+                        ? '一键为 91 里论坛全部 4 个子板块（黑市委托 / 同人创作阁 / XP交流 / 里世界情报）各刷 1 条热帖'
                         : '一键为大师论坛全部 5 个子板块（战术 / 培育 / 世界 / 奇闻 / 速报）各刷 1 条热帖'
                     }
                     onClick={async () => {
@@ -587,7 +587,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                   news: { icon: '📰', color: '#f59e0b' },
                   m_all: { icon: '🌙', color: '#f43f5e' },
                   m_bounty: { icon: '💰', color: '#f59e0b' },
-                  m_fanart: { icon: '🔞', color: '#ec4899' },
+                  m_fanart: { icon: '🌙', color: '#ec4899' },
                   m_xp: { icon: '🔥', color: '#ef4444' },
                   m_secret: { icon: '🕶️', color: '#8b5cf6' },
                 };
@@ -737,7 +737,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                         weird: { label: '奇闻异事', icon: '👻', color: '#a855f7' },
                         news: { label: '速报资讯', icon: '📰', color: '#f59e0b' },
                         m_bounty: { label: '黑市委托', icon: '💰', color: '#f59e0b' },
-                        m_fanart: { label: 'R18同人阁', icon: '🔞', color: '#ec4899' },
+                        m_fanart: { label: '同人创作阁', icon: '🌙', color: '#ec4899' },
                         m_xp: { label: 'XP交流协会', icon: '🔥', color: '#ef4444' },
                         m_secret: { label: '里世界情报', icon: '🕶️', color: '#8b5cf6' },
                       };
@@ -821,7 +821,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                       weird: { label: '奇闻', icon: '👻', color: '#a855f7' },
                       news: { label: '速报', icon: '📰', color: '#f59e0b' },
                       m_bounty: { label: '黑市委托', icon: '💰', color: '#f59e0b' },
-                      m_fanart: { label: 'R18同人', icon: '🔞', color: '#ec4899' },
+                      m_fanart: { label: '同人阁', icon: '🌙', color: '#ec4899' },
                       m_xp: { label: 'XP协会', icon: '🔥', color: '#ef4444' },
                       m_secret: { label: '里世界', icon: '🕶️', color: '#8b5cf6' },
                     };

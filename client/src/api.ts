@@ -190,7 +190,21 @@ async function req<T>(url: string, init?: RequestInit): Promise<T> {
     if (res.status === 401 && txt.includes('PAIR_REQUIRED')) {
       window.dispatchEvent(new CustomEvent('pokemon-rpg-pair-required'));
     }
-    throw new Error(txt || `HTTP ${res.status}`);
+    let cleanMessage = '';
+    if (txt) {
+      try {
+        const parsed = JSON.parse(txt);
+        if (parsed && typeof parsed === 'object') {
+          const candidate = (parsed as { error?: unknown; message?: unknown }).error ?? (parsed as { message?: unknown }).message;
+          if (typeof candidate === 'string' && candidate.trim()) {
+            cleanMessage = candidate.trim();
+          }
+        }
+      } catch {
+        // non-JSON response body, fall back to raw text
+      }
+    }
+    throw new Error(cleanMessage || txt || `HTTP ${res.status}`);
   }
   return res.json() as Promise<T>;
 }
