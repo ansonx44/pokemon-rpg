@@ -207,7 +207,10 @@ export const DEVON_SHOP_CATALOG: DevonShopItem[] = [
   { id: 'sunstone', nameCn: '日之石', category: 'stone', price: 3500, sellPrice: 1750, descCn: '如太阳般炽亮耀眼的进化之石。', bagKey: 'sunstone', iconItemId: 'sunstone' },
   { id: 'duskstone', nameCn: '暗之石', category: 'stone', price: 4000, sellPrice: 2000, descCn: '蕴含深邃暗影气息的进化之石。', bagKey: 'duskstone', iconItemId: 'duskstone' },
   { id: 'shinystone', nameCn: '光之石', category: 'stone', price: 4000, sellPrice: 2000, descCn: '散发出柔和辉光的进化之石。', bagKey: 'shinystone', iconItemId: 'shinystone' },
+  { id: 'dawnstone', nameCn: '觉醒之石', category: 'stone', price: 4000, sellPrice: 2000, descCn: '如晨曦眼眸般清澈的进化之石（奇鲁莉安♂/雪童子♀）。', bagKey: 'dawnstone', iconItemId: 'dawnstone' },
   { id: 'icestone', nameCn: '冰之石', category: 'stone', price: 4000, sellPrice: 2000, descCn: '凝结雪花纹路的冰晶进化石。', bagKey: 'icestone', iconItemId: 'icestone' },
+  { id: 'linkingcord', nameCn: '连接绳', category: 'stone', price: 3500, sellPrice: 1750, descCn: '单机通信进化神器，可直接让隆隆石/勇吉拉/豪力/鬼斯通等完成进化！', bagKey: 'linkingcord', iconItemId: 'linkingcord' },
+  { id: 'rarecandy', nameCn: '神奇糖果', category: 'medicine', price: 4800, sellPrice: 2400, descCn: '充满能量的糖果，让宝可梦立即提升 1 级。', bagKey: 'rarecandy', iconItemId: 'rarecandy' },
   // Held Battle / Breeding Items
   { id: 'leftovers', nameCn: '吃剩的东西', category: 'held', price: 4800, sellPrice: 2400, descCn: '携带后每回合末回复 1/16 最大 HP。', bagKey: 'leftovers', iconItemId: 'leftovers' },
   { id: 'lifeorb', nameCn: '生命宝珠', category: 'held', price: 5200, sellPrice: 2600, descCn: '招式威力 ×1.3，但每次攻击损耗 1/10 HP。', bagKey: 'lifeorb', iconItemId: 'lifeorb' },
@@ -216,6 +219,9 @@ export const DEVON_SHOP_CATALOG: DevonShopItem[] = [
   { id: 'choicespecs', nameCn: '讲究眼镜', category: 'held', price: 5000, sellPrice: 2500, descCn: '特攻 ×1.5，但只能持续使用同一招。', bagKey: 'choicespecs', iconItemId: 'choicespecs' },
   { id: 'choicescarf', nameCn: '讲究围巾', category: 'held', price: 5000, sellPrice: 2500, descCn: '速度 ×1.5，但只能持续使用同一招。', bagKey: 'choicescarf', iconItemId: 'choicescarf' },
   { id: 'assaultvest', nameCn: '突击背心', category: 'held', price: 4800, sellPrice: 2400, descCn: '特防 ×1.5，但无法使出变化招式。', bagKey: 'assaultvest', iconItemId: 'assaultvest' },
+  { id: 'eviolite', nameCn: '进化奇石', category: 'held', price: 4800, sellPrice: 2400, descCn: '未最终进化的宝可梦携带后物防与特防 ×1.5。', bagKey: 'eviolite', iconItemId: 'eviolite' },
+  { id: 'luckyegg', nameCn: '幸运蛋', category: 'held', price: 4500, sellPrice: 2250, descCn: '携带后战斗获得的经验值 ×1.5！', bagKey: 'luckyegg', iconItemId: 'luckyegg' },
+  { id: 'soothebell', nameCn: '安抚之铃', category: 'held', price: 2500, sellPrice: 1250, descCn: '携带后获得的亲密度成长翻倍！', bagKey: 'soothebell', iconItemId: 'soothebell' },
   { id: 'destinyknot', nameCn: '红线', category: 'held', price: 3000, sellPrice: 1500, descCn: '培育屋神器：亲本携带时子代必遗传 5 项个体值！', bagKey: 'destinyknot', iconItemId: 'destinyknot' },
   { id: 'everstone', nameCn: '不变之石', category: 'held', price: 2000, sellPrice: 1000, descCn: '培育屋神器：子代 100% 遗传携带亲本的性格！', bagKey: 'everstone', iconItemId: 'everstone' },
   { id: 'mirrorherb', nameCn: '模仿香草', category: 'held', price: 3200, sellPrice: 1600, descCn: '特训与剧情后天学习遗传招式时的珍贵道具。', bagKey: 'mirrorherb', iconItemId: 'mirrorherb' },
@@ -362,8 +368,14 @@ export function uploadPokemonToHome(
   const arr = source === 'party' ? save.state.party : save.state.box;
   const idx = arr.findIndex(m => m.uid === uid);
   if (idx < 0) throw new Error('未在指定位置找到该宝可梦');
-  if (source === 'party' && save.state.party.length <= 1) {
-    throw new Error('同行队伍至少需要保留 1 只宝可梦，无法全部上传至云仓！');
+  if (source === 'party') {
+    if (save.state.party.length <= 1) {
+      throw new Error('同行队伍至少需要保留 1 只宝可梦，无法全部上传至云仓！');
+    }
+    const remainingAlive = save.state.party.filter((p, i) => i !== idx && (p.currentHp ?? p.maxHp ?? 1) > 0);
+    if (remainingAlive.length === 0) {
+      throw new Error('随行队伍至少需要保留 1 只可战斗（未濒死）的宝可梦！');
+    }
   }
 
   const [mon] = arr.splice(idx, 1);
@@ -735,8 +747,14 @@ export function sendPokemonToPasture(
   const arr = source === 'party' ? save.state.party : save.state.box;
   const idx = arr.findIndex(m => m.uid === uid);
   if (idx < 0) throw new Error('未找到指定的宝可梦');
-  if (source === 'party' && save.state.party.length <= 1) {
-    throw new Error('同行队伍至少保留 1 只宝可梦！');
+  if (source === 'party') {
+    if (save.state.party.length <= 1) {
+      throw new Error('同行队伍至少保留 1 只宝可梦！');
+    }
+    const remainingAlive = save.state.party.filter((p, i) => i !== idx && (p.currentHp ?? p.maxHp ?? 1) > 0);
+    if (remainingAlive.length === 0) {
+      throw new Error('随行队伍至少需要保留 1 只可战斗（未濒死）的宝可梦！');
+    }
   }
   const phone = ensureSavePhone(save);
   if (phone.pastureEntries.length >= 12) {

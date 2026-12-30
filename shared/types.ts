@@ -731,10 +731,38 @@ export interface ActiveMonView {
   terastallized: string;
   usedZMove: boolean;
   happiness: number;
+  exp?: number;
+  nextLevelExp?: number;
+  statusCode?: PokemonInstance['status'];
+  /** 当前离场半无敌状态（挖洞/飞翔/弹跳/自由落体/潜水/潜灵奇袭/暗影潜袭） */
+  semiInvulnerable?: 'underground' | 'sky' | 'water' | 'shadow';
+  /** 跨回合招式锁定 / 连续技锁定 / 反作用力僵直状态 */
+  lockedMoveState?: {
+    moveId: string;
+    moveCn: string;
+    kind: 'semi_invulnerable' | 'charging' | 'rampage' | 'recharge';
+  };
+  /** 当前是否被困住无法主动换下（跨回合招式锁定、踩影、绑紧、剧毒忍法等） */
+  trapped?: boolean;
   bondUsed: boolean;
   shieldStacks: number; // 神兽破盾层数 (0=无盾, 1-2=护盾中)
   shieldPhasesTriggered: number;
   moves: MoveSlotView[];
+}
+
+export interface EvolutionCandidate {
+  targetSpeciesId: string;
+  targetSpeciesNum: number;
+  targetNameCn: string;
+  targetTypes: string[];
+  targetTypesCn: string[];
+  ready: boolean;
+  heldEverstone?: boolean;
+  methodKind: 'level' | 'friendship' | 'item' | 'trade' | 'move' | 'special';
+  requiredItemId?: string;
+  requiredItemCn?: string;
+  bagItemCount?: number;
+  conditionCn: string;
 }
 
 export interface MoveSlotView {
@@ -848,6 +876,10 @@ export interface BattleTurnStep {
   effectiveness?: number;
   isCrit?: boolean;
   missed?: boolean;
+  /** 离场/蓄力/现身状态切换（用于第一回合钻地/升空消失，第二回合攻击现身） */
+  semiInvulnerable?: 'underground' | 'sky' | 'water' | 'shadow' | 'charging' | 'clear';
+  /** 吼叫/吹飞/龙尾/巴投等强制拖出换人标记 */
+  isForcedDrag?: boolean;
   /** Snapshot of the Pokémon newly switched in or form-changed at this exact step */
   switchedMon?: ActiveMonView;
   breakdown?: DamageBreakdownReport;
@@ -870,6 +902,9 @@ export interface BattleSummary {
     ballCn?: string;
     gender?: 'M' | 'F' | 'N';
     nature?: string;
+    abilityId?: string;
+    isIllegalAbility?: boolean;
+    moves?: string[];
     ivs?: StatsBlock;
     hp?: number;
     maxHp?: number;

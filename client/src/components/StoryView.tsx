@@ -44,6 +44,7 @@ import {
   formatAuraBreakdown,
   getPartnerTierByCommandLevel,
   getPartnerTierLabelCn,
+  normalizeBagItemKey,
   resolveTrainerAuras,
 } from '@shared/constants';
 import type {
@@ -52,6 +53,7 @@ import type {
   BattleKind,
   BattleStatKey,
   DynamicFieldId,
+  EvolutionCandidate,
   GameSave,
   ParsedStoryMessage,
   PendingBattleTrigger,
@@ -387,6 +389,9 @@ export const StoryView: React.FC = () => {
   const [hudBadgeView, setHudBadgeView] = useState<string | null>(null);
   const [bagCategoryFilter, setBagCategoryFilter] = useState('全部');
   const [activeBagTmKey, setActiveBagTmKey] = useState<string | null>(null);
+  const [activeBagAction, setActiveBagAction] = useState<{ itemId: string; mode: 'use' | 'equip' } | null>(null);
+  const [bagActionBusy, setBagActionBusy] = useState(false);
+  const [detailEquipOpen, setDetailEquipOpen] = useState(false);
   const [itemMetaReady, setItemMetaReady] = useState(false);
   const [detailModalMon, setDetailModalMon] = useState<PokemonInstance | null>(null);
   const [detailModalTab, setDetailModalTab] = useState<'stats' | 'moves'>('stats');
@@ -462,6 +467,7 @@ export const StoryView: React.FC = () => {
   const openPokemonDetailModal = async (mon: PokemonInstance, initialTab: 'stats' | 'moves' = 'stats') => {
     if (!currentSave) return;
     setHoveredMove(null);
+    setDetailEquipOpen(false);
     setDetailModalMon(mon);
     setDetailModalTab(initialTab);
     setDetailModalData(null);
@@ -525,6 +531,148 @@ export const StoryView: React.FC = () => {
       showToast(`已将 ${detailModalMon.nameCn} 设为队伍首发！`);
     } catch (err: any) {
       showToast(`切换首发失败：${err?.message || err}`);
+    } finally {
+      setDetailModalBusy(false);
+    }
+  };
+
+  const handleReorderParty = async (fromIdx: number, toIdx: number) => {
+    if (!currentSave || isInActiveBattle || bagActionBusy) return;
+    const party = currentSave.state.party;
+    if (toIdx < 0 || toIdx >= party.length || fromIdx === toIdx) return;
+    const curProfile = resolveIdentityUiProfile(
+      currentSave.state.trainer.identity,
+      currentSave.state.trainer.origin,
+    );
+    if (curProfile.isPokemonSelf && (fromIdx === 0 || toIdx === 0)) {
+      showToast('主角自身固定在 1 号位首发，可调整 2~6 号位伙伴顺序！');
+      return;
+    }
+    setBagActionBusy(true);
+    try {
+      const uids = party.map(p => p.uid);
+      const [moved] = uids.splice(fromIdx, 1);
+      uids.splice(toIdx, 0, moved);
+      const res = await api.reorderParty(currentSave.id, uids);
+      setCurrentSave(res.save);
+      sfx.play('click');
+    } catch (err: any) {
+      showToast(`调整队伍顺序失败：${err?.message || err}`);
+    } finally {
+      setBagActionBusy(false);
+    }
+  };
+
+  const handleSortPartyByLevel = async () => {
+    if (!currentSave || isInActiveBattle || bagActionBusy) return;
+    const party = currentSave.state.party;
+    if (party.length < 2) return;
+    const curProfile = resolveIdentityUiProfile(
+      currentSave.state.trainer.identity,
+      currentSave.state.trainer.origin,
+    );
+    const pinnedFirst = curProfile.isPokemonSelf ? party[0] : null;
+    const rest = pinnedFirst ? party.slice(1) : [...party];
+    rest.sort((a, b) => b.level - a.level);
+    const uids = (pinnedFirst ? [pinnedFirst, ...rest] : rest).map(p => p.uid);
+    setBagActionBusy(true);
+    try {
+      const res = await api.reorderParty(currentSave.id, uids);
+      setCurrentSave(res.save);
+      sfx.play('confirm');
+      showToast('已按等级从高到低排列随行队伍！');
+    } catch (err: any) {
+      showToast(`排序失败：${err?.message || err}`);
+    } finally {
+      setBagActionBusy(false);
+    }
+  };
+
+  const handleUseBagItemOnMon = async (itemId: string, mon: PokemonInstance) => {
+    if (!currentSave || bagActionBusy || isInActiveBattle) return;
+    setBagActionBusy(true);
+    try {
+      const res = await api.useBagItem(currentSave.id, { itemId, targetUid: mon.uid });
+      setCurrentSave(res.save);
+      sfx.play(res.evolution ? 'medal' : 'heal');
+      showToast(res.message);
+      const normKey = normalizeBagItemKey(itemId);
+      const remaining = res.save.state.bag[itemId] ?? res.save.state.bag[normKey] ?? 0;
+      if (remaining <= 0 || res.evolution) {
+        setActiveBagAction(null);
+      }
+    } catch (err: any) {
+      showToast(err?.message || String(err));
+    } finally {
+      setBagActionBusy(false);
+    }
+  };
+
+  const handleEquipItemOnMon = async (uid: string, itemId: string, fromDetail = false) => {
+    if (!currentSave || bagActionBusy || detailModalBusy || isInActiveBattle) return;
+    if (fromDetail) setDetailModalBusy(true);
+    else setBagActionBusy(true);
+    try {
+      const res = await api.equipPokemonItem(currentSave.id, uid, itemId);
+      setCurrentSave(res.save);
+      sfx.play('confirm');
+      showToast(res.message);
+      setActiveBagAction(null);
+      setDetailEquipOpen(false);
+      if (fromDetail && detailModalMon && detailModalMon.uid === uid) {
+        const updatedMon = [...res.save.state.party, ...res.save.state.box].find(p => p.uid === uid);
+        if (updatedMon) {
+          setDetailModalMon(updatedMon);
+          const fresh = await api.getPokemonMoves(currentSave.id, uid);
+          const dedupIds = Array.from(new Set(fresh.activeMoves.map(m => m.id))).slice(0, 4);
+          setDetailModalData({
+            ...fresh,
+            inBattle: fresh.inBattle || isInActiveBattle,
+            activeIds: dedupIds,
+          });
+        }
+      }
+    } catch (err: any) {
+      showToast(err?.message || String(err));
+    } finally {
+      if (fromDetail) setDetailModalBusy(false);
+      else setBagActionBusy(false);
+    }
+  };
+
+  const handleEvolveFromDetail = async (cand: EvolutionCandidate) => {
+    if (!currentSave || !detailModalMon || detailModalBusy || isInActiveBattle) return;
+    setDetailModalBusy(true);
+    try {
+      const res = await api.evolvePokemon(currentSave.id, detailModalMon.uid, {
+        targetSpeciesId: cand.targetSpeciesId,
+        itemId: cand.requiredItemId,
+      });
+      setCurrentSave(res.save);
+      sfx.play('medal');
+      const evo = res.evolution;
+      const learnMsg =
+        evo.newlyLearnedMovesCn.length > 0
+          ? `，领悟新招式【${evo.newlyLearnedMovesCn.join('、')}】`
+          : '';
+      showToast(
+        `✨ 恭喜！${evo.oldNameCn} 成功进化为 ${evo.newNameCn}（特性：${evo.newAbilityCn}，HP上限 ${evo.oldMaxHp}→${evo.newMaxHp}${learnMsg}）！`,
+      );
+      const updatedMon = [...res.save.state.party, ...res.save.state.box].find(
+        p => p.uid === detailModalMon.uid,
+      );
+      if (updatedMon) {
+        setDetailModalMon(updatedMon);
+        const fresh = await api.getPokemonMoves(currentSave.id, updatedMon.uid);
+        const dedupIds = Array.from(new Set(fresh.activeMoves.map(m => m.id))).slice(0, 4);
+        setDetailModalData({
+          ...fresh,
+          inBattle: fresh.inBattle || isInActiveBattle,
+          activeIds: dedupIds,
+        });
+      }
+    } catch (err: any) {
+      showToast(`进化失败：${err?.message || err}`);
     } finally {
       setDetailModalBusy(false);
     }
@@ -1771,16 +1919,45 @@ export const StoryView: React.FC = () => {
 
         {hudSubTab === 'party' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {state.party.length >= 2 && (
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, padding: '0 2px', fontSize: 11.5 }}>
+                <span style={{ color: 'var(--text-muted)', fontWeight: 700 }}>
+                  同行阵容 ({state.party.length}/6) · 首位未濒死自动首发
+                </span>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '2px 8px', fontSize: 10.5 }}
+                  disabled={isInActiveBattle || bagActionBusy}
+                  title="按等级从高到低重排同行队伍"
+                  onClick={handleSortPartyByLevel}
+                >
+                  按等级排序
+                </button>
+              </div>
+            )}
             {state.party.map((mon, pIdx) => {
-              const hpPct = mon.maxHp ? Math.round(((mon.currentHp ?? mon.maxHp) / mon.maxHp) * 100) : 100;
+              const curHpVal = mon.currentHp ?? mon.maxHp ?? 1;
+              const isFainted = curHpVal <= 0;
+              const hpPct = mon.maxHp ? Math.max(0, Math.round(((mon.currentHp ?? mon.maxHp) / mon.maxHp) * 100)) : 100;
+              const isSelfLocked = pIdx === 0 && idProfile.isPokemonSelf;
+              const heldNorm = mon.itemId ? normalizeBagItemKey(mon.itemId) : '';
+              const heldLabel = mon.itemCn || (heldNorm ? BAG_ITEM_CATALOG[heldNorm]?.nameCn || heldNorm : '');
               return (
                 <div
                   key={mon.uid}
                   className="card party-card-clickable"
                   role="button"
                   tabIndex={0}
-                  title="点击查看完整数值档案与招式配置"
-                  style={{ padding: 9, display: 'flex', gap: 10, alignItems: 'center' }}
+                  title="点击查看完整数值档案、进化路线与招式配置"
+                  style={{
+                    padding: 9,
+                    display: 'flex',
+                    gap: 10,
+                    alignItems: 'center',
+                    opacity: isFainted ? 0.72 : 1,
+                    borderColor: isFainted ? 'rgba(239, 68, 68, 0.5)' : undefined,
+                  }}
                   onClick={() => openPokemonDetailModal(mon, 'stats')}
                   onKeyDown={e => {
                     if (e.key === 'Enter' || e.key === ' ') {
@@ -1830,8 +2007,45 @@ export const StoryView: React.FC = () => {
                         ) : pIdx === 0 ? (
                           <span style={{ marginLeft: 3, fontSize: 10, fontWeight: 700, color: 'var(--gold)' }}>首发</span>
                         ) : null}
+                        {isFainted && (
+                          <span className="tag-badge" style={{ background: 'var(--danger)', color: '#fff', fontSize: 9.5, padding: '0 5px' }}>
+                            濒死
+                          </span>
+                        )}
                       </span>
-                      <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', flexShrink: 0 }}>Lv.{mon.level}</span>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3, flexShrink: 0 }}>
+                        {!isInActiveBattle && state.party.length >= 2 && !isSelfLocked && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '0 4px', fontSize: 10, lineHeight: 1.35 }}
+                              disabled={bagActionBusy || pIdx === 0 || (idProfile.isPokemonSelf && pIdx === 1)}
+                              title="队伍顺序上移"
+                              onClick={e => {
+                                e.stopPropagation();
+                                void handleReorderParty(pIdx, pIdx - 1);
+                              }}
+                            >
+                              ▲
+                            </button>
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '0 4px', fontSize: 10, lineHeight: 1.35 }}
+                              disabled={bagActionBusy || pIdx === state.party.length - 1}
+                              title="队伍顺序下移"
+                              onClick={e => {
+                                e.stopPropagation();
+                                void handleReorderParty(pIdx, pIdx + 1);
+                              }}
+                            >
+                              ▼
+                            </button>
+                          </>
+                        )}
+                        <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginLeft: 2 }}>Lv.{mon.level}</span>
+                      </span>
                     </div>
                     <div className="hp-track" style={{ marginTop: 5, height: 7 }}>
                       <div
@@ -1840,9 +2054,20 @@ export const StoryView: React.FC = () => {
                       />
                     </div>
                     <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {mon.abilityCn || mon.abilityId} · 亲密 {mon.happiness}
-                        {mon.status && STATUS_BADGE_CN[mon.status] ? ` · ${STATUS_BADGE_CN[mon.status]}` : ''}
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <span>
+                          {mon.abilityCn || mon.abilityId} · 亲密 {mon.happiness}
+                          {!isFainted && mon.status && STATUS_BADGE_CN[mon.status] ? ` · ${STATUS_BADGE_CN[mon.status]}` : ''}
+                        </span>
+                        {heldLabel && (
+                          <span
+                            style={{ display: 'inline-flex', alignItems: 'center', gap: 2, color: 'var(--text-secondary)' }}
+                            title={`携带道具：${heldLabel}`}
+                          >
+                            · <ItemIcon itemId={heldNorm || mon.itemId} nameCn={heldLabel} size={13} />
+                            <span>{heldLabel}</span>
+                          </span>
+                        )}
                       </span>
                       <span style={{ fontSize: 10.5, color: 'var(--accent)', fontWeight: 700, flexShrink: 0 }}>
                         {mon.maxHp ? `${mon.currentHp ?? mon.maxHp}/${mon.maxHp}` : ''} 详情 ▸
@@ -2091,8 +2316,23 @@ export const StoryView: React.FC = () => {
                 </div>
               ) : (
                 filteredBag.map(it => {
+                  const normId = normalizeBagItemKey(it.id);
+                  const catMeta = BAG_ITEM_CATALOG[normId];
                   const isTmItem = it.cat === '招式学习器';
+                  const isUsableOutBattle = Boolean(
+                    !isTmItem &&
+                    catMeta &&
+                    (catMeta.healHp ||
+                      catMeta.healPercent ||
+                      catMeta.cureStatus ||
+                      catMeta.revive ||
+                      catMeta.levelUp ||
+                      catMeta.evoStone),
+                  );
+                  const isEquippable = Boolean(!isTmItem && catMeta?.equippable);
                   const isPickingTarget = isTmItem && activeBagTmKey === it.id;
+                  const isPickingUse = activeBagAction?.itemId === it.id && activeBagAction.mode === 'use';
+                  const isPickingEquip = activeBagAction?.itemId === it.id && activeBagAction.mode === 'equip';
                   return (
                     <div
                       key={it.id}
@@ -2114,7 +2354,7 @@ export const StoryView: React.FC = () => {
                         }}
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
-                          <ItemIcon itemId={it.id} nameCn={it.nameCn} size={22} />
+                          <ItemIcon itemId={normId} nameCn={it.nameCn} size={22} />
                           <div style={{ minWidth: 0 }}>
                             <div style={{ fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                               {it.nameCn}
@@ -2126,7 +2366,43 @@ export const StoryView: React.FC = () => {
                             )}
                           </div>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                          {isUsableOutBattle && state.party.length > 0 && (
+                            <button
+                              type="button"
+                              className={`btn ${isPickingUse ? 'btn-primary' : ''}`}
+                              style={{ padding: '2px 7px', fontSize: 10.5 }}
+                              disabled={isInActiveBattle || bagActionBusy}
+                              title={isInActiveBattle ? '战斗中请切至战斗背包使用' : `选择队伍成员使用【${it.nameCn}】`}
+                              onClick={() =>
+                                setActiveBagAction(prev =>
+                                  prev?.itemId === it.id && prev.mode === 'use'
+                                    ? null
+                                    : { itemId: it.id, mode: 'use' },
+                                )
+                              }
+                            >
+                              {isPickingUse ? '收起' : catMeta?.evoStone ? '✨ 进化' : '💊 使用'}
+                            </button>
+                          )}
+                          {isEquippable && state.party.length > 0 && (
+                            <button
+                              type="button"
+                              className={`btn ${isPickingEquip ? 'btn-gold' : ''}`}
+                              style={{ padding: '2px 7px', fontSize: 10.5 }}
+                              disabled={isInActiveBattle || bagActionBusy}
+                              title={`选择队伍宝可梦携带【${it.nameCn}】`}
+                              onClick={() =>
+                                setActiveBagAction(prev =>
+                                  prev?.itemId === it.id && prev.mode === 'equip'
+                                    ? null
+                                    : { itemId: it.id, mode: 'equip' },
+                                )
+                              }
+                            >
+                              {isPickingEquip ? '收起' : '🎒 携带'}
+                            </button>
+                          )}
                           {isTmItem && (
                             <button
                               type="button"
@@ -2142,6 +2418,56 @@ export const StoryView: React.FC = () => {
                           <strong>× {it.count}</strong>
                         </div>
                       </div>
+
+                      {(isPickingUse || isPickingEquip) && (
+                        <div
+                          style={{
+                            background: 'var(--bg-subtle)',
+                            border: '1px solid var(--border-color)',
+                            borderRadius: 'var(--radius-sm)',
+                            padding: 7,
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 5,
+                          }}
+                        >
+                          <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', fontWeight: 700 }}>
+                            {isPickingUse
+                              ? `选择要使用【${it.nameCn}】的同行宝可梦：`
+                              : `选择要携带【${it.nameCn}】的同行宝可梦（原携带物将自动退回背包）：`}
+                          </div>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                            {state.party.map(mon => {
+                              const curHp = mon.currentHp ?? mon.maxHp ?? 1;
+                              const maxHp = mon.maxHp ?? curHp;
+                              const stBadge = curHp <= 0 ? '濒死' : mon.status ? STATUS_BADGE_CN[mon.status] || mon.status : '';
+                              return (
+                                <button
+                                  key={mon.uid}
+                                  type="button"
+                                  className="btn"
+                                  disabled={bagActionBusy}
+                                  style={{ padding: '3px 7px', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                                  onClick={() => {
+                                    if (isPickingUse) void handleUseBagItemOnMon(it.id, mon);
+                                    else void handleEquipItemOnMon(mon.uid, it.id, false);
+                                  }}
+                                >
+                                  <PokemonSprite speciesId={mon.speciesId} num={mon.speciesNum} shiny={mon.shiny} pixel={isPixel} size={22} />
+                                  <span>{mon.nickname || mon.nameCn}</span>
+                                  <span style={{ fontSize: 10, opacity: 0.78 }}>
+                                    {isPickingUse
+                                      ? `HP ${curHp}/${maxHp}${stBadge ? ` · ${stBadge}` : ''}`
+                                      : mon.itemCn
+                                        ? `(携:${mon.itemCn})`
+                                        : '(未携带)'}
+                                  </span>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
 
                       {isPickingTarget && (
                         <div
@@ -2593,13 +2919,37 @@ export const StoryView: React.FC = () => {
                         </div>
                       )}
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 4, borderTop: '1px dashed var(--border-color)' }}>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, paddingTop: 4, borderTop: '1px dashed var(--border-color)', flexWrap: 'wrap' }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
                         <span style={{ color: 'var(--text-muted)' }}>携带道具：</span>
                         {detailModalData.summary.itemCn && (
                           <ItemIcon itemId={detailModalData.summary.itemId} nameCn={detailModalData.summary.itemCn} size={20} />
                         )}
                         <strong>{detailModalData.summary.itemCn || '无'}</strong>
+                        {!detailModalData.inBattle && !isInActiveBattle && (
+                          <>
+                            {detailModalData.summary.itemId && (
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ padding: '1px 6px', fontSize: 10.5 }}
+                                disabled={detailModalBusy}
+                                onClick={() => void handleEquipItemOnMon(detailModalMon.uid, '', true)}
+                              >
+                                卸下
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '1px 6px', fontSize: 10.5 }}
+                              disabled={detailModalBusy}
+                              onClick={() => setDetailEquipOpen(v => !v)}
+                            >
+                              {detailEquipOpen ? '收起' : detailModalData.summary.itemId ? '更换' : '+ 装备'}
+                            </button>
+                          </>
+                        )}
                       </span>
                       <span>
                         <span style={{ color: 'var(--text-muted)' }}>太晶属性：</span>
@@ -2611,6 +2961,37 @@ export const StoryView: React.FC = () => {
                         </span>
                       </span>
                     </div>
+                    {detailEquipOpen && !detailModalData.inBattle && !isInActiveBattle && (() => {
+                      const equippableBag = Object.entries(state.bag)
+                        .filter(([k, cnt]) => cnt > 0 && BAG_ITEM_CATALOG[normalizeBagItemKey(k)]?.equippable)
+                        .map(([k, cnt]) => {
+                          const norm = normalizeBagItemKey(k);
+                          return { rawKey: k, norm, count: cnt, nameCn: BAG_ITEM_CATALOG[norm]?.nameCn || k };
+                        });
+                      return (
+                        <div style={{ padding: '6px 8px', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)', display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                          {equippableBag.length === 0 ? (
+                            <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                              当前背包暂无可携带道具（可在小手机「得文商店」购买进化奇石/安抚之铃/吃剩的东西等）
+                            </span>
+                          ) : (
+                            equippableBag.map(eq => (
+                              <button
+                                key={eq.rawKey}
+                                type="button"
+                                className="btn"
+                                disabled={detailModalBusy}
+                                style={{ padding: '2px 7px', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                                onClick={() => void handleEquipItemOnMon(detailModalMon.uid, eq.rawKey, true)}
+                              >
+                                <ItemIcon itemId={eq.norm} nameCn={eq.nameCn} size={16} />
+                                <span>{eq.nameCn} ×{eq.count}</span>
+                              </button>
+                            ))
+                          )}
+                        </div>
+                      );
+                    })()}
                     {(() => {
                       const bId = detailModalData.summary.ballId || 'pokeball';
                       const bCn = detailModalData.summary.ballCn || BAG_ITEM_CATALOG[bId]?.nameCn || '精灵球';
@@ -2642,6 +3023,85 @@ export const StoryView: React.FC = () => {
                     })()}
                   </div>
                 </div>
+
+                {/* Mainline Evolution Candidates & One-Click Evolution Card */}
+                {detailModalData.evolutionCandidates && detailModalData.evolutionCandidates.length > 0 && (
+                  <div
+                    className="card"
+                    style={{
+                      padding: 11,
+                      borderColor: detailModalData.evolutionCandidates.some(c => c.ready)
+                        ? 'var(--gold)'
+                        : undefined,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 8,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: 13, color: detailModalData.evolutionCandidates.some(c => c.ready) ? 'var(--gold)' : 'var(--text-primary)' }}>
+                        ✨ 进化路线与形态突破（{detailModalData.evolutionCandidates.length} 条分支）
+                      </strong>
+                      {detailModalData.evolutionCandidates.some(c => c.heldEverstone) && (
+                        <span style={{ fontSize: 11, color: 'var(--gold)', fontWeight: 700 }}>
+                          🪨 当前携带着【不变之石】，等级/亲密度进化已被抑制（卸下即可进化）
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
+                      {detailModalData.evolutionCandidates.map(cand => (
+                        <div
+                          key={cand.targetSpeciesId}
+                          style={{
+                            padding: '7px 9px',
+                            borderRadius: 'var(--radius-sm)',
+                            border: cand.ready ? '1.5px solid var(--gold)' : '1px solid var(--border-color)',
+                            background: cand.ready ? 'rgba(245, 158, 11, 0.1)' : 'var(--bg-subtle)',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 9,
+                          }}
+                        >
+                          <PokemonSprite
+                            speciesId={cand.targetSpeciesId}
+                            num={cand.targetSpeciesNum}
+                            shiny={detailModalData.summary.shiny}
+                            pixel={isPixel}
+                            size={44}
+                          />
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                              <strong style={{ fontSize: 12.5 }}>{cand.targetNameCn}</strong>
+                              {cand.targetTypes.map((t, ti) => (
+                                <span
+                                  key={t}
+                                  className="type-pill"
+                                  style={{ background: TYPE_COLORS[t] || '#64748b', fontSize: 9.5, padding: '0 5px' }}
+                                >
+                                  {cand.targetTypesCn[ti] || TYPE_CN[t] || t}
+                                </span>
+                              ))}
+                            </div>
+                            <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+                              条件：{cand.conditionCn}
+                            </div>
+                          </div>
+                          {cand.ready && !detailModalData.inBattle && !isInActiveBattle && (
+                            <button
+                              type="button"
+                              className="btn btn-gold"
+                              disabled={detailModalBusy}
+                              style={{ padding: '4px 9px', fontSize: 11, flexShrink: 0 }}
+                              onClick={() => void handleEvolveFromDetail(cand)}
+                            >
+                              ✨ 进化
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* 6-Stat Real Values + Base / IV / EV Breakdown */}
                 <div className="card" style={{ padding: 12 }}>

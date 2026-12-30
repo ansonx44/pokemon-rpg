@@ -1483,6 +1483,17 @@ export function decideModdedOpponentAction(ctx: BattleAiContext): AiDecisionResu
   const profile = DIFFICULTY_PROFILES[ctx.difficulty] || DIFFICULTY_PROFILES.tactical;
   const req = p2.activeRequest as any;
   const availMoves = (req?.active?.[0]?.moves || []) as { id: string; disabled?: boolean }[];
+
+  // If locked into a two-turn charge/semi-invulnerable move, rampage move, or recharge turn,
+  // Showdown activeRequest exposes a single move slot and forbids switching/mechanics!
+  if (
+    (p2Act as any).volatiles?.['mustrecharge'] ||
+    (typeof (p2Act as any).getLockedMove === 'function' && (p2Act as any).getLockedMove()) ||
+    (req?.active?.[0]?.trapped && availMoves.length === 1)
+  ) {
+    return { choice: 'move 1', mechanic: 'none', intentNote: '跨回合锁定继续行动' };
+  }
+
   const usableIndices = availMoves.map((m, i) => (!m.disabled ? i : -1)).filter(i => i >= 0);
 
   if (usableIndices.length === 0) {

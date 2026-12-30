@@ -627,11 +627,30 @@ export const BUILTIN_AURAS: AuraSpec[] = [
   },
 ];
 
-export const BAG_ITEM_CATALOG: Record<string, { nameCn: string; category: 'ball' | 'medicine' | 'status' | 'key'; desc: string; price: number; ballRate?: number; healHp?: number; healPercent?: number; cureStatus?: boolean; cureStatuses?: string[]; revive?: boolean }> = {
+export type BagCatalogCategory = 'ball' | 'medicine' | 'status' | 'stone' | 'candy' | 'held' | 'key';
+
+export interface BagCatalogEntry {
+  nameCn: string;
+  category: BagCatalogCategory;
+  desc: string;
+  price: number;
+  ballRate?: number;
+  healHp?: number;
+  healPercent?: number;
+  cureStatus?: boolean;
+  cureStatuses?: string[];
+  revive?: boolean;
+  levelUp?: number;
+  evoStone?: boolean;
+  equippable?: boolean;
+  aliasesCn?: string[];
+}
+
+export const BAG_ITEM_CATALOG: Record<string, BagCatalogEntry> = {
   // === Full 28 Official Poké Balls (Rules aligned to each ball's LAST mainline appearance: Gen 9 / Gen 4 Park Ball) ===
-  pokeball: { nameCn: '精灵球', category: 'ball', desc: '标准精灵球（Gen 9：×1.0）', price: 200, ballRate: 1.0 },
+  pokeball: { nameCn: '精灵球', category: 'ball', desc: '标准精灵球（Gen 9：×1.0）', price: 200, ballRate: 1.0, aliasesCn: ['红白球', '普通精灵球'] },
   greatball: { nameCn: '超级球', category: 'ball', desc: '高性能球（Gen 9：×1.5）', price: 600, ballRate: 1.5 },
-  ultraball: { nameCn: '高级球', category: 'ball', desc: '顶级常规球（Gen 9：×2.0）', price: 1200, ballRate: 2.0 },
+  ultraball: { nameCn: '高级球', category: 'ball', desc: '顶级常规球（Gen 9：×2.0）', price: 1200, ballRate: 2.0, aliasesCn: ['嗨球'] },
   masterball: { nameCn: '大师球', category: 'ball', desc: '必定捕获任何野生宝可梦（Gen 9：必中）', price: 0, ballRate: 255 },
   quickball: { nameCn: '先机球', category: 'ball', desc: '第 1 回合投掷 ×5.0，第 2 回合起 ×1.0（Gen 9）', price: 1000, ballRate: 5.0 },
   duskball: { nameCn: '黑暗球', category: 'ball', desc: '夜晚或洞窟环境 ×3.0，否则 ×1.0（Gen 9）', price: 1000, ballRate: 3.0 },
@@ -642,7 +661,7 @@ export const BAG_ITEM_CATALOG: Record<string, { nameCn: string; category: 'ball'
   timerball: { nameCn: '计时球', category: 'ball', desc: '随回合递增 1 + (回合-1)×0.3，最高 ×4.0（Gen 9）', price: 1000, ballRate: 4.0 },
   nestball: { nameCn: '巢穴球', category: 'ball', desc: '目标 Lv.1~29 时 (41-等级)/10（最高 ×4.0），Lv.30+ 为 ×1.0（Gen 9）', price: 1000, ballRate: 4.0 },
   levelball: { nameCn: '等级球', category: 'ball', desc: '我方等级 > 目标 ×2.0｜≥2倍 ×4.0｜≥4倍 ×8.0（Gen 9）', price: 1500, ballRate: 8.0 },
-  loveball: { nameCn: '甜蜜球', category: 'ball', desc: '与我方场上同物种且异性时 ×8.0（Gen 9）', price: 1500, ballRate: 8.0 },
+  loveball: { nameCn: '甜蜜球', category: 'ball', desc: '与我方场上同物种且异性时 ×8.0（Gen 9）', price: 1500, ballRate: 8.0, aliasesCn: ['爱心球'] },
   fastball: { nameCn: '速度球', category: 'ball', desc: '目标速度种族值 ≥ 100 时 ×4.0（Gen 9）', price: 1500, ballRate: 4.0 },
   moonball: { nameCn: '月亮球', category: 'ball', desc: '月之石进化家族（尼多/皮皮/胖丁/向尾喵/食梦梦系）×4.0（Gen 9）', price: 1500, ballRate: 4.0 },
   heavyball: { nameCn: '沉重球', category: 'ball', desc: '按体重修正捕获率：<100kg -20｜100~200kg ±0｜200~300kg +20｜≥300kg +30（Gen 9）', price: 1500, ballRate: 1.0 },
@@ -657,29 +676,144 @@ export const BAG_ITEM_CATALOG: Record<string, { nameCn: string; category: 'ball'
   cherishball: { nameCn: '贵重球', category: 'ball', desc: '官方典藏绯红纪念球（Gen 9：×1.0）', price: 0, ballRate: 1.0 },
   parkball: { nameCn: '公园球', category: 'ball', desc: '伙伴公园特制球（最后出场 Gen 4：必定捕获）', price: 0, ballRate: 255 },
   strangeball: { nameCn: '奇异球', category: 'ball', desc: '跨时空传输特制球（Gen 9：×1.0）', price: 0, ballRate: 1.0 },
-  potion: { nameCn: '伤药', category: 'medicine', desc: '回复 30 点 HP', price: 200, healHp: 30 },
+
+  // === Medicine & Recovery Drinks / Berries ===
+  potion: { nameCn: '伤药', category: 'medicine', desc: '回复 30 点 HP', price: 200, healHp: 30, aliasesCn: ['普通伤药', '喷雾伤药'] },
   superpotion: { nameCn: '好伤药', category: 'medicine', desc: '回复 70 点 HP', price: 700, healHp: 70 },
-  hyperpotion: { nameCn: '厉害伤药', category: 'medicine', desc: '回复 160 点 HP', price: 1500, healHp: 160 },
-  maxpotion: { nameCn: '全满药', category: 'medicine', desc: '完全回复全部 HP', price: 2500, healPercent: 1 },
+  hyperpotion: { nameCn: '厉害伤药', category: 'medicine', desc: '回复 160 点 HP', price: 1500, healHp: 160, aliasesCn: ['高级伤药'] },
+  maxpotion: { nameCn: '全满药', category: 'medicine', desc: '完全回复全部 HP', price: 2500, healPercent: 1, aliasesCn: ['秘传之药'] },
   fullrestore: { nameCn: '全复药', category: 'medicine', desc: '回满全部 HP 并解除所有异常状态', price: 3000, healPercent: 1, cureStatus: true },
-  revive: { nameCn: '活力碎片', category: 'medicine', desc: '让濒死的宝可梦复活并恢复 50% HP', price: 2000, revive: true, healPercent: 0.5 },
-  maxrevive: { nameCn: '活力块', category: 'medicine', desc: '让濒死的宝可梦复活并回满全部 HP', price: 4000, revive: true, healPercent: 1 },
+  freshwater: { nameCn: '美味之水', category: 'medicine', desc: '清爽矿泉水，回复 30 点 HP', price: 200, healHp: 30, aliasesCn: ['美味水'] },
+  sodapop: { nameCn: '劲爽汽水', category: 'medicine', desc: '气泡十足的汽水，回复 50 点 HP', price: 300, healHp: 50 },
+  lemonade: { nameCn: '果汁牛奶', category: 'medicine', desc: '香甜柠檬饮，回复 70 点 HP', price: 350, healHp: 70 },
+  moomoomilk: { nameCn: '哞哞鲜奶', category: 'medicine', desc: '营养丰富的鲜奶，回复 100 点 HP', price: 500, healHp: 100, aliasesCn: ['哞哞牛奶'] },
+  revive: { nameCn: '活力碎片', category: 'medicine', desc: '让濒死的宝可梦复活并恢复 50% HP', price: 2000, revive: true, healPercent: 0.5, aliasesCn: ['元气碎片'] },
+  maxrevive: { nameCn: '活力块', category: 'medicine', desc: '让濒死的宝可梦复活并回满全部 HP', price: 4000, revive: true, healPercent: 1, aliasesCn: ['元气块'] },
   fullheal: { nameCn: '万灵药', category: 'status', desc: '解除全部异常状态', price: 600, cureStatus: true },
   antidote: { nameCn: '解毒药', category: 'status', desc: '解除中毒 / 剧毒状态', price: 200, cureStatus: true, cureStatuses: ['psn', 'tox'] },
-  paralyzeheal: { nameCn: '解麻药', category: 'status', desc: '解除麻痹状态', price: 200, cureStatus: true, cureStatuses: ['par'] },
-  burnheal: { nameCn: '灼伤药', category: 'status', desc: '解除灼伤状态', price: 250, cureStatus: true, cureStatuses: ['brn'] },
+  paralyzeheal: { nameCn: '解麻药', category: 'status', desc: '解除麻痹状态', price: 200, cureStatus: true, cureStatuses: ['par'], aliasesCn: ['麻痹治好'] },
+  burnheal: { nameCn: '灼伤药', category: 'status', desc: '解除灼伤状态', price: 250, cureStatus: true, cureStatuses: ['brn'], aliasesCn: ['烧伤药'] },
   iceheal: { nameCn: '解冻药', category: 'status', desc: '解除冰冻状态', price: 250, cureStatus: true, cureStatuses: ['frz'] },
   awakening: { nameCn: '解眠药', category: 'status', desc: '解除睡眠状态', price: 250, cureStatus: true, cureStatuses: ['slp'] },
-  oranberry: { nameCn: '橙橙果', category: 'medicine', desc: '野生常见树果，回复 25 点 HP', price: 50, healHp: 25 },
-  sitrusberry: { nameCn: '文柚果', category: 'medicine', desc: '回复 25% 最大 HP', price: 600, healPercent: 0.25 },
-  lumberry: { nameCn: '木子果', category: 'status', desc: '解除全部异常状态', price: 800, cureStatus: true },
+  oranberry: { nameCn: '橙橙果', category: 'medicine', desc: '回复 25 点 HP（也可携带）', price: 50, healHp: 25, equippable: true },
+  sitrusberry: { nameCn: '文柚果', category: 'medicine', desc: '回复 25% 最大 HP（也可携带）', price: 600, healPercent: 0.25, equippable: true },
+  lumberry: { nameCn: '木子果', category: 'status', desc: '解除全部异常状态（也可携带）', price: 800, cureStatus: true, equippable: true },
+
+  // === Growth Candy ===
+  rarecandy: { nameCn: '神奇糖果', category: 'candy', desc: '充满能量的糖果，让 1 只宝可梦立即提升 1 级', price: 4800, levelUp: 1 },
+
+  // === Evolution Stones & Linking Cord ===
+  firestone: { nameCn: '火之石', category: 'stone', desc: '能使特定宝可梦进化的火红石头', price: 3000, evoStone: true },
+  waterstone: { nameCn: '水之石', category: 'stone', desc: '能使特定宝可梦进化的澄蓝石头', price: 3000, evoStone: true },
+  thunderstone: { nameCn: '雷之石', category: 'stone', desc: '能使特定宝可梦进化的雷纹石头', price: 3000, evoStone: true },
+  leafstone: { nameCn: '叶之石', category: 'stone', desc: '能使特定宝可梦进化的翠绿石头', price: 3000, evoStone: true },
+  moonstone: { nameCn: '月之石', category: 'stone', desc: '如夜空般漆黑温润的进化之石', price: 3500, evoStone: true },
+  sunstone: { nameCn: '日之石', category: 'stone', desc: '如太阳般炽亮耀眼的进化之石', price: 3500, evoStone: true },
+  shinystone: { nameCn: '光之石', category: 'stone', desc: '散发出柔和辉光的进化之石', price: 4000, evoStone: true },
+  duskstone: { nameCn: '暗之石', category: 'stone', desc: '蕴含深邃暗影气息的进化之石', price: 4000, evoStone: true },
+  dawnstone: { nameCn: '觉醒之石', category: 'stone', desc: '如晨曦眼眸般清澈的进化之石（奇鲁莉安♂/雪童子♀等）', price: 4000, evoStone: true, aliasesCn: ['觉醒石'] },
+  icestone: { nameCn: '冰之石', category: 'stone', desc: '凝结雪花纹路的冰晶进化石', price: 4000, evoStone: true },
+  ovalstone: { nameCn: '浑圆之石', category: 'stone', desc: '好运蛋携带/使用后可进化为吉利蛋', price: 2500, evoStone: true, equippable: true },
+  linkingcord: { nameCn: '连接绳', category: 'stone', desc: '散发奇妙连接能量的绳索，单机可直接触发通信进化宝可梦进化', price: 3500, evoStone: true, aliasesCn: ['联系绳', '通信连接绳'] },
+
+  // === Battle & Breeding Held Items ===
+  leftovers: { nameCn: '吃剩的东西', category: 'held', desc: '携带后每回合末回复 1/16 最大 HP', price: 4800, equippable: true, aliasesCn: ['剩饭'] },
+  lifeorb: { nameCn: '生命宝珠', category: 'held', desc: '携带后招式威力 ×1.3，每次攻击损耗 1/10 HP', price: 5200, equippable: true, aliasesCn: ['命玉'] },
+  focussash: { nameCn: '气势披带', category: 'held', desc: '携带后满血遭遇致命一击时必定保留 1 点 HP', price: 3500, equippable: true, aliasesCn: ['气息腰带'] },
+  choiceband: { nameCn: '讲究头带', category: 'held', desc: '携带后物攻 ×1.5，但只能使用同一招式', price: 5000, equippable: true, aliasesCn: ['专爱头带'] },
+  choicespecs: { nameCn: '讲究眼镜', category: 'held', desc: '携带后特攻 ×1.5，但只能使用同一招式', price: 5000, equippable: true, aliasesCn: ['专爱眼镜'] },
+  choicescarf: { nameCn: '讲究围巾', category: 'held', desc: '携带后速度 ×1.5，但只能使用同一招式', price: 5000, equippable: true, aliasesCn: ['专爱围巾'] },
+  assaultvest: { nameCn: '突击背心', category: 'held', desc: '携带后特防 ×1.5，但无法使出变化招式', price: 4800, equippable: true },
+  expertbelt: { nameCn: '达人带', category: 'held', desc: '携带后效果绝佳招式威力 ×1.2', price: 4000, equippable: true },
+  rockyhelmet: { nameCn: '凸凸头盔', category: 'held', desc: '携带后受到接触类攻击时反弹对手 1/6 最大 HP', price: 4500, equippable: true },
+  eviolite: { nameCn: '进化奇石', category: 'held', desc: '尚未进化至最终形态的宝可梦携带后物防与特防 ×1.5', price: 4800, equippable: true, aliasesCn: ['辉石'] },
+  weaknesspolicy: { nameCn: '弱点保险', category: 'held', desc: '受到效果绝佳攻击时物攻与特攻大幅提升 +2 阶', price: 4000, equippable: true },
+  heavyboots: { nameCn: '厚底靴', category: 'held', desc: '携带后不受隐形岩、撒菱、黏黏网等入场钉影响', price: 4200, equippable: true },
+  luckyegg: { nameCn: '幸运蛋', category: 'held', desc: '携带后战斗获得的经验值 ×1.5', price: 4500, equippable: true },
+  soothebell: { nameCn: '安抚之铃', category: 'held', desc: '携带后获得的亲密度成长翻倍', price: 2500, equippable: true },
+  destinyknot: { nameCn: '红线', category: 'held', desc: '培育屋亲本携带时子代必遗传 5 项个体值', price: 3000, equippable: true },
+  everstone: { nameCn: '不变之石', category: 'held', desc: '携带期间抑制自动升级进化；培育屋 100% 遗传性格', price: 2000, equippable: true },
+  mirrorherb: { nameCn: '模仿香草', category: 'held', desc: '复制对手能力提升；可用于后天特训领悟遗传招式', price: 3200, equippable: true },
+  charcoal: { nameCn: '木炭', category: 'held', desc: '携带后火属性招式威力 ×1.2', price: 2000, equippable: true },
+  mysticwater: { nameCn: '神秘水滴', category: 'held', desc: '携带后水属性招式威力 ×1.2', price: 2000, equippable: true },
+  miracleseed: { nameCn: '奇迹种子', category: 'held', desc: '携带后草属性招式威力 ×1.2', price: 2000, equippable: true },
+  magnet: { nameCn: '磁铁', category: 'held', desc: '携带后电属性招式威力 ×1.2', price: 2000, equippable: true },
+  nevermeltice: { nameCn: '不融冰', category: 'held', desc: '携带后冰属性招式威力 ×1.2', price: 2000, equippable: true },
+  blackbelt: { nameCn: '黑带', category: 'held', desc: '携带后格斗属性招式威力 ×1.2', price: 2000, equippable: true },
+  poisonbarb: { nameCn: '毒针', category: 'held', desc: '携带后毒属性招式威力 ×1.2', price: 2000, equippable: true },
+  softsand: { nameCn: '柔软沙子', category: 'held', desc: '携带后地面属性招式威力 ×1.2', price: 2000, equippable: true },
+  sharpbeak: { nameCn: '锐利鸟嘴', category: 'held', desc: '携带后飞行属性招式威力 ×1.2', price: 2000, equippable: true },
+  twistedspoon: { nameCn: '弯曲的汤匙', category: 'held', desc: '携带后超能力属性招式威力 ×1.2', price: 2000, equippable: true },
+  silverpowder: { nameCn: '银粉', category: 'held', desc: '携带后虫属性招式威力 ×1.2', price: 2000, equippable: true },
+  hardstone: { nameCn: '硬石头', category: 'held', desc: '携带后岩石属性招式威力 ×1.2', price: 2000, equippable: true },
+  spelltag: { nameCn: '诅咒之符', category: 'held', desc: '携带后幽灵属性招式威力 ×1.2', price: 2000, equippable: true },
+  dragonfang: { nameCn: '龙之牙', category: 'held', desc: '携带后龙属性招式威力 ×1.2', price: 2000, equippable: true },
+  blackglasses: { nameCn: '黑色眼镜', category: 'held', desc: '携带后恶属性招式威力 ×1.2', price: 2000, equippable: true },
+  metalcoat: { nameCn: '金属膜', category: 'held', desc: '携带后钢属性招式威力 ×1.2；也可用于飞天螳螂/大岩蛇进化', price: 2500, equippable: true, evoStone: true },
+  silkscarf: { nameCn: '丝绸围巾', category: 'held', desc: '携带后一般属性招式威力 ×1.2', price: 2000, equippable: true },
+  kingsrock: { nameCn: '王者之证', category: 'held', desc: '携带攻击偶发畏缩；也可用于蚊香君/呆呆兽进化', price: 3000, equippable: true, evoStone: true },
+  dragonscale: { nameCn: '龙之鳞片', category: 'held', desc: '海刺龙进化为刺龙王所需的稀有鳞片', price: 3000, equippable: true, evoStone: true },
+  electirizer: { nameCn: '电力增幅器', category: 'held', desc: '电击兽进化为电击魔兽所需的增幅装置', price: 3000, equippable: true, evoStone: true },
+  magmarizer: { nameCn: '熔岩增幅器', category: 'held', desc: '鸭嘴火兽进化为鸭嘴炎兽所需的增幅装置', price: 3000, equippable: true, evoStone: true },
+  protector: { nameCn: '护具', category: 'held', desc: '钻角犀兽进化为超甲狂犀所需的坚固护具', price: 3000, equippable: true, evoStone: true },
+  reapercloth: { nameCn: '灵界之布', category: 'held', desc: '彷徨夜灵进化为黑夜魔灵所需的古老布匹', price: 3000, equippable: true, evoStone: true },
+  razorfang: { nameCn: '锐利之牙', category: 'held', desc: '天蝎夜晚进化为天蝎王所需的利齿', price: 3000, equippable: true, evoStone: true },
+  razorclaw: { nameCn: '锐利之爪', category: 'held', desc: '狃拉进化为玛狃拉所需的利爪；携带提高要害率', price: 3000, equippable: true, evoStone: true },
+  prismscale: { nameCn: '美丽鳞片', category: 'held', desc: '丑丑鱼进化为美纳斯所需的虹彩鳞片', price: 3000, equippable: true, evoStone: true },
+
+  // === Key Devices & Battle Mechanic Gear ===
   phone: { nameCn: '手机', category: 'key', desc: '内置正辉宝可梦寄放系统与全地区地图', price: 0 },
   pokedex_device: { nameCn: '宝可梦图鉴', category: 'key', desc: '记录全国各地宝可梦生态与招式资料', price: 0 },
-  megaring: { nameCn: 'Mega手镯', category: 'key', desc: '蕴含钥石，可在战斗中触发超级进化', price: 0 },
-  zpowerring: { nameCn: 'Z强力手环', category: 'key', desc: '可释放威力惊人的 Z 招式', price: 0 },
-  dynamaxband: { nameCn: '极巨腕带', category: 'key', desc: '凝聚伽勒尔粒子，让宝可梦极巨化 3 回合', price: 0 },
+  megaring: { nameCn: 'Mega手镯', category: 'key', desc: '蕴含钥石，可在战斗中触发超级进化', price: 0, aliasesCn: ['超级手环', '钥石', 'Mega手环'] },
+  zpowerring: { nameCn: 'Z强力手环', category: 'key', desc: '可释放威力惊人的 Z 招式', price: 0, aliasesCn: ['Z手环'] },
+  dynamaxband: { nameCn: '极巨腕带', category: 'key', desc: '凝聚伽勒尔粒子，让宝可梦极巨化 3 回合', price: 0, aliasesCn: ['极巨手环'] },
   teraorb: { nameCn: '太晶珠', category: 'key', desc: '将宝可梦转化为任意指定太晶属性', price: 0 },
 };
+
+const BAG_CN_TO_ID_LOOKUP: Record<string, string> = (() => {
+  const map: Record<string, string> = {};
+  for (const [id, meta] of Object.entries(BAG_ITEM_CATALOG)) {
+    map[id.toLowerCase()] = id;
+    map[meta.nameCn] = id;
+    for (const al of meta.aliasesCn || []) {
+      map[al] = id;
+      map[al.toLowerCase()] = id;
+    }
+  }
+  return map;
+})();
+
+/**
+ * Normalize any bag item key (English slug, Chinese name from AI `<state_patch>`, or alias)
+ * to its canonical `BAG_ITEM_CATALOG` ID when recognized, so story items & battle bag stay 100% unified!
+ */
+export function normalizeBagItemKey(rawKey: string): string {
+  const trimmed = String(rawKey || '').trim();
+  if (!trimmed) return '';
+  if (BAG_ITEM_CATALOG[trimmed]) return trimmed;
+  const low = trimmed.toLowerCase().replace(/[\s_-]+/g, '');
+  if (BAG_ITEM_CATALOG[low]) return low;
+  if (BAG_CN_TO_ID_LOOKUP[trimmed]) return BAG_CN_TO_ID_LOOKUP[trimmed];
+  if (BAG_CN_TO_ID_LOOKUP[low]) return BAG_CN_TO_ID_LOOKUP[low];
+  return trimmed;
+}
+
+/**
+ * Merge duplicate English/Chinese keys inside a bag record (e.g. `{"伤药": 2, "potion": 3}` -> `{"potion": 5}`)
+ * while dropping zero/negative entries cleanly.
+ */
+export function consolidateBagRecord(bag: Record<string, number> | undefined | null): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!bag || typeof bag !== 'object') return out;
+  for (const [rawKey, rawVal] of Object.entries(bag)) {
+    const count = Math.floor(Number(rawVal) || 0);
+    if (count <= 0) continue;
+    const key = normalizeBagItemKey(rawKey);
+    if (!key) continue;
+    out[key] = (out[key] || 0) + count;
+  }
+  return out;
+}
 
 /**
  * Determine which of the 4 battle mechanics (Mega / Z-Move / Dynamax / Tera)

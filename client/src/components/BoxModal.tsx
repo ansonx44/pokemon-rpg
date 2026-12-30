@@ -46,6 +46,14 @@ export const BoxModal: React.FC<BoxModalProps> = ({
     [save.state.trainer.identity, save.state.trainer.origin],
   );
   const selfMonUid = idProfile.isPokemonSelf ? party[0]?.uid : undefined;
+  const alivePartyCount = useMemo(
+    () => party.filter(p => (p.currentHp ?? p.maxHp ?? 1) > 0).length,
+    [party],
+  );
+  const isLastAlivePartyMon = (mon: PokemonInstance): boolean => {
+    const monAlive = (mon.currentHp ?? mon.maxHp ?? 1) > 0;
+    return monAlive && alivePartyCount <= 1;
+  };
   const boxNames = useMemo(() => {
     const base =
       save.state.boxNames && save.state.boxNames.length > 0
@@ -185,12 +193,38 @@ export const BoxModal: React.FC<BoxModalProps> = ({
     }
     const mon = party.find(p => p.uid === partyUid);
     if (!mon) return;
+    if (isLastAlivePartyMon(mon)) {
+      showToast('随行队伍至少需要保留 1 只未濒死的可战斗宝可梦！请先治疗其他队员或使用「互换」。');
+      return;
+    }
     await runAction(
       () => api.depositToBox(save.id, partyUid, targetBox ?? activeBoxIdx, targetSlot),
       `已将 ${mon.nickname || mon.nameCn} 存入${idProfile.boxShortLabel}（HP 已自动回满并清除异常）！`,
     );
     setSelected({ zone: 'box', uid: partyUid });
     setMovingUid(null);
+  };
+
+  const handleMovePartyOrder = async (fromIdx: number, toIdx: number) => {
+    if (inBattle || busy) return;
+    if (toIdx < 0 || toIdx >= party.length || fromIdx === toIdx) return;
+    if (selfMonUid && (fromIdx === 0 || toIdx === 0)) {
+      showToast('主角自身固定在 1 号位，可调整 2~6 号位伙伴顺序！');
+      return;
+    }
+    const nextUids = party.map(p => p.uid);
+    const [moved] = nextUids.splice(fromIdx, 1);
+    nextUids.splice(toIdx, 0, moved);
+    await runAction(() => api.reorderParty(save.id, nextUids));
+  };
+
+  const handleSortPartyByLevel = async () => {
+    if (inBattle || busy || party.length < 2) return;
+    const pinnedFirst = selfMonUid ? party[0] : null;
+    const rest = pinnedFirst ? party.slice(1) : [...party];
+    rest.sort((a, b) => b.level - a.level);
+    const nextUids = (pinnedFirst ? [pinnedFirst, ...rest] : rest).map(p => p.uid);
+    await runAction(() => api.reorderParty(save.id, nextUids), '已按等级高低排序同行队伍！');
   };
 
   const handleWithdraw = async (boxUid: string) => {
@@ -249,10 +283,18 @@ export const BoxModal: React.FC<BoxModalProps> = ({
     }
     const mon = box.find(p => p.uid === boxUid);
     setReleaseConfirmUid(null);
-    await runAction(
-      () => api.releaseBoxPokemon(save.id, boxUid),
-      `已放生 ${mon?.nickname || mon?.nameCn || '宝可梦'}，祝它旅途顺利。`,
-    );
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await api.releaseBoxPokemon(save.id, boxUid);
+      onSaveUpdated(res.save);
+      const itemNote = res.returnedItemCn ? `（其携带的【${res.returnedItemCn}】已自动退回背包）` : '';
+      showToast(`已放生 ${mon?.nickname || mon?.nameCn || '宝可梦'}${itemNote}，祝它旅途顺利。`);
+    } catch (err: any) {
+      showToast(err?.message || String(err));
+    } finally {
+      setBusy(false);
+    }
     setSelected(null);
     setMovingUid(null);
   };
@@ -381,11 +423,25 @@ export const BoxModal: React.FC<BoxModalProps> = ({
         <div className="pc-box-layout">
           {/* LEFT: Current Party (6 Slots) */}
           <div className="card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 7 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
               <strong style={{ fontSize: 13 }}>
                 {idProfile.badgeEmblem} 当前{idProfile.partyTabLabel}（{party.length} / 6）
               </strong>
-              <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>点选可存入/互换</span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                {party.length >= 2 && !inBattle && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '1px 6px', fontSize: 10.5 }}
+                    disabled={busy}
+                    title="按等级从高到低排列随行队伍"
+                    onClick={handleSortPartyByLevel}
+                  >
+                    按等级排
+                  </button>
+                )}
+                <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>点选存取/调序</span>
+              </div>
             </div>
 
             {Array.from({ length: 6 }).map((_, slotIdx) => {
@@ -444,22 +500,59 @@ export const BoxModal: React.FC<BoxModalProps> = ({
                         style={{ width: `${hpPct}%` }}
                       />
                     </div>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 3, fontSize: 10.5, color: 'var(--text-muted)' }}>
-                      <span>{mon.maxHp ? `HP ${mon.currentHp ?? mon.maxHp}/${mon.maxHp}` : mon.abilityCn || mon.abilityId}</span>
-                      {canSwapWithSelectedBox && (
-                        <button
-                          type="button"
-                          className="btn btn-gold"
-                          style={{ padding: '1px 6px', fontSize: 10 }}
-                          disabled={busy}
-                          onClick={e => {
-                            e.stopPropagation();
-                            if (selected) handleSwap(mon.uid, selected.uid);
-                          }}
-                        >
-                          <ArrowLeftRight size={10} /> 互换
-                        </button>
-                      )}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 3, fontSize: 10.5, color: 'var(--text-muted)', gap: 4 }}>
+                      <span>
+                        {mon.maxHp ? `HP ${mon.currentHp ?? mon.maxHp}/${mon.maxHp}` : mon.abilityCn || mon.abilityId}
+                        {(mon.currentHp ?? mon.maxHp ?? 1) <= 0 ? (
+                          <strong style={{ color: 'var(--danger)', marginLeft: 4 }}>濒死</strong>
+                        ) : null}
+                      </span>
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        {!inBattle && party.length >= 2 && !isSelfSlot && (
+                          <>
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '0 4px', fontSize: 10, lineHeight: 1.3 }}
+                              disabled={busy || slotIdx === 0 || (Boolean(selfMonUid) && slotIdx === 1)}
+                              title="上移一位"
+                              onClick={e => {
+                                e.stopPropagation();
+                                void handleMovePartyOrder(slotIdx, slotIdx - 1);
+                              }}
+                            >
+                              ▲
+                            </button>
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '0 4px', fontSize: 10, lineHeight: 1.3 }}
+                              disabled={busy || slotIdx === party.length - 1}
+                              title="下移一位"
+                              onClick={e => {
+                                e.stopPropagation();
+                                void handleMovePartyOrder(slotIdx, slotIdx + 1);
+                              }}
+                            >
+                              ▼
+                            </button>
+                          </>
+                        )}
+                        {canSwapWithSelectedBox && (
+                          <button
+                            type="button"
+                            className="btn btn-gold"
+                            style={{ padding: '1px 6px', fontSize: 10 }}
+                            disabled={busy}
+                            onClick={e => {
+                              e.stopPropagation();
+                              if (selected) handleSwap(mon.uid, selected.uid);
+                            }}
+                          >
+                            <ArrowLeftRight size={10} /> 互换
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -558,7 +651,15 @@ export const BoxModal: React.FC<BoxModalProps> = ({
                 const mon = boxPlacement.byKey.get(`${activeBoxIdx}:${slotIdx}`);
                 const isSelected = Boolean(mon && selected?.zone === 'box' && selected.uid === mon.uid);
                 const isMovingTarget = Boolean(movingUid && (!mon || mon.uid !== movingUid));
-                const canDepositHere = Boolean(!mon && !inBattle && !movingUid && selected?.zone === 'party' && party.length > 1);
+                const canDepositHere = Boolean(
+                  !mon &&
+                  !inBattle &&
+                  !movingUid &&
+                  selected?.zone === 'party' &&
+                  selectedMon &&
+                  party.length > 1 &&
+                  !isLastAlivePartyMon(selectedMon),
+                );
 
                 return (
                   <div
@@ -658,17 +759,29 @@ export const BoxModal: React.FC<BoxModalProps> = ({
                       type="button"
                       className="btn btn-gold"
                       style={{ padding: '5px 10px', fontSize: 12 }}
-                      disabled={busy || inBattle || party.length <= 1 || (Boolean(selfMonUid) && selectedMon.uid === selfMonUid)}
+                      disabled={
+                        busy ||
+                        inBattle ||
+                        party.length <= 1 ||
+                        (Boolean(selfMonUid) && selectedMon.uid === selfMonUid) ||
+                        isLastAlivePartyMon(selectedMon)
+                      }
                       title={
                         selfMonUid && selectedMon.uid === selfMonUid
                           ? '主角自身（1 号位本体）不可存入盒子/巢穴'
                           : party.length <= 1
                             ? '队伍至少保留 1 只宝可梦'
-                            : `存入当前${idProfile.boxShortLabel}并自动回满 HP`
+                            : isLastAlivePartyMon(selectedMon)
+                              ? '随行队伍至少需要保留 1 只未濒死的可战斗宝可梦！'
+                              : `存入当前${idProfile.boxShortLabel}并自动回满 HP`
                       }
                       onClick={() => handleDeposit(selectedMon.uid, activeBoxIdx)}
                     >
-                      {selfMonUid && selectedMon.uid === selfMonUid ? '🔒 本体不可存入' : `📦 存入${idProfile.boxShortLabel}（回满HP）`}
+                      {selfMonUid && selectedMon.uid === selfMonUid
+                        ? '🔒 本体不可存入'
+                        : isLastAlivePartyMon(selectedMon)
+                          ? '🔒 唯一存活不可存入'
+                          : `📦 存入${idProfile.boxShortLabel}（回满HP）`}
                     </button>
                   ) : (
                     <>

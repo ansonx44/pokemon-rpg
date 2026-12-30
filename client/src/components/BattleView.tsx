@@ -88,6 +88,7 @@ export const BattleView: React.FC = () => {
   const [isOpeningIntro, setIsOpeningIntro] = useState(false);
   const [displayHp, setDisplayHp] = useState<{ p1?: number; p1Max?: number; p2?: number; p2Max?: number }>({});
   const [displayHpByUid, setDisplayHpByUid] = useState<Record<string, { hp: number; maxHp: number; fainted?: boolean }>>({});
+  const [displaySemiByUid, setDisplaySemiByUid] = useState<Record<string, BattleTurnStep['semiInvulnerable'] | null>>({});
   const [displayMon, setDisplayMon] = useState<{ p1?: ActiveMonView; p2?: ActiveMonView }>({});
   const [displaySlots, setDisplaySlots] = useState<{ player?: ActiveMonView[]; opponent?: ActiveMonView[] }>({});
   const [fieldRulesExpanded, setFieldRulesExpanded] = useState(false);
@@ -221,6 +222,14 @@ export const BattleView: React.FC = () => {
       if (step.hpByUid) {
         setDisplayHpByUid(prev => ({ ...prev, ...step.hpByUid }));
       }
+      if (step.semiInvulnerable && step.actorUid) {
+        const uid = step.actorUid;
+        const val = step.semiInvulnerable === 'clear' ? null : step.semiInvulnerable;
+        setDisplaySemiByUid(prev => ({ ...prev, [uid]: val }));
+      } else if (step.kind === 'faint' && step.targetUid) {
+        const uid = step.targetUid;
+        setDisplaySemiByUid(prev => ({ ...prev, [uid]: null }));
+      }
     }
     const baseDelay = SPEED_MS[speed];
     const stepDelay =
@@ -250,6 +259,7 @@ export const BattleView: React.FC = () => {
         setIsOpeningIntro(false);
         setDisplayHp({});
         setDisplayHpByUid({});
+        setDisplaySemiByUid({});
         setDisplayMon({});
         setDisplaySlots({});
       }
@@ -267,6 +277,7 @@ export const BattleView: React.FC = () => {
     setIsOpeningIntro(false);
     setDisplayHp({});
     setDisplayHpByUid({});
+    setDisplaySemiByUid({});
     setDisplayMon({});
     setDisplaySlots({});
   };
@@ -306,6 +317,7 @@ export const BattleView: React.FC = () => {
     const prevP2Hp = battle.opponentActive.hp;
     const prevP2Max = battle.opponentActive.maxHp;
     const preTurnHpByUid: Record<string, { hp: number; maxHp: number; fainted?: boolean }> = {};
+    const preTurnSemiByUid: Record<string, BattleTurnStep['semiInvulnerable'] | null> = {};
     for (const m of [
       battle.playerActive,
       battle.opponentActive,
@@ -314,6 +326,7 @@ export const BattleView: React.FC = () => {
     ]) {
       if (m?.uid) {
         preTurnHpByUid[m.uid] = { hp: m.hp, maxHp: m.maxHp, fainted: m.fainted };
+        preTurnSemiByUid[m.uid] = m.semiInvulnerable || null;
       }
     }
 
@@ -339,12 +352,14 @@ export const BattleView: React.FC = () => {
         setDisplaySlots({ player: prevPSlots, opponent: prevOSlots });
         setDisplayHp({ p1: prevP1Hp, p1Max: prevP1Max, p2: prevP2Hp, p2Max: prevP2Max });
         setDisplayHpByUid(preTurnHpByUid);
+        setDisplaySemiByUid(preTurnSemiByUid);
         setPlaybackQueue(next.turnEvents);
         setPlaybackIdx(0);
       } else {
         setIsOpeningIntro(false);
         setDisplayHp({});
         setDisplayHpByUid({});
+        setDisplaySemiByUid({});
         setDisplayMon({});
         setDisplaySlots({});
       }
@@ -363,6 +378,29 @@ export const BattleView: React.FC = () => {
       setBusy(false);
       setJudgingPhysics(false);
     }
+  };
+
+  const getEffectiveSemiState = (mon: ActiveMonView): 'underground' | 'sky' | 'water' | 'shadow' | 'charging' | null => {
+    if (mon.fainted) return null;
+    if (isPlaying && mon.uid in displaySemiByUid) {
+      const s = displaySemiByUid[mon.uid];
+      return s && s !== 'clear' ? s : null;
+    }
+    if (mon.semiInvulnerable) return mon.semiInvulnerable;
+    if (mon.lockedMoveState?.kind === 'charging') return 'charging';
+    return null;
+  };
+
+  const renderSemiOverlay = (mon: ActiveMonView) => {
+    const semi = getEffectiveSemiState(mon);
+    if (!semi || semi === 'charging') return null;
+    const labels: Record<'underground' | 'sky' | 'water' | 'shadow', string> = {
+      underground: '🕳️ 潜伏地下',
+      sky: '☁️ 飞翔高空',
+      water: '🌊 潜入水底',
+      shadow: '👻 隐入暗影',
+    };
+    return <div className={`semi-invuln-badge ${semi}`}>{labels[semi]}</div>;
   };
 
   const renderMonHud = (mon: ActiveMonView, sideLabel: string, side: 'player' | 'opponent', useLiveDisplayHp = true) => {
@@ -396,6 +434,18 @@ export const BattleView: React.FC = () => {
                 太晶·{TYPE_CN[mon.terastallized] || mon.terastallized}
               </span>
             )}
+            {(() => {
+              const semi = getEffectiveSemiState(mon);
+              if (semi === 'underground') return <span className="tag-badge" style={{ background: '#b45309', color: '#fff' }}>🕳️地下</span>;
+              if (semi === 'sky') return <span className="tag-badge" style={{ background: '#0284c7', color: '#fff' }}>☁️高空</span>;
+              if (semi === 'water') return <span className="tag-badge" style={{ background: '#0369a1', color: '#fff' }}>🌊水底</span>;
+              if (semi === 'shadow') return <span className="tag-badge" style={{ background: '#7e22ce', color: '#fff' }}>👻暗影</span>;
+              if (semi === 'charging') return <span className="tag-badge" style={{ background: '#d97706', color: '#fff' }}>⚡蓄力</span>;
+              if (!isPlaying && mon.lockedMoveState?.kind === 'recharge') {
+                return <span className="tag-badge" style={{ background: '#64748b', color: '#fff' }}>💤僵直</span>;
+              }
+              return null;
+            })()}
           </div>
           <span style={{ fontWeight: 800, fontSize: 12, flexShrink: 0 }}>Lv.{mon.level}</span>
         </div>
@@ -532,7 +582,7 @@ export const BattleView: React.FC = () => {
         : activeStep?.kind === 'faint' && activeStep.targetSide === 'player'
           ? 'anim-faint-drop'
           : activeStep?.kind === 'switch' && activeStep.actorSide === 'player'
-            ? (activeStep.isWildEntry ? 'anim-wild-entry' : 'anim-ball-sendout-mon')
+            ? (activeStep.isForcedDrag ? 'anim-forced-drag' : activeStep.isWildEntry ? 'anim-wild-entry' : 'anim-ball-sendout-mon')
             : activeStep?.kind === 'item_use'
               ? 'anim-heal-glow'
               : (activeStep?.kind === 'mechanic' || activeStep?.kind === 'bond') && activeStep.actorSide === 'player'
@@ -547,7 +597,7 @@ export const BattleView: React.FC = () => {
         : activeStep?.kind === 'faint' && activeStep.targetSide === 'opponent'
           ? 'anim-faint-drop'
           : activeStep?.kind === 'switch' && activeStep.actorSide === 'opponent'
-            ? (activeStep.isWildEntry ? 'anim-wild-entry' : 'anim-ball-sendout-mon')
+            ? (activeStep.isForcedDrag ? 'anim-forced-drag' : activeStep.isWildEntry ? 'anim-wild-entry' : 'anim-ball-sendout-mon')
             : activeStep?.kind === 'mechanic' && activeStep.actorSide === 'opponent'
               ? 'anim-mega-glow'
               : '';
@@ -592,6 +642,8 @@ export const BattleView: React.FC = () => {
     if (mon.isMega) cls.push('sprite-is-mega');
     if (mon.isDynamax) cls.push('sprite-is-dynamax');
     if (mon.terastallized) cls.push('sprite-is-tera');
+    const semi = getEffectiveSemiState(mon);
+    if (semi) cls.push(`sprite-semi-${semi}`);
     return cls.join(' ');
   };
 
@@ -665,7 +717,8 @@ export const BattleView: React.FC = () => {
       activeStep?.kind !== 'switch' ||
       activeStep.actorSide !== side ||
       (activeStep.actorSlot ?? 0) !== slotIdx ||
-      activeStep.isWildEntry
+      activeStep.isWildEntry ||
+      activeStep.isForcedDrag
     ) {
       return null;
     }
@@ -900,6 +953,7 @@ export const BattleView: React.FC = () => {
                         {renderMechanicOverlay('opponent', sIdx)}
                         {renderSendoutOverlay('opponent', sIdx, slotMon.ballId)}
                         {renderPokeballOverlay(sIdx)}
+                        {renderSemiOverlay(slotMon)}
                         {!shouldHideOppSlot(sIdx) && !isPendingOpeningEntry('opponent', sIdx) && (
                           <PokemonSprite
                             speciesId={slotMon.speciesId}
@@ -963,6 +1017,7 @@ export const BattleView: React.FC = () => {
                         )}
                         {renderMechanicOverlay('player', sIdx)}
                         {renderSendoutOverlay('player', sIdx, slotMon.ballId)}
+                        {renderSemiOverlay(slotMon)}
                         {!isPendingOpeningEntry('player', sIdx) && (
                         <PokemonSprite
                           speciesId={slotMon.speciesId}
@@ -1005,6 +1060,7 @@ export const BattleView: React.FC = () => {
                   {renderMechanicOverlay('opponent', 0)}
                   {renderSendoutOverlay('opponent', 0, oMon.ballId)}
                   {renderPokeballOverlay(0)}
+                  {renderSemiOverlay(oMon)}
                   {!shouldHideOppSlot(0) && !isPendingOpeningEntry('opponent', 0) && (
                     <PokemonSprite
                       speciesId={oMon.speciesId}
@@ -1037,6 +1093,7 @@ export const BattleView: React.FC = () => {
                   )}
                   {renderMechanicOverlay('player', 0)}
                   {renderSendoutOverlay('player', 0, pMon.ballId)}
+                  {renderSemiOverlay(pMon)}
                   {!isPendingOpeningEntry('player', 0) && (
                   <PokemonSprite
                     speciesId={pMon.speciesId}
@@ -1127,14 +1184,31 @@ export const BattleView: React.FC = () => {
                 </button>
                 <button
                   className={`btn ${subMenu === 'switch' ? 'btn-primary' : ''}`}
-                  disabled={isPlaying}
+                  disabled={
+                    isPlaying ||
+                    (!isDoubles &&
+                      !battle.awaitingForceSwitch &&
+                      !battle.awaitingShiftSwitch &&
+                      Boolean(pMon.lockedMoveState || pMon.trapped))
+                  }
+                  title={
+                    !isDoubles && (pMon.lockedMoveState || pMon.trapped)
+                      ? '当前宝可梦处于跨回合招式锁定或被束缚状态，无法换人！'
+                      : undefined
+                  }
                   onClick={() => setSubMenu('switch')}
                 >
                   <RefreshCw size={14} /> 宝可梦 ({battle.playerBench.filter(m => !m.fainted).length}/{battle.playerBench.length})
                 </button>
                 <button
                   className={`btn ${subMenu === 'bag' ? 'btn-primary' : ''}`}
-                  disabled={battle.awaitingForceSwitch || Boolean(battle.awaitingShiftSwitch) || isPlaying}
+                  disabled={
+                    battle.awaitingForceSwitch ||
+                    Boolean(battle.awaitingShiftSwitch) ||
+                    isPlaying ||
+                    (!isDoubles && Boolean(pMon.lockedMoveState))
+                  }
+                  title={!isDoubles && pMon.lockedMoveState ? '跨回合招式动作进行中，本回合必须先完成当前锁定动作！' : undefined}
                   onClick={() => {
                     setItemTargetSlot(pMon.slot);
                     setSubMenu('bag');
@@ -1372,8 +1446,53 @@ export const BattleView: React.FC = () => {
                   </div>
                 )}
 
+                {cmdMon.lockedMoveState && (
+                  <div
+                    style={{
+                      padding: '9px 12px',
+                      borderRadius: 'var(--radius-sm)',
+                      border: '1.5px solid var(--gold)',
+                      background: 'rgba(245, 158, 11, 0.14)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      gap: 8,
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <span style={{ fontWeight: 800 }}>
+                      {cmdMon.lockedMoveState.kind === 'recharge'
+                        ? `💤 【反作用力僵直】${cmdMon.nameCn} 上回合消耗过大，本回合无法行动，必须休息恢复！`
+                        : `🔒 【跨回合招式锁定】${cmdMon.nameCn} 正在持续施展【${cmdMon.lockedMoveState.moveCn}】，本回合锁定继续出招且不可换下！`}
+                    </span>
+                    {cmdMon.lockedMoveState.kind === 'recharge' && (
+                      <button
+                        type="button"
+                        className="btn btn-gold"
+                        disabled={busy || isPlaying}
+                        style={{ padding: '5px 12px', fontSize: 12 }}
+                        onClick={() => {
+                          if (isDoubles) {
+                            submitDoublesSlotAction({ slot: doublesCursor, type: 'move', moveIndex: 0 });
+                          } else {
+                            doAction({ type: 'move', moveIndex: 0, enableEnemyPhysics });
+                          }
+                        }}
+                      >
+                        💤 执行僵直恢复回合
+                      </button>
+                    )}
+                  </div>
+                )}
+
                 <div className="moves-grid">
                   {cmdMon.moves.map((mv, idx) => {
+                    const isLockedChoice = Boolean(
+                      cmdMon.lockedMoveState &&
+                      cmdMon.lockedMoveState.kind !== 'recharge' &&
+                      !mv.disabled,
+                    );
                     const effBadge =
                       mv.effectiveness === undefined
                         ? null
@@ -1390,7 +1509,7 @@ export const BattleView: React.FC = () => {
                     return (
                       <button
                         key={mv.id + idx}
-                        className="move-btn"
+                        className={`move-btn ${isLockedChoice ? 'is-locked-move' : ''}`}
                         disabled={busy || isPlaying || mv.disabled}
                         onClick={() => {
                           if (isDoubles) {
@@ -1417,7 +1536,10 @@ export const BattleView: React.FC = () => {
                         }}
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                          <span style={{ fontWeight: 900, fontSize: 14 }}>{mv.nameCn}</span>
+                          <span style={{ fontWeight: 900, fontSize: 14 }}>
+                            {isLockedChoice ? '🔒 续发：' : ''}
+                            {mv.nameCn}
+                          </span>
                           <div style={{ display: 'flex', gap: 4 }}>
                             <span className="type-pill" style={{ background: TYPE_COLORS[mv.type] || '#64748b' }}>
                               {mv.typeCn}
@@ -1454,7 +1576,15 @@ export const BattleView: React.FC = () => {
                       key={mon.uid}
                       className="btn"
                       style={{ justifyContent: 'flex-start', padding: 10, textAlign: 'left' }}
-                      disabled={busy || isPlaying || mon.fainted || isCurrent}
+                      disabled={
+                        busy ||
+                        isPlaying ||
+                        mon.fainted ||
+                        isCurrent ||
+                        (isDoubles &&
+                          !battle.awaitingForceSwitch &&
+                          Boolean(cmdMon.lockedMoveState || cmdMon.trapped))
+                      }
                       onClick={() => {
                         if (battle.awaitingShiftSwitch) {
                           doAction({ type: 'shift_switch', switchIndex: idx });

@@ -104,6 +104,27 @@ const CORE_CN_TO_SLUG: Record<string, string> = {
   '觉醒之石': 'dawnstone',
   '王者之证': 'kingsrock',
   '金属膜': 'metalcoat',
+  '连接绳': 'linkingcord',
+  '联系绳': 'linkingcord',
+  '不变之石': 'everstone',
+  '红线': 'destinyknot',
+  '幸运蛋': 'luckyegg',
+  '强力香草': 'powerherb',
+  '白色香草': 'whiteherb',
+  '心灵香草': 'mentalherb',
+  '弱点保险': 'weaknesspolicy',
+  '气球': 'airballoon',
+  '火焰宝珠': 'flameorb',
+  '剧毒宝珠': 'toxicorb',
+  '光之黏土': 'lightclay',
+  '达人带': 'expertbelt',
+  '护具': 'protector',
+  '电力增幅器': 'electirizer',
+  '熔岩增幅器': 'magmarizer',
+  '灵界之布': 'reapercloth',
+  '美丽鳞片': 'prismscale',
+  '锐利之爪': 'razorclaw',
+  '锐利之牙': 'razorfang',
 };
 
 const CORE_KEBAB_OVERRIDES: Record<string, string> = {
@@ -144,6 +165,36 @@ const CORE_KEBAB_OVERRIDES: Record<string, string> = {
   heavydutyboots: 'heavy-duty-boots',
   rockyhelmet: 'rocky-helmet',
   rarecandy: 'rare-candy',
+  linkingcord: 'linking-cord',
+  luckyegg: 'lucky-egg',
+  soothebell: 'soothe-bell',
+  destinyknot: 'destiny-knot',
+  powerherb: 'power-herb',
+  whiteherb: 'white-herb',
+  mentalherb: 'mental-herb',
+  weaknesspolicy: 'weakness-policy',
+  airballoon: 'air-balloon',
+  flameorb: 'flame-orb',
+  toxicorb: 'toxic-orb',
+  lightclay: 'light-clay',
+  expertbelt: 'expert-belt',
+  kingsrock: 'kings-rock',
+  metalcoat: 'metal-coat',
+  reapercloth: 'reaper-cloth',
+  prismscale: 'prism-scale',
+  razorclaw: 'razor-claw',
+  razorfang: 'razor-fang',
+  firestone: 'fire-stone',
+  waterstone: 'water-stone',
+  thunderstone: 'thunder-stone',
+  leafstone: 'leaf-stone',
+  moonstone: 'moon-stone',
+  sunstone: 'sun-stone',
+  icestone: 'ice-stone',
+  shinystone: 'shiny-stone',
+  duskstone: 'dusk-stone',
+  dawnstone: 'dawn-stone',
+  ovalstone: 'oval-stone',
   megaring: 'mega-ring',
   zring: 'z-ring',
   dynamaxband: 'dynamax-band',
@@ -177,17 +228,51 @@ export function getItemCategoryCn(nameCn: string, itemId?: string): string {
   const n = (nameCn || '').trim();
   if (/技能机|招式学习器|招式记录|^TM|^TR/i.test(n)) return '招式学习器';
   if (SPECIAL_ITEM_UI_PATH[n]) return '重要物品';
-  if (cachedMeta?.categories?.[n]) return cachedMeta.categories[n];
   if (itemId) {
     const id = itemId.toLowerCase();
-    if (id.endsWith('ball')) return '精灵球';
-    if (id.includes('potion') || id.includes('restore') || id.includes('revive') || id.includes('heal')) return '回复';
+    if (id.endsWith('ball') && id !== 'lightball' && id !== 'ironball' && id !== 'airballoon') return '精灵球';
+    if (
+      id.includes('potion') ||
+      id.includes('restore') ||
+      id.includes('revive') ||
+      id.includes('heal') ||
+      id === 'antidote' ||
+      id === 'awakening' ||
+      id === 'freshwater' ||
+      id === 'sodapop' ||
+      id === 'lemonade' ||
+      id === 'moomoomilk' ||
+      id === 'rarecandy'
+    ) {
+      return '回复';
+    }
     if (id.endsWith('berry')) return '树果';
+    if (id.endsWith('stone') && id !== 'everstone' && id !== 'hardstone' || id === 'linkingcord') return '道具';
+    if (
+      id === 'leftovers' ||
+      id === 'lifeorb' ||
+      id === 'focussash' ||
+      id.startsWith('choice') ||
+      id === 'assaultvest' ||
+      id === 'heavydutyboots' ||
+      id === 'rockyhelmet' ||
+      id === 'eviolite' ||
+      id === 'weaknesspolicy' ||
+      id === 'airballoon' ||
+      id === 'flameorb' ||
+      id === 'toxicorb' ||
+      id === 'expertbelt' ||
+      id === 'lightclay' ||
+      id.endsWith('herb')
+    ) {
+      return '战斗道具';
+    }
     if (id.includes('megaring') || id.includes('zring') || id.includes('dynamax') || id.includes('teraorb')) return '重要物品';
   }
-  if (n.endsWith('球')) return '精灵球';
+  if (cachedMeta?.categories?.[n]) return cachedMeta.categories[n];
+  if (n.endsWith('球') && n !== '气球' && n !== '电气球' && n !== '黑色铁球') return '精灵球';
   if (n.endsWith('果')) return '树果';
-  if (/伤药|药|活力|牛奶|汽水|之水/.test(n)) return '回复';
+  if (/伤药|药|活力|牛奶|汽水|之水|神奇糖果/.test(n)) return '回复';
   if (/手环|手镯|腕带|太晶珠|钥石|手机|图鉴|徽章|钥匙/.test(n)) return '重要物品';
   return '道具';
 }

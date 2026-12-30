@@ -33,12 +33,15 @@ import {
   BATTLE_AI_DIFFICULTY_META,
   DYNAMIC_FIELDS,
   TYPE_CN,
+  consolidateBagRecord,
   getPartnerTierByCommandLevel,
   getTypeEffectiveness,
   getUnlockedMechanicsFromBag,
+  normalizeBagItemKey,
 } from '../../shared/constants';
 import { store } from '../data/store';
 import { diyRegistry } from '../data/diy-registry';
+import { getEvolutionCandidates } from '../pokemon/evolution-service';
 import { formatBoostsCn, pickEnemyTacticForTurn } from './physics-judge';
 import { ensureLearnedMoves, getNewlyUnlockedLevelUpMoves } from './move-pool';
 import { rollD100 } from '../dice';
@@ -381,15 +384,22 @@ export class ModdedPokemonBattle {
     }
     this.field = DYNAMIC_FIELDS[config.fieldId] || DYNAMIC_FIELDS.standard;
     this.playerVitality = config.playerVitality;
-    this.bagItems = { ...(config.bagItems || {}) };
+    this.bagItems = consolidateBagRecord(config.bagItems || {});
     this.enemyTactics = Array.isArray(config.enemyTactics)
       ? config.enemyTactics.map(t => ({ ...t, usedCount: t.usedCount || 0 }))
       : [];
 
-    // Use authentic 2v2 doubles when requested and both sides have >= 2 Pokémon
+    // Canonical Pokémon Lead Rule: Fainted party Pokémon (currentHp <= 0) must NEVER lead or magically revive!
+    // Alive party Pokémon lead in their original order; fainted members stay on the bench at 0 HP (revivable via Revive!).
+    const alivePlayerTeam = config.playerTeam.filter(p => p.currentHp === undefined || p.currentHp > 0);
+    const faintedPlayerTeam = config.playerTeam.filter(p => p.currentHp !== undefined && p.currentHp <= 0);
+    const orderedPlayerTeam =
+      alivePlayerTeam.length > 0 ? [...alivePlayerTeam, ...faintedPlayerTeam] : [...config.playerTeam];
+
+    // Use authentic 2v2 doubles when requested and both sides have >= 2 ALIVE Pokémon
     const wantsDoubles =
       config.format === 'doubles' &&
-      config.playerTeam.length >= 2 &&
+      alivePlayerTeam.length >= 2 &&
       config.opponentTeam.length >= 2;
     this.effectiveFormat = wantsDoubles ? 'doubles' : 'singles';
 
@@ -400,14 +410,14 @@ export class ModdedPokemonBattle {
         : 'gen9nationaldexag@@@!Team Preview') as any,
     });
 
-    const p1Sets = config.playerTeam.map(p => this.toShowdownSet(p));
+    const p1Sets = orderedPlayerTeam.map(p => this.toShowdownSet(p));
     const p2Sets = config.opponentTeam.map(p => this.toShowdownSet(p));
 
     this.battle.setPlayer('p1', { name: config.playerName || '训练家', team: Teams.pack(p1Sets) });
     this.battle.setPlayer('p2', { name: config.opponentName || '对手', team: Teams.pack(p2Sets) });
 
     // Attach metadata & apply partner stats + boss HPx2 + aura stat multipliers
-    this.attachTeamMeta(this.battle.p1, config.playerTeam, [config.playerAura]);
+    this.attachTeamMeta(this.battle.p1, orderedPlayerTeam, [config.playerAura]);
     this.attachTeamMeta(this.battle.p2, config.opponentTeam, [config.opponentAura, config.opponentBossAura]);
 
     // Mark starting actives as participated
@@ -603,14 +613,21 @@ export class ModdedPokemonBattle {
       this.metaBySim.set(simMon, meta);
       this.recomputeModdedStats(simMon, meta, activeAuras, true);
 
-      // Restore persistent HP/status if provided
-      if (src.currentHp !== undefined && src.currentHp > 0 && src.currentHp < simMon.maxhp) {
+      // Restore persistent HP/status (including truly fainted 0-HP bench Pokémon!)
+      if (src.currentHp !== undefined && src.currentHp <= 0 && side.active.indexOf(simMon) < 0) {
+        simMon.hp = 0;
+        simMon.fainted = true;
+        simMon.status = '' as any;
+        simMon.isActive = false;
+        meta.participated = false;
+      } else if (src.currentHp !== undefined && src.currentHp > 0 && src.currentHp < simMon.maxhp) {
         simMon.hp = Math.min(simMon.maxhp, Math.max(1, Math.round(src.currentHp)));
       }
-      if (src.status) {
+      if (src.status && !simMon.fainted) {
         simMon.status = src.status as any;
       }
     }
+    (side as any).pokemonLeft = side.pokemon.filter(p => p && !p.fainted && p.hp > 0).length;
   }
 
   private recomputeModdedStats(simMon: SimPokemon, meta: MonMeta, auras: AuraSpec[], resetHp: boolean) {
@@ -1235,13 +1252,23 @@ export class ModdedPokemonBattle {
       return this.getSnapshot();
     }
 
+    const p1LockState = p1Act && !p1Act.fainted ? this.getMonLockAndSemiState(p1Act) : null;
+
     // Handle Pokeball Throw (Unified singles & doubles multi-catch handler + 5-stage cinematic)
     if (action.type === 'ball') {
+      if (p1LockState?.lockedMoveState) {
+        this.pushLog('system', `${this.displayName(p1Act!)} 正处于【${p1LockState.lockedMoveState.moveCn}】跨回合动作锁定中，本回合必须先完成当前动作！`);
+        return this.getSnapshot();
+      }
       return this.handlePokeballThrow(action, false);
     }
 
     // Handle Bag Medicine / Status / Revive Item (Unified bug-free handler)
     if (action.type === 'item') {
+      if (p1LockState?.lockedMoveState) {
+        this.pushLog('system', `${this.displayName(p1Act!)} 正处于【${p1LockState.lockedMoveState.moveCn}】跨回合动作锁定中，本回合必须先完成当前动作！`);
+        return this.getSnapshot();
+      }
       return this.handleBagItemUse(action, false);
     }
 
@@ -1250,25 +1277,39 @@ export class ModdedPokemonBattle {
     const oppDecision = this.planOpponentAction();
 
     // 2. Normal Move / Switch turn: now reveal & apply player's Bond command & Mechanic
-    if (p1Act && action.bond) {
+    if (p1Act && action.bond && !p1LockState?.lockedMoveState) {
       this.applyBondCommand(p1Act, action.bond);
     }
 
     let playerZBoost = false;
-    if (action.type === 'move' && p1Act && action.mechanic && action.mechanic !== 'none') {
+    if (
+      action.type === 'move' &&
+      p1Act &&
+      !p1LockState?.lockedMoveState &&
+      action.mechanic &&
+      action.mechanic !== 'none'
+    ) {
       const triggered = this.triggerMechanic(p1, p1Act, action.mechanic, action.teraType);
       if (triggered === 'zmove') playerZBoost = true;
     }
 
-    // Disobedience check (rule: Lv > commandLevel && happiness < 120)
+    // Disobedience & Locked-Move check (rule: Lv > commandLevel && happiness < 120; two-turn/rampage/recharge locks to 'move 1')
     let playerChoice = 'default';
-    if (action.type === 'switch' && typeof action.switchIndex === 'number') {
-      // Check Koga aura trap if player is badly poisoned
+    if (p1LockState?.lockedMoveState) {
+      if (action.type === 'switch') {
+        this.pushLog('status', `${this.displayName(p1Act!)} 正处于【${p1LockState.lockedMoveState.moveCn}】锁定状态，无法中途替换下场！继续执行当前招式！`);
+      }
+      playerChoice = 'move 1';
+    } else if (action.type === 'switch' && typeof action.switchIndex === 'number') {
+      // Check Koga aura trap or Showdown trapped volatile (Mean Look / Fire Spin / Shadow Tag)
       const foeAuras = this.getSideAuras(p2);
-      const trapped = p1Act?.status === 'tox' && foeAuras.some(a => a.hooks.some(h => h.type === 'poison_toxic_and_trap'));
-      if (trapped) {
+      const auraTrapped = p1Act?.status === 'tox' && foeAuras.some(a => a.hooks.some(h => h.type === 'poison_toxic_and_trap'));
+      if (auraTrapped) {
         this.pushLog('aura', `剧毒忍法封锁了换人路线，${this.displayName(p1Act)} 无法退回精灵球！改由原地迎战！`);
         playerChoice = 'move 1';
+      } else if (p1LockState?.trapped) {
+        this.pushLog('status', `${this.displayName(p1Act!)} 已被束缚封锁，无法替换下场！`);
+        return this.getSnapshot();
       } else {
         playerChoice = `switch ${action.switchIndex + 1}`;
       }
@@ -1617,6 +1658,98 @@ export class ModdedPokemonBattle {
     }
   }
 
+  private buildMoveRequestSlotForMon(actMon: SimPokemon) {
+    if ((actMon as any).volatiles?.['mustrecharge']) {
+      return {
+        moves: [{ move: 'Recharge', id: 'recharge' }],
+        trapped: true,
+      };
+    }
+    const rawLocked =
+      (typeof (actMon as any).getLockedMove === 'function' ? (actMon as any).getLockedMove() : null) ||
+      (actMon as any).volatiles?.['twoturnmove']?.move ||
+      (actMon as any).volatiles?.['lockedmove']?.move;
+    if (rawLocked) {
+      const mv = this.battle.dex.moves.get(rawLocked);
+      return {
+        moves: [{ move: mv.name || String(rawLocked), id: mv.id || this.battle.dex.toID(rawLocked) }],
+        trapped: true,
+      };
+    }
+    return {
+      moves: actMon.moveSlots.map(ms => ({
+        move: ms.move,
+        id: ms.id,
+        pp: ms.pp,
+        maxpp: ms.maxpp,
+        target: ms.target,
+        disabled: Boolean(ms.disabled),
+      })),
+    };
+  }
+
+  private getMonLockAndSemiState(mon: SimPokemon): {
+    semiInvulnerable?: ActiveMonView['semiInvulnerable'];
+    lockedMoveState?: ActiveMonView['lockedMoveState'];
+    trapped: boolean;
+  } {
+    const vols = ((mon as any).volatiles || {}) as Record<string, any>;
+    let semiInvulnerable: ActiveMonView['semiInvulnerable'];
+    if (vols['dig']) semiInvulnerable = 'underground';
+    else if (vols['fly'] || vols['bounce'] || vols['skydrop']) semiInvulnerable = 'sky';
+    else if (vols['dive']) semiInvulnerable = 'water';
+    else if (vols['phantomforce'] || vols['shadowforce']) semiInvulnerable = 'shadow';
+
+    const activeSlotIdx = mon.side ? mon.side.active.indexOf(mon) : -1;
+    const reqSlot =
+      activeSlotIdx >= 0 ? (mon.side.activeRequest as any)?.active?.[activeSlotIdx] : undefined;
+    const reqMoves = Array.isArray(reqSlot?.moves) ? reqSlot.moves : [];
+
+    let lockedMoveState: ActiveMonView['lockedMoveState'];
+    if (
+      vols['mustrecharge'] ||
+      (reqMoves.length === 1 && reqMoves[0]?.id === 'recharge')
+    ) {
+      lockedMoveState = {
+        moveId: 'recharge',
+        moveCn: '反作用力僵直',
+        kind: 'recharge',
+      };
+    } else {
+      const rawLocked =
+        (typeof (mon as any).getLockedMove === 'function' ? (mon as any).getLockedMove() : null) ||
+        vols['twoturnmove']?.move ||
+        vols['lockedmove']?.move ||
+        (reqSlot?.trapped && reqMoves.length === 1 ? reqMoves[0]?.id : null);
+      if (rawLocked) {
+        const mvId = this.battle.dex.toID(rawLocked);
+        const meta = this.metaBySim.get(mon);
+        const diyMove = meta?.diyMovesByProxy?.[mvId];
+        const moveCn = diyMove?.nameCn || store.getMoveCn(mvId);
+        const kind: NonNullable<ActiveMonView['lockedMoveState']>['kind'] = semiInvulnerable
+          ? 'semi_invulnerable'
+          : vols['twoturnmove']
+            ? 'charging'
+            : 'rampage';
+        lockedMoveState = { moveId: diyMove?.id || mvId, moveCn, kind };
+      }
+    }
+
+    const foeSide = mon.side?.id === 'p1' ? this.battle.p2 : this.battle.p1;
+    const foeAuras = foeSide ? this.getSideAuras(foeSide) : [];
+    const kogaTrapped =
+      mon.status === 'tox' && foeAuras.some(a => a.hooks.some(h => h.type === 'poison_toxic_and_trap'));
+    const trapped = Boolean(
+      lockedMoveState ||
+      reqSlot?.trapped ||
+      reqSlot?.maybeTrapped ||
+      (mon as any).trapped ||
+      kogaTrapped,
+    );
+
+    return { semiInvulnerable, lockedMoveState, trapped };
+  }
+
   private ensureSinglesMoveRequestsReady() {
     if (this.ended || this.battle.ended || this.effectiveFormat !== 'singles') return;
     for (const side of [this.battle.p1, this.battle.p2]) {
@@ -1625,18 +1758,7 @@ export class ModdedPokemonBattle {
       const req = side.activeRequest as any;
       if (!req || req.forceSwitch || req.wait || !Array.isArray(req.active)) {
         (side as any).activeRequest = {
-          active: [
-            {
-              moves: actMon.moveSlots.map(ms => ({
-                move: ms.move,
-                id: ms.id,
-                pp: ms.pp,
-                maxpp: ms.maxpp,
-                target: ms.target,
-                disabled: Boolean(ms.disabled),
-              })),
-            },
-          ],
+          active: [this.buildMoveRequestSlotForMon(actMon)],
           side: side.getRequestData(),
           rqid: (this.battle as any).rqid,
         };
@@ -1804,18 +1926,7 @@ export class ModdedPokemonBattle {
         const actMon = targetSide.active[0];
         if (!actMon || actMon.fainted) return;
         (targetSide as any).activeRequest = {
-          active: [
-            {
-              moves: actMon.moveSlots.map(ms => ({
-                move: ms.move,
-                id: ms.id,
-                pp: ms.pp,
-                maxpp: ms.maxpp,
-                target: ms.target,
-                disabled: false,
-              })),
-            },
-          ],
+          active: [this.buildMoveRequestSlotForMon(actMon)],
           side: targetSide.getRequestData(),
           rqid: (this.battle as any).rqid,
         };
@@ -2702,6 +2813,11 @@ export class ModdedPokemonBattle {
       this.pushLog('catch', !isCatchableKind ? '训练家对战中无法捕捉对手的宝可梦！' : '无法对训练家的宝可梦或已退场目标使用精灵球！');
       return this.getSnapshot();
     }
+    const targetSemi = this.getMonLockAndSemiState(p2Act).semiInvulnerable;
+    if (targetSemi) {
+      this.pushLog('catch', `看不见 ${this.displayName(p2Act)} 的身影（正处于离场隐匿状态），无法瞄准投出精灵球！`);
+      return this.getSnapshot();
+    }
 
     const rawKey = action.itemId || 'pokeball';
     const ballId = normalizePokeballId(rawKey);
@@ -2828,7 +2944,7 @@ export class ModdedPokemonBattle {
 
     if (caught) {
       const caughtEntry: NonNullable<BattleSummary['caughtPokemon']> = {
-        speciesId: p2Act.species.id,
+        speciesId: meta2.isDiySpecies ? meta2.source.speciesId : p2Act.species.id,
         nameCn: foeName,
         level: p2Act.level,
         shiny: meta2.source.shiny,
@@ -2836,6 +2952,11 @@ export class ModdedPokemonBattle {
         ballCn: rule.ballCn,
         gender: (p2Act.gender === 'M' || p2Act.gender === 'F' ? p2Act.gender : meta2.source.gender || 'N') as 'M' | 'F' | 'N',
         nature: meta2.source.nature,
+        abilityId: meta2.diyAbility?.id || p2Act.ability || meta2.source.abilityId,
+        isIllegalAbility: Boolean(meta2.source.isIllegalAbility),
+        moves: meta2.source.moves && meta2.source.moves.length > 0
+          ? [...meta2.source.moves]
+          : p2Act.moveSlots.map(ms => ms.id).filter(Boolean),
         ivs: meta2.source.ivs ? { ...meta2.source.ivs } : undefined,
         hp: rule.postCatch.healFull ? p2Act.maxhp : Math.max(1, p2Act.hp),
         maxHp: p2Act.maxhp,
@@ -2966,9 +3087,10 @@ export class ModdedPokemonBattle {
     const p1Act = p1.active.find(m => m && !m.fainted && m.hp > 0) || p1.active[0];
     const p2Act = p2.active.find(m => m && !m.fainted && m.hp > 0) || p2.active[0];
 
-    const itemId = action.itemId || 'potion';
+    const itemId = normalizeBagItemKey(action.itemId || 'potion');
+    const bagKey = (this.bagItems[action.itemId || ''] || 0) > 0 ? (action.itemId || itemId) : itemId;
     const itemInfo = BAG_ITEM_CATALOG[itemId];
-    if (!itemInfo || (this.bagItems[itemId] || 0) <= 0) {
+    if (!itemInfo || (this.bagItems[bagKey] || 0) <= 0) {
       this.pushLog('system', '道具数量不足！');
       return this.getSnapshot();
     }
@@ -2982,7 +3104,7 @@ export class ModdedPokemonBattle {
         this.pushLog('system', '当前没有濒死的宝可梦需要复活（未消耗道具）。');
         return this.getSnapshot();
       }
-      this.bagItems[itemId]--;
+      this.bagItems[bagKey]--;
       targetMon.fainted = false;
       targetMon.status = '';
       const revivedHp = Math.max(1, Math.round(targetMon.maxhp * (itemInfo.healPercent || 0.5)));
@@ -3093,9 +3215,70 @@ export class ModdedPokemonBattle {
   private executeOpponentSoloAttack(p2Act: SimPokemon, p1Act: SimPokemon) {
     if (!p1Act || !p2Act || p1Act.fainted || p2Act.fainted) return;
 
+    const p2Vols = ((p2Act as any).volatiles || {}) as Record<string, any>;
+    // Respect recharge immobilization during solo turn!
+    if (p2Vols['mustrecharge']) {
+      delete p2Vols['mustrecharge'];
+      this.ensureSinglesMoveRequestsReady();
+      this.pushLog('status', `对手的 ${this.displayName(p2Act)} 因招式的反作用力动弹不得！`);
+      this.pushStep({
+        kind: 'status',
+        actorSide: 'opponent',
+        bannerText: `对手的 ${this.displayName(p2Act)} 因反作用力无法行动！`,
+      });
+      return;
+    }
+    if (p2Act.status === 'slp') {
+      this.pushLog('status', `对手的 ${this.displayName(p2Act)} 正在熟睡中，没有发起追击！`);
+      this.pushStep({
+        kind: 'status',
+        actorSide: 'opponent',
+        bannerText: `对手的 ${this.displayName(p2Act)} 正在熟睡中！`,
+      });
+      return;
+    }
+    if (p2Act.status === 'frz') {
+      this.pushLog('status', `对手的 ${this.displayName(p2Act)} 身体被冰冻住，无法动弹！`);
+      this.pushStep({
+        kind: 'status',
+        actorSide: 'opponent',
+        bannerText: `对手的 ${this.displayName(p2Act)} 处于冰冻状态无法行动！`,
+      });
+      return;
+    }
+    if (p2Act.status === 'par' && Math.random() < 0.25) {
+      this.pushLog('status', `对手的 ${this.displayName(p2Act)} 身体麻痹，没能使出招式！`);
+      this.pushStep({
+        kind: 'status',
+        actorSide: 'opponent',
+        bannerText: `对手的 ${this.displayName(p2Act)} 因麻痹无法行动！`,
+      });
+      return;
+    }
+
+    const lockedTwoTurnMove = p2Vols['twoturnmove']?.move;
     const engine = battleAiRegistry.resolve(this.config.aiEngineId);
-    const chosenId = engine.pickSoloTurnMove(this.buildAiContext());
+    const chosenId = lockedTwoTurnMove || engine.pickSoloTurnMove(this.buildAiContext());
+    if (lockedTwoTurnMove) {
+      for (const vKey of ['twoturnmove', 'dig', 'fly', 'bounce', 'skydrop', 'dive', 'phantomforce', 'shadowforce']) {
+        delete p2Vols[vKey];
+      }
+      this.ensureSinglesMoveRequestsReady();
+    }
     const chosen = this.battle.dex.moves.get(chosenId || p2Act.moveSlots[0]?.id || 'tackle');
+    // Respect player semi-invulnerable state in doubles solo counter-attacks
+    const p1Semi = this.getMonLockAndSemiState(p1Act).semiInvulnerable;
+    if (p1Semi) {
+      this.pushLog('move', `对手的 ${this.displayName(p2Act)} 使出了【${store.getMoveCn(chosen.id)}】，但 ${this.displayName(p1Act)} 不在场上，攻击落空了！`);
+      this.pushStep({
+        kind: 'move_hit',
+        actorSide: 'opponent',
+        targetSide: 'player',
+        missed: true,
+        bannerText: `对手的【${store.getMoveCn(chosen.id)}】没有打中离场中的 ${this.displayName(p1Act)}！`,
+      });
+      return;
+    }
     const p1Meta = this.metaBySim.get(p1Act);
     const defTypes = p1Meta?.terastallized && p1Meta.terastallized !== 'Stellar' ? [p1Meta.terastallized] : [...p1Act.types];
     const eff = getTypeEffectiveness(chosen.type, defTypes);
@@ -3465,20 +3648,187 @@ export class ModdedPokemonBattle {
         };
 
         const actor = this.resolveSlotName(parts[2]);
+        const actorSlotLetter = (parts[2] || '').match(/^p[12]([ab])/)?.[1];
+        const actorSlotIdx: 0 | 1 = actorSlotLetter === 'b' ? 1 : 0;
+        const nextLine = slice[i + 1] || '';
+        const isPrepareNext = nextLine.startsWith('|-prepare|');
+        const isFailNext = nextLine.startsWith('|-fail|');
         this.pushLog('move', `${actor} 使出了【${moveCn}】！`);
+        if (!isPrepareNext) {
+          this.pushStep({
+            kind: 'move_announce',
+            actorSide,
+            actorSlot: actorSlotIdx,
+            targetSide: isP1 ? 'opponent' : 'player',
+            actorUid: attackerUid,
+            targetUid: defenderUid,
+            semiInvulnerable: isFailNext ? undefined : 'clear',
+            playerHp: this.trackedHp.p1,
+            playerMaxHp: this.trackedHp.p1Max,
+            opponentHp: this.trackedHp.p2,
+            opponentMaxHp: this.trackedHp.p2Max,
+            bannerText: `${actor} 使出了【${moveCn}】！`,
+            subText: `${moveTypeCn}属性 · ${categoryCn}${moveBasePower ? ` · 威力 ${moveBasePower}` : ''}`,
+          });
+        }
+      } else if (cmd === '-prepare') {
+        const isP1 = (parts[2] || '').startsWith('p1');
+        const actorSide: 'player' | 'opponent' = isP1 ? 'player' : 'opponent';
+        const actorSlotLetter = (parts[2] || '').match(/^p[12]([ab])/)?.[1];
+        const actorSlotIdx: 0 | 1 = actorSlotLetter === 'b' ? 1 : 0;
+        const actorMon = this.resolveSimMonFromToken(parts[2]);
+        const actorUid = actorMon ? this.metaBySim.get(actorMon)?.source.uid : undefined;
+        const actor = this.resolveSlotName(parts[2]);
+        const prepMove = this.battle.dex.moves.get(parts[3]);
+        const prepId = prepMove.id || (parts[3] || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+        const prepCn = store.getMoveCn(prepId);
+
+        let semiKind: NonNullable<BattleTurnStep['semiInvulnerable']> = 'charging';
+        let prepText = `${actor} 正在为【${prepCn}】积蓄力量！`;
+        if (prepId === 'dig') {
+          semiKind = 'underground';
+          prepText = `${actor} 钻入了地下深处，隐去了身形！`;
+        } else if (prepId === 'fly') {
+          semiKind = 'sky';
+          prepText = `${actor} 高高飞向了天空，消失在云层上方！`;
+        } else if (prepId === 'bounce') {
+          semiKind = 'sky';
+          prepText = `${actor} 猛地弹跳到了高空之中！`;
+        } else if (prepId === 'skydrop') {
+          semiKind = 'sky';
+          prepText = `${actor} 将目标一并带向了高空！`;
+        } else if (prepId === 'dive') {
+          semiKind = 'water';
+          prepText = `${actor} 潜入了水底深处，隐去了踪迹！`;
+        } else if (prepId === 'phantomforce' || prepId === 'shadowforce') {
+          semiKind = 'shadow';
+          prepText = `${actor} 瞬间隐没进了异次元暗影之中！`;
+        } else if (prepId === 'solarbeam' || prepId === 'solarblade') {
+          semiKind = 'charging';
+          prepText = `${actor} 正在吸收耀眼的光芒蓄力！`;
+        } else if (prepId === 'meteorbeam') {
+          semiKind = 'charging';
+          prepText = `${actor} 身上溢出了浩瀚的宇宙能量！`;
+        } else if (prepId === 'skullbash') {
+          semiKind = 'charging';
+          prepText = `${actor} 缩起脑袋压低重心准备猛撞！`;
+        } else if (prepId === 'skyattack') {
+          semiKind = 'charging';
+          prepText = `${actor} 全身包裹在了凌厉的强光之中！`;
+        }
+
+        this.pushLog('status', prepText);
         this.pushStep({
-          kind: 'move_announce',
+          kind: 'status',
           actorSide,
-          targetSide: isP1 ? 'opponent' : 'player',
-          actorUid: attackerUid,
-          targetUid: defenderUid,
+          actorSlot: actorSlotIdx,
+          actorUid,
+          semiInvulnerable: semiKind,
           playerHp: this.trackedHp.p1,
           playerMaxHp: this.trackedHp.p1Max,
           opponentHp: this.trackedHp.p2,
           opponentMaxHp: this.trackedHp.p2Max,
-          bannerText: `${actor} 使出了【${moveCn}】！`,
-          subText: `${moveTypeCn}属性 · ${categoryCn}${moveBasePower ? ` · 威力 ${moveBasePower}` : ''}`,
+          bannerText: prepText,
+          subText:
+            semiKind === 'charging'
+              ? `⚡ 跨回合蓄力中：下一回合将自动锁定释放【${prepCn}】`
+              : `🫥 已进入离场隐匿状态：常规招式无法命中，下一回合将锁定使出【${prepCn}】`,
         });
+      } else if (cmd === '-mustrecharge') {
+        const actor = this.resolveSlotName(parts[2]);
+        this.pushLog('status', `${actor} 承受着强烈的反作用力，下一回合需要休息恢复！`);
+      } else if (cmd === 'cant') {
+        const actor = this.resolveSlotName(parts[2]);
+        const isP1 = (parts[2] || '').startsWith('p1');
+        const reason = (parts[3] || '').toLowerCase();
+        let msg = `${actor} 无法行动！`;
+        if (reason === 'recharge') msg = `${actor} 因上回合招式的反作用力动弹不得！`;
+        else if (reason === 'slp') msg = `${actor} 正在熟睡中，无法行动！`;
+        else if (reason === 'frz') msg = `${actor} 身体被冻得僵硬，无法动弹！`;
+        else if (reason === 'par') msg = `${actor} 身体麻痹，没能使出招式！`;
+        else if (reason === 'flinch') msg = `${actor} 畏缩了，没能使出招式！`;
+        else if (reason === 'truant') msg = `${actor} 正在懒洋洋地偷懒……`;
+        else if (reason.includes('taunt')) msg = `${actor} 受到挑衅，无法使出变化招式！`;
+        else if (reason.includes('disable')) msg = `${actor} 的招式被定身法封锁了！`;
+        this.pushLog('status', msg);
+        this.pushStep({
+          kind: 'status',
+          actorSide: isP1 ? 'player' : 'opponent',
+          playerHp: this.trackedHp.p1,
+          playerMaxHp: this.trackedHp.p1Max,
+          opponentHp: this.trackedHp.p2,
+          opponentMaxHp: this.trackedHp.p2Max,
+          bannerText: msg,
+        });
+      } else if (cmd === '-fail') {
+        const actor = this.resolveSlotName(parts[2]);
+        const phazeMove =
+          activeMove && (activeMove.moveId === 'roar' || activeMove.moveId === 'whirlwind')
+            ? activeMove
+            : null;
+        if (phazeMove && this.tryResolveWildPhazing(phazeMove)) {
+          // Handled as authentic mainline wild Pokémon phazing!
+          break;
+        }
+        const failReason = parts.slice(3).join(' ');
+        let failText = `但是 ${actor} 的招式失败了！`;
+        if (phazeMove) {
+          failText = `但是没有可被替换的后备宝可梦，【${phazeMove.moveCn}】失败了！`;
+        } else if (failReason.includes('ability: Suction Cups')) {
+          failText = '对手用吸盘牢牢吸附在地面上，无法吹飞！';
+        } else if (failReason.includes('ability: Good as Gold')) {
+          failText = '对手的【黄金之躯】免疫了变化招式！';
+        }
+        this.pushLog('status', failText);
+        this.pushStep({
+          kind: 'status',
+          actorSide: activeMove?.attackerSide,
+          bannerText: failText,
+        });
+      } else if (cmd === '-activate') {
+        const target = this.resolveSlotName(parts[2]);
+        const effStr = parts[3] || '';
+        if (/move:\s*(?:Protect|Detect|Spiky Shield|Baneful Bunker|King's Shield|Silk Trap|Burning Bulwark|Max Guard)/i.test(effStr)) {
+          const msg = `🛡️ ${target} 守住了自身，防下了攻击！`;
+          this.pushLog('status', msg);
+          this.pushStep({ kind: 'status', bannerText: msg });
+        } else if (/confusion/i.test(effStr)) {
+          this.pushLog('status', `${target} 处于混乱之中！`);
+        } else if (/ability:\s*Suction Cups/i.test(effStr)) {
+          const msg = `${target} 用【吸盘】牢牢吸住地面，没有被吹飞！`;
+          this.pushLog('status', msg);
+          this.pushStep({ kind: 'status', bannerText: msg });
+        } else if (/ability:\s*Guard Dog/i.test(effStr)) {
+          const msg = `${target} 的【看门犬】特性挡下了威吓与强制换人！`;
+          this.pushLog('status', msg);
+          this.pushStep({ kind: 'status', bannerText: msg });
+        } else if (/move:\s*Substitute/i.test(effStr) && (parts[4] || '').includes('[damage]')) {
+          this.pushLog('damage', `${target} 的替身代替承受了攻击！`);
+        }
+      } else if (cmd === '-start' || cmd === '-end') {
+        const target = this.resolveSlotName(parts[2]);
+        const tag = parts[3] || '';
+        if (tag === 'confusion') {
+          const msg = cmd === '-start' ? `${target} 陷入了混乱！` : `${target} 解除了混乱！`;
+          this.pushLog('status', msg);
+          if (cmd === '-start') this.pushStep({ kind: 'status', bannerText: msg });
+        } else if (tag === 'Substitute') {
+          const msg = cmd === '-start' ? `${target} 制造出了一个替身！` : `${target} 的替身消失了！`;
+          this.pushLog('status', msg);
+          this.pushStep({ kind: 'status', bannerText: msg });
+        } else if (tag === 'move: Ingrain') {
+          this.pushLog('status', `${target} 在大地扎下了根！`);
+        }
+      } else if (cmd === '-sidestart' || cmd === '-sideend') {
+        const isP1Side = (parts[2] || '').startsWith('p1');
+        const sideLabel = isP1Side ? '我方场地' : '敌方场地';
+        const cond = (parts[3] || '').replace(/^move:\s*/i, '');
+        const condCn = store.getMoveCn(this.battle.dex.toID(cond)) || cond;
+        this.pushLog('field', cmd === '-sidestart' ? `${sideLabel}布下了【${condCn}】！` : `${sideLabel}的【${condCn}】效果消散了！`);
+      } else if (cmd === '-fieldstart' || cmd === '-fieldend') {
+        const cond = (parts[2] || '').replace(/^move:\s*/i, '');
+        const condCn = TERRAIN_CN[this.battle.dex.toID(cond)] || store.getMoveCn(this.battle.dex.toID(cond)) || cond;
+        this.pushLog('field', cmd === '-fieldstart' ? `战场展开了【${condCn}】！` : `战场的【${condCn}】恢复了原状！`);
       } else if (cmd === '-crit') {
         if (activeMove) activeMove.isCrit = true;
         this.pushLog('damage', '击中了要害！');
@@ -3764,6 +4114,7 @@ export class ModdedPokemonBattle {
         const w = WEATHER_CN[parts[2]] || parts[2];
         if (w !== 'none') this.pushLog('field', `天气变为【${w}】！`);
       } else if (cmd === 'switch' || cmd === 'drag') {
+        const isDrag = cmd === 'drag';
         const monName = this.resolveSlotName(parts[2]);
         const isP1 = (parts[2] || '').startsWith('p1');
         const slotLetter = (parts[2] || '').match(/^p[12]([ab])/)?.[1];
@@ -3774,6 +4125,9 @@ export class ModdedPokemonBattle {
           ? this.parseHpFromToken(parts[4], fallbackMax)
           : { hp: switchedSim?.hp ?? fallbackMax, maxHp: fallbackMax };
         const swMeta = switchedSim ? this.metaBySim.get(switchedSim) : undefined;
+        if (isP1 && swMeta) {
+          swMeta.participated = true;
+        }
         const switchedUid = swMeta?.source.uid;
         if (switchedUid) {
           this.trackedHpByUid[switchedUid] = { hp: parsedHp.hp, maxHp: parsedHp.maxHp, fainted: parsedHp.hp <= 0 };
@@ -3797,24 +4151,32 @@ export class ModdedPokemonBattle {
         }
         const isWildFoe = !isP1 && (this.config.kind === 'wild' || this.config.kind === 'boss_legendary');
         const swBallId = normalizePokeballId(swMeta?.source.ballId || 'pokeball');
-        this.pushLog('system', `${monName} 上场了！`);
+        if (isDrag) {
+          this.pushLog('status', `💨 冲击席卷战场！${monName} 被强行拖出了场！`);
+        } else {
+          this.pushLog('system', `${monName} 上场了！`);
+        }
         this.pushStep({
           kind: 'switch',
           actorSide: isP1 ? 'player' : 'opponent',
           actorSlot,
           actorUid: switchedUid,
           isWildEntry: isWildFoe,
+          isForcedDrag: isDrag || undefined,
           ballId: isWildFoe ? undefined : swBallId,
+          semiInvulnerable: 'clear',
           playerHp: this.trackedHp.p1,
           playerMaxHp: this.trackedHp.p1Max,
           opponentHp: this.trackedHp.p2,
           opponentMaxHp: this.trackedHp.p2Max,
           switchedMon,
-          bannerText: isP1
-            ? `去吧！${monName}！`
-            : isWildFoe
-              ? `野生的 ${monName.replace(/^对手的\s*/, '')} 冲了出来！`
-              : `${this.config.opponentName} 派出了 ${monName.replace(/^对手的\s*/, '')}！`,
+          bannerText: isDrag
+            ? `💨 强制换人！${monName} 被强行拖出了战场！`
+            : isP1
+              ? `去吧！${monName}！`
+              : isWildFoe
+                ? `野生的 ${monName.replace(/^对手的\s*/, '')} 冲了出来！`
+                : `${this.config.opponentName} 派出了 ${monName.replace(/^对手的\s*/, '')}！`,
         });
       } else if (cmd === 'faint') {
         const target = this.resolveSlotName(parts[2]);
@@ -3843,7 +4205,104 @@ export class ModdedPokemonBattle {
         });
       }
     }
+    // Check damaging phazing moves (Dragon Tail / Circle Throw) in single-wild battles without reserve foes
+    if (
+      !this.ended &&
+      this.config.kind === 'wild' &&
+      activeMove &&
+      (activeMove.moveId === 'dragontail' || activeMove.moveId === 'circlethrow') &&
+      activeMove.reported &&
+      !slice.some(l => l.startsWith('|drag|'))
+    ) {
+      this.tryResolveWildPhazing(activeMove);
+    }
     return slice;
+  }
+
+  /**
+   * Mainline Pokémon Wild Battle Phazing Rule:
+   * In wild encounters (`kind === 'wild'`), Roar / Whirlwind / Dragon Tail / Circle Throw blow away a wild Pokémon
+   * when there are no reserve bench Pokémon to drag in, ending a 1v1 wild battle immediately (or removing that wild target in 2v2)!
+   */
+  private tryResolveWildPhazing(moveCtx: {
+    attackerSide: 'player' | 'opponent';
+    attackerMon?: SimPokemon;
+    defenderMon?: SimPokemon;
+    moveId: string;
+    moveCn: string;
+  }): boolean {
+    if (this.config.kind !== 'wild' || this.ended) return false;
+    const atk = moveCtx.attackerMon;
+    const def = moveCtx.defenderMon;
+    if (!atk || !def || atk.fainted || def.fainted || def.hp <= 0) return false;
+
+    const defMeta = this.metaBySim.get(def);
+    const defVols = ((def as any).volatiles || {}) as Record<string, any>;
+    // Respect Boss/Totem/Dynamax/Ingrain/Suction Cups/Guard Dog/Soundproof/Good as Gold immunities
+    if (defMeta?.isDynamax || (defMeta?.source.bossKind && defMeta.source.bossKind !== 'none')) {
+      return false;
+    }
+    if (defVols['ingrain']) return false;
+    const defAb = (def.ability || '').toLowerCase();
+    if (defAb === 'suctioncups' || defAb === 'guarddog') return false;
+    if ((moveCtx.moveId === 'roar' || moveCtx.moveId === 'whirlwind') && defAb === 'goodasgold') return false;
+    if (moveCtx.moveId === 'roar' && defAb === 'soundproof') return false;
+    if (this.getMonLockAndSemiState(def).semiInvulnerable) return false;
+
+    const defSide = moveCtx.attackerSide === 'player' ? this.battle.p2 : this.battle.p1;
+    const hasBenchReserve = defSide.pokemon.some(p => p && !p.isActive && !p.fainted && p.hp > 0);
+    if (hasBenchReserve) return false;
+
+    if (moveCtx.attackerSide === 'player') {
+      const foeName = this.displayName(def);
+      const otherAliveFoes = this.battle.p2.pokemon.filter(p => p && p !== def && !p.fainted && p.hp > 0);
+      if (otherAliveFoes.length === 0) {
+        const msg = `💨 野生的 ${foeName} 被【${moveCtx.moveCn}】吹飞，惊慌逃向了野外深处！战斗结束！`;
+        this.pushLog('result', msg);
+        this.pushStep({
+          kind: 'result',
+          actorSide: 'player',
+          targetSide: 'opponent',
+          bannerText: msg,
+        });
+        this.ended = true;
+        this.winner = 'escaped';
+        this.finalizeBattle('escaped');
+        return true;
+      }
+      // 2v2 wild battle where 1 wild foe is blown away while the 2nd wild foe remains on the field!
+      def.hp = 0;
+      def.fainted = true;
+      if (defMeta) {
+        defMeta.expSettled = true; // Blown away, not KO'd — no KO EXP
+        this.trackedHpByUid[defMeta.source.uid] = { hp: 0, maxHp: def.maxhp, fainted: true };
+      }
+      (this.battle.p2 as any).pokemonLeft = otherAliveFoes.length;
+      const msg = `💨 野生的 ${foeName} 被【${moveCtx.moveCn}】吹飞逃离了战场！`;
+      this.pushLog('status', msg);
+      this.pushStep({
+        kind: 'faint',
+        targetSide: 'opponent',
+        targetUid: defMeta?.source.uid,
+        bannerText: msg,
+      });
+      return true;
+    } else {
+      // Wild Pokémon used Roar/Whirlwind on player with only 1 surviving mon
+      if (atk.level < def.level) {
+        const msg = `${this.displayName(def)} 等级更高、稳稳扎住脚步，没有被野生宝可梦的【${moveCtx.moveCn}】吓退！`;
+        this.pushLog('status', msg);
+        this.pushStep({ kind: 'status', actorSide: 'player', bannerText: msg });
+        return true;
+      }
+      const msg = `💨 ${this.displayName(def)} 被野生宝可梦的【${moveCtx.moveCn}】吹退，被迫脱离了战斗！`;
+      this.pushLog('result', msg);
+      this.pushStep({ kind: 'result', actorSide: 'opponent', targetSide: 'player', bannerText: msg });
+      this.ended = true;
+      this.winner = 'escaped';
+      this.finalizeBattle('escaped');
+      return true;
+    }
   }
 
   private resolveSimMonFromToken(token?: string): SimPokemon | null {
@@ -3931,31 +4390,43 @@ export class ModdedPokemonBattle {
 
     for (const ally of this.battle.p1.pokemon) {
       const meta = this.metaBySim.get(ally);
-      if (!meta || ally.fainted) continue;
-      const gain = meta.participated ? basePool : Math.round(basePool * 0.5);
+      if (!meta || ally.fainted || ally.hp <= 0) continue;
       const src = meta.source;
+      const hasLuckyEgg = ally.item === 'luckyegg' || normalizeBagItemKey(src.itemId || '') === 'luckyegg';
+      const rawGain = meta.participated ? basePool : Math.round(basePool * 0.5);
+      const gain = hasLuckyEgg ? Math.round(rawGain * 1.5) : rawGain;
       const oldLv = src.level;
       src.exp = (src.exp || 0) + gain;
 
       let threshold = Math.round(16 * src.level + 0.6 * src.level * src.level);
+      let levelsGained = 0;
       while (src.exp >= threshold && src.level < 100) {
         src.exp -= threshold;
         src.level++;
+        levelsGained++;
         (ally as any).level = src.level;
         threshold = Math.round(16 * src.level + 0.6 * src.level * src.level);
       }
       if (src.level > oldLv) {
         this.recomputeModdedStats(ally, meta, this.getSideAuras(this.battle.p1), false);
+        const hapMult =
+          normalizePokeballId(src.ballId || 'pokeball') === 'luxuryball' ||
+          ally.item === 'soothebell' ||
+          normalizeBagItemKey(src.itemId || '') === 'soothebell'
+            ? 2
+            : 1;
+        src.happiness = Math.min(255, (src.happiness ?? 70) + 4 * levelsGained * hapMult);
       }
       src.nextLevelExp = threshold;
 
       let evolvedTo: string | undefined;
       let newlyLearned: string[] = [];
       if (src.level > oldLv) {
-        const sp = store.findSpecies(src.speciesId);
-        if (sp && sp.evos.length > 0 && sp.evoLevel && src.level >= sp.evoLevel) {
-          const nextSp = store.findSpecies(sp.evos[0]);
-          if (nextSp) evolvedTo = nextSp.nameCn;
+        const evoCands = getEvolutionCandidates(src, this.bagItems).filter(
+          c => !c.heldEverstone && c.ready && (c.methodKind === 'level' || c.methodKind === 'friendship' || c.methodKind === 'move'),
+        );
+        if (evoCands.length > 0) {
+          evolvedTo = evoCands.map(c => c.targetNameCn).join(' / ');
         }
         // Automatically record all newly unlocked level-up moves into permanent learnedMoves pool (no forced forgetting!)
         const unlocked = getNewlyUnlockedLevelUpMoves(src.speciesId, oldLv, src.level);
@@ -3971,9 +4442,9 @@ export class ModdedPokemonBattle {
           newlyLearned.length > 0
             ? `（领悟新招式：${newlyLearned.map(m => store.getMoveCn(m)).join('、')}，已收入招式库，战后可自由换装！）`
             : '';
-        this.pushLog('exp', `${this.displayName(ally)} 获得 ${gain} EXP，升至 Lv.${src.level}！${evolvedTo ? `（达到进化条件：可进化为 ${evolvedTo}！）` : ''}${learnText}`);
+        this.pushLog('exp', `${this.displayName(ally)} 获得 ${gain} EXP${hasLuckyEgg ? '（幸运蛋×1.5）' : ''}，升至 Lv.${src.level}！${evolvedTo ? `（✨ 已满足进化条件：战后可在队伍面板进化为 ${evolvedTo}！）` : ''}${learnText}`);
       } else {
-        this.pushLog('exp', `${this.displayName(ally)} 获得 ${gain} EXP（${src.exp}/${threshold}）`);
+        this.pushLog('exp', `${this.displayName(ally)} 获得 ${gain} EXP${hasLuckyEgg ? '（幸运蛋×1.5）' : ''}（${src.exp}/${threshold}）`);
       }
 
       const existing = this.pendingExpGains.find(g => g.uid === src.uid);
@@ -4093,6 +4564,20 @@ export class ModdedPokemonBattle {
   }
 
   private finalizeBattle(winner: BattleSummary['winner']) {
+    // Revert any still-active Dynamax HP x2 before snapshotting post-battle HP back to the save!
+    for (const side of [this.battle.p1, this.battle.p2]) {
+      const auras = this.getSideAuras(side);
+      for (const mon of side.pokemon) {
+        const m = this.metaBySim.get(mon);
+        if (m && m.isDynamax) {
+          m.isDynamax = false;
+          m.dynamaxTurnsLeft = 0;
+          this.recomputeModdedStats(mon, m, auras, false);
+        }
+      }
+    }
+    this.syncTrackedHpFromBattle();
+
     const maxFoeLv = Math.max(...this.battle.p2.pokemon.map(p => p.level), 1);
     const prizeMult = this.config.kind === 'gym' ? 400 : this.config.kind === 'e4' || this.config.kind === 'champion' ? 500 : this.config.kind === 'wild' ? 0 : 100;
     const prizeMoney = winner === 'player' ? maxFoeLv * prizeMult : 0;
@@ -4276,6 +4761,12 @@ export class ModdedPokemonBattle {
       const mon = p2.active[slot];
       if (!mon || mon.fainted || mon.hp <= 0 || !activeArr[slot]) {
         parts.push('pass');
+        continue;
+      }
+      const lockState = this.getMonLockAndSemiState(mon);
+      if (lockState.lockedMoveState) {
+        parts.push('move 1');
+        intents.push(`${this.displayName(mon)}:锁定${lockState.lockedMoveState.moveCn}`);
         continue;
       }
       // Score every usable move against alive player targets
@@ -4497,6 +4988,12 @@ export class ModdedPokemonBattle {
       const mon = p1.active[slot];
       if (!mon || mon.fainted || mon.hp <= 0 || !p1ActiveReq[slot]) {
         p1Cmds.push('pass');
+        continue;
+      }
+      const slotLock = this.getMonLockAndSemiState(mon);
+      if (slotLock.lockedMoveState) {
+        p1MovesBySlot[slot] = slotLock.lockedMoveState.moveId;
+        p1Cmds.push('move 1');
         continue;
       }
       const sa: BattlePlayerSlotAction | undefined =
@@ -4736,6 +5233,7 @@ export class ModdedPokemonBattle {
       activeSlotIdx >= 0
         ? ((mon.side.activeRequest as any)?.active?.[activeSlotIdx]?.moves as { id?: string; disabled?: boolean | string }[] | undefined)
         : undefined;
+    const lockInfo = activeSlotIdx >= 0 && !mon.fainted ? this.getMonLockAndSemiState(mon) : { trapped: false };
     const targetMeta = target ? this.metaBySim.get(target) : undefined;
     const targetDefTypes = target
       ? (targetMeta?.terastallized && targetMeta.terastallized !== 'Stellar'
@@ -4756,9 +5254,24 @@ export class ModdedPokemonBattle {
         (mon.types.includes(moveType) ||
           baseOrigTypes.includes(moveType) ||
           meta.terastallized === moveType);
-      const reqDis = Boolean(reqMoves?.[idx]?.disabled);
+      const displayMoveId = diyMove?.id || ms.id;
+      let isMoveDisabled = false;
+      if (lockInfo.lockedMoveState) {
+        if (lockInfo.lockedMoveState.kind === 'recharge') {
+          isMoveDisabled = true;
+        } else {
+          isMoveDisabled =
+            ms.id !== lockInfo.lockedMoveState.moveId &&
+            displayMoveId !== lockInfo.lockedMoveState.moveId;
+        }
+      } else {
+        const matchedReq = reqMoves?.find(rm => rm.id === ms.id) ?? reqMoves?.[idx];
+        const reqDis = Boolean(matchedReq?.disabled);
+        const noPpDis = !this.config.allowNoPP && ms.pp <= 0;
+        isMoveDisabled = Boolean(ms.disabled || reqDis || noPpDis);
+      }
       return {
-        id: diyMove?.id || ms.id,
+        id: displayMoveId,
         name: diyMove?.nameEn || dexMove.name,
         nameCn: diyMove?.nameCn || cnMove?.nameCn || dexMove.name,
         type: moveType,
@@ -4772,7 +5285,7 @@ export class ModdedPokemonBattle {
         accuracy: diyMove ? diyMove.accuracy : dexMove.accuracy,
         pp: ms.pp,
         maxpp: ms.maxpp,
-        disabled: Boolean(ms.disabled || reqDis),
+        disabled: isMoveDisabled,
         effectiveness: eff,
         stab,
         descCn: diyMove ? `[DIY] ${diyMove.descCn}` : (cnMove?.descCn || dexMove.shortDesc || ''),
@@ -4795,7 +5308,11 @@ export class ModdedPokemonBattle {
       maxHp: mon.maxhp,
       hpPercent: Math.round((mon.hp / Math.max(1, mon.maxhp)) * 100),
       fainted: mon.fainted || mon.hp <= 0,
-      status: mon.status ? STATUS_CN[mon.status] || mon.status : '',
+      status: mon.fainted || mon.hp <= 0 ? '' : (mon.status ? STATUS_CN[mon.status] || mon.status : ''),
+      statusCode: (mon.fainted || mon.hp <= 0 ? '' : (mon.status as PokemonInstance['status']) || ''),
+      semiInvulnerable: lockInfo.semiInvulnerable,
+      lockedMoveState: lockInfo.lockedMoveState,
+      trapped: lockInfo.trapped || undefined,
       abilityId: meta.diyAbility?.id || mon.ability,
       abilityCn: meta.diyAbility?.nameCn || store.getAbilityCn(mon.ability),
       itemId: meta.diyItem?.id || mon.item || '',
@@ -4822,6 +5339,8 @@ export class ModdedPokemonBattle {
       terastallized: meta.terastallized,
       usedZMove: meta.usedZMove,
       happiness: meta.source.happiness,
+      exp: meta.source.exp || 0,
+      nextLevelExp: meta.source.nextLevelExp || Math.round(16 * mon.level + 0.6 * mon.level * mon.level),
       bondUsed: meta.bondUsed,
       shieldStacks: meta.shieldStacks,
       shieldPhasesTriggered: meta.shieldPhasesTriggered,

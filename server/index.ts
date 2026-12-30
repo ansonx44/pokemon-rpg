@@ -34,12 +34,15 @@ import {
   TYPE_CHART,
   TYPE_CN,
   applyCard145Approvals,
+  consolidateBagRecord,
   getStartingCommandLevelByIdentity,
   getTypeEffectiveness,
   normalizeAuraSpec,
+  normalizeBagItemKey,
   resolveBattleAiDifficulty,
   resolveTrainerAuras,
 } from '../shared/constants';
+import { resolveIdentityUiProfile } from '../shared/identity-ui';
 import {
   ALL_HONOR_MEDALS,
   ALL_OFFICIAL_BADGES,
@@ -84,7 +87,12 @@ import {
   generateEnemyBattleTacticsWithAi,
   type PhysicsJudgeContext,
 } from './battle/physics-judge';
-import { canSpeciesLearnMove, canSpeciesLearnMoveByMethod, ensureLearnedMoves, getSpeciesEggMoves, getSpeciesFullLearnset, getSpeciesMoveMethods, normalizeMoveId, parseTmBagKey, rollInnateEggMoves, sanitizeActiveMoves } from './battle/move-pool';
+import { canSpeciesLearnMove, canSpeciesLearnMoveByMethod, ensureLearnedMoves, getNewlyUnlockedLevelUpMoves, getSpeciesEggMoves, getSpeciesFullLearnset, getSpeciesMoveMethods, normalizeMoveId, parseTmBagKey, rollInnateEggMoves, sanitizeActiveMoves } from './battle/move-pool';
+import {
+  autoEvolvePartyFromStoryIfMatched,
+  evolvePokemonInstance,
+  getEvolutionCandidates,
+} from './pokemon/evolution-service';
 import { evaluateD100Check, generateTurnDiceSequence, rollDice, rollPokemonPotentialIvs, rollRandomNature } from './dice';
 import { getPokeballNameCn, normalizePokeballId } from './battle/pokeball-rules';
 import { checkGithubUpdate, getUpdateProgress, startInPlaceUpdate } from './update-checker';
@@ -1188,7 +1196,24 @@ app.get('/api/saves/:id', (req, res) => {
   if (!save) return res.status(404).json({ error: 'Save not found' });
   const { save: repaired, changed } = repairSaveMessagesIfNeeded(save);
   const totemChanged = syncWildTotemBossStatus(repaired.state);
-  if (changed || totemChanged) store.writeSave(repaired, { preserveUpdatedAt: true });
+  let bagOrSeenChanged = false;
+  if (repaired.state?.bag) {
+    const consolidated = consolidateBagRecord(repaired.state.bag);
+    if (JSON.stringify(consolidated) !== JSON.stringify(repaired.state.bag)) {
+      repaired.state.bag = consolidated;
+      bagOrSeenChanged = true;
+    }
+  }
+  const seenSet = new Set<number>(repaired.seenSpecies || []);
+  const prevSeenSize = seenSet.size;
+  for (const mon of [...(repaired.state?.party || []), ...(repaired.state?.box || [])]) {
+    if (mon?.speciesNum && mon.speciesNum > 0) seenSet.add(mon.speciesNum);
+  }
+  if (seenSet.size !== prevSeenSize) {
+    repaired.seenSpecies = Array.from(seenSet);
+    bagOrSeenChanged = true;
+  }
+  if (changed || totemChanged || bagOrSeenChanged) store.writeSave(repaired, { preserveUpdatedAt: true });
   res.json(repaired);
 });
 
@@ -1557,10 +1582,16 @@ app.get('/api/cheat/item-presets', (_req, res) => {
 
   for (const [id, info] of Object.entries(BAG_ITEM_CATALOG)) {
     seen.add(id);
+    const mappedCat: 'ball' | 'medicine' | 'status' | 'key' | 'shop_item' | 'stone' | 'berry' | 'tm' =
+      info.category === 'candy'
+        ? 'medicine'
+        : info.category === 'held'
+          ? 'shop_item'
+          : info.category;
     items.push({
       key: id,
       nameCn: info.nameCn,
-      category: info.category,
+      category: mappedCat,
       descCn: info.desc || '',
       iconItemId: id,
     });
@@ -2052,6 +2083,7 @@ app.get('/api/saves/:id/pokemon/:uid/moves', (req, res) => {
     learnedMoves: poolIds.map(detailOf),
     eggMoves: eggMoveIds.map(detailOf),
     tmsInBag,
+    evolutionCandidates: getEvolutionCandidates(mon, save.state.bag),
   });
 });
 
@@ -2064,11 +2096,311 @@ app.put('/api/saves/:id/party/lead', (req, res) => {
   const uid = String(req.body?.uid || '');
   const idx = save.state.party.findIndex(p => p.uid === uid);
   if (idx < 0) return res.status(404).json({ error: '该宝可梦不在当前队伍中' });
+  const idProfile = resolveIdentityUiProfile(save.state.trainer.identity, save.state.trainer.origin);
+  if (idProfile.isPokemonSelf && idx > 0) {
+    return res.status(400).json({ error: '宝可梦本体路线中主角固定在 1 号位首发，可调整 2~6 号位伙伴顺序！' });
+  }
   if (idx > 0) {
     const [mon] = save.state.party.splice(idx, 1);
     save.state.party.unshift(mon);
   }
   res.json({ save: store.writeSave(save) });
+});
+
+app.put('/api/saves/:id/party/reorder', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  if (isSaveInActiveBattle(save.id)) {
+    return res.status(400).json({ error: '对战进行中无法调整队伍排序，请战后再操作！' });
+  }
+  const uids: string[] = Array.isArray(req.body?.uids) ? req.body.uids.map(String) : [];
+  if (uids.length !== save.state.party.length) {
+    return res.status(400).json({ error: '排序列表与当前队伍人数不一致！' });
+  }
+  const byUid = new Map(save.state.party.map(p => [p.uid, p]));
+  if (new Set(uids).size !== save.state.party.length || uids.some(u => !byUid.has(u))) {
+    return res.status(400).json({ error: '排序列表中包含无效或重复的队伍成员 UID！' });
+  }
+  const idProfile = resolveIdentityUiProfile(save.state.trainer.identity, save.state.trainer.origin);
+  if (idProfile.isPokemonSelf && save.state.party[0] && uids[0] !== save.state.party[0].uid) {
+    return res.status(400).json({ error: '主角自身（1 号位本体）固定不可移出 1 号位！' });
+  }
+  save.state.party = uids.map(u => byUid.get(u)!);
+  res.json({ save: store.writeSave(save) });
+});
+
+// ---------- Mainline Evolution, Out-of-Battle Bag Item Use & Held Item Equip Endpoints ----------
+app.post('/api/saves/:id/pokemon/:uid/evolve', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  if (isSaveInActiveBattle(save.id)) {
+    return res.status(400).json({ error: '对战进行中无法手动进化，请等待战斗结束后再操作！' });
+  }
+  const mon = [...save.state.party, ...save.state.box].find(p => p.uid === req.params.uid);
+  if (!mon) return res.status(404).json({ error: '未找到该宝可梦' });
+
+  const { targetSpeciesId, itemId } = (req.body || {}) as { targetSpeciesId?: string; itemId?: string };
+  const cmdLv = save.state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
+  const evoRes = evolvePokemonInstance(mon, targetSpeciesId, {
+    commandLevel: cmdLv,
+    consumeItemFromBag: save.state.bag,
+    usedItemId: itemId,
+  });
+  if (!evoRes.ok) {
+    return res.status(400).json({ error: evoRes.error || '当前未满足进化条件' });
+  }
+  save.state.bag = consolidateBagRecord(save.state.bag);
+  const seenSet = new Set<number>(save.seenSpecies || []);
+  if (mon.speciesNum && mon.speciesNum > 0) seenSet.add(mon.speciesNum);
+  save.seenSpecies = Array.from(seenSet);
+  const autoMedals = applyAutoMedalUnlocks(save);
+  const updated = store.writeSave(save);
+  res.json({
+    save: updated,
+    evolution: evoRes,
+    newlyUnlockedMedals: autoMedals.newlyUnlocked,
+  });
+});
+
+app.post('/api/saves/:id/bag/use', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  if (isSaveInActiveBattle(save.id)) {
+    return res.status(400).json({ error: '当前正在对战中，请切回「战斗」页面在战斗背包中使用道具！' });
+  }
+  const { itemId: rawItemId, targetUid, targetSpeciesId } = (req.body || {}) as {
+    itemId?: string;
+    targetUid?: string;
+    targetSpeciesId?: string;
+  };
+  if (!rawItemId || !targetUid) {
+    return res.status(400).json({ error: '请选择道具与目标宝可梦' });
+  }
+  save.state.bag = consolidateBagRecord(save.state.bag);
+  const itemKey = normalizeBagItemKey(rawItemId);
+  const bagLookupKey = (save.state.bag[rawItemId] || 0) > 0 ? rawItemId : itemKey;
+  if ((save.state.bag[bagLookupKey] || 0) <= 0) {
+    return res.status(400).json({ error: '背包中该道具数量不足！' });
+  }
+  const mon = save.state.party.find(p => p.uid === targetUid);
+  if (!mon) return res.status(404).json({ error: '目标宝可梦不在随行队伍中' });
+
+  const meta = BAG_ITEM_CATALOG[itemKey];
+  if (!meta) {
+    return res.status(400).json({ error: '该道具无法直接在场外对宝可梦使用' });
+  }
+  const cmdLv = save.state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
+  const calc = calculatePokemonStatsSummary(mon, cmdLv);
+  const maxHp = mon.maxHp && mon.maxHp > 0 ? mon.maxHp : calc.stats.hp;
+  mon.maxHp = maxHp;
+  const curHp = typeof mon.currentHp === 'number' ? Math.max(0, Math.min(maxHp, mon.currentHp)) : maxHp;
+  const monLabel = mon.nickname || mon.nameCn;
+
+  // 1. Evolution Stone / Linking Cord
+  if (meta.evoStone) {
+    const evoRes = evolvePokemonInstance(mon, targetSpeciesId, {
+      commandLevel: cmdLv,
+      consumeItemFromBag: save.state.bag,
+      usedItemId: itemKey,
+    });
+    if (!evoRes.ok) {
+      return res.status(400).json({ error: evoRes.error || `${monLabel} 无法使用【${meta.nameCn}】进化` });
+    }
+    save.state.bag = consolidateBagRecord(save.state.bag);
+    const seenSet = new Set<number>(save.seenSpecies || []);
+    if (mon.speciesNum && mon.speciesNum > 0) seenSet.add(mon.speciesNum);
+    save.seenSpecies = Array.from(seenSet);
+    const autoMedals = applyAutoMedalUnlocks(save);
+    const updated = store.writeSave(save);
+    const learnMsg =
+      evoRes.newlyLearnedMovesCn.length > 0
+        ? `，并领悟了新招式【${evoRes.newlyLearnedMovesCn.join('、')}】`
+        : '';
+    return res.json({
+      save: updated,
+      evolution: evoRes,
+      newlyUnlockedMedals: autoMedals.newlyUnlocked,
+      message: `✨ 使用了【${meta.nameCn}】，${evoRes.oldNameCn} 成功进化成了 ${evoRes.newNameCn}（特性：${evoRes.newAbilityCn}，HP上限 ${evoRes.oldMaxHp}→${evoRes.newMaxHp}${learnMsg}）！`,
+    });
+  }
+
+  // 2. Rare Candy (+1 Level, unlocks level-up moves, checks evolution eligibility)
+  if (meta.levelUp && meta.levelUp > 0) {
+    if (mon.level >= 100) {
+      return res.status(400).json({ error: `${monLabel} 已达到 Lv.100 满级，无需再使用【${meta.nameCn}】！` });
+    }
+    save.state.bag[bagLookupKey] -= 1;
+    if (save.state.bag[bagLookupKey] <= 0) delete save.state.bag[bagLookupKey];
+
+    const oldLv = mon.level;
+    mon.level = Math.min(100, mon.level + meta.levelUp);
+    mon.exp = 0;
+    mon.nextLevelExp = Math.round(16 * mon.level + 0.6 * mon.level * mon.level);
+
+    const newCalc = calculatePokemonStatsSummary(mon, cmdLv);
+    const newMaxHp = Math.max(1, newCalc.stats.hp);
+    const hpDelta = Math.max(1, newMaxHp - maxHp);
+    mon.maxHp = newMaxHp;
+    mon.currentHp = curHp <= 0 ? hpDelta : Math.min(newMaxHp, curHp + hpDelta);
+
+    const hapMult =
+      normalizePokeballId(mon.ballId || 'pokeball') === 'luxuryball' ||
+      normalizeBagItemKey(mon.itemId || '') === 'soothebell'
+        ? 2
+        : 1;
+    mon.happiness = Math.min(255, (mon.happiness ?? 70) + 4 * hapMult);
+
+    const unlocked = getNewlyUnlockedLevelUpMoves(mon.speciesId, oldLv, mon.level);
+    const newlyLearnedCn: string[] = [];
+    if (unlocked.length > 0) {
+      const pool = new Set(ensureLearnedMoves(mon));
+      for (const mvId of unlocked) {
+        if (!pool.has(mvId)) newlyLearnedCn.push(store.getMoveCn(mvId));
+        pool.add(mvId);
+        if (mon.moves.length < 4 && !mon.moves.includes(mvId)) {
+          mon.moves.push(mvId);
+        }
+      }
+      mon.learnedMoves = Array.from(pool);
+    } else {
+      mon.learnedMoves = ensureLearnedMoves(mon);
+    }
+
+    const readyEvos = getEvolutionCandidates(mon, save.state.bag).filter(c => c.ready && !c.heldEverstone);
+    const updated = store.writeSave(save);
+    const learnStr = newlyLearnedCn.length > 0 ? `，学会了【${newlyLearnedCn.join('、')}】` : '';
+    const evoHint =
+      readyEvos.length > 0
+        ? `（✨ 已满足进化为 ${readyEvos.map(c => c.targetNameCn).join('/')} 的条件，可点击详情页立即进化！）`
+        : '';
+    return res.json({
+      save: updated,
+      canEvolve: readyEvos.length > 0,
+      message: `🍬 ${monLabel} 升到了 Lv.${mon.level}（HP ${mon.currentHp}/${mon.maxHp}${learnStr}）！${evoHint}`,
+    });
+  }
+
+  // 3. Revive / Max Revive
+  if (meta.revive) {
+    if (curHp > 0) {
+      return res.status(400).json({ error: `${monLabel} 并未濒死，无需使用【${meta.nameCn}】！` });
+    }
+    save.state.bag[bagLookupKey] -= 1;
+    if (save.state.bag[bagLookupKey] <= 0) delete save.state.bag[bagLookupKey];
+    const restored = Math.min(maxHp, Math.max(1, Math.round(maxHp * (meta.healPercent || 0.5))));
+    mon.currentHp = restored;
+    mon.status = '';
+    const updated = store.writeSave(save);
+    return res.json({
+      save: updated,
+      message: `💛 ${monLabel} 从濒死状态苏醒，体力恢复至 ${restored}/${maxHp} HP！`,
+    });
+  }
+
+  // 4. HP Healing & Status Cure Items / Berries
+  if (meta.healHp || meta.healPercent || meta.cureStatus) {
+    if (curHp <= 0) {
+      return res.status(400).json({ error: `${monLabel} 已处于濒死状态，请先使用【活力碎片】或【活力块】！` });
+    }
+    const needHp = Boolean((meta.healHp || meta.healPercent) && curHp < maxHp);
+    const curSt = mon.status || '';
+    const canCureThisStatus = Boolean(
+      meta.cureStatus &&
+      curSt &&
+      (!meta.cureStatuses || meta.cureStatuses.includes(curSt)),
+    );
+    if (!needHp && !canCureThisStatus) {
+      return res.status(400).json({ error: `对 ${monLabel} 使用【${meta.nameCn}】没有任何效果（未消耗道具）。` });
+    }
+    save.state.bag[bagLookupKey] -= 1;
+    if (save.state.bag[bagLookupKey] <= 0) delete save.state.bag[bagLookupKey];
+
+    let nextHp = curHp;
+    if (needHp) {
+      const add = meta.healPercent ? Math.max(1, Math.round(maxHp * meta.healPercent)) : (meta.healHp || 0);
+      nextHp = Math.min(maxHp, curHp + add);
+      mon.currentHp = nextHp;
+    }
+    let curedNote = '';
+    if (canCureThisStatus) {
+      curedNote = '并解除了异常状态';
+      mon.status = '';
+    }
+    const updated = store.writeSave(save);
+    return res.json({
+      save: updated,
+      message: `💊 对 ${monLabel} 使用了【${meta.nameCn}】${needHp ? `，HP 恢复至 ${nextHp}/${maxHp}` : ''}${curedNote}！`,
+    });
+  }
+
+  return res.status(400).json({ error: `【${meta.nameCn}】不是消耗型回复/进化道具（如需装备携带请点击「携带」）` });
+});
+
+app.put('/api/saves/:id/pokemon/:uid/item', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  if (isSaveInActiveBattle(save.id)) {
+    return res.status(400).json({ error: '对战进行中无法更换宝可梦的携带道具！' });
+  }
+  const mon = [...save.state.party, ...save.state.box].find(p => p.uid === req.params.uid);
+  if (!mon) return res.status(404).json({ error: '未找到该宝可梦' });
+
+  save.state.bag = consolidateBagRecord(save.state.bag);
+  const requestedRaw = String(req.body?.itemId ?? '').trim();
+  const nextKey = requestedRaw ? normalizeBagItemKey(requestedRaw) : '';
+  const curKey = mon.itemId ? normalizeBagItemKey(mon.itemId) : '';
+  const monLabel = mon.nickname || mon.nameCn;
+
+  if (!nextKey) {
+    if (!curKey) {
+      return res.json({ save, message: `${monLabel} 当前没有携带任何道具` });
+    }
+    const oldCn = mon.itemCn || BAG_ITEM_CATALOG[curKey]?.nameCn || store.getItemCn(curKey);
+    save.state.bag[curKey] = (save.state.bag[curKey] || 0) + 1;
+    mon.itemId = '';
+    mon.itemCn = '';
+    save.state.bag = consolidateBagRecord(save.state.bag);
+    const updated = store.writeSave(save);
+    return res.json({
+      save: updated,
+      message: `已从 ${monLabel} 身上卸下【${oldCn}】并放回背包！`,
+    });
+  }
+
+  if (nextKey === curKey) {
+    return res.json({ save, message: `${monLabel} 已经携带了该道具` });
+  }
+
+  const catInfo = BAG_ITEM_CATALOG[nextKey];
+  if (catInfo && (catInfo.category === 'key' || catInfo.category === 'ball')) {
+    return res.status(400).json({ error: `【${catInfo.nameCn}】不可作为战斗携带道具装备！` });
+  }
+  if (parseTmBagKey(requestedRaw).isTm) {
+    return res.status(400).json({ error: '技能机不可作为携带道具装备，请在背包点击「剧情使用」！' });
+  }
+  const bagLookupKey = (save.state.bag[requestedRaw] || 0) > 0 ? requestedRaw : nextKey;
+  if ((save.state.bag[bagLookupKey] || 0) <= 0) {
+    return res.status(400).json({ error: '背包中没有该道具可携带！' });
+  }
+
+  // Deduct new item and return previous held item to bag
+  save.state.bag[bagLookupKey] -= 1;
+  if (save.state.bag[bagLookupKey] <= 0) delete save.state.bag[bagLookupKey];
+  let swappedNote = '';
+  if (curKey) {
+    const oldCn = mon.itemCn || BAG_ITEM_CATALOG[curKey]?.nameCn || store.getItemCn(curKey);
+    save.state.bag[curKey] = (save.state.bag[curKey] || 0) + 1;
+    swappedNote = `（原携带的【${oldCn}】已退回背包）`;
+  }
+  const nextCn = catInfo?.nameCn || store.itemsById[nextKey]?.nameCn || requestedRaw;
+  mon.itemId = nextKey;
+  mon.itemCn = nextCn;
+  save.state.bag = consolidateBagRecord(save.state.bag);
+  const updated = store.writeSave(save);
+  res.json({
+    save: updated,
+    message: `🎒 已让 ${monLabel} 携带【${nextCn}】！${swappedNote}`,
+  });
 });
 
 // ---------- Card PC Box System (Non-Battle Mobile/Pokedex Remote Access) ----------
@@ -2081,8 +2413,20 @@ app.post('/api/saves/:id/box/deposit', (req, res) => {
   const { uid, boxIndex, boxSlot } = req.body as { uid?: string; boxIndex?: number; boxSlot?: number };
   const pIdx = save.state.party.findIndex(p => p.uid === uid);
   if (pIdx < 0) return res.status(404).json({ error: '该宝可梦不在当前队伍中' });
+  const idProfile = resolveIdentityUiProfile(save.state.trainer.identity, save.state.trainer.origin);
+  if (idProfile.isPokemonSelf && pIdx === 0) {
+    return res.status(400).json({ error: '主角自身（1 号位本体）无法存入盒子/巢穴！' });
+  }
   if (save.state.party.length <= 1) {
     return res.status(400).json({ error: '队伍至少需要保留 1 只随行宝可梦！如需替换请使用「互换」功能。' });
+  }
+  const remainingAlive = save.state.party.filter(
+    (p, i) => i !== pIdx && (p.currentHp ?? p.maxHp ?? 1) > 0,
+  );
+  if (remainingAlive.length === 0) {
+    return res.status(400).json({
+      error: '随行队伍至少需要保留 1 只未濒死的可战斗宝可梦！请先治疗其他濒死队员或使用「互换」功能。',
+    });
   }
 
   ensureBoxLayout(save.state);
@@ -2145,6 +2489,10 @@ app.post('/api/saves/:id/box/swap', (req, res) => {
   const bIdx = save.state.box.findIndex(p => p.uid === boxUid);
   if (pIdx < 0 || bIdx < 0) {
     return res.status(404).json({ error: '未找到要互换的队伍或盒子宝可梦' });
+  }
+  const idProfile = resolveIdentityUiProfile(save.state.trainer.identity, save.state.trainer.origin);
+  if (idProfile.isPokemonSelf && pIdx === 0) {
+    return res.status(400).json({ error: '主角自身（1 号位本体）固定不可被互换离队！' });
   }
 
   ensureBoxLayout(save.state);
@@ -2237,8 +2585,15 @@ app.delete('/api/saves/:id/box/:uid', (req, res) => {
   }
   const idx = save.state.box.findIndex(p => p.uid === req.params.uid);
   if (idx < 0) return res.status(404).json({ error: '未在盒子中找到该宝可梦' });
-  save.state.box.splice(idx, 1);
-  res.json({ save: store.writeSave(save) });
+  const [released] = save.state.box.splice(idx, 1);
+  let returnedItemCn = '';
+  if (released?.itemId) {
+    const itemKey = normalizeBagItemKey(released.itemId);
+    returnedItemCn = released.itemCn || BAG_ITEM_CATALOG[itemKey]?.nameCn || store.getItemCn(itemKey);
+    save.state.bag[itemKey] = (save.state.bag[itemKey] || 0) + 1;
+    save.state.bag = consolidateBagRecord(save.state.bag);
+  }
+  res.json({ save: store.writeSave(save), returnedItemCn: returnedItemCn || undefined });
 });
 
 app.post('/api/saves/:id/nearby-pokemon/scan', (req, res) => {
@@ -2341,6 +2696,8 @@ app.post('/api/story/turn', async (req, res) => {
       prose: parsed.prose,
       patch: statePatch,
     });
+    // Fallback local-window prose evolution detector so story evolutions ALWAYS update party HUD even without <state_patch> evolveTo!
+    autoEvolvePartyFromStoryIfMatched(updatedState, parsed.prose);
     // 100% Script-driven Poké-Radar ecology refresh + prose wild Pokémon pinning
     updatedState.nearbyPokemon = refreshNearbyPokemonForFloor(updatedState, parsed.prose);
 
@@ -2382,11 +2739,16 @@ app.post('/api/story/turn', async (req, res) => {
       lastBattleSummaryBefore: battleBeforeTurn,
     };
 
+    const turnSeenSet = new Set<number>(save.seenSpecies || []);
+    for (const mon of [...updatedState.party, ...updatedState.box]) {
+      if (mon?.speciesNum && mon.speciesNum > 0) turnSeenSet.add(mon.speciesNum);
+    }
     const nextSaveObj: GameSave = {
       ...save,
       state: updatedState,
       messages: [...save.messages, userMsg, aiMsg],
       lastBattleSummary: null,
+      seenSpecies: Array.from(turnSeenSet),
     };
     const autoMedals = applyAutoMedalUnlocks(nextSaveObj);
     if (autoMedals.newlyUnlocked.length > 0) {
@@ -2565,6 +2927,7 @@ app.post('/api/story/regenerate', async (req, res) => {
       prose: parsed.prose,
       patch: statePatch,
     });
+    autoEvolvePartyFromStoryIfMatched(updatedState, parsed.prose);
     // 100% Script-driven Poké-Radar ecology refresh + prose wild Pokémon pinning
     updatedState.nearbyPokemon = refreshNearbyPokemonForFloor(updatedState, parsed.prose);
 
@@ -2600,11 +2963,16 @@ app.post('/api/story/regenerate', async (req, res) => {
       ? [...prefixMessages, preservedUserMsg, aiMsg]
       : [...prefixMessages, aiMsg];
 
+    const regenSeenSet = new Set<number>(save.seenSpecies || []);
+    for (const mon of [...updatedState.party, ...updatedState.box]) {
+      if (mon?.speciesNum && mon.speciesNum > 0) regenSeenSet.add(mon.speciesNum);
+    }
     const nextSaveObj: GameSave = {
       ...save,
       state: updatedState,
       messages: nextMessages,
       lastBattleSummary: null,
+      seenSpecies: Array.from(regenSeenSet),
     };
     const autoMedals = applyAutoMedalUnlocks(nextSaveObj);
     if (autoMedals.newlyUnlocked.length > 0) {
@@ -2633,6 +3001,17 @@ app.post('/api/battle/start', async (req, res) => {
     if (customConfig) {
       config = customConfig as BattleConfig;
     } else {
+      if (
+        save &&
+        save.state.party.length > 0 &&
+        presetBattle !== 'cynthia' &&
+        !save.state.party.some(p => (p.currentHp ?? p.maxHp ?? 1) > 0)
+      ) {
+        return res.status(400).json({
+          error:
+            '随行宝可梦全员处于濒死状态（0 HP），无法进入战斗！请先在右侧「背包」使用活力碎片/活力块，或前往宝可梦中心恢复。',
+        });
+      }
       // Use player's party from current save, or a clean temporary exhibition squad if party is empty
       const playerTeam =
         save?.state.party && save.state.party.length > 0
@@ -3059,22 +3438,45 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
     if (save) {
       const nextState: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
       nextState.trainer.money += snap.summary.prizeMoney;
-      nextState.bag = { ...snap.bagItems };
+      nextState.bag = consolidateBagRecord(snap.bagItems);
+      const cmdLvForSync = nextState.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
+      const validStatuses = new Set(['', 'par', 'brn', 'psn', 'tox', 'slp', 'frz']);
 
       for (const bMon of snap.playerBench) {
         const target = nextState.party.find(p => p.uid === bMon.uid);
         if (target) {
           target.level = bMon.level;
-          target.currentHp = bMon.hp;
-          target.maxHp = bMon.maxHp;
-          // Card & Gen 9 Luxury Ball: double friendship gain on battle victory!
-          if (snap.summary.winner === 'player' || snap.summary.winner === 'caught') {
-            const baseHapGain = bMon.fainted ? 0 : 3;
-            const hapMult = normalizePokeballId(target.ballId || 'pokeball') === 'luxuryball' ? 2 : 1;
-            if (baseHapGain > 0) {
-              target.happiness = Math.min(255, (target.happiness ?? 70) + baseHapGain * hapMult);
+          if (typeof bMon.exp === 'number') target.exp = bMon.exp;
+          if (typeof bMon.nextLevelExp === 'number') target.nextLevelExp = bMon.nextLevelExp;
+
+          // Always recompute canonical non-Dynamax MaxHP so ending mid-Dynamax NEVER leaks 2x HP into save!
+          const normalMaxHp = Math.max(1, calculatePokemonStatsSummary(target, cmdLvForSync).stats.hp);
+          target.maxHp = normalMaxHp;
+          if (bMon.fainted || bMon.hp <= 0) {
+            target.currentHp = 0;
+            target.status = '';
+            target.happiness = Math.max(0, (target.happiness ?? 70) - 1);
+          } else {
+            const hpRatio = bMon.maxHp > 0 ? bMon.hp / bMon.maxHp : 1;
+            const syncedHp =
+              bMon.maxHp === normalMaxHp
+                ? bMon.hp
+                : Math.round(hpRatio * normalMaxHp);
+            target.currentHp = Math.min(normalMaxHp, Math.max(1, syncedHp));
+            const rawSt = bMon.statusCode || '';
+            target.status = (validStatuses.has(rawSt) ? rawSt : '') as PokemonInstance['status'];
+
+            // Card & Gen 9 Luxury Ball / Soothe Bell: double friendship gain on battle victory!
+            if (snap.summary.winner === 'player' || snap.summary.winner === 'caught') {
+              const hapMult =
+                normalizePokeballId(target.ballId || 'pokeball') === 'luxuryball' ||
+                normalizeBagItemKey(target.itemId || '') === 'soothebell'
+                  ? 2
+                  : 1;
+              target.happiness = Math.min(255, (target.happiness ?? 70) + 3 * hapMult);
             }
           }
+
           const gainEntry = snap.summary.expGains.find(g => g.uid === bMon.uid);
           if (gainEntry && gainEntry.learnedMoves && gainEntry.learnedMoves.length > 0) {
             const pool = new Set(ensureLearnedMoves(target));
@@ -3103,15 +3505,23 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
           gender: c.gender,
           nature: c.nature,
           ivs: c.ivs,
+          abilityId: c.abilityId,
+          isIllegalAbility: c.isIllegalAbility,
+          moves: c.moves && c.moves.length > 0 ? c.moves : undefined,
           ballId: caughtBallId,
           happiness: c.postCatchHappiness ?? (caughtBallId === 'friendball' ? 150 : 70),
         });
         if (c.postCatchHealFull || caughtBallId === 'healball') {
-          healPokemonForBox(caughtInst, nextState.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL);
-        } else if (c.maxHp && c.maxHp > 0) {
-          caughtInst.maxHp = c.maxHp;
-          caughtInst.currentHp = c.hp != null ? Math.max(1, Math.min(c.maxHp, c.hp)) : c.maxHp;
-          const validStatuses = new Set(['', 'par', 'brn', 'psn', 'tox', 'slp', 'frz']);
+          healPokemonForBox(caughtInst, cmdLvForSync);
+        } else {
+          const calcMax = Math.max(1, calculatePokemonStatsSummary(caughtInst, cmdLvForSync).stats.hp);
+          caughtInst.maxHp = calcMax;
+          if (c.maxHp && c.maxHp > 0 && c.hp != null) {
+            const ratio = c.hp / c.maxHp;
+            caughtInst.currentHp = Math.max(1, Math.min(calcMax, Math.round(ratio * calcMax)));
+          } else {
+            caughtInst.currentHp = calcMax;
+          }
           caughtInst.status = (validStatuses.has(c.status || '') ? (c.status || '') : '') as PokemonInstance['status'];
         }
         // Built-in 1d100 innate Egg Move check for newly caught wild Pokémon!
@@ -3143,6 +3553,9 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
       const seenSet = new Set<number>(save.seenSpecies || []);
       for (const opp of [snap.opponentActive, ...(snap.opponentBench || [])]) {
         if (opp?.speciesNum && opp.speciesNum > 0) seenSet.add(opp.speciesNum);
+      }
+      for (const own of [...nextState.party, ...nextState.box]) {
+        if (own?.speciesNum && own.speciesNum > 0) seenSet.add(own.speciesNum);
       }
 
       const nextWins =

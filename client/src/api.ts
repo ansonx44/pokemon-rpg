@@ -20,6 +20,7 @@ import type {
   DiyMoveEntry,
   DiyRegistryData,
   DiySpeciesEntry,
+  EvolutionCandidate,
   GameSave,
   HomeStoredPokemon,
   JudgeAiConfig,
@@ -467,12 +468,70 @@ export const api = {
         compatible: boolean;
         origMethodLabelsCn?: string[];
       }[];
+      evolutionCandidates?: EvolutionCandidate[];
     }>(`/api/saves/${encodeURIComponent(saveId)}/pokemon/${encodeURIComponent(uid)}/moves`),
   setPartyLead: (saveId: string, uid: string) =>
     req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/party/lead`, {
       method: 'PUT',
       body: JSON.stringify({ uid }),
     }),
+  reorderParty: (saveId: string, uids: string[]) =>
+    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/party/reorder`, {
+      method: 'PUT',
+      body: JSON.stringify({ uids }),
+    }),
+  evolvePokemon: (saveId: string, uid: string, payload?: { targetSpeciesId?: string; itemId?: string }) =>
+    req<{
+      save: GameSave;
+      evolution: {
+        ok: boolean;
+        oldSpeciesId: string;
+        oldNameCn: string;
+        newSpeciesId: string;
+        newNameCn: string;
+        oldAbilityCn: string;
+        newAbilityCn: string;
+        oldMaxHp: number;
+        newMaxHp: number;
+        newlyLearnedMoves: string[];
+        newlyLearnedMovesCn: string[];
+        consumedItemCn?: string;
+      };
+      newlyUnlockedMedals?: { id: string; nameCn: string }[];
+    }>(`/api/saves/${encodeURIComponent(saveId)}/pokemon/${encodeURIComponent(uid)}/evolve`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+  useBagItem: (
+    saveId: string,
+    payload: { itemId: string; targetUid: string; targetSpeciesId?: string },
+  ) =>
+    req<{
+      save: GameSave;
+      message: string;
+      canEvolve?: boolean;
+      evolution?: {
+        ok: boolean;
+        oldNameCn: string;
+        newNameCn: string;
+        newAbilityCn: string;
+        oldMaxHp: number;
+        newMaxHp: number;
+        newlyLearnedMovesCn: string[];
+      };
+      newlyUnlockedMedals?: { id: string; nameCn: string }[];
+    }>(`/api/saves/${encodeURIComponent(saveId)}/bag/use`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  equipPokemonItem: (saveId: string, uid: string, itemId: string) =>
+    req<{ save: GameSave; message: string }>(
+      `/api/saves/${encodeURIComponent(saveId)}/pokemon/${encodeURIComponent(uid)}/item`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ itemId }),
+      },
+    ),
   depositToBox: (saveId: string, uid: string, boxIndex?: number, boxSlot?: number) =>
     req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/box/deposit`, {
       method: 'POST',
@@ -499,7 +558,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   releaseBoxPokemon: (saveId: string, uid: string) =>
-    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/box/${encodeURIComponent(uid)}`, {
+    req<{ save: GameSave; returnedItemCn?: string }>(`/api/saves/${encodeURIComponent(saveId)}/box/${encodeURIComponent(uid)}`, {
       method: 'DELETE',
     }),
   deleteStoryMessage: (saveId: string, msgId: string) =>

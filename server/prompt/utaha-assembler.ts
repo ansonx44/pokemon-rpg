@@ -18,6 +18,7 @@ import type {
 import crypto from 'node:crypto';
 import vm from 'node:vm';
 import {
+  BAG_ITEM_CATALOG,
   BUILTIN_AURAS,
   DEFAULT_BOX_NAMES,
   DEFAULT_START_COMMAND_LEVEL,
@@ -25,12 +26,14 @@ import {
   applyCard145Approvals,
   applyCard145DeedBonus,
   applyCard145LeagueBonus,
+  consolidateBagRecord,
   getDefaultAiAuraRankByIdentity,
   getPartnerTierByCommandLevel,
   getPartnerTierLabelCn,
   getRainbowRocketPhaseByCmd,
   getUnlockedMechanicsFromBag,
   normalizeAuraSpec,
+  normalizeBagItemKey,
   resolveTrainerAuras,
 } from '../../shared/constants';
 import { resolveBadgeCase } from '../../shared/badges';
@@ -40,6 +43,7 @@ import { OFFICIAL_TRAINER_ROSTER } from '../../shared/trainers-roster';
 import { store } from '../data/store';
 import { diyRegistry } from '../data/diy-registry';
 import { matchLocationEncounter, scanEcologyNearbyPokemon } from '../data/nearby-encounters';
+import { autoEvolvePartyFromStoryIfMatched, evolvePokemonInstance } from '../pokemon/evolution-service';
 import type { ChatMessage } from '../ai/providers';
 import { sanitizePromptForStandalone } from './preset-manager';
 import { StMacroContext } from './macro-eval';
@@ -796,7 +800,7 @@ export function buildDynamicEngineDivisionContent(
     '6. 【极简状态增量同步（无变化则不输出 `<state_patch>`，只填实际变更键！）】：',
     '   示例：`<state_patch>{"location":"黑金市","time":"15:20","moneyDelta":-200,"itemsDelta":{"伤药":1},"relationships":{"瓢太":{"affinityDelta":5,"note":"赛后交流"}},"questSideAdd":["黑金炭坑·寻找走失腕力"],"worldNews":"白杨镇时空祭典筹备启动"}</state_patch>`',
     '   - `questSideAdd` 每条支线独立成项（严禁用分号合并）；`worldNews` 每 2~3 回合或换地点/跨时段更新鲜活新闻；道馆徽章/缎带/冠军奖章/象征/学徽/育成章/勋章/徽记/护符/纪念章获得时均写入 `badgesAdd` 数组（可命令等级由程序自动结算）。',
-    '   - 【队伍数值同步铁律】：正文中**实际已经发生并完成**了伤药使用、宝可梦中心机器治疗、过夜睡醒休整，或更改了宝可梦性格/特性/招式/昵称/携带物/状态时，必须同步写入 `healParty`（如 `healParty:true` 全队满血，或 `healParty:[{"target":"1","hpDelta":20}]`）或 `partyUpdate`（如 `partyUpdate:[{"target":"1","itemCn":"木炭","cureStatus":true}]`）；⚠️若仅仅是口头提及、路过、看见或计划稍后去宝可梦中心但本楼尚未实际完成治疗，绝对禁止输出 `healParty` 提前回血！',
+    '   - 【队伍数值同步铁律】：正文中**实际已经发生并完成**了宝可梦进化、伤药使用、宝可梦中心机器治疗、过夜睡醒休整，或更改了宝可梦性格/特性/招式/昵称/携带物/状态时，必须同步写入 `partyUpdate` 或 `healParty`（进化示例：`partyUpdate:[{"target":"小磁怪","evolveTo":"三合一磁怪"}]`；回血示例：`healParty:true` 或 `healParty:[{"target":"1","hpDelta":20}]`）；⚠️若仅仅是口头提及、路过或计划稍后去宝可梦中心但尚未实际完成治疗，绝对禁止输出 `healParty` 提前回血！',
   );
 
   if (needPartyAddDetailRule) {
@@ -1776,6 +1780,8 @@ export interface StatePatchPayload {
   }[];
   partyUpdate?: {
     target: string;
+    evolveTo?: string;
+    speciesId?: string;
     nickname?: string;
     level?: number;
     nature?: string;
@@ -2198,6 +2204,8 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
           if (!canonical) continue;
           targetKey = canonical;
         }
+      } else {
+        targetKey = normalizeBagItemKey(rawKey);
       }
 
       const cur = next.bag[targetKey] || 0;
@@ -2205,6 +2213,7 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
       if (updated <= 0) delete next.bag[targetKey];
       else next.bag[targetKey] = updated;
     }
+    next.bag = consolidateBagRecord(next.bag);
   }
   if (patch.relationships) {
     for (const [npc, info] of Object.entries(patch.relationships)) {
@@ -2418,6 +2427,17 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
       }
 
       let needRecalcHp = typeof mon.maxHp !== 'number' || mon.maxHp <= 0;
+      const evoQuery = (upd.evolveTo || upd.speciesId || '').trim();
+      if (evoQuery) {
+        const evoTargetSp = store.findSpecies(evoQuery);
+        if (evoTargetSp && evoTargetSp.id !== mon.speciesId) {
+          evolvePokemonInstance(mon, evoTargetSp.id, {
+            commandLevel: cmdLvNow,
+            ignoreRequirements: true,
+          });
+          needRecalcHp = false;
+        }
+      }
       if (typeof upd.nickname === 'string') mon.nickname = upd.nickname.trim() || undefined;
       if (typeof upd.level === 'number' && Number.isFinite(upd.level)) {
         const nextLv = Math.max(1, Math.min(100, Math.round(upd.level)));
@@ -2475,10 +2495,14 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
         if (kept.length > 0) mon.moves = kept;
       }
       if (typeof upd.itemId === 'string') {
-        mon.itemId = upd.itemId.trim();
-        mon.itemCn = upd.itemCn?.trim() || (mon.itemId ? store.getItemCn(mon.itemId) : '');
+        const normIt = normalizeBagItemKey(upd.itemId);
+        mon.itemId = normIt;
+        mon.itemCn = upd.itemCn?.trim() || (normIt ? BAG_ITEM_CATALOG[normIt]?.nameCn || store.getItemCn(normIt) : '');
       } else if (typeof upd.itemCn === 'string') {
-        mon.itemCn = upd.itemCn.trim();
+        const trimmedCn = upd.itemCn.trim();
+        const normIt = normalizeBagItemKey(trimmedCn);
+        mon.itemId = BAG_ITEM_CATALOG[normIt] ? normIt : '';
+        mon.itemCn = trimmedCn ? BAG_ITEM_CATALOG[normIt]?.nameCn || trimmedCn : '';
       }
       if (typeof upd.happiness === 'number') {
         mon.happiness = Math.max(0, Math.min(255, Math.round(upd.happiness)));
@@ -2697,8 +2721,13 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
   // Sync Card Wild Pokemon Totem Ascension (5 Wild Charms -> Slot #1 self Pokemon becomes Totem HP x2)
   syncWildTotemBossStatus(next);
 
-  return next;
+  return {
+    ...next,
+    bag: consolidateBagRecord(next.bag),
+  };
 }
+
+export { autoEvolvePartyFromStoryIfMatched };
 
 /**
  * Strict local-window safety net when the AI forgets to emit `"healParty": true` AFTER a genuinely
