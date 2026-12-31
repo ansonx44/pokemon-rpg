@@ -40,7 +40,9 @@ import type {
   SavePhoneData,
   StoryIllustrationConfig,
   StoryIllustrationItem,
+  StoryChapterSummary,
   StoryPresetPack,
+  SummaryAiConfig,
   SyncBundleV1,
   SyncConflictStrategy,
   SyncExportOptions,
@@ -69,6 +71,7 @@ export interface AppConfig {
   ai: AiProviderConfig;
   aiProfiles: AiProfilesMap;
   judgeAi: JudgeAiConfig;
+  summaryAi?: SummaryAiConfig;
   illustration: StoryIllustrationConfig;
   defaultUserPersona: string;
   activePresetId: string;
@@ -236,6 +239,11 @@ export const api = {
     req<{ ok: boolean; reply?: string; thought?: string; error?: string }>('/api/ai/test', {
       method: 'POST',
       body: JSON.stringify({ ai }),
+    }),
+  testSummaryAi: (summaryAi?: SummaryAiConfig) =>
+    req<{ ok: boolean; model?: string; reply?: string; error?: string }>('/api/ai/test-summary', {
+      method: 'POST',
+      body: JSON.stringify({ summaryAi }),
     }),
   fetchAiModels: (ai: AiProviderConfig) =>
     req<{ ok: boolean; models: string[]; source: string; note?: string; error?: string }>('/api/ai/models', {
@@ -569,6 +577,42 @@ export const api = {
     req<{ save: GameSave; message: ParsedStoryMessage }>(
       `/api/saves/${encodeURIComponent(saveId)}/messages/${encodeURIComponent(msgId)}`,
       { method: 'PATCH', body: JSON.stringify({ content }) },
+    ),
+  getStoryChapters: (saveId: string) =>
+    req<{
+      chapters: StoryChapterSummary[];
+      status: {
+        totalAssistantTurns: number;
+        summaryWindowTurns: number;
+        batchTurns: number;
+        coveredUntilTurn: number;
+        olderTurnsCount: number;
+        uncoveredOlderCount: number;
+        uncoveredTotalCount: number;
+        shouldAutoTrigger: boolean;
+        isSummarizing: boolean;
+        mode: string;
+        effectiveModel: string | null;
+      };
+    }>(`/api/saves/${encodeURIComponent(saveId)}/story-chapters`),
+  generateStoryChapter: (saveId: string, includeRecentWindow = true) =>
+    req<{
+      save: GameSave;
+      chapter: StoryChapterSummary;
+      status: any;
+    }>(`/api/saves/${encodeURIComponent(saveId)}/story-chapters/generate`, {
+      method: 'POST',
+      body: JSON.stringify({ includeRecentWindow }),
+    }),
+  updateStoryChapter: (saveId: string, chapterId: string, payload: { title: string; content: string }) =>
+    req<{ save: GameSave; chapter: StoryChapterSummary; status: any }>(
+      `/api/saves/${encodeURIComponent(saveId)}/story-chapters/${encodeURIComponent(chapterId)}`,
+      { method: 'PUT', body: JSON.stringify(payload) },
+    ),
+  deleteStoryChapter: (saveId: string, chapterId: string) =>
+    req<{ save: GameSave; status: any }>(
+      `/api/saves/${encodeURIComponent(saveId)}/story-chapters/${encodeURIComponent(chapterId)}`,
+      { method: 'DELETE' },
     ),
   updatePokemonMoves: (saveId: string, uid: string, moves: string[]) =>
     req<{ save: GameSave; activeMoves: string[]; learnedMoves: string[] }>(

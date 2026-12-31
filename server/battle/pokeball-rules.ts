@@ -84,9 +84,23 @@ export function normalizePokeballId(raw: string): string {
   const trimmed = String(raw || '').trim();
   if (!trimmed) return 'pokeball';
   const clean = trimmed.toLowerCase().replace(/[^a-z0-9]/g, '');
+  const hisuiAliasMap: Record<string, string> = {
+    hisuianpokeball: 'hisuipokeball',
+    pokeballhisui: 'hisuipokeball',
+    ancientpokeball: 'hisuipokeball',
+    hisuiangreatball: 'hisuigreatball',
+    greatballhisui: 'hisuigreatball',
+    hisuianultraball: 'hisuiultraball',
+    ultraballhisui: 'hisuiultraball',
+    hisuianheavyball: 'hisuiheavyball',
+    heavyballhisui: 'hisuiheavyball',
+  };
+  if (hisuiAliasMap[clean]) return hisuiAliasMap[clean];
   if (BAG_ITEM_CATALOG[clean]?.category === 'ball') return clean;
   for (const [id, info] of Object.entries(BAG_ITEM_CATALOG)) {
-    if (info.category === 'ball' && info.nameCn === trimmed) return id;
+    if (info.category === 'ball') {
+      if (info.nameCn === trimmed || info.aliasesCn?.includes(trimmed)) return id;
+    }
   }
   store.load();
   const it = store.itemsById[clean];
@@ -190,6 +204,35 @@ export function evaluatePokeballCatchRule(ctx: BallCatchContext): BallRuleEvalua
       flatBonus: 0,
       conditionMet: true,
       reasonCn: '公园球（最后出场 Gen 4 伙伴公园）：必定捕获',
+      postCatch: {},
+    };
+  }
+  if (ballId === 'originball') {
+    const isCreationOrLegend =
+      [483, 484, 487, 493].includes(targetNum) ||
+      Boolean(store.findSpecies(ctx.target.speciesId)?.isLegendary || store.findSpecies(ctx.target.speciesId)?.isMythical);
+    if (isCreationOrLegend) {
+      return {
+        ballId,
+        ballCn,
+        eraLabel: '洗翠古球',
+        guaranteed: true,
+        multiplier: 255,
+        flatBonus: 0,
+        conditionMet: true,
+        reasonCn: '起源球（洗翠神殿红色锁链结晶）：对神话/传说宝可梦共鸣，必定捕获！',
+        postCatch: {},
+      };
+    }
+    return {
+      ballId,
+      ballCn,
+      eraLabel: '洗翠古球',
+      guaranteed: false,
+      multiplier: 4.0,
+      flatBonus: 0,
+      conditionMet: true,
+      reasonCn: '起源球（洗翠传说古球）：蕴含时空神殿威压，捕获倍率 ×4.0',
       postCatch: {},
     };
   }
@@ -546,6 +589,160 @@ export function evaluatePokeballCatchRule(ctx: BallCatchContext): BallRuleEvalua
         reasonCn: '狩猎球（Gen 9）：常规野生战倍率 ×1.0',
         postCatch: {},
       };
+
+    // === Hisuian Ancient Steam-Craft Poké Balls (Pokémon Legends: Arceus) ===
+    case 'hisuipokeball':
+      return {
+        ballId,
+        ballCn,
+        eraLabel: '洗翠古球',
+        guaranteed: false,
+        multiplier: 1.0,
+        flatBonus: 0,
+        conditionMet: false,
+        reasonCn: '洗翠精灵球（古法柑果蒸汽球）：标准捕获倍率 ×1.0',
+        postCatch: {},
+      };
+    case 'hisuigreatball':
+      return {
+        ballId,
+        ballCn,
+        eraLabel: '洗翠古球',
+        guaranteed: false,
+        multiplier: 1.5,
+        flatBonus: 0,
+        conditionMet: true,
+        reasonCn: '洗翠超级球（古法强化铜扣球）：固定捕获倍率 ×1.5',
+        postCatch: {},
+      };
+    case 'hisuiultraball':
+      return {
+        ballId,
+        ballCn,
+        eraLabel: '洗翠古球',
+        guaranteed: false,
+        multiplier: 2.0,
+        flatBonus: 0,
+        conditionMet: true,
+        reasonCn: '洗翠高级球（黑漆金箍古球）：固定捕获倍率 ×2.0',
+        postCatch: {},
+      };
+    case 'hisuiheavyball': {
+      const ambush = turn === 1;
+      const heavy = targetWeightKg >= 100;
+      const veryHeavy = targetWeightKg >= 200;
+      const mult = veryHeavy || (ambush && heavy) ? 3.0 : ambush || heavy ? 2.5 : 1.25;
+      const met = ambush || heavy;
+      return {
+        ballId,
+        ballCn,
+        eraLabel: '洗翠古球',
+        guaranteed: false,
+        multiplier: mult,
+        flatBonus: 0,
+        conditionMet: met,
+        reasonCn: met
+          ? `洗翠沉重球：${ambush ? '首回合突袭' : ''}${ambush && heavy ? '+' : ''}${heavy ? `体重 ${targetWeightKg.toFixed(1)}kg` : ''}，触发 ×${mult.toFixed(2)}！`
+          : `洗翠沉重球：已过首回合且体重 ${targetWeightKg.toFixed(1)}kg < 100kg，基础倍率 ×1.25`,
+        postCatch: {},
+      };
+    }
+    case 'leadenball': {
+      const ambush = turn === 1;
+      const heavy = targetWeightKg >= 100;
+      const veryHeavy = targetWeightKg >= 250;
+      const mult = veryHeavy || (ambush && heavy) ? 3.75 : ambush || heavy ? 3.25 : 1.75;
+      const met = ambush || heavy;
+      return {
+        ballId,
+        ballCn,
+        eraLabel: '洗翠古球',
+        guaranteed: false,
+        multiplier: mult,
+        flatBonus: 0,
+        conditionMet: met,
+        reasonCn: met
+          ? `巨重球（洗翠）：${ambush ? '首回合突袭' : ''}${ambush && heavy ? '+' : ''}${heavy ? `体重 ${targetWeightKg.toFixed(1)}kg` : ''}，触发 ×${mult.toFixed(2)}！`
+          : `巨重球（洗翠）：非首回合且体重 ${targetWeightKg.toFixed(1)}kg < 100kg，基础倍率 ×1.75`,
+        postCatch: {},
+      };
+    }
+    case 'gigatonball': {
+      const ambush = turn === 1;
+      const heavy = targetWeightKg >= 150;
+      const mult = ambush && heavy ? 5.5 : ambush || heavy ? 4.5 : 2.25;
+      const met = ambush || heavy;
+      return {
+        ballId,
+        ballCn,
+        eraLabel: '洗翠古球',
+        guaranteed: false,
+        multiplier: mult,
+        flatBonus: 0,
+        conditionMet: met,
+        reasonCn: met
+          ? `超重球（洗翠最高重球）：${ambush ? '首回合突袭' : ''}${ambush && heavy ? '+' : ''}${heavy ? `重型 ${targetWeightKg.toFixed(1)}kg` : ''}，触发 ×${mult.toFixed(2)}！`
+          : `超重球（洗翠）：非首回合且体重 ${targetWeightKg.toFixed(1)}kg < 150kg，基础倍率 ×2.25`,
+        postCatch: {},
+      };
+    }
+    case 'featherball': {
+      const isFlying = ctx.target.types.includes('Flying');
+      const isFast = targetBaseSpe >= 80;
+      const met = isFlying || isFast;
+      const mult = met ? 2.5 : 1.25;
+      return {
+        ballId,
+        ballCn,
+        eraLabel: '洗翠古球',
+        guaranteed: false,
+        multiplier: mult,
+        flatBonus: 0,
+        conditionMet: met,
+        reasonCn: met
+          ? `飞羽球（洗翠破空球）：${isFlying ? '飞行属性' : `高速种族值 ${targetBaseSpe}`}，触发 ×2.5！`
+          : '飞羽球（洗翠）：目标非飞行属性且速度一般，基础倍率 ×1.25',
+        postCatch: {},
+      };
+    }
+    case 'wingball': {
+      const isFlying = ctx.target.types.includes('Flying');
+      const isFast = targetBaseSpe >= 90;
+      const met = isFlying || isFast;
+      const mult = met ? 3.5 : 1.75;
+      return {
+        ballId,
+        ballCn,
+        eraLabel: '洗翠古球',
+        guaranteed: false,
+        multiplier: mult,
+        flatBonus: 0,
+        conditionMet: met,
+        reasonCn: met
+          ? `飞梭球（洗翠强化破空球）：${isFlying ? '飞行属性' : `高速种族值 ${targetBaseSpe}`}，触发 ×3.5！`
+          : '飞梭球（洗翠）：目标非飞行属性且速度 <90，基础倍率 ×1.75',
+        postCatch: {},
+      };
+    }
+    case 'jetball': {
+      const isFlying = ctx.target.types.includes('Flying');
+      const isFast = targetBaseSpe >= 100;
+      const met = isFlying || isFast;
+      const mult = met ? 4.75 : 2.25;
+      return {
+        ballId,
+        ballCn,
+        eraLabel: '洗翠古球',
+        guaranteed: false,
+        multiplier: mult,
+        flatBonus: 0,
+        conditionMet: met,
+        reasonCn: met
+          ? `飞翼球（洗翠顶级破空球）：${isFlying ? '飞行属性' : `极速种族值 ${targetBaseSpe} ≥ 100`}，触发 ×4.75！`
+          : '飞翼球（洗翠）：目标非飞行属性且速度 <100，基础倍率 ×2.25',
+        postCatch: {},
+      };
+    }
     default:
       return {
         ballId,

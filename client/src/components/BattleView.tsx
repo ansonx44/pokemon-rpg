@@ -1639,7 +1639,17 @@ export const BattleView: React.FC = () => {
                   ) : (
                     <>
                       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 6, fontSize: 10.5 }}>
-                        <span className="tag-badge">第 {battle.turn} 回合{battle.turn === 1 ? ' · 先机球×5' : ` · 计时球×${Math.min(4, 1 + (battle.turn - 1) * 0.3).toFixed(1)}`}</span>
+                        <span className="tag-badge">
+                          第 {battle.turn} 回合
+                          {battle.turn === 1
+                            ? ' · 先机球×5 / 洗翠重球奇袭加成'
+                            : ` · 计时球×${Math.min(4, 1 + (battle.turn - 1) * 0.3).toFixed(1)}`}
+                        </span>
+                        {(oSlots[(isDoubles ? doublesTarget : 1) - 1]?.types || []).includes('Flying') && (
+                          <span className="tag-badge" style={{ background: 'rgba(14,165,233,0.18)', color: '#38bdf8' }}>
+                            🪶 飞行目标（飞羽×2.25 / 飞梭×3.25 / 飞翼球×4.75）
+                          </span>
+                        )}
                         {battle.targetInWater && (
                           <span className="tag-badge" style={{ background: 'rgba(56,189,248,0.2)', color: '#38bdf8' }}>
                             🌊 对方在水中（潜水球×3.5 / 诱饵球×4）

@@ -229,6 +229,7 @@ export function exportSyncBundle(rawOpts?: Partial<SyncExportOptions>): SyncBund
       ai: cfg.ai,
       aiProfiles: cfg.aiProfiles,
       judgeAi: cfg.judgeAi,
+      summaryAi: cfg.summaryAi,
       naiApiKey: cfg.illustration?.naiApiKey || '',
     };
   }
@@ -597,6 +598,7 @@ export function mergeSyncBundle(
       ai: bundle.apiKeys.ai || curCfg.ai,
       aiProfiles: bundle.apiKeys.aiProfiles || curCfg.aiProfiles,
       judgeAi: bundle.apiKeys.judgeAi || curCfg.judgeAi,
+      summaryAi: bundle.apiKeys.summaryAi || curCfg.summaryAi,
       illustration: {
         ...curCfg.illustration,
         naiApiKey: bundle.apiKeys.naiApiKey ?? curCfg.illustration.naiApiKey,

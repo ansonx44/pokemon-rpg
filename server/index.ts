@@ -133,6 +133,12 @@ import {
   syncWildTotemBossStatus,
 } from './prompt/utaha-assembler';
 import {
+  generateNextStoryChapterSummary,
+  getUncoveredSummaryStatus,
+  pruneOrphanedStoryChapters,
+  triggerBackgroundGrandSummaryIfNeeded,
+} from './prompt/story-summarizer';
+import {
   buildSyncStats,
   exportSyncBundle,
   generateQrSvgDataUrl,
@@ -702,6 +708,31 @@ app.post('/api/ai/models', async (req, res) => {
   }
 });
 
+app.post('/api/ai/test-summary', async (req, res) => {
+  try {
+    if (req.body?.summaryAi) {
+      store.saveConfig({ summaryAi: req.body.summaryAi });
+    }
+    const eff = store.getEffectiveSummaryAiConfig();
+    if (!eff) {
+      return res.status(400).json({
+        ok: false,
+        error: '自动大总结子 LLM 当前处于「不启用」状态，或对应接口尚未填写有效 API Key / 凭证。',
+      });
+    }
+    const result = await generateWithAi(
+      { ...eff, stream: false, maxTokens: 128, temperature: 0.3 },
+      [
+        { role: 'system', content: '你是宝可梦冒险编年史归档子模型测试助手，简短回复一句话即可。' },
+        { role: 'user', content: '请用中文简短回复“编年史子模型连接就绪！”。' },
+      ],
+    );
+    res.json({ ok: true, model: `${eff.provider}/${eff.model}`, reply: result.text });
+  } catch (err: any) {
+    res.status(400).json({ ok: false, error: err?.message || String(err) });
+  }
+});
+
 // ---------- Extensible Preset Pack API ----------
 app.get('/api/presets', (_req, res) => {
   const cfg = store.getConfig();
@@ -905,6 +936,11 @@ app.get('/api/pokedex/species', (req, res) => {
       if (row.name.includes('阿罗拉')) sp = forms.find(f => f.id.includes('alola')) || sp;
       else if (row.name.includes('伽勒尔')) sp = forms.find(f => f.id.includes('galar')) || sp;
       else if (row.name.includes('洗翠')) sp = forms.find(f => f.id.includes('hisui')) || sp;
+      else if (row.name.includes('白条纹')) sp = forms.find(f => f.id.includes('whitestriped')) || sp;
+      else if (row.name.includes('赫月')) sp = forms.find(f => f.id.includes('bloodmoon')) || sp;
+      else if (row.name.includes('起源')) sp = forms.find(f => f.id.includes('origin')) || sp;
+      else if (row.name.includes('灵兽')) sp = forms.find(f => f.id.includes('therian')) || sp;
+      else if (row.name.includes('雌性')) sp = forms.find(f => f.id.endsWith('f') || f.nameCn.includes('雌')) || sp;
       else if (row.name.includes('帕底亚')) sp = forms.find(f => f.id.includes('paldea')) || sp;
       if (!sp) continue;
       const dedupeKey = `${sp.id}_${row.id}`;
@@ -1250,6 +1286,8 @@ app.post('/api/saves', (req, res) => {
     battleWins: body.battleWins ?? existing?.battleWins,
     visitedRegions: body.visitedRegions ?? existing?.visitedRegions,
     phone: body.phone ?? existing?.phone,
+    customRules: body.customRules ?? existing?.customRules,
+    storyChapters: body.storyChapters ?? existing?.storyChapters,
   });
   res.json(saved);
 });
@@ -2759,6 +2797,12 @@ app.post('/api/story/turn', async (req, res) => {
 
     sendSse('done', { save: updatedSave, aiMessage: aiMsg, newlyUnlockedMedals: autoMedals.newlyUnlocked });
     res.end();
+
+    // Non-blocking background Grand Story Summary roll-up via configured Sub-LLM
+    void triggerBackgroundGrandSummaryIfNeeded(
+      updatedSave.id,
+      activePack.features.summaryWindowTurns || 10,
+    );
   } catch (err: any) {
     sendSse('error', { message: err?.message || String(err) });
     res.end();
@@ -2790,6 +2834,7 @@ app.delete('/api/saves/:id/messages/:msgId', (req, res) => {
     state: nextState,
     messages: nextMessages,
     lastBattleSummary: nextLastBattle,
+    storyChapters: pruneOrphanedStoryChapters(save.storyChapters, nextMessages),
   });
   res.json({ save: updated });
 });
@@ -2973,6 +3018,7 @@ app.post('/api/story/regenerate', async (req, res) => {
       messages: nextMessages,
       lastBattleSummary: null,
       seenSpecies: Array.from(regenSeenSet),
+      storyChapters: pruneOrphanedStoryChapters(save.storyChapters, nextMessages),
     };
     const autoMedals = applyAutoMedalUnlocks(nextSaveObj);
     if (autoMedals.newlyUnlocked.length > 0) {
@@ -2982,10 +3028,115 @@ app.post('/api/story/regenerate', async (req, res) => {
 
     sendSse('done', { save: updatedSave, aiMessage: aiMsg, newlyUnlockedMedals: autoMedals.newlyUnlocked });
     res.end();
+
+    void triggerBackgroundGrandSummaryIfNeeded(
+      updatedSave.id,
+      activePack.features.summaryWindowTurns || 10,
+    );
   } catch (err: any) {
     sendSse('error', { message: err?.message || String(err) });
     res.end();
   }
+});
+
+// ---------- Grand Story Chronicle (Script Auto-Summary & Manual Chapter Management) ----------
+app.get('/api/saves/:id/story-chapters', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const cfg = store.getConfig();
+  const pack = getPresetPack(cfg.activePresetId);
+  const status = getUncoveredSummaryStatus(save, pack.features.summaryWindowTurns || 10);
+  res.json({
+    chapters: save.storyChapters || [],
+    status,
+  });
+});
+
+app.post('/api/saves/:id/story-chapters/generate', async (req, res) => {
+  try {
+    const save = store.getSave(req.params.id);
+    if (!save) return res.status(404).json({ error: '存档不存在' });
+    const cfg = store.getConfig();
+    const effAi =
+      store.getEffectiveSummaryAiConfig() ||
+      (cfg.ai && cfg.ai.model ? cfg.ai : null);
+    if (!effAi) {
+      return res.status(400).json({
+        error: '请先在「更多 / AI 设置」中配置可用的主 AI 或大总结子 LLM 接口！',
+      });
+    }
+    const pack = getPresetPack(cfg.activePresetId);
+    const windowTurns = pack.features.summaryWindowTurns || 10;
+    const includeRecentWindow = req.body?.includeRecentWindow !== false;
+    const chapter = await generateNextStoryChapterSummary(save, effAi, {
+      summaryWindowTurns: windowTurns,
+      batchTurns: cfg.summaryAi?.batchTurns || 15,
+      includeRecentWindow,
+    });
+    if (!chapter) {
+      return res.status(400).json({
+        error: '当前没有尚未归档的剧情轮次（请推进几轮新剧情后再执行归档总结）。',
+      });
+    }
+    const freshSave = store.getSave(save.id) || save;
+    const nextChapters = [...(freshSave.storyChapters || []), chapter].map((c, idx) => ({
+      ...c,
+      chapterIndex: idx + 1,
+    }));
+    const updatedSave = store.writeSave({
+      ...freshSave,
+      storyChapters: nextChapters,
+    });
+    const status = getUncoveredSummaryStatus(updatedSave, windowTurns);
+    res.json({ save: updatedSave, chapter, status });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.put('/api/saves/:id/story-chapters/:chapterId', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const chapters = Array.isArray(save.storyChapters) ? [...save.storyChapters] : [];
+  const idx = chapters.findIndex(c => c.id === req.params.chapterId);
+  if (idx < 0) return res.status(404).json({ error: '未找到该编年史章节' });
+
+  const nextTitle = typeof req.body?.title === 'string' ? req.body.title.trim() : chapters[idx].title;
+  const nextContent = typeof req.body?.content === 'string' ? req.body.content.trim() : chapters[idx].content;
+  if (!nextContent) return res.status(400).json({ error: '章节总结内容不能为空' });
+
+  chapters[idx] = {
+    ...chapters[idx],
+    title: nextTitle || chapters[idx].title,
+    content: nextContent,
+  };
+  const updatedSave = store.writeSave({
+    ...save,
+    storyChapters: chapters,
+  });
+  const pack = getPresetPack(store.getConfig().activePresetId);
+  res.json({
+    save: updatedSave,
+    chapter: chapters[idx],
+    status: getUncoveredSummaryStatus(updatedSave, pack.features.summaryWindowTurns || 10),
+  });
+});
+
+app.delete('/api/saves/:id/story-chapters/:chapterId', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const nextChapters = (save.storyChapters || [])
+    .filter(c => c.id !== req.params.chapterId)
+    .map((c, idx) => ({ ...c, chapterIndex: idx + 1 }));
+  const updatedSave = store.writeSave({
+    ...save,
+    storyChapters: nextChapters,
+  });
+  const pack = getPresetPack(store.getConfig().activePresetId);
+  res.json({
+    save: updatedSave,
+    status: getUncoveredSummaryStatus(updatedSave, pack.features.summaryWindowTurns || 10),
+  });
 });
 
 // ---------- Modded @pkmn/sim Battle Endpoints ----------

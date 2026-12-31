@@ -21,6 +21,7 @@ import type {
   NaiStylePreset,
   PartnerTier,
   StoryIllustrationConfig,
+  SummaryAiConfig,
   UtahaPresetConfig,
 } from './types';
 import { SHOWDOWN_FORM_SPRITE_MAP } from './sprite-form-map';
@@ -31,6 +32,15 @@ export const DEFAULT_JUDGE_AI_CONFIG: JudgeAiConfig = {
   provider: 'vertex',
   model: 'gemini-3-flash-preview',
   enableEnemyPhysics: false,
+};
+
+export const DEFAULT_SUMMARY_AI_CONFIG: SummaryAiConfig = {
+  mode: 'follow_main',
+  provider: 'vertex',
+  model: 'gemini-3-flash-preview',
+  customBaseUrl: '',
+  customApiKey: '',
+  batchTurns: 15,
 };
 
 /** Check whether an AiProviderConfig has valid credentials configured */
@@ -60,7 +70,11 @@ export const ALL_REGIONS_CITIES: Record<string, { cities: string[]; defaultField
   },
   神奥地区: {
     defaultField: 'ancient_ruins',
-    cities: ['双叶镇', '真砂镇', '祝庆市', '黑金市', '花苑镇', '百代市', '家缘市', '随意镇', '帷幕市', '野原市', '神和镇', '水脉市', '雪峰市', '滨海市', '宝可梦联盟', '洗翠古遗迹'],
+    cities: ['双叶镇', '真砂镇', '祝庆市', '黑金市', '花苑镇', '百代市', '家缘市', '随意镇', '帷幕市', '野原市', '神和镇', '水脉市', '雪峰市', '滨海市', '宝可梦联盟', '天冠山', '神都遗迹', '新月岛', '花之乐园'],
+  },
+  洗翠地区: {
+    defaultField: 'ancient_ruins',
+    cities: ['祝庆村', '黑曜原野', '红莲湿地', '群青海岸', '天冠山麓', '纯白冻土', '古昔隐居地', '神奥神殿'],
   },
   合众地区: {
     defaultField: 'urban_street',
@@ -677,6 +691,88 @@ export const BAG_ITEM_CATALOG: Record<string, BagCatalogEntry> = {
   parkball: { nameCn: '公园球', category: 'ball', desc: '伙伴公园特制球（最后出场 Gen 4：必定捕获）', price: 0, ballRate: 255 },
   strangeball: { nameCn: '奇异球', category: 'ball', desc: '跨时空传输特制球（Gen 9：×1.0）', price: 0, ballRate: 1.0 },
 
+  // === Full 10 Hisuian Ancient Steam-Craft Poké Balls (Pokémon Legends: Arceus) ===
+  hisuipokeball: {
+    nameCn: '洗翠精灵球',
+    category: 'ball',
+    desc: '洗翠古法柑果与玉石打造的旧式精灵球，捕获时喷出怀旧蒸汽（洗翠古球：×1.0）',
+    price: 250,
+    ballRate: 1.0,
+    aliasesCn: ['古式精灵球', '旧式精灵球', '精灵球(洗翠)', '精灵球（洗翠）', '精灵球(旧式)'],
+  },
+  hisuigreatball: {
+    nameCn: '洗翠超级球',
+    category: 'ball',
+    desc: '镶嵌强化铜扣的洗翠旧式超级球（洗翠古球：×1.5）',
+    price: 650,
+    ballRate: 1.5,
+    aliasesCn: ['古式超级球', '旧式超级球', '超级球(洗翠)', '超级球（洗翠）'],
+  },
+  hisuiultraball: {
+    nameCn: '洗翠高级球',
+    category: 'ball',
+    desc: '黑漆金箍精工锻造的洗翠顶级常规古球（洗翠古球：×2.0）',
+    price: 1300,
+    ballRate: 2.0,
+    aliasesCn: ['古式高级球', '旧式高级球', '高级球(洗翠)', '高级球（洗翠）'],
+  },
+  hisuiheavyball: {
+    nameCn: '洗翠沉重球',
+    category: 'ball',
+    desc: '黑铁球壳古法重球：首回合突袭或目标体重 ≥100kg 时 ×2.5（≥200kg ×3.0），否则 ×1.25',
+    price: 900,
+    ballRate: 2.5,
+    aliasesCn: ['古式沉重球', '旧式沉重球', '沉重球(洗翠)', '沉重球（洗翠）'],
+  },
+  leadenball: {
+    nameCn: '巨重球',
+    category: 'ball',
+    desc: '洗翠沉重球的强化型：首回合突袭或目标体重 ≥100kg 时 ×3.25（≥250kg ×3.75），否则 ×1.75',
+    price: 1400,
+    ballRate: 3.5,
+    aliasesCn: ['洗翠巨重球'],
+  },
+  gigatonball: {
+    nameCn: '超重球',
+    category: 'ball',
+    desc: '洗翠重球最高杰作：首回合突袭或体重 ≥150kg 时 ×4.5（两者兼备 ×5.5），否则 ×2.25',
+    price: 2200,
+    ballRate: 5.0,
+    aliasesCn: ['洗翠超重球'],
+  },
+  featherball: {
+    nameCn: '飞羽球',
+    category: 'ball',
+    desc: '天青色破空古球：目标为飞行属性或速度种族值 ≥80 时 ×2.5，否则 ×1.25',
+    price: 800,
+    ballRate: 2.5,
+    aliasesCn: ['洗翠飞羽球'],
+  },
+  wingball: {
+    nameCn: '飞梭球',
+    category: 'ball',
+    desc: '飞羽球的改良强化型：目标为飞行属性或速度种族值 ≥90 时 ×3.5，否则 ×1.75',
+    price: 1400,
+    ballRate: 3.5,
+    aliasesCn: ['洗翠飞梭球'],
+  },
+  jetball: {
+    nameCn: '飞翼球',
+    category: 'ball',
+    desc: '飞羽球系最高杰作：目标为飞行属性或速度种族值 ≥100 时 ×4.75，否则 ×2.25',
+    price: 2200,
+    ballRate: 4.75,
+    aliasesCn: ['洗翠飞翼球'],
+  },
+  originball: {
+    nameCn: '起源球',
+    category: 'ball',
+    desc: '融合红色锁链与神奥神殿结晶的唯一古球：对时空传说神兽必定捕获，常规 ×4.0',
+    price: 0,
+    ballRate: 255,
+    aliasesCn: ['洗翠起源球'],
+  },
+
   // === Medicine & Recovery Drinks / Berries ===
   potion: { nameCn: '伤药', category: 'medicine', desc: '回复 30 点 HP', price: 200, healHp: 30, aliasesCn: ['普通伤药', '喷雾伤药'] },
   superpotion: { nameCn: '好伤药', category: 'medicine', desc: '回复 70 点 HP', price: 700, healHp: 70 },
@@ -714,6 +810,8 @@ export const BAG_ITEM_CATALOG: Record<string, BagCatalogEntry> = {
   dawnstone: { nameCn: '觉醒之石', category: 'stone', desc: '如晨曦眼眸般清澈的进化之石（奇鲁莉安♂/雪童子♀等）', price: 4000, evoStone: true, aliasesCn: ['觉醒石'] },
   icestone: { nameCn: '冰之石', category: 'stone', desc: '凝结雪花纹路的冰晶进化石', price: 4000, evoStone: true },
   ovalstone: { nameCn: '浑圆之石', category: 'stone', desc: '好运蛋携带/使用后可进化为吉利蛋', price: 2500, evoStone: true, equippable: true },
+  blackaugurite: { nameCn: '黑奇石', category: 'stone', desc: '洗翠特产漆黑火山玻璃矿石，可使飞天螳螂进化为劈斧螳螂', price: 4200, evoStone: true, aliasesCn: ['黑色奇石'] },
+  peatblock: { nameCn: '泥炭块', category: 'stone', desc: '红莲湿地沉积的古老泥炭块，可使圈圈熊在满月气息下进化为月月熊', price: 4200, evoStone: true },
   linkingcord: { nameCn: '连接绳', category: 'stone', desc: '散发奇妙连接能量的绳索，单机可直接触发通信进化宝可梦进化', price: 3500, evoStone: true, aliasesCn: ['联系绳', '通信连接绳'] },
 
   // === Battle & Breeding Held Items ===

@@ -22,6 +22,7 @@ export type RegionKey =
   | 'johto'
   | 'hoenn'
   | 'sinnoh'
+  | 'hisui'
   | 'unova'
   | 'kalos'
   | 'alola'
@@ -53,6 +54,7 @@ const REGION_GEN_MAP: Record<RegionKey, number[]> = {
   johto: [2, 1],
   hoenn: [3],
   sinnoh: [4],
+  hisui: [4, 8],
   unova: [5],
   kalos: [6],
   alola: [7],
@@ -68,7 +70,8 @@ function detectRegionKey(regionStr: string): RegionKey {
   if (/关都|關都|kanto/i.test(s)) return 'kanto';
   if (/城都|johto/i.test(s)) return 'johto';
   if (/丰缘|豐緣|hoenn/i.test(s)) return 'hoenn';
-  if (/神奥|神奧|洗翠|sinnoh|hisui/i.test(s)) return 'sinnoh';
+  if (/洗翠|hisui/i.test(s)) return 'hisui';
+  if (/神奥|神奧|sinnoh/i.test(s)) return 'sinnoh';
   if (/合众|合眾|unova/i.test(s)) return 'unova';
   if (/卡洛斯|kalos/i.test(s)) return 'kalos';
   if (/阿罗拉|阿羅拉|alola/i.test(s)) return 'alola';
@@ -97,6 +100,8 @@ const SNOW_EXTRA_ALLOW = new Set([
   'bronzor', 'bronzong', 'piplup', 'prinplup', 'empoleon',
   'spheal', 'sealeo', 'walrein', 'zorua', 'zoroark',
   'cetoddle', 'cetitan', 'kubfu', 'urshifu',
+  'sneaselhisui', 'sneasler', 'zoruahisui', 'zoroarkhisui',
+  'avalugghisui', 'braviaryhisui', 'wyrdeer',
 ]);
 
 // Water-adjacent / coastal cave amphibians valid in flooded caves & gates
@@ -106,6 +111,7 @@ const CAVE_WATER_ALLOW = new Set([
   'marill', 'corphish', 'crawdaunt', 'binacle', 'barbaracle',
   'poliwag', 'poliwhirl', 'tentacool', 'magikarp', 'seel',
   'spheal', 'dewgong', 'tatsugiri', 'chewtle', 'drednaw',
+  'basculinwhitestriped', 'basculegion', 'basculegionf', 'qwilfishhisui', 'overqwil',
 ]);
 
 const BIOME_LORE_REGEX: Record<BiomeId, RegExp> = {
@@ -1190,6 +1196,80 @@ export const CANON_LOCATION_ENCOUNTERS: LocationEncounterDef[] = [
     core: ['eevee', 'sudowoodo', 'smoochum', 'totodile', 'pidgey', 'hoppip', 'wingull', 'drifloon', 'chikorita'],
     crossGen: ['wattrel', 'fletchling', 'wooloo', 'skiddo', 'emolga'],
     rare: ['eevee', 'pikachu'],
+  },
+
+  // ==================== HISUI & SPECIAL ANCIENT RUINS (洗翠地区与神都遗迹) ====================
+  {
+    match: ['祝庆村', '黑曜原野', '鹿角高岗', '巨木战场'],
+    region: 'hisui',
+    biome: 'meadow_route',
+    label: '洗翠·黑曜原野（古代神奥开阔林原）',
+    core: ['bidoof', 'starly', 'shinx', 'buizel', 'ponyta', 'stantler', 'scyther', 'wurmple', 'kricketot'],
+    crossGen: ['eevee', 'pichu', 'munchlax', 'mimejr', 'combee', 'zubat', 'geodude'],
+    rare: ['wyrdeer', 'kleavor', 'pikachu', 'chimchar'],
+  },
+  {
+    match: ['红莲湿地', '深红沼泽', '云雾遗迹', '试炼沙洲'],
+    region: 'hisui',
+    biome: 'swamp_marsh',
+    label: '洗翠·红莲湿地（古代泥炭沼泽与遗迹）',
+    core: ['teddiursa', 'ursaring', 'petilil', 'goomy', 'sliggoohisui', 'psyduck', 'croagunk', 'barboach', 'hippopotas', 'yanma'],
+    crossGen: ['basculinwhitestriped', 'gastly', 'stunky', 'carnivine', 'budew', 'turtwig'],
+    rare: ['ursaluna', 'lilliganthisui', 'goodrahisui', 'porygon'],
+  },
+  {
+    match: ['群青海岸', '迎风林', '吹火岛', '海滩海角'],
+    region: 'hisui',
+    biome: 'ocean_coast',
+    label: '洗翠·群青海岸（古代火山海湾与海峡）',
+    core: ['growlithehisui', 'qwilfishhisui', 'basculinwhitestriped', 'spheal', 'sealeo', 'shellos', 'finneon', 'tentacool', 'magmar'],
+    crossGen: ['vulpix', 'chatot', 'murkrow', 'skorupi', 'machop', 'piplup'],
+    rare: ['arcaninehisui', 'overqwil', 'basculegion', 'basculegionf', 'ninetales'],
+  },
+  {
+    match: ['天冠山麓', '神阖寺院', '太古洞穴', '迷幻洞窟', '时空歪曲', '时空裂缝'],
+    region: 'hisui',
+    biome: 'mountain_cliff',
+    label: '洗翠·天冠山麓与时空歪曲带',
+    core: ['voltorbhisui', 'sneaselhisui', 'gligar', 'nosepass', 'bronzor', 'chingling', 'clefairy', 'gabite', 'machoke'],
+    crossGen: ['rotom', 'misdreavus', 'cranidos', 'shieldon', 'magnemite', 'porygon'],
+    rare: ['electrodehisui', 'sneasler', 'rowlet', 'cyndaquil', 'oshawott', 'gible'],
+  },
+  {
+    match: ['纯白冻土', '酷寒荒地', '睿智湖', '冰岩块', '雪崩坡'],
+    region: 'hisui',
+    biome: 'snow_ice',
+    label: '洗翠·纯白冻土（极寒冰川与幽谷）',
+    core: ['zoruahisui', 'bergmite', 'snorunt', 'glalie', 'swinub', 'piloswine', 'snover', 'rufflet', 'sneaselhisui'],
+    crossGen: ['spheal', 'riolu', 'gardevoir', 'gallade', 'bronzong'],
+    rare: ['zoroarkhisui', 'avalugghisui', 'braviaryhisui', 'froslass', 'lucario'],
+  },
+  {
+    match: ['古昔隐居地', '神奥神殿'],
+    region: 'hisui',
+    biome: 'ruins_ghost',
+    label: '洗翠·古昔隐居地与神奥神殿遗迹',
+    core: ['bronzor', 'bronzong', 'chingling', 'chimecho', 'zoruahisui', 'meditite', 'absol'],
+    crossGen: ['togetic', 'spiritomb', 'rotom', 'clefable'],
+    rare: ['wyrdeer', 'zoroarkhisui', 'lucario'],
+  },
+  {
+    match: ['神都遗迹'],
+    region: 'johto',
+    biome: 'ruins_ghost',
+    label: '神都遗迹（城都与神奥交界极寒古代神殿）',
+    core: ['unown', 'bronzor', 'bronzong', 'chingling', 'snorunt', 'swinub', 'meditite'],
+    crossGen: ['sneaselhisui', 'zoruahisui', 'absol', 'naturo', 'xatu', 'sigilyph'].filter(id => id !== 'naturo').concat(['natu']),
+    rare: ['spiritomb', 'togetic', 'beldum', 'porygon'],
+  },
+  {
+    match: ['永久森林', '晶光池', '鬼角峡谷', '北上乡'],
+    region: 'paldea',
+    biome: 'forest',
+    label: '北上乡·永久森林与晶光池秘境',
+    core: ['poltchageist', 'dipplin', 'applin', 'phantump', 'litwick', 'lotad', 'seedot', 'yanma', 'corphish'],
+    crossGen: ['basculinwhitestriped', 'growlithehisui', 'vulpix', 'hoothoot', 'ariados', 'morpeko'],
+    rare: ['ursalunabloodmoon', 'basculegion', 'feebas', 'milotic'],
   },
 ];
 

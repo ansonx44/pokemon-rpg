@@ -125,6 +125,167 @@ const CORE_CN_TO_SLUG: Record<string, string> = {
   '美丽鳞片': 'prismscale',
   '锐利之爪': 'razorclaw',
   '锐利之牙': 'razorfang',
+  '洗翠精灵球': 'hisuipokeball',
+  '洗翠超级球': 'hisuigreatball',
+  '洗翠高级球': 'hisuiultraball',
+  '洗翠沉重球': 'hisuiheavyball',
+  '巨重球': 'leadenball',
+  '超重球': 'gigatonball',
+  '飞羽球': 'featherball',
+  '飞梭球': 'wingball',
+  '飞翼球': 'jetball',
+  '起源球': 'originball',
+  '黑奇石': 'blackaugurite',
+  '泥炭块': 'peatblock',
+};
+
+function encodeSvgDataUri(svg: string): string {
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg.replace(/\s+/g, ' ').trim())}`;
+}
+
+function buildHisuiBallSvg(opts: {
+  topA: string;
+  topB: string;
+  botA: string;
+  botB: string;
+  band: string;
+  clasp: string;
+  accentSvg?: string;
+}): string {
+  const { topA, topB, botA, botB, band, clasp, accentSvg = '' } = opts;
+  return encodeSvgDataUri(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+      <defs>
+        <linearGradient id="t" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="${topA}"/>
+          <stop offset="100%" stop-color="${topB}"/>
+        </linearGradient>
+        <linearGradient id="b" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="${botA}"/>
+          <stop offset="100%" stop-color="${botB}"/>
+        </linearGradient>
+      </defs>
+      <ellipse cx="16" cy="4.2" rx="3.4" ry="1.5" fill="${clasp}" stroke="#1e1b18" stroke-width="1"/>
+      <path d="M4 16 A12 12 0 0 1 28 16 Z" fill="url(#t)" stroke="#1e1b18" stroke-width="1.6"/>
+      <path d="M4 16 A12 12 0 0 0 28 16 Z" fill="url(#b)" stroke="#1e1b18" stroke-width="1.6"/>
+      ${accentSvg}
+      <path d="M8.5 9.5 A8.5 8.5 0 0 1 14.5 6.8" fill="none" stroke="rgba(255,255,255,0.45)" stroke-width="1.5" stroke-linecap="round"/>
+      <rect x="3.6" y="14.5" width="24.8" height="3" rx="1.2" fill="${band}" stroke="#1e1b18" stroke-width="1"/>
+      <rect x="13.2" y="12.2" width="5.6" height="7.6" rx="1.6" fill="${clasp}" stroke="#1e1b18" stroke-width="1.1"/>
+      <circle cx="16" cy="16" r="1.5" fill="#fff7ed" stroke="#1e1b18" stroke-width="0.8"/>
+    </svg>
+  `);
+}
+
+const CUSTOM_LOCAL_ITEM_ICONS: Record<string, string> = {
+  hisuipokeball: buildHisuiBallSvg({
+    topA: '#ef5944',
+    topB: '#a82919',
+    botA: '#c98a4e',
+    botB: '#855023',
+    band: '#3f2e21',
+    clasp: '#d4a359',
+  }),
+  hisuigreatball: buildHisuiBallSvg({
+    topA: '#3b82f6',
+    topB: '#1d4ed8',
+    botA: '#c98a4e',
+    botB: '#855023',
+    band: '#334155',
+    clasp: '#e2b76d',
+    accentSvg: '<path d="M7 13 L11.5 7.5 M25 13 L20.5 7.5" stroke="#ef4444" stroke-width="2.3" stroke-linecap="round"/>',
+  }),
+  hisuiultraball: buildHisuiBallSvg({
+    topA: '#475569',
+    topB: '#0f172a',
+    botA: '#c98a4e',
+    botB: '#7c481e',
+    band: '#1e293b',
+    clasp: '#f59e0b',
+    accentSvg: '<path d="M8 14.5 C8 8.5, 12 7, 12 14.5 M24 14.5 C24 8.5, 20 7, 20 14.5" fill="none" stroke="#fbbf24" stroke-width="2.1" stroke-linecap="round"/>',
+  }),
+  hisuiheavyball: buildHisuiBallSvg({
+    topA: '#64748b',
+    topB: '#334155',
+    botA: '#475569',
+    botB: '#1e293b',
+    band: '#0f172a',
+    clasp: '#94a3b8',
+    accentSvg: '<circle cx="9.5" cy="11.5" r="1.4" fill="#cbd5e1"/><circle cx="22.5" cy="11.5" r="1.4" fill="#cbd5e1"/>',
+  }),
+  leadenball: buildHisuiBallSvg({
+    topA: '#475569',
+    topB: '#1e293b',
+    botA: '#334155',
+    botB: '#0f172a',
+    band: '#090d16',
+    clasp: '#cbd5e1',
+    accentSvg: '<circle cx="8.8" cy="11.5" r="1.5" fill="#e2e8f0"/><circle cx="23.2" cy="11.5" r="1.5" fill="#e2e8f0"/><circle cx="10" cy="21" r="1.2" fill="#94a3b8"/><circle cx="22" cy="21" r="1.2" fill="#94a3b8"/>',
+  }),
+  gigatonball: buildHisuiBallSvg({
+    topA: '#1e293b',
+    topB: '#090d16',
+    botA: '#334155',
+    botB: '#0f172a',
+    band: '#78350f',
+    clasp: '#f59e0b',
+    accentSvg: '<path d="M7.5 13 L11 8.5 M24.5 13 L21 8.5" stroke="#f59e0b" stroke-width="2.2" stroke-linecap="round"/><circle cx="10" cy="21.2" r="1.4" fill="#fbbf24"/><circle cx="22" cy="21.2" r="1.4" fill="#fbbf24"/>',
+  }),
+  featherball: buildHisuiBallSvg({
+    topA: '#bae6fd',
+    topB: '#0284c7',
+    botA: '#f8fafc',
+    botB: '#cbd5e1',
+    band: '#0369a1',
+    clasp: '#e0f2fe',
+    accentSvg: '<path d="M10 12.5 Q16 7.5 22 12.5" fill="none" stroke="#ffffff" stroke-width="1.8" stroke-linecap="round"/>',
+  }),
+  wingball: buildHisuiBallSvg({
+    topA: '#38bdf8',
+    topB: '#0369a1',
+    botA: '#f8fafc',
+    botB: '#cbd5e1',
+    band: '#1e3a8a',
+    clasp: '#fbbf24',
+    accentSvg: '<path d="M7.5 13 Q12 8 15 11 M24.5 13 Q20 8 17 11" fill="none" stroke="#fef08a" stroke-width="2" stroke-linecap="round"/>',
+  }),
+  jetball: buildHisuiBallSvg({
+    topA: '#0ea5e9',
+    topB: '#1e3a8a',
+    botA: '#ffffff',
+    botB: '#dbeafe',
+    band: '#0f172a',
+    clasp: '#f59e0b',
+    accentSvg: '<path d="M7 13.2 L12.5 7.8 L14 11 M25 13.2 L19.5 7.8 L18 11" fill="none" stroke="#fbbf24" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>',
+  }),
+  originball: buildHisuiBallSvg({
+    topA: '#f43f5e',
+    topB: '#881337',
+    botA: '#be123c',
+    botB: '#4c0519',
+    band: '#d97706',
+    clasp: '#fde047',
+    accentSvg: '<circle cx="16" cy="16" r="8.2" fill="none" stroke="#fde047" stroke-width="1.3" stroke-dasharray="3 2"/>',
+  }),
+  blackaugurite: encodeSvgDataUri(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+      <polygon points="16,3 26,10 24,24 14,29 6,21 8,9" fill="#1e1b2e" stroke="#0f172a" stroke-width="1.6"/>
+      <polygon points="16,3 22,11 16,18 10,10" fill="#4c1d95" opacity="0.72"/>
+      <polygon points="16,18 24,24 14,29 9,20" fill="#312e81" opacity="0.65"/>
+      <polyline points="16,4 16,18 24,24" fill="none" stroke="#c4b5fd" stroke-width="1.3" stroke-linecap="round"/>
+      <line x1="11" y1="10" x2="15" y2="7" stroke="#e9d5ff" stroke-width="1.4" stroke-linecap="round"/>
+    </svg>
+  `),
+  peatblock: encodeSvgDataUri(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+      <polygon points="5,13 16,7 27,13 27,22 16,28 5,22" fill="#452719" stroke="#1c110a" stroke-width="1.6" stroke-linejoin="round"/>
+      <polygon points="5,13 16,7 27,13 16,19" fill="#6b3e26"/>
+      <polygon points="16,19 27,13 27,22 16,28" fill="#361d12"/>
+      <circle cx="15" cy="12.5" r="2.1" fill="#fde68a" opacity="0.85"/>
+      <circle cx="20" cy="14.5" r="1" fill="#fcd34d" opacity="0.75"/>
+      <path d="M8 18 L14 21 M19 23 L24 20" stroke="#8c5335" stroke-width="1.3" stroke-linecap="round"/>
+    </svg>
+  `),
 };
 
 const CORE_KEBAB_OVERRIDES: Record<string, string> = {
@@ -247,7 +408,7 @@ export function getItemCategoryCn(nameCn: string, itemId?: string): string {
       return '回复';
     }
     if (id.endsWith('berry')) return '树果';
-    if (id.endsWith('stone') && id !== 'everstone' && id !== 'hardstone' || id === 'linkingcord') return '道具';
+    if ((id.endsWith('stone') && id !== 'everstone' && id !== 'hardstone') || id === 'linkingcord' || id === 'blackaugurite' || id === 'peatblock') return '道具';
     if (
       id === 'leftovers' ||
       id === 'lifeorb' ||
@@ -325,6 +486,11 @@ function buildItemCandidateUrls(itemId?: string, nameCn?: string, meta?: ItemMet
 
   const cleanSlug = rawSlug.toLowerCase().replace(/[^a-z0-9]/g, '');
   if (!cleanSlug) return urls;
+
+  if (CUSTOM_LOCAL_ITEM_ICONS[cleanSlug]) {
+    urls.push(CUSTOM_LOCAL_ITEM_ICONS[cleanSlug]);
+    return urls;
+  }
 
   const kebabSlug =
     CORE_KEBAB_OVERRIDES[cleanSlug] ||

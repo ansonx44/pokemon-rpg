@@ -153,6 +153,35 @@ export interface JudgeAiConfig {
   enableEnemyPhysics: boolean;
 }
 
+export type SummaryAiMode = 'disabled' | 'follow_main' | 'follow_judge' | 'separate';
+
+/** Configurable Sub-LLM for automatic script-driven Grand Story Summaries (Adventure Chronicle Rollup) */
+export interface SummaryAiConfig {
+  /** 'disabled' | 'follow_main' (default) | 'follow_judge' | 'separate' */
+  mode: SummaryAiMode;
+  provider: AiProviderType;
+  model: string;
+  /** Optional standalone OpenAI-compatible endpoint & API key (when empty, reuses selected provider profile) */
+  customBaseUrl?: string;
+  customApiKey?: string;
+  /** Automatically summarize every N uncovered older turns outside the raw sliding window (default: 15, range: 5..60) */
+  batchTurns: number;
+}
+
+export interface StoryChapterSummary {
+  id: string;
+  chapterIndex: number;
+  /** 1-based assistant turn range covered by this grand summary (e.g. 1..15) */
+  fromTurn: number;
+  toTurn: number;
+  /** ID of the last assistant message covered so already-rolled-up single-turn <progress> logs are omitted */
+  coveredUntilMsgId: string;
+  title: string;
+  content: string;
+  createdAt: string;
+  modelUsed?: string;
+}
+
 // ============================================================================
 // Optional Story Illustration System (Chatu8-style Dual Prompt Modes + NovelAI)
 // ============================================================================
@@ -1138,6 +1167,7 @@ export interface GameSave {
   visitedRegions?: string[]; // Distinct regions visited across the journey
   phone?: SavePhoneData; // Card Phone Suite persistent save data
   customRules?: CustomRuleEntry[]; // Cheat-engine absolute override rules injected with top priority
+  storyChapters?: StoryChapterSummary[]; // Script-driven Sub-LLM Grand Chronicle chapter summaries
 }
 
 // ============================================================================
@@ -1648,6 +1678,7 @@ export interface SyncApiKeysPayload {
   ai: AiProviderConfig;
   aiProfiles: AiProfilesMap;
   judgeAi: JudgeAiConfig;
+  summaryAi?: SummaryAiConfig;
   naiApiKey: string;
 }
 

@@ -34,8 +34,15 @@ import type {
   JudgeAiMode,
   PresetPromptBlock,
   StoryPresetPack,
+  SummaryAiConfig,
+  SummaryAiMode,
 } from '@shared/types';
-import { BATTLE_AI_DIFFICULTY_META, BATTLE_AI_DIFFICULTY_ORDER, DEFAULT_JUDGE_AI_CONFIG } from '@shared/constants';
+import {
+  BATTLE_AI_DIFFICULTY_META,
+  BATTLE_AI_DIFFICULTY_ORDER,
+  DEFAULT_JUDGE_AI_CONFIG,
+  DEFAULT_SUMMARY_AI_CONFIG,
+} from '@shared/constants';
 import { api } from '../api';
 import { useAppStore } from '../store';
 import { IllustrationSettingsPanel } from './IllustrationSettingsPanel';
@@ -89,6 +96,9 @@ export const SettingsView: React.FC = () => {
   const [activeProvider, setActiveProvider] = useState<AiProviderType>(config.activeProvider || config.ai.provider);
   const [profiles, setProfiles] = useState<AiProfilesMap>(config.aiProfiles);
   const [judgeAi, setJudgeAi] = useState<JudgeAiConfig>(config.judgeAi || DEFAULT_JUDGE_AI_CONFIG);
+  const [summaryAi, setSummaryAi] = useState<SummaryAiConfig>(config.summaryAi || DEFAULT_SUMMARY_AI_CONFIG);
+  const [testingSummaryAi, setTestingSummaryAi] = useState(false);
+  const [summaryTestOutput, setSummaryTestOutput] = useState<string | null>(null);
   const [selectedPersonaId, setSelectedPersonaId] = useState<string>(activePersonaId || personas[0]?.id || '');
   const [saveIndicator, setSaveIndicator] = useState<'saved' | 'saving'>('saved');
 
@@ -128,8 +138,8 @@ export const SettingsView: React.FC = () => {
   const [renameSaveDraft, setRenameSaveDraft] = useState('');
 
   const autoSaveTimer = useRef<number | null>(null);
-  const latestStateRef = useRef({ activeProvider, profiles, judgeAi });
-  latestStateRef.current = { activeProvider, profiles, judgeAi };
+  const latestStateRef = useRef({ activeProvider, profiles, judgeAi, summaryAi });
+  latestStateRef.current = { activeProvider, profiles, judgeAi, summaryAi };
 
   // Keep editingPack synced when preset list / activePresetId updates
   useEffect(() => {
@@ -144,15 +154,20 @@ export const SettingsView: React.FC = () => {
     return () => {
       if (autoSaveTimer.current) {
         window.clearTimeout(autoSaveTimer.current);
-        const { activeProvider: ap, profiles: pf, judgeAi: ja } = latestStateRef.current;
-        updateConfig({ activeProvider: ap, aiProfiles: pf, ai: pf[ap], judgeAi: ja }).catch(() => {});
+        const { activeProvider: ap, profiles: pf, judgeAi: ja, summaryAi: sa } = latestStateRef.current;
+        updateConfig({ activeProvider: ap, aiProfiles: pf, ai: pf[ap], judgeAi: ja, summaryAi: sa }).catch(() => {});
       }
     };
   }, []);
 
   const currentAi: AiProviderConfig = profiles[activeProvider];
 
-  const scheduleAutoSave = (nextProvider: AiProviderType, nextProfiles: AiProfilesMap, nextJudge: JudgeAiConfig = judgeAi) => {
+  const scheduleAutoSave = (
+    nextProvider: AiProviderType,
+    nextProfiles: AiProfilesMap,
+    nextJudge: JudgeAiConfig = judgeAi,
+    nextSummary: SummaryAiConfig = summaryAi,
+  ) => {
     setSaveIndicator('saving');
     if (autoSaveTimer.current) window.clearTimeout(autoSaveTimer.current);
     autoSaveTimer.current = window.setTimeout(async () => {
@@ -163,6 +178,7 @@ export const SettingsView: React.FC = () => {
           aiProfiles: nextProfiles,
           ai: nextProfiles[nextProvider],
           judgeAi: nextJudge,
+          summaryAi: nextSummary,
         });
         setSaveIndicator('saved');
       } catch (err: any) {
@@ -174,7 +190,14 @@ export const SettingsView: React.FC = () => {
   const patchJudgeAi = (patch: Partial<JudgeAiConfig>) => {
     const nextJudge = { ...judgeAi, ...patch };
     setJudgeAi(nextJudge);
-    scheduleAutoSave(activeProvider, profiles, nextJudge);
+    scheduleAutoSave(activeProvider, profiles, nextJudge, summaryAi);
+  };
+
+  const patchSummaryAi = (patch: Partial<SummaryAiConfig>) => {
+    const nextSummary: SummaryAiConfig = { ...summaryAi, ...patch };
+    setSummaryAi(nextSummary);
+    setSummaryTestOutput(null);
+    scheduleAutoSave(activeProvider, profiles, judgeAi, nextSummary);
   };
 
   const patchCurrentAi = (patch: Partial<AiProviderConfig>) => {
@@ -201,6 +224,7 @@ export const SettingsView: React.FC = () => {
       aiProfiles: profiles,
       ai: profiles[activeProvider],
       judgeAi,
+      summaryAi,
     });
     setSaveIndicator('saved');
     showToast('全部 4 套 AI 接口配置已保存到本地！');
@@ -712,6 +736,157 @@ export const SettingsView: React.FC = () => {
                 />
                 默认开启「敌方战前招牌套路」（进战前按角色强度生成 1~4 条贴合人设的战术套路，数量与上限随强弱浮动）
               </label>
+            </div>
+
+            {/* Script-Driven Automatic Grand Story Summary Sub-LLM Card */}
+            <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10, borderColor: 'var(--gold)' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div>
+                  <strong style={{ fontSize: 13.5, color: 'var(--gold)' }}>📚 剧情自动大总结子 LLM 设置（脚本自动归档 · 长线防失忆编年史）</strong>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                    当滑出 10 轮近期原文窗口的旧楼层场记积累达到阈值时，后台脚本自动调用子 LLM 提炼为高密度【冒险编年史章节】，并省去已被覆盖的旧单轮流水账，大幅节省长档 Token 且彻底杜绝百楼吃书。
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {(
+                    [
+                      ['disabled', '🚫 不启用'],
+                      ['follow_main', '🔗 随主 AI（默认）'],
+                      ['follow_judge', '⚖️ 随小 AI'],
+                      ['separate', '⚡ 单独子 LLM'],
+                    ] as [SummaryAiMode, string][]
+                  ).map(([modeVal, label]) => {
+                    const curMode: SummaryAiMode = summaryAi.mode || 'follow_main';
+                    const active = curMode === modeVal;
+                    return (
+                      <button
+                        key={modeVal}
+                        type="button"
+                        className={`btn ${active ? 'btn-gold' : ''}`}
+                        style={{ padding: '4px 10px', fontSize: 12 }}
+                        onClick={() => patchSummaryAi({ mode: modeVal })}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {summaryAi.mode !== 'disabled' && (
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', padding: '6px 10px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-subtle)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
+                    <span style={{ fontWeight: 700 }}>自动归档批次阈值：</span>
+                    <span>每滑出窗口积累</span>
+                    <input
+                      type="number"
+                      className="input"
+                      min={5}
+                      max={60}
+                      style={{ width: 68, padding: '3px 8px', fontWeight: 800, textAlign: 'center' }}
+                      value={summaryAi.batchTurns || 15}
+                      onChange={e =>
+                        patchSummaryAi({
+                          batchTurns: Math.max(5, Math.min(60, Number(e.target.value) || 15)),
+                        })
+                      }
+                    />
+                    <span>轮旧剧情，后台自动总结 1 章编年史（也可在剧情顶栏「📚 编年史」随时手动归档/编辑）</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '4px 10px', fontSize: 12, flexShrink: 0 }}
+                    disabled={testingSummaryAi}
+                    onClick={async () => {
+                      setTestingSummaryAi(true);
+                      setSummaryTestOutput(null);
+                      try {
+                        await handleManualSaveNow();
+                        const res = await api.testSummaryAi(summaryAi);
+                        setSummaryTestOutput(`✅ ${res.model || '子模型'}：${res.reply || '连接成功'}`);
+                        showToast('编年史大总结子模型连接正常！');
+                      } catch (err: any) {
+                        setSummaryTestOutput(`❌ 连接失败：${err?.message || err}`);
+                      } finally {
+                        setTestingSummaryAi(false);
+                      }
+                    }}
+                  >
+                    <Plug size={12} /> {testingSummaryAi ? '测试中…' : '测试总结子模型'}
+                  </button>
+                </div>
+              )}
+
+              {summaryAi.mode === 'separate' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '220px 1fr', gap: 10 }}>
+                    <div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>子 LLM 接口（默认复用该接口已存凭证）</label>
+                      <select
+                        className="select"
+                        value={summaryAi.provider}
+                        onChange={e => patchSummaryAi({ provider: e.target.value as AiProviderType })}
+                      >
+                        {(Object.keys(PROVIDER_META) as AiProviderType[]).map(p => (
+                          <option key={p} value={p}>{PROVIDER_META[p].label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>子 LLM 模型名（推荐 Gemini Flash / DeepSeek / Haiku 等高性价比模型）</label>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input
+                          className="input"
+                          style={{ flex: 1, minWidth: 0 }}
+                          value={summaryAi.model}
+                          onChange={e => patchSummaryAi({ model: e.target.value })}
+                          placeholder="如 gemini-3-flash-preview / deepseek-chat / claude-haiku-4-5"
+                        />
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ fontSize: 11.5, padding: '4px 9px', flexShrink: 0 }}
+                          onClick={() => patchSummaryAi({ model: 'gemini-3-flash-preview' })}
+                        >
+                          填 Flash
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                  <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                    <div>
+                      <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 3 }}>
+                        可选：独立 OpenAI 兼容反代 BaseURL（留空则直接复用上方所选接口）
+                      </label>
+                      <input
+                        className="input"
+                        value={summaryAi.customBaseUrl || ''}
+                        onChange={e => patchSummaryAi({ customBaseUrl: e.target.value })}
+                        placeholder="留空复用已存接口；填写如 https://api.deepseek.com/v1 则走独立端点"
+                      />
+                    </div>
+                    <div>
+                      <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'block', marginBottom: 3 }}>
+                        可选：独立反代 API Key（配合左侧独立 BaseURL 使用）
+                      </label>
+                      <input
+                        type="password"
+                        className="input"
+                        value={summaryAi.customApiKey || ''}
+                        onChange={e => patchSummaryAi({ customApiKey: e.target.value })}
+                        placeholder="留空复用上方所选接口的已存凭证"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {summaryTestOutput && (
+                <div style={{ fontSize: 12, padding: '6px 10px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-subtle)', color: summaryTestOutput.startsWith('✅') ? 'var(--success)' : 'var(--danger)' }}>
+                  {summaryTestOutput}
+                </div>
+              )}
             </div>
 
             {/* Local Tactical Battle AI Difficulty Tier Selector */}

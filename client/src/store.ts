@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { AppLanguage, BattleSnapshot, CustomUiConfig, CustomUiSavedSlot, GameSave, PokemonSpriteStyle, StoryPresetPack, UiTheme, UiThemeMode, UserPersonaProfile } from '@shared/types';
-import { DEFAULT_AI_CONFIG, DEFAULT_AI_PROFILES, DEFAULT_ILLUSTRATION_CONFIG, DEFAULT_JUDGE_AI_CONFIG, DEFAULT_UTAHA_PRESET } from '@shared/constants';
+import { DEFAULT_AI_CONFIG, DEFAULT_AI_PROFILES, DEFAULT_ILLUSTRATION_CONFIG, DEFAULT_JUDGE_AI_CONFIG, DEFAULT_SUMMARY_AI_CONFIG, DEFAULT_UTAHA_PRESET } from '@shared/constants';
 import {
   DEFAULT_SPRITE_SCALE,
   DEFAULT_SPRITE_STYLE,
@@ -130,6 +130,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
     ai: DEFAULT_AI_CONFIG,
     aiProfiles: DEFAULT_AI_PROFILES,
     judgeAi: DEFAULT_JUDGE_AI_CONFIG,
+    summaryAi: DEFAULT_SUMMARY_AI_CONFIG,
     illustration: DEFAULT_ILLUSTRATION_CONFIG,
     defaultUserPersona: '',
     activePresetId: 'utaha_pokemon_v2',

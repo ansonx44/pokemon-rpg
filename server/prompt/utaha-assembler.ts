@@ -43,6 +43,7 @@ import { OFFICIAL_TRAINER_ROSTER } from '../../shared/trainers-roster';
 import { store } from '../data/store';
 import { diyRegistry } from '../data/diy-registry';
 import { matchLocationEncounter, scanEcologyNearbyPokemon } from '../data/nearby-encounters';
+import { collectAssistantTurnRecords, resolveLastCoveredAssistantTurn } from './story-summarizer';
 import { autoEvolvePartyFromStoryIfMatched, evolvePokemonInstance } from '../pokemon/evolution-service';
 import type { ChatMessage } from '../ai/providers';
 import { sanitizePromptForStandalone } from './preset-manager';
@@ -439,6 +440,19 @@ function buildWorldbookCorpus(save?: GameSave | null, userInput = ''): string {
   if (/世界初始之树|波导勇者|艾琳女王|欧鲁德朗/.test(combinedProbe)) extraHints.push('欧鲁德朗城');
   if (/风节|永燃圣火|捷拉奥拉|风来城/.test(combinedProbe)) extraHints.push('风来城');
   if (/暗影宝可梦|密码团|黑暗洛奇亚|阿盖特村|欧雷/.test(combinedProbe)) extraHints.push('欧雷地区');
+  // Hisui & mainline hidden/distribution canon quest bridges
+  if (/祝庆村|黑曜原野|红莲湿地|群青海岸|纯白冻土|金刚队|珍珠队|银河队调查组|时空歪曲|刚石|珠贝|望罗/.test(combinedProbe)) {
+    extraHints.push('洗翠地区');
+  }
+  if (/神都遗迹|舞台遗迹|三神创世|阿露福遗迹.*阿尔宙斯|阿尔宙斯.*阿露福遗迹/.test(combinedProbe)) {
+    extraHints.push('神都遗迹');
+  }
+  if (/桐树林祠堂|刺刺耳皮丘|穿越时空.*坂木|雪拉比.*坂木/.test(combinedProbe)) {
+    extraHints.push('桐树林祠堂');
+  }
+  if (/厄诡椪|北上乡|桃歹郎|毒锁链|零之秘宝|太乐巴戈斯/.test(combinedProbe)) {
+    extraHints.push('北上乡');
+  }
   return [
     save.state.environment.region,
     save.state.environment.location,
@@ -865,10 +879,10 @@ function formatTrainerStateForPrompt(
           : '  （当前尚未携带宝可梦）',
       ];
 
-  const relLines = Object.entries(state.relationships).map(
+  const relLines = Object.entries(state.relationships || {}).map(
     ([k, v]) => `${k}(好感${v.affinity}${v.note ? '·' + v.note : ''})`,
   );
-  const bagLines = Object.entries(state.bag)
+  const bagLines = Object.entries(state.bag || {})
     .filter(([, c]) => c > 0)
     .map(([k, c]) => `${k}×${c}`);
 
@@ -924,7 +938,7 @@ function formatTrainerStateForPrompt(
     `背包：${bagLines.join('、') || '空'}`,
     `人际关系：${relLines.join('；') || '暂无'}`,
     `任务：主线[${state.quests.main || '暂无'}] | 支线[${state.quests.side.join('；') || '暂无'}] | 传说[${state.quests.legend.join('；') || '暂无'}]`,
-    `世界事件：附近[${state.worldEvents.nearby || '平静'}] | 地区新闻[${state.worldEvents.regionNews || '无'}] | 区域动态[${state.worldEvents.areaEvents || '无'}]`,
+    `世界事件：附近[${state.worldEvents?.nearby || '平静'}] | 地区新闻[${state.worldEvents?.regionNews || '无'}] | 区域动态[${state.worldEvents?.areaEvents || '无'}]`,
     nearbyMonLine,
     awardReferenceBlock ? `\n${awardReferenceBlock}` : '',
     lastBattle ? `\n<recent_battle_report_ref>\n本回合刚刚结束一场由本地战斗引擎真实结算的对战（对手：${lastBattle.opponentName}，${lastBattle.turns}回合，完整逐回合实况与强约束见文末）。\n</recent_battle_report_ref>` : '',
@@ -1069,21 +1083,44 @@ export function buildStoryPromptMessages(
     messages.push({ role: 'system', content: dynamicContext });
   }
 
-  // 3. History compression (Utaha 10-turn sliding window: older turns use <progress> summary)
-  const windowSize = Math.max(4, feat.summaryWindowTurns || 10) * 2;
+  // 3. 3-Tier Memory Pyramid:
+  //    Tier 1: <grand_story_chronicle> (script Sub-LLM rolled-up chapter summaries)
+  //    Tier 2: <earlier_story_summaries> (only remaining uncovered older <progress> turns outside the 10-turn raw window)
+  //    Tier 3: Recent `summaryWindowTurns` full raw user/assistant turns
+  const windowTurns = Math.max(4, feat.summaryWindowTurns || 10);
+  const windowSize = windowTurns * 2;
   const hist = save.messages;
   const splitIdx = feat.enableNewSummary && hist.length > windowSize ? hist.length - windowSize : 0;
 
+  const chapters = Array.isArray(save.storyChapters) ? save.storyChapters : [];
+  if (chapters.length > 0) {
+    const chronicleBody = chapters
+      .map(
+        (ch, idx) =>
+          `### 第 ${idx + 1} 章（第 ${ch.fromTurn}~${ch.toTurn} 幕）· ${ch.title}\n${ch.content.trim()}`,
+      )
+      .join('\n\n');
+    messages.push({
+      role: 'system',
+      content: `<grand_story_chronicle>\n以下为本存档长线冒险编年史（由后台子模型对早期剧情按章归档的权威既定事实，严禁吃书或违背已发生的收服、进化、徽章与人际进展）：\n\n${chronicleBody}\n</grand_story_chronicle>`,
+    });
+  }
+
   if (splitIdx > 0) {
-    const olderSummaries = hist
-      .slice(0, splitIdx)
-      .filter(m => m.role === 'assistant')
-      .map((m, i) => m.progressSummary || `[第${i + 1}幕简记] ${m.prose.slice(0, 160)}...`)
-      .join('\n');
-    if (olderSummaries) {
+    const allRecords = collectAssistantTurnRecords(hist);
+    const coveredUntilTurn = resolveLastCoveredAssistantTurn(allRecords, chapters);
+    const olderMsgIds = new Set(hist.slice(0, splitIdx).filter(m => m.role === 'assistant').map(m => m.id));
+    const uncoveredOlderRecords = allRecords.filter(
+      r => olderMsgIds.has(r.msg.id) && r.turn > coveredUntilTurn,
+    );
+
+    if (uncoveredOlderRecords.length > 0) {
+      const olderSummaries = uncoveredOlderRecords
+        .map(r => r.msg.progressSummary || `[第${r.turn}幕简记] ${r.msg.prose.slice(0, 160)}...`)
+        .join('\n');
       messages.push({
         role: 'system',
-        content: `<earlier_story_summaries>\n以下为较早轮次的客观场记摘要（超出 ${feat.summaryWindowTurns} 轮自动压缩）：\n${olderSummaries}\n</earlier_story_summaries>`,
+        content: `<earlier_story_summaries>\n以下为紧接编年史之后、尚未归档入新章节的过渡轮次场记摘要（超出最近 ${windowTurns} 轮自动压缩）：\n${olderSummaries}\n</earlier_story_summaries>`,
       });
     }
   }

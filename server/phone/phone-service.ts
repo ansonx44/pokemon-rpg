@@ -187,6 +187,16 @@ export const DEVON_SHOP_CATALOG: DevonShopItem[] = [
   { id: 'friendball', nameCn: '友友球', category: 'ball', price: 1500, sellPrice: 750, descCn: '柑果球：收服后基础亲密度直达 150（Gen 9）。', bagKey: 'friendball', iconItemId: 'friendball' },
   { id: 'dreamball', nameCn: '梦境球', category: 'ball', price: 1500, sellPrice: 750, descCn: '目标处于睡眠状态时 ×4.0（Gen 9）。', bagKey: 'dreamball', iconItemId: 'dreamball' },
   { id: 'beastball', nameCn: '究极球', category: 'ball', price: 3000, sellPrice: 1500, descCn: '对究极异兽 ×5.0，对普通宝可梦 ×0.1（Gen 9）。', bagKey: 'beastball', iconItemId: 'beastball' },
+  // Hisuian Ancient Poké Balls (洗翠旧式工艺球)
+  { id: 'hisuipokeball', nameCn: '洗翠精灵球', category: 'ball', price: 300, sellPrice: 150, descCn: '洗翠旧式木壳蒸汽精灵球（×1.0，出球带古典蒸汽扣环）。', bagKey: 'hisuipokeball', iconItemId: 'hisuipokeball' },
+  { id: 'hisuigreatball', nameCn: '洗翠超级球', category: 'ball', price: 750, sellPrice: 375, descCn: '洗翠苍蓝矿石强化的旧式超级球（×1.5）。', bagKey: 'hisuigreatball', iconItemId: 'hisuigreatball' },
+  { id: 'hisuiultraball', nameCn: '洗翠高级球', category: 'ball', price: 1400, sellPrice: 700, descCn: '洗翠黑铁金箍精制高级球（×2.25）。', bagKey: 'hisuiultraball', iconItemId: 'hisuiultraball' },
+  { id: 'hisuiheavyball', nameCn: '洗翠沉重球', category: 'ball', price: 800, sellPrice: 400, descCn: '洗翠黑铁球：首回合奇袭或体重≥100kg ×2.5（叠加×3.25）。', bagKey: 'hisuiheavyball', iconItemId: 'hisuiheavyball' },
+  { id: 'leadenball', nameCn: '巨重球', category: 'ball', price: 1300, sellPrice: 650, descCn: '洗翠沉重球强化版：首回合奇袭或体重≥150kg ×3.25（叠加×4.25）。', bagKey: 'leadenball', iconItemId: 'leadenball' },
+  { id: 'gigatonball', nameCn: '超重球', category: 'ball', price: 2200, sellPrice: 1100, descCn: '洗翠最高阶黑铁重球：首回合奇袭或体重≥200kg ×4.0（叠加高达×5.5！）。', bagKey: 'gigatonball', iconItemId: 'gigatonball' },
+  { id: 'featherball', nameCn: '飞羽球', category: 'ball', price: 800, sellPrice: 400, descCn: '洗翠轻快高速球：飞行系或速度种族值≥80目标 ×2.25。', bagKey: 'featherball', iconItemId: 'featherball' },
+  { id: 'wingball', nameCn: '飞梭球', category: 'ball', price: 1300, sellPrice: 650, descCn: '洗翠飞羽球强化版：飞行系或速度种族值≥90目标 ×3.25。', bagKey: 'wingball', iconItemId: 'wingball' },
+  { id: 'jetball', nameCn: '飞翼球', category: 'ball', price: 2200, sellPrice: 1100, descCn: '洗翠最高阶空战球：飞行系或速度种族值≥100目标高达 ×4.75！', bagKey: 'jetball', iconItemId: 'jetball' },
   // Medicine
   { id: 'potion', nameCn: '伤药', category: 'medicine', price: 300, sellPrice: 150, descCn: '回复宝可梦 20 点 HP。', bagKey: 'potion', iconItemId: 'potion' },
   { id: 'superpotion', nameCn: '好伤药', category: 'medicine', price: 700, sellPrice: 350, descCn: '回复宝可梦 60 点 HP。', bagKey: 'superpotion', iconItemId: 'superpotion' },
@@ -209,6 +219,9 @@ export const DEVON_SHOP_CATALOG: DevonShopItem[] = [
   { id: 'shinystone', nameCn: '光之石', category: 'stone', price: 4000, sellPrice: 2000, descCn: '散发出柔和辉光的进化之石。', bagKey: 'shinystone', iconItemId: 'shinystone' },
   { id: 'dawnstone', nameCn: '觉醒之石', category: 'stone', price: 4000, sellPrice: 2000, descCn: '如晨曦眼眸般清澈的进化之石（奇鲁莉安♂/雪童子♀）。', bagKey: 'dawnstone', iconItemId: 'dawnstone' },
   { id: 'icestone', nameCn: '冰之石', category: 'stone', price: 4000, sellPrice: 2000, descCn: '凝结雪花纹路的冰晶进化石。', bagKey: 'icestone', iconItemId: 'icestone' },
+  { id: 'blackaugurite', nameCn: '黑奇石', category: 'stone', price: 4500, sellPrice: 2250, descCn: '洗翠古代黑曜玻璃矿石，可让飞天螳螂进化为【劈斧螳螂】！', bagKey: 'blackaugurite', iconItemId: 'blackaugurite' },
+  { id: 'peatblock', nameCn: '泥炭块', category: 'stone', price: 4500, sellPrice: 2250, descCn: '洗翠红莲湿地凝结的古老泥炭，可让圈圈熊进化为【月月熊】！', bagKey: 'peatblock', iconItemId: 'peatblock' },
+  { id: 'razorclaw', nameCn: '锐利之爪', category: 'stone', price: 4200, sellPrice: 2100, descCn: '锋利钩爪道具，可让狃拉进化为玛狃拉、洗翠狃拉进化为【大狃拉】！', bagKey: 'razorclaw', iconItemId: 'razorclaw' },
   { id: 'linkingcord', nameCn: '连接绳', category: 'stone', price: 3500, sellPrice: 1750, descCn: '单机通信进化神器，可直接让隆隆石/勇吉拉/豪力/鬼斯通等完成进化！', bagKey: 'linkingcord', iconItemId: 'linkingcord' },
   { id: 'rarecandy', nameCn: '神奇糖果', category: 'medicine', price: 4800, sellPrice: 2400, descCn: '充满能量的糖果，让宝可梦立即提升 1 级。', bagKey: 'rarecandy', iconItemId: 'rarecandy' },
   // Held Battle / Breeding Items

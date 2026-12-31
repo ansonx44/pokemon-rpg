@@ -20,8 +20,28 @@ function toCleanId(raw?: string | null): string {
     .replace(/[^a-z0-9]/g, '');
 }
 
-const MALE_ONLY_EVOS = new Set(['gallade', 'mothim']);
-const FEMALE_ONLY_EVOS = new Set(['froslass', 'vespiquen', 'wormadam', 'wormadamsandy', 'wormadamtrash', 'salazzle']);
+const MALE_ONLY_EVOS = new Set(['gallade', 'mothim', 'basculegion']);
+const FEMALE_ONLY_EVOS = new Set([
+  'froslass',
+  'vespiquen',
+  'wormadam',
+  'wormadamsandy',
+  'wormadamtrash',
+  'salazzle',
+  'basculegionf',
+]);
+
+// Canonical evolution levels for cross-era Hisui split evolutions where species.json omits evoLevel
+const HISUI_SPLIT_EVO_LEVELS: Record<string, number> = {
+  typhlosionhisui: 36,
+  samurotthisui: 36,
+  decidueyehisui: 34,
+  zoroarkhisui: 30,
+  sliggoohisui: 40,
+  goodrahisui: 50,
+  braviaryhisui: 54,
+  avalugghisui: 37,
+};
 
 /**
  * Resolve an English `evoItem` string from `species.json` (e.g. "Fire Stone", "Dawn Stone", "Metal Coat")
@@ -110,7 +130,7 @@ export function getEvolutionCandidates(
     let genderOk = true;
     let genderNote = '';
     if (MALE_ONLY_EVOS.has(targetSp.id)) {
-      genderOk = mon.gender === 'M';
+      genderOk = targetSp.id === 'basculegion' ? mon.gender !== 'F' : mon.gender === 'M';
       genderNote = '仅限雄性♂';
     } else if (FEMALE_ONLY_EVOS.has(targetSp.id)) {
       genderOk = mon.gender === 'F';
@@ -129,13 +149,34 @@ export function getEvolutionCandidates(
     const condParts: string[] = [];
     if (genderNote) condParts.push(genderNote);
 
-    if (evoType === 'useItem' && targetSp.evoItem) {
+    if (targetSp.id === 'wyrdeer') {
+      methodKind = 'move';
+      const hasMove = learnedPool.has('psyshieldbash');
+      condParts.push('掌握招式【屏障猛攻】或达到 Lv.31（洗翠进化）');
+      ready = genderOk && (hasMove || mon.level >= 31);
+    } else if (targetSp.id === 'overqwil') {
+      methodKind = 'move';
+      const hasMove = learnedPool.has('barbbarrage');
+      condParts.push('掌握招式【毒千针】或达到 Lv.28（洗翠进化）');
+      ready = genderOk && (hasMove || mon.level >= 28);
+    } else if (targetSp.id === 'basculegion' || targetSp.id === 'basculegionf') {
+      methodKind = 'move';
+      const hasMove = learnedPool.has('wavecrash');
+      condParts.push('白条纹血脉 · 掌握【波动冲】或达到 Lv.32（洗翠进化）');
+      ready = genderOk && (hasMove || mon.level >= 32);
+    } else if (HISUI_SPLIT_EVO_LEVELS[targetSp.id]) {
+      const reqLv = HISUI_SPLIT_EVO_LEVELS[targetSp.id];
+      methodKind = 'level';
+      condParts.push(`达到 Lv.${reqLv}（当前 Lv.${mon.level} · 洗翠分支）`);
+      ready = genderOk && mon.level >= reqLv;
+    } else if (evoType === 'useItem' && targetSp.evoItem) {
       methodKind = 'item';
       const itemMeta = resolveEvoItemMeta(targetSp.evoItem);
       requiredItemId = itemMeta.itemId;
       requiredItemCn = itemMeta.itemCn;
       bagItemCount = bagCountOf(itemMeta.itemId);
-      condParts.push(`使用【${itemMeta.itemCn}】`);
+      const branchTag = targetSp.id.endsWith('hisui') ? '（洗翠分支）' : '';
+      condParts.push(`使用【${itemMeta.itemCn}】${branchTag}`);
       ready = genderOk && bagItemCount > 0;
     } else if (evoType === 'trade') {
       methodKind = 'trade';
@@ -367,6 +408,11 @@ export function evolvePokemonInstance(
         if (bag[k0] <= 0) delete bag[k0];
         consumedItemId = itemToConsume;
         consumedItemCn = BAG_ITEM_CATALOG[itemToConsume]?.nameCn || itemToConsume;
+      } else if (heldId === itemToConsume) {
+        consumedItemId = itemToConsume;
+        consumedItemCn = mon.itemCn || BAG_ITEM_CATALOG[itemToConsume]?.nameCn || itemToConsume;
+        mon.itemId = '';
+        mon.itemCn = '';
       }
     }
   }

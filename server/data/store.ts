@@ -16,6 +16,7 @@ import type {
   PokedexSpecies,
   PokemonSpriteStyle,
   StoryIllustrationConfig,
+  SummaryAiConfig,
   UiTheme,
   UiThemeMode,
   UserPersonaProfile,
@@ -36,6 +37,7 @@ import {
   DEFAULT_CHATU8_TOOL_CALL_CONFIG,
   DEFAULT_ILLUSTRATION_CONFIG,
   DEFAULT_JUDGE_AI_CONFIG,
+  DEFAULT_SUMMARY_AI_CONFIG,
   DEFAULT_UTAHA_PRESET,
   isAiProviderConfigured,
 } from '../../shared/constants';
@@ -134,6 +136,7 @@ export interface AppConfig {
   ai: AiProviderConfig;
   aiProfiles: AiProfilesMap;
   judgeAi: JudgeAiConfig;
+  summaryAi: SummaryAiConfig;
   illustration: StoryIllustrationConfig;
   defaultUserPersona: string;
   activePresetId: string;
@@ -267,12 +270,100 @@ class DataStore {
     const q = query.trim();
     if (!q) return undefined;
     const id = q.toLowerCase().replace(/[^a-z0-9]/g, '');
-    return (
+
+    // Direct & exact matches first
+    const direct =
       this.speciesById.get(id) ||
       this.speciesByCn.get(q) ||
-      diyRegistry.findSpeciesAsPokedex(q) ||
-      this.speciesList.find(s => s.name.toLowerCase() === q.toLowerCase() || s.nameCn === q) ||
-      this.speciesList.find(s => s.nameCn.includes(q) || s.id.includes(id))
+      diyRegistry.findSpeciesAsPokedex(q);
+    if (direct) return direct;
+
+    // Normalize half-width parentheses & common Chinese regional/form aliases
+    const qNorm = q
+      .replace(/\(/g, '（')
+      .replace(/\)/g, '）')
+      .replace(/(?:地区|地區)?的?(?:样子|樣子|形态|形態)/g, '')
+      .trim();
+    if (qNorm !== q) {
+      const byNorm = this.speciesByCn.get(qNorm);
+      if (byNorm) return byNorm;
+    }
+
+    // Special canonical Hisui / special form shorthands
+    const SPECIAL_CN_FORM_ALIASES: Record<string, string> = {
+      洗翠野蛮鲈鱼: 'basculinwhitestriped',
+      白条纹野蛮鲈鱼: 'basculinwhitestriped',
+      '野蛮鲈鱼（洗翠）': 'basculinwhitestriped',
+      雌性幽尾玄鱼: 'basculegionf',
+      幽尾玄鱼雌性: 'basculegionf',
+      '幽尾玄鱼♀': 'basculegionf',
+      雄性幽尾玄鱼: 'basculegion',
+      幽尾玄鱼雄性: 'basculegion',
+      '幽尾玄鱼♂': 'basculegion',
+      赫月月月熊: 'ursalunabloodmoon',
+      '月月熊（赫月形态）': 'ursalunabloodmoon',
+      起源帝牙卢卡: 'dialgaorigin',
+      '帝牙卢卡（起源形态）': 'dialgaorigin',
+      起源帕路奇亚: 'palkiaorigin',
+      '帕路奇亚（起源形态）': 'palkiaorigin',
+      起源骑拉帝纳: 'giratinaorigin',
+      灵兽眷恋云: 'enamorustherian',
+      '眷恋云（灵兽形态）': 'enamorustherian',
+      化身眷恋云: 'enamorus',
+      '眷恋云（化身）': 'enamorus',
+      '眷恋云（化身形态）': 'enamorus',
+    };
+    const aliasHitId = SPECIAL_CN_FORM_ALIASES[q] || SPECIAL_CN_FORM_ALIASES[qNorm];
+    if (aliasHitId && this.speciesById.get(aliasHitId)) {
+      return this.speciesById.get(aliasHitId);
+    }
+
+    // Prefix regional/form pattern: e.g. "洗翠卡蒂狗" / "洗翠的索罗亚" / "阿罗拉六尾" / "伽勒尔小火马" / "帕底亚乌波" / "赫月月月熊"
+    const FORM_PREFIX_MAP: { prefixRe: RegExp; cnForm: string; idSuffix: string }[] = [
+      { prefixRe: /^洗翠(?:的|地区|形態|形态)?(.+)$/, cnForm: '洗翠', idSuffix: 'hisui' },
+      { prefixRe: /^阿罗拉(?:的|地区|形態|形态)?(.+)$/, cnForm: '阿罗拉', idSuffix: 'alola' },
+      { prefixRe: /^伽勒尔(?:的|地区|形態|形态)?(.+)$/, cnForm: '伽勒尔', idSuffix: 'galar' },
+      { prefixRe: /^帕底亚(?:的|地区|形態|形态)?(.+)$/, cnForm: '帕底亚', idSuffix: 'paldea' },
+      { prefixRe: /^赫月(?:的|形態|形态)?(.+)$/, cnForm: '赫月', idSuffix: 'bloodmoon' },
+      { prefixRe: /^白条纹(?:的)?(.+)$/, cnForm: '白条纹', idSuffix: 'whitestriped' },
+      { prefixRe: /^起源(?:的|形態|形态)?(.+)$/, cnForm: '起源', idSuffix: 'origin' },
+      { prefixRe: /^灵兽(?:的|形態|形态)?(.+)$/, cnForm: '灵兽', idSuffix: 'therian' },
+    ];
+    for (const rule of FORM_PREFIX_MAP) {
+      const m = qNorm.match(rule.prefixRe);
+      if (m && m[1]) {
+        const baseName = m[1].replace(/^[・·\s-]+/, '').trim();
+        const exactFormCn = this.speciesByCn.get(`${baseName}（${rule.cnForm}）`);
+        if (exactFormCn) return exactFormCn;
+        const baseSp = this.speciesByCn.get(baseName);
+        if (baseSp) {
+          const forms = this.speciesFormsByNum.get(baseSp.num) || [];
+          const formMatch = forms.find(
+            f => f.id.endsWith(rule.idSuffix) || f.id.includes(rule.idSuffix) || f.nameCn.includes(rule.cnForm),
+          );
+          if (formMatch) return formMatch;
+        }
+      }
+    }
+
+    // Parenthesized form query normalization: e.g. "卡蒂狗（洗翠形态）" -> "卡蒂狗（洗翠）"
+    const parenMatch = qNorm.match(/^(.+?)（(.+?)）$/);
+    if (parenMatch) {
+      const baseName = parenMatch[1].trim();
+      const formTag = parenMatch[2].trim();
+      const exactShort = this.speciesByCn.get(`${baseName}（${formTag}）`);
+      if (exactShort) return exactShort;
+      const baseSp = this.speciesByCn.get(baseName);
+      if (baseSp) {
+        const forms = this.speciesFormsByNum.get(baseSp.num) || [];
+        const hit = forms.find(f => f.nameCn.includes(formTag));
+        if (hit) return hit;
+      }
+    }
+
+    return (
+      this.speciesList.find(s => s.name.toLowerCase() === q.toLowerCase() || s.nameCn === q || s.nameCn === qNorm) ||
+      this.speciesList.find(s => s.nameCn.includes(qNorm) || (id.length >= 3 && s.id.includes(id)))
     );
   }
 
@@ -352,6 +443,18 @@ class DataStore {
         : rawJudge.useSeparateModel
           ? 'separate'
           : 'disabled';
+    const rawSummary: Partial<SummaryAiConfig> = raw.summaryAi || {};
+    const resolvedSummaryMode: SummaryAiConfig['mode'] =
+      rawSummary.mode === 'disabled' ||
+      rawSummary.mode === 'follow_main' ||
+      rawSummary.mode === 'follow_judge' ||
+      rawSummary.mode === 'separate'
+        ? rawSummary.mode
+        : DEFAULT_SUMMARY_AI_CONFIG.mode;
+    const resolvedSummaryBatchTurns = Math.max(
+      5,
+      Math.min(60, Math.round(Number(rawSummary.batchTurns) || DEFAULT_SUMMARY_AI_CONFIG.batchTurns)),
+    );
     const appearance = normalizeUiAppearance({
       theme: raw.theme,
       themeMode: raw.themeMode,
@@ -420,6 +523,12 @@ class DataStore {
         mode: resolvedJudgeMode,
         useSeparateModel: resolvedJudgeMode === 'separate',
       },
+      summaryAi: {
+        ...DEFAULT_SUMMARY_AI_CONFIG,
+        ...rawSummary,
+        mode: resolvedSummaryMode,
+        batchTurns: resolvedSummaryBatchTurns,
+      },
       illustration,
       defaultUserPersona: raw.defaultUserPersona || '',
       activePresetId: raw.activePresetId || 'utaha_pokemon_v2',
@@ -452,6 +561,18 @@ class DataStore {
             ? 'separate'
             : 'disabled'
           : cur.judgeAi.mode || 'disabled';
+    const nextSummaryRaw = { ...cur.summaryAi, ...(next.summaryAi || {}) };
+    const nextSummaryMode: SummaryAiConfig['mode'] =
+      next.summaryAi?.mode === 'disabled' ||
+      next.summaryAi?.mode === 'follow_main' ||
+      next.summaryAi?.mode === 'follow_judge' ||
+      next.summaryAi?.mode === 'separate'
+        ? next.summaryAi.mode
+        : cur.summaryAi?.mode || DEFAULT_SUMMARY_AI_CONFIG.mode;
+    const nextSummaryBatchTurns = Math.max(
+      5,
+      Math.min(60, Math.round(Number(nextSummaryRaw.batchTurns) || DEFAULT_SUMMARY_AI_CONFIG.batchTurns)),
+    );
     const appearance = normalizeUiAppearance({
       theme: next.theme ?? cur.theme,
       themeMode: next.themeMode ?? cur.themeMode,
@@ -512,6 +633,11 @@ class DataStore {
         mode: nextJudgeMode,
         useSeparateModel: nextJudgeMode === 'separate',
       },
+      summaryAi: {
+        ...nextSummaryRaw,
+        mode: nextSummaryMode,
+        batchTurns: nextSummaryBatchTurns,
+      },
       illustration: nextIllRaw,
       defaultUserPersona: next.defaultUserPersona ?? cur.defaultUserPersona,
       activePresetId: next.activePresetId || cur.activePresetId || 'utaha_pokemon_v2',
@@ -537,6 +663,46 @@ class DataStore {
       ...baseProfile,
       provider: cfg.judgeAi.provider,
       model: cfg.judgeAi.model?.trim() || baseProfile.model,
+    };
+    return isAiProviderConfigured(resolved) ? resolved : null;
+  }
+
+  /**
+   * Resolve effective AiProviderConfig for the Script-Driven Grand Story Summary Sub-LLM.
+   * Returns null when summaryAi.mode === 'disabled' or credentials are not yet configured.
+   */
+  getEffectiveSummaryAiConfig(): AiProviderConfig | null {
+    const cfg = this.getConfig();
+    const sumCfg = cfg.summaryAi || DEFAULT_SUMMARY_AI_CONFIG;
+    if (sumCfg.mode === 'disabled') return null;
+    if (sumCfg.mode === 'follow_main') {
+      return isAiProviderConfigured(cfg.ai) ? cfg.ai : null;
+    }
+    if (sumCfg.mode === 'follow_judge') {
+      const judge = this.getEffectiveJudgeAiConfig();
+      if (judge) return judge;
+      return isAiProviderConfigured(cfg.ai) ? cfg.ai : null;
+    }
+    // 'separate' sub-LLM mode: supports standalone OpenAI-compatible override OR reusing saved provider profile
+    if (sumCfg.customBaseUrl?.trim() && sumCfg.customApiKey?.trim()) {
+      const customResolved: AiProviderConfig = {
+        ...cfg.aiProfiles.openai,
+        provider: 'openai',
+        baseUrl: sumCfg.customBaseUrl.trim(),
+        apiKey: sumCfg.customApiKey.trim(),
+        model: sumCfg.model?.trim() || 'gemini-2.5-flash',
+        temperature: 0.35,
+        maxTokens: 2048,
+      };
+      return isAiProviderConfigured(customResolved) ? customResolved : null;
+    }
+    const baseProfile = cfg.aiProfiles[sumCfg.provider] || cfg.ai;
+    const resolved: AiProviderConfig = {
+      ...baseProfile,
+      provider: sumCfg.provider,
+      model: sumCfg.model?.trim() || baseProfile.model,
+      temperature: 0.35,
+      maxTokens: 2048,
     };
     return isAiProviderConfigured(resolved) ? resolved : null;
   }

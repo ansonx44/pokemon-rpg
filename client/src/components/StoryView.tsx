@@ -60,6 +60,7 @@ import type {
   PokedexMove,
   PokemonInstance,
   StatKey,
+  StoryChapterSummary,
   StoryIllustrationItem,
 } from '@shared/types';
 import {
@@ -291,6 +292,7 @@ export const StoryView: React.FC = () => {
     startQuickBattle,
     showToast,
     setTab,
+    setSettingsSubTab,
     setCheatModalOpen,
     setStoryFontSize,
     pendingOpeningPrompt,
@@ -305,6 +307,51 @@ export const StoryView: React.FC = () => {
     syncCurrentSaveFromServer,
   } = useAppStore();
   const [input, setInput] = useState('');
+  const [chronicleModalOpen, setChronicleModalOpen] = useState(false);
+  const [chronicleStatus, setChronicleStatus] = useState<{
+    totalAssistantTurns: number;
+    summaryWindowTurns: number;
+    batchTurns: number;
+    coveredUntilTurn: number;
+    olderTurnsCount: number;
+    uncoveredOlderCount: number;
+    uncoveredTotalCount: number;
+    shouldAutoTrigger: boolean;
+    isSummarizing: boolean;
+    mode: string;
+    effectiveModel: string | null;
+  } | null>(null);
+  const [chronicleBusy, setChronicleBusy] = useState(false);
+  const [editingChapterId, setEditingChapterId] = useState<string | null>(null);
+  const [chapterTitleDraft, setChapterTitleDraft] = useState('');
+  const [chapterContentDraft, setChapterContentDraft] = useState('');
+
+  const refreshChronicleData = useCallback(async () => {
+    if (!currentSave?.id) return;
+    try {
+      const res = await api.getStoryChapters(currentSave.id);
+      setChronicleStatus(res.status);
+      const localCount = currentSave.storyChapters?.length || 0;
+      if (Array.isArray(res.chapters) && res.chapters.length !== localCount) {
+        setCurrentSave({
+          ...currentSave,
+          storyChapters: res.chapters,
+        });
+      }
+    } catch {
+      // ignore transient poll failures
+    }
+  }, [currentSave, setCurrentSave]);
+
+  useEffect(() => {
+    if (!currentSave?.id) return;
+    void refreshChronicleData();
+    // Re-check 6s after a new turn lands so background Sub-LLM auto-summaries appear automatically
+    const timer = window.setTimeout(() => {
+      void refreshChronicleData();
+    }, 6500);
+    return () => window.clearTimeout(timer);
+  }, [currentSave?.id, currentSave?.messages?.length]);
   const isStreamingThisSave = storyGen.streaming && storyGen.saveId === currentSave?.id;
   const streaming = storyGen.streaming;
   const pendingUserText = isStreamingThisSave ? storyGen.pendingUserText : null;
@@ -1349,6 +1396,24 @@ export const StoryView: React.FC = () => {
               onClick={() => setTab('worldbook')}
             >
               <BookMarked size={12} color="var(--gold)" /> 世界书
+            </button>
+            <button
+              type="button"
+              className="btn"
+              style={{
+                padding: '4px 9px',
+                fontSize: 12,
+                borderColor: (currentSave.storyChapters?.length || 0) > 0 ? 'var(--gold)' : undefined,
+              }}
+              title="冒险编年史 · 查看与管理后台子 LLM 自动归档的长线大总结章节"
+              onClick={() => {
+                sfx.play('click');
+                setChronicleModalOpen(true);
+                void refreshChronicleData();
+              }}
+            >
+              <ScrollText size={12} color="var(--gold)" /> 编年史
+              {(currentSave.storyChapters?.length || 0) > 0 ? ` (${currentSave.storyChapters!.length})` : ''}
             </button>
             <button
               type="button"
@@ -4306,6 +4371,306 @@ export const StoryView: React.FC = () => {
               >
                 保存到当前 User 档
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Grand Story Chronicle (Script Auto-Summary & Sub-LLM Chapter Manager) Modal */}
+      {chronicleModalOpen && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.72)',
+            zIndex: 1300,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 14,
+          }}
+          onClick={() => setChronicleModalOpen(false)}
+        >
+          <div
+            className="card"
+            style={{
+              width: 'min(820px, 96vw)',
+              maxHeight: '88vh',
+              overflowY: 'auto',
+              padding: 18,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
+            onClick={e => e.stopPropagation()}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 16, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <ScrollText size={17} color="var(--gold)" /> 冒险编年史 · 脚本自动大总结
+                </h3>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 3 }}>
+                  三层记忆金字塔：① 编年史大章归档 + ② 未归档过渡场记 + ③ 最近 {chronicleStatus?.summaryWindowTurns || 10} 轮完整原文。已被编年史覆盖的单轮场记会自动从上下文省去。
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '4px 10px', fontSize: 12 }}
+                  onClick={() => {
+                    setChronicleModalOpen(false);
+                    setSettingsSubTab('ai');
+                    setTab('settings');
+                  }}
+                >
+                  ⚙️ 子 LLM 设置
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '4px 9px' }}
+                  onClick={() => setChronicleModalOpen(false)}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            </div>
+
+            {/* Status Dashboard */}
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+                gap: 8,
+                padding: 10,
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--bg-subtle)',
+                border: '1px solid var(--border-color)',
+                fontSize: 12,
+              }}
+            >
+              <div>
+                <div style={{ color: 'var(--text-secondary)', fontSize: 11 }}>已归档大章 / 已覆盖进度</div>
+                <strong style={{ fontSize: 13.5, color: 'var(--gold)' }}>
+                  {(currentSave.storyChapters || []).length} 章（已覆盖至第 {chronicleStatus?.coveredUntilTurn || 0} / {chronicleStatus?.totalAssistantTurns || 0} 幕）
+                </strong>
+              </div>
+              <div>
+                <div style={{ color: 'var(--text-secondary)', fontSize: 11 }}>滑出窗口待归档进度</div>
+                <strong style={{ fontSize: 13.5 }}>
+                  {chronicleStatus?.uncoveredOlderCount || 0} / {chronicleStatus?.batchTurns || 15} 轮
+                  {chronicleStatus?.isSummarizing ? '（⏳ 后台归档中…）' : ''}
+                </strong>
+              </div>
+              <div>
+                <div style={{ color: 'var(--text-secondary)', fontSize: 11 }}>当前大总结子模型</div>
+                <strong style={{ fontSize: 12.5, color: chronicleStatus?.mode === 'disabled' ? 'var(--text-muted)' : 'var(--accent)' }}>
+                  {chronicleStatus?.mode === 'disabled'
+                    ? '🚫 未启用自动归档'
+                    : chronicleStatus?.effectiveModel || '等待配置接口凭证'}
+                </strong>
+              </div>
+            </div>
+
+            {/* Action Toolbar */}
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                {chronicleStatus && chronicleStatus.uncoveredTotalCount > 0
+                  ? `当前共有 ${chronicleStatus.uncoveredTotalCount} 幕新剧情尚未收入编年史（其中 ${chronicleStatus.uncoveredOlderCount} 幕已滑出原文窗口）。`
+                  : '当前全部历史幕次均已覆盖或仍在最新窗口中。'}
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '5px 10px', fontSize: 12 }}
+                  disabled={chronicleBusy}
+                  onClick={() => void refreshChronicleData()}
+                >
+                  🔄 刷新状态
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-gold"
+                  style={{ padding: '5px 12px', fontSize: 12, fontWeight: 800 }}
+                  disabled={chronicleBusy || (chronicleStatus?.uncoveredTotalCount || 0) === 0}
+                  onClick={async () => {
+                    setChronicleBusy(true);
+                    try {
+                      const res = await api.generateStoryChapter(currentSave.id, true);
+                      setCurrentSave(res.save);
+                      setChronicleStatus(res.status);
+                      sfx.play('confirm');
+                      showToast(`已归档第 ${res.chapter.chapterIndex} 章《${res.chapter.title}》！`);
+                    } catch (err: any) {
+                      showToast(`归档总结失败：${err?.message || err}`);
+                    } finally {
+                      setChronicleBusy(false);
+                    }
+                  }}
+                >
+                  <Sparkles size={13} /> {chronicleBusy ? '子模型正在提炼编年史…' : '立即调用子 LLM 归档一章'}
+                </button>
+              </div>
+            </div>
+
+            {/* Chapter List */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {(currentSave.storyChapters || []).length === 0 ? (
+                <div
+                  style={{
+                    padding: '26px 16px',
+                    textAlign: 'center',
+                    color: 'var(--text-muted)',
+                    fontSize: 12.5,
+                    border: '1px dashed var(--border-color)',
+                    borderRadius: 'var(--radius-sm)',
+                  }}
+                >
+                  暂无已归档的冒险编年史章节。当冒险超过「近期窗口 ({chronicleStatus?.summaryWindowTurns || 10} 轮) + 归档阈值 ({chronicleStatus?.batchTurns || 15} 轮)」时后台将自动调用子模型生成；也可随时点击上方按钮手动立即归档！
+                </div>
+              ) : (
+                (currentSave.storyChapters || []).map((ch: StoryChapterSummary, idx: number) => {
+                  const isEditing = editingChapterId === ch.id;
+                  return (
+                    <div
+                      key={ch.id}
+                      className="card"
+                      style={{
+                        padding: 12,
+                        borderColor: isEditing ? 'var(--gold)' : 'var(--border-color)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 8,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span
+                            className="tag-badge"
+                            style={{ background: 'rgba(245, 158, 11, 0.16)', color: 'var(--gold)', fontWeight: 800 }}
+                          >
+                            第 {idx + 1} 章 · 第 {ch.fromTurn}~{ch.toTurn} 幕
+                          </span>
+                          {!isEditing && <strong style={{ fontSize: 13.5 }}>{ch.title}</strong>}
+                          {ch.modelUsed && (
+                            <span style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>
+                              ({ch.modelUsed})
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          {!isEditing ? (
+                            <>
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ padding: '3px 8px', fontSize: 11.5 }}
+                                onClick={() => {
+                                  setEditingChapterId(ch.id);
+                                  setChapterTitleDraft(ch.title);
+                                  setChapterContentDraft(ch.content);
+                                }}
+                              >
+                                <Edit3 size={11} /> 编辑
+                              </button>
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ padding: '3px 8px', fontSize: 11.5, color: 'var(--danger)' }}
+                                disabled={chronicleBusy}
+                                onClick={async () => {
+                                  setChronicleBusy(true);
+                                  try {
+                                    const res = await api.deleteStoryChapter(currentSave.id, ch.id);
+                                    setCurrentSave(res.save);
+                                    setChronicleStatus(res.status);
+                                    showToast(`已移除第 ${idx + 1} 章编年史（对应楼层场记已恢复为待归档状态）`);
+                                  } catch (err: any) {
+                                    showToast(`删除失败：${err?.message || err}`);
+                                  } finally {
+                                    setChronicleBusy(false);
+                                  }
+                                }}
+                              >
+                                <Trash2 size={11} /> 删除
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <button
+                                type="button"
+                                className="btn"
+                                style={{ padding: '3px 8px', fontSize: 11.5 }}
+                                onClick={() => setEditingChapterId(null)}
+                              >
+                                取消
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                style={{ padding: '3px 10px', fontSize: 11.5 }}
+                                disabled={chronicleBusy}
+                                onClick={async () => {
+                                  setChronicleBusy(true);
+                                  try {
+                                    const res = await api.updateStoryChapter(currentSave.id, ch.id, {
+                                      title: chapterTitleDraft,
+                                      content: chapterContentDraft,
+                                    });
+                                    setCurrentSave(res.save);
+                                    setChronicleStatus(res.status);
+                                    setEditingChapterId(null);
+                                    showToast('编年史章节已保存，下轮剧情立即生效！');
+                                  } catch (err: any) {
+                                    showToast(`保存失败：${err?.message || err}`);
+                                  } finally {
+                                    setChronicleBusy(false);
+                                  }
+                                }}
+                              >
+                                <Save size={11} /> 保存
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+
+                      {isEditing ? (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                          <input
+                            className="input"
+                            value={chapterTitleDraft}
+                            onChange={e => setChapterTitleDraft(e.target.value)}
+                            placeholder="章节标题"
+                          />
+                          <textarea
+                            className="textarea"
+                            rows={7}
+                            value={chapterContentDraft}
+                            onChange={e => setChapterContentDraft(e.target.value)}
+                          />
+                        </div>
+                      ) : (
+                        <div
+                          style={{
+                            fontSize: 12.5,
+                            lineHeight: 1.65,
+                            whiteSpace: 'pre-wrap',
+                            color: 'var(--text-primary)',
+                            background: 'var(--bg-subtle)',
+                            padding: '8px 10px',
+                            borderRadius: 'var(--radius-sm)',
+                          }}
+                        >
+                          {ch.content}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>
