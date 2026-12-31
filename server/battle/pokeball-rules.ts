@@ -757,3 +757,200 @@ export function evaluatePokeballCatchRule(ctx: BallCatchContext): BallRuleEvalua
       };
   }
 }
+
+export interface Gen9CaptureCalcInput {
+  speciesCatchRate: number;
+  curHp: number;
+  maxHp: number;
+  status?: string;
+  ballMultiplier: number;
+  ballFlatBonus?: number;
+  guaranteed?: boolean;
+  targetLevel: number;
+  playerCommandLevel?: number;
+  isBossTotemOrAlpha?: boolean;
+  pokedexCaughtCount?: number;
+  postBattleExhaustedBonus?: number;
+}
+
+export interface Gen9CaptureCalcResult {
+  caught: boolean;
+  isCriticalCapture: boolean;
+  /** Visual shakes before catch or breakout (0..3; critical capture uses 1) */
+  shakesShown: number;
+  effectiveCatchRate: number;
+  modifiedCatchValue: number;
+  singleShakeProb: number;
+  overallCatchChancePct: number;
+  breakoutFlavorCn: string;
+  formulaBreakdownCn: string;
+}
+
+export function resolveSpeciesCatchRate(speciesId?: string, bstFallback?: number): number {
+  if (speciesId) {
+    const sp = store.findSpecies(speciesId);
+    if (sp && typeof sp.catchRate === 'number' && sp.catchRate > 0) {
+      return Math.max(1, Math.min(255, Math.round(sp.catchRate)));
+    }
+  }
+  if (typeof bstFallback === 'number' && bstFallback > 0) {
+    if (bstFallback >= 580) return 3;
+    if (bstFallback >= 520) return 25;
+    if (bstFallback >= 450) return 45;
+    if (bstFallback >= 360) return 90;
+    return 190;
+  }
+  return 45;
+}
+
+/**
+ * Authentic Gen VIII / Gen IX (Sword/Shield & Scarlet/Violet) Capture Formula:
+ * - Uses each Pokémon's true 1..255 `catchRate` (with Heavy Ball additive modifier applied to `catchRate`)
+ * - `(3 * MaxHP - 2 * CurHP) / (3 * MaxHP)` HP factor
+ * - Status multiplier: Sleep / Freeze = 2.5x; Paralysis / Burn / Poison = 1.5x; None = 1.0x
+ * - Gen 9 low-level rookie route modifier (Lv <= 13 non-legendaries) & badge/command-cap overlevel penalty
+ * - Official Critical Capture check (1 shake check) & 4 independent shake checks (`(a / 255)^0.1875` each -> `(a / 255)^0.75` total)
+ */
+export function computeGen9CaptureOutcome(input: Gen9CaptureCalcInput): Gen9CaptureCalcResult {
+  const rawRate = Math.max(1, Math.min(255, Math.round(input.speciesCatchRate || 45)));
+  const effectiveCatchRate = Math.max(
+    1,
+    Math.min(255, Math.round(rawRate + (input.ballFlatBonus || 0))),
+  );
+
+  if (input.guaranteed) {
+    return {
+      caught: true,
+      isCriticalCapture: false,
+      shakesShown: 3,
+      effectiveCatchRate,
+      modifiedCatchValue: 255,
+      singleShakeProb: 1,
+      overallCatchChancePct: 100,
+      breakoutFlavorCn: '',
+      formulaBreakdownCn: '必中法则生效（捕获率 100%）',
+    };
+  }
+
+  const safeMaxHp = Math.max(1, input.maxHp || 1);
+  const safeCurHp = Math.max(1, Math.min(safeMaxHp, input.curHp || 1));
+  const hpFactor = (3 * safeMaxHp - 2 * safeCurHp) / (3 * safeMaxHp);
+
+  const st = String(input.status || '').toLowerCase();
+  const statusMult =
+    st === 'slp' || st === 'frz' || st === '睡眠' || st === '冰冻'
+      ? 2.5
+      : st === 'par' || st === 'brn' || st === 'psn' || st === 'tox' || st === '麻痹' || st === '灼伤' || st === '中毒' || st === '剧毒'
+        ? 1.5
+        : 1.0;
+
+  // Gen 9 Scarlet/Violet rookie wild route modifier (only Lv <= 13 non-rare wild Pokémon)
+  const lowLevelMult =
+    input.targetLevel <= 13 && rawRate > 15
+      ? Math.max(1, (36 - 2 * input.targetLevel) / 10)
+      : 1.0;
+
+  // Gen 8/9 overlevel badge-cap penalty when trying to catch wild Pokémon way above current command level
+  const cmdLv = input.playerCommandLevel ?? 100;
+  const overLevels = Math.max(0, input.targetLevel - (cmdLv + 5));
+  const overlevelMult =
+    overLevels > 0 ? Math.max(0.2, Math.pow(0.85, Math.ceil(overLevels / 5))) : 1.0;
+
+  const bossMult = input.isBossTotemOrAlpha ? 0.7 : 1.0;
+  const exhaustedMult = input.postBattleExhaustedBonus && input.postBattleExhaustedBonus > 0 ? input.postBattleExhaustedBonus : 1.0;
+  const ballMult = Math.max(0.1, input.ballMultiplier || 1.0);
+
+  const a =
+    hpFactor *
+    effectiveCatchRate *
+    ballMult *
+    statusMult *
+    lowLevelMult *
+    overlevelMult *
+    bossMult *
+    exhaustedMult;
+
+  const clampedA = Math.max(0.25, a);
+  const singleShakeProb = clampedA >= 255 ? 1.0 : Math.pow(clampedA / 255, 0.1875);
+  const normalCatchProb = clampedA >= 255 ? 1.0 : Math.pow(clampedA / 255, 0.75);
+  const overallCatchChancePct = Number(Math.min(100, Math.max(0.1, normalCatchProb * 100)).toFixed(1));
+
+  // Gen 9 Critical Capture probability based on Pokédex caught count
+  const dexCount = Math.max(0, input.pokedexCaughtCount || 0);
+  const critDexFactor =
+    dexCount > 600
+      ? 2.5
+      : dexCount > 450
+        ? 2.0
+        : dexCount > 300
+          ? 1.5
+          : dexCount > 150
+            ? 1.0
+            : dexCount >= 30
+              ? 0.5
+              : 0.15;
+  const critChance =
+    clampedA >= 255 ? 0 : Math.min(0.2, (Math.min(255, clampedA) * critDexFactor) / (12 * 255) * 2);
+  const isCriticalCapture = critChance > 0 && Math.random() < critChance;
+
+  let caught = false;
+  let shakesShown = 3;
+
+  if (clampedA >= 255) {
+    caught = true;
+    shakesShown = 3;
+  } else if (isCriticalCapture) {
+    caught = Math.random() < singleShakeProb;
+    shakesShown = 1;
+  } else {
+    let passed = 0;
+    for (let i = 0; i < 4; i++) {
+      if (Math.random() < singleShakeProb) {
+        passed++;
+      } else {
+        break;
+      }
+    }
+    if (passed >= 4) {
+      caught = true;
+      shakesShown = 3;
+    } else {
+      caught = false;
+      shakesShown = passed; // 0, 1, 2, or 3 shakes before breakout!
+    }
+  }
+
+  const breakoutFlavorCn = caught
+    ? ''
+    : shakesShown === 0
+      ? '好强！精灵球刚合拢连一下都没摇就被直接震开了！'
+      : shakesShown === 1
+        ? '唔！精灵球只摇晃了 1 下就被挣脱了！'
+        : shakesShown === 2
+          ? '可惜！精灵球摇晃了 2 下还是被挣脱了！'
+          : '啊呀！明明已经摇晃了 3 下，就差最后一点点就能抓住了！';
+
+  const hpPct = Math.round((safeCurHp / safeMaxHp) * 100);
+  const breakdownParts = [
+    `物种捕获度 ${rawRate}${input.ballFlatBonus ? `(修正→${effectiveCatchRate})` : ''}`,
+    `HP ${hpPct}%`,
+    `球×${ballMult}`,
+  ];
+  if (statusMult > 1) breakdownParts.push(`异常×${statusMult}`);
+  if (lowLevelMult > 1) breakdownParts.push(`新手路线×${lowLevelMult.toFixed(1)}`);
+  if (overlevelMult < 1) breakdownParts.push(`越级压制×${overlevelMult.toFixed(2)}`);
+  if (bossMult < 1) breakdownParts.push(`霸主气场×${bossMult}`);
+  if (exhaustedMult > 1) breakdownParts.push(`力竭追捕×${exhaustedMult}`);
+
+  return {
+    caught,
+    isCriticalCapture,
+    shakesShown,
+    effectiveCatchRate,
+    modifiedCatchValue: Number(clampedA.toFixed(2)),
+    singleShakeProb,
+    overallCatchChancePct,
+    breakoutFlavorCn,
+    formulaBreakdownCn: `${breakdownParts.join(' · ')} → 捕获率 ${overallCatchChancePct}%`,
+  };
+}

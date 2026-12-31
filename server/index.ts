@@ -94,7 +94,13 @@ import {
   getEvolutionCandidates,
 } from './pokemon/evolution-service';
 import { evaluateD100Check, generateTurnDiceSequence, rollDice, rollPokemonPotentialIvs, rollRandomNature } from './dice';
-import { evaluatePokeballCatchRule, getPokeballNameCn, normalizePokeballId } from './battle/pokeball-rules';
+import {
+  computeGen9CaptureOutcome,
+  evaluatePokeballCatchRule,
+  getPokeballNameCn,
+  normalizePokeballId,
+  resolveSpeciesCatchRate,
+} from './battle/pokeball-rules';
 import { checkGithubUpdate, getUpdateProgress, startInPlaceUpdate } from './update-checker';
 import {
   deleteIllustrationFileByUrl,
@@ -3861,15 +3867,28 @@ app.post('/api/saves/:id/post-battle-catch', (req, res) => {
     },
   });
 
-  // Anime knocked-out capture rule:
-  // Normal wild Pokémon defeated into swirling-eyes exhaustion cannot resist -> 100% caught!
-  // Legendary Boss deities still test divine willpower unless Master Ball / Origin Ball is used.
-  let caught = true;
-  if (summary.battleKind === 'boss_legendary' && !rule.guaranteed) {
-    const baseRate = sp?.catchRate ?? 3;
-    const chance = Math.min(0.95, Math.max(0.22, ((baseRate * Math.max(1.5, rule.multiplier) * 2.5) / 255)));
-    caught = Math.random() < chance;
-  }
+  // Anime knocked-out capture rule grounded in species' true 1..255 catchRate:
+  // Evaluated at 1 HP exhausted state + 1.6x post-defeat exhaustion bonus (common species ~95-100%, rare/pseudo-legendary ~50-85% depending on ball, legendaries still require high-tier balls!)
+  const ownedNumsSet = new Set(
+    [...save.state.party, ...save.state.box]
+      .map(p => p.speciesNum)
+      .filter((n): n is number => typeof n === 'number' && n > 0),
+  );
+  const postCalc = computeGen9CaptureOutcome({
+    speciesCatchRate: resolveSpeciesCatchRate(sp?.id || foe.speciesId, sp?.bst),
+    curHp: 1,
+    maxHp: Math.max(10, foe.maxHp || 100),
+    status: foe.status || '',
+    ballMultiplier: rule.multiplier,
+    ballFlatBonus: rule.flatBonus,
+    guaranteed: rule.guaranteed,
+    targetLevel: foe.level,
+    playerCommandLevel: save.state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL,
+    isBossTotemOrAlpha: summary.battleKind === 'boss_legendary',
+    pokedexCaughtCount: ownedNumsSet.size,
+    postBattleExhaustedBonus: 1.6,
+  });
+  const caught = postCalc.caught;
 
   const nextState: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
   nextState.bag = nextBag;
@@ -3878,7 +3897,7 @@ app.post('/api/saves/:id/post-battle-catch', (req, res) => {
   const battleId = req.body?.battleId as string | undefined;
 
   if (!caught) {
-    const breakLine = `【战后投球】玩家趁传说宝可梦 ${foe.nameCn} 力竭倒下投出【${ballCn}】，但神圣威压震碎了精灵球（消耗 1 颗${ballCn}）！`;
+    const breakLine = `【战后投球】玩家趁野生 ${foe.nameCn} 倒下投出【${ballCn}】，但对方在最后关头挣扎震开了精灵球（${postCalc.formulaBreakdownCn}，消耗 1 颗${ballCn}）！`;
     const nextSummary = {
       ...summary,
       narrativeBrief: `${summary.narrativeBrief}\n${breakLine}`,
@@ -3894,7 +3913,7 @@ app.post('/api/saves/:id/post-battle-catch', (req, res) => {
       ballId,
       ballCn,
       targetNameCn: foe.nameCn,
-      message: `${foe.nameCn} 凭借传说级意志挣脱了【${ballCn}】！你可以再投一颗试试！`,
+      message: `${foe.nameCn} 挣脱了【${ballCn}】（${postCalc.formulaBreakdownCn}）！可换更高倍率精灵球再试一次！`,
       save: updatedSave,
       summary: nextSummary,
       bagItems: nextBag,

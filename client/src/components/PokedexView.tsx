@@ -669,10 +669,10 @@ export const PokedexView: React.FC = () => {
                     <strong>{(selected.eggGroupsCn || []).join(' / ') || '未发现'}</strong>
                   </div>
                   <div className="card" style={{ padding: '6px 9px' }}>
-                    <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>捕获率（精灵球满血约）</div>
+                    <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>捕获度（红白球满血）</div>
                     <strong>
                       {selected.catchRate != null
-                        ? `${(selected.catchRate / 7.65).toFixed(1)}% (${selected.catchRate})`
+                        ? `${Math.min(100, Math.pow(selected.catchRate / 765, 0.75) * 100).toFixed(1)}% (捕获度 ${selected.catchRate})`
                         : '—'}
                     </strong>
                   </div>

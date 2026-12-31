@@ -732,6 +732,7 @@ export interface ActiveMonView {
   uid: string;
   speciesId: string;
   speciesNum: number;
+  catchRate?: number;
   nameCn: string;
   nickname?: string;
   level: number;

@@ -1970,6 +1970,17 @@ export const BattleView: React.FC = () => {
                   ) : (
                     <>
                       <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 6, fontSize: 10.5 }}>
+                        {(() => {
+                          const targetMon = oSlots[(isDoubles ? doublesTarget : 1) - 1] || oMon;
+                          const cr = targetMon?.catchRate ?? 45;
+                          const basePct = Math.min(100, Math.pow(cr / 765, 0.75) * 100).toFixed(1);
+                          const diffColor = cr <= 15 ? 'var(--danger)' : cr <= 60 ? 'var(--gold)' : 'var(--success)';
+                          return (
+                            <span className="tag-badge" style={{ borderColor: diffColor, color: diffColor, fontWeight: 800 }}>
+                              🎯 捕获度 {cr}（满血红白球 {basePct}%）
+                            </span>
+                          );
+                        })()}
                         <span className="tag-badge">
                           第 {battle.turn} 回合
                           {battle.turn === 1

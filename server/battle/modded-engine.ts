@@ -48,10 +48,12 @@ import { rollD100 } from '../dice';
 import type { AiDecisionResult, BattleAiContext, ObservedMonIntel } from './battle-ai';
 import { battleAiRegistry } from './ai-registry';
 import {
+  computeGen9CaptureOutcome,
   detectDarkOrCaveEnvironment,
   detectTargetInWater,
   evaluatePokeballCatchRule,
   normalizePokeballId,
+  resolveSpeciesCatchRate,
 } from './pokeball-rules';
 import { findAnyBadgeOrMedalById } from '../../shared/badges';
 
@@ -2864,24 +2866,43 @@ export class ModdedPokemonBattle {
       },
     });
 
-    let caught = false;
-    let roll = 1;
-    let threshold = 100;
+    const diyBst = meta2.diyBaseStats
+      ? meta2.diyBaseStats.hp +
+        meta2.diyBaseStats.atk +
+        meta2.diyBaseStats.def +
+        meta2.diyBaseStats.spa +
+        meta2.diyBaseStats.spd +
+        meta2.diyBaseStats.spe
+      : undefined;
+    const speciesCatchRate = resolveSpeciesCatchRate(
+      meta2.isDiySpecies ? meta2.source.speciesId : p2Act.species.id,
+      diyBst,
+    );
+    const isTotemOrAlpha = Boolean(
+      meta2.source.bossKind && meta2.source.bossKind !== 'none' && meta2.source.bossKind !== 'legendary',
+    );
+    const calc = computeGen9CaptureOutcome({
+      speciesCatchRate,
+      curHp: p2Act.hp,
+      maxHp: p2Act.maxhp,
+      status: p2Act.status || '',
+      ballMultiplier: rule.multiplier,
+      ballFlatBonus: rule.flatBonus,
+      guaranteed: rule.guaranteed,
+      targetLevel: p2Act.level,
+      playerCommandLevel: this.config.playerCommandLevel,
+      isBossTotemOrAlpha: isTotemOrAlpha,
+      pokedexCaughtCount: this.config.ownedSpeciesNums?.length || 0,
+    });
+    const caught = calc.caught;
+
     if (rule.guaranteed) {
-      caught = true;
       this.pushLog('catch', `掷出了【${rule.ballCn}】！${rule.reasonCn}`);
     } else {
-      const hpRatio = p2Act.hp / Math.max(1, p2Act.maxhp);
-      const statusBonus = p2Act.status === 'slp' || p2Act.status === 'frz' ? 20 : p2Act.status ? 10 : 0;
-      const isLegend = meta2.source.bossKind === 'legendary' || (sp?.tags || []).some(t => t.includes('Legendary') || t.includes('Mythical'));
-      const rarityMult = isLegend ? 0.12 : (meta2.source.bossKind !== 'none' || (sp && sp.evos.length === 0 && sp.prevo)) ? 0.5 : 1.0;
-
-      const baseScore = Math.max(5, 30 + (1 - hpRatio) * 40 + statusBonus + rule.flatBonus);
-      threshold = baseScore * rule.multiplier * rarityMult + meta2.breakBallBonus;
-      threshold = Math.min(95, Math.max(2, Math.round(threshold)));
-      roll = rollD100();
-      this.pushLog('catch', `掷出了【${rule.ballCn}】！${rule.reasonCn} → 1d100=${roll} / 阈值 ${threshold}%`);
-      caught = roll <= threshold;
+      this.pushLog(
+        'catch',
+        `掷出了【${rule.ballCn}】！${rule.reasonCn}${calc.isCriticalCapture ? ' · ✨触发会心捕捉！' : ''}（${calc.formulaBreakdownCn}）`,
+      );
     }
 
     const foeName = this.displayName(p2Act);
@@ -2906,11 +2927,13 @@ export class ModdedPokemonBattle {
       targetSlot: targetSlotTag,
       ballId,
       ballPhase: 'absorb',
-      bannerText: `红光一闪，${foeName} 被吸入了【${rule.ballCn}】中！`,
-      subText: '精灵球稳稳落在了地面上……',
+      bannerText: calc.isCriticalCapture
+        ? `✨ 咻——！【${rule.ballCn}】在半空发出清脆的会心共鸣音，将 ${foeName} 吸入球中！`
+        : `红光一闪，${foeName} 被吸入了【${rule.ballCn}】中！`,
+      subText: calc.isCriticalCapture ? '会心捕捉触发：仅需摇晃 1 下即可决出胜负！' : '精灵球稳稳落在了地面上……',
     });
 
-    // Stage 3: Suspenseful multi-shake animation (3 shakes on catch, proximity-based 1~3 shakes on breakout)
+    // Stage 3: Authentic 0~3 shake animation matching the exact 4-check Gen 9 simulation
     if (rule.guaranteed) {
       this.pushStep({
         kind: 'ball_shake',
@@ -2924,9 +2947,21 @@ export class ModdedPokemonBattle {
         bannerText: `【${rule.ballCn}】绽放绝对捕获光辉！`,
         subText: `${rule.ballCn}锁定必定捕获！`,
       });
+    } else if (calc.isCriticalCapture) {
+      this.pushStep({
+        kind: 'ball_shake',
+        actorSide: 'player',
+        targetSide: 'opponent',
+        targetSlot: targetSlotTag,
+        ballId,
+        ballCaught: caught,
+        ballPhase: 'shake',
+        ballShakeIndex: 1,
+        bannerText: '✨ 【会心捕捉】精灵球在地上沉稳地摇晃了唯一一下……',
+        subText: calc.formulaBreakdownCn,
+      });
     } else {
-      const shakeCount = caught ? 3 : roll <= threshold + 12 ? 3 : roll <= threshold + 30 ? 2 : 1;
-      for (let i = 1; i <= shakeCount; i++) {
+      for (let i = 1; i <= calc.shakesShown; i++) {
         this.pushStep({
           kind: 'ball_shake',
           actorSide: 'player',
@@ -2936,8 +2971,8 @@ export class ModdedPokemonBattle {
           ballCaught: caught,
           ballPhase: 'shake',
           ballShakeIndex: i,
-          bannerText: i === 3 ? '摇晃第 3 下……就差一点了！' : `【${rule.ballCn}】摇晃第 ${i} 下……`,
-          subText: `捕获判定 D100=${roll} / 阈值 ${threshold}%（${rule.eraLabel} 规则）`,
+          bannerText: i === 3 ? '摇晃第 3 下……屏住呼吸！' : `【${rule.ballCn}】摇晃第 ${i} 下……`,
+          subText: calc.formulaBreakdownCn,
         });
       }
     }
@@ -3057,9 +3092,8 @@ export class ModdedPokemonBattle {
       return this.getSnapshot();
     }
 
-    // Breakout (catch failed)
-    meta2.breakBallBonus += 15;
-    this.pushLog('catch', `啊呀！${foeName} 挣脱了【${rule.ballCn}】！（下次投球捕获率 +15%）`);
+    // Breakout (catch failed — authentic Gen 9 behavior, no artificial +15% pity stacking)
+    this.pushLog('catch', `${calc.breakoutFlavorCn}（尝试削减 HP、施加睡眠/麻痹异常或选用克制精灵球可显著提升捕获率）`);
     this.pushStep({
       kind: 'catch',
       actorSide: 'player',
@@ -3069,7 +3103,7 @@ export class ModdedPokemonBattle {
       ballCaught: false,
       ballPhase: 'breakout',
       bannerText: `砰！${foeName} 破球脱出了！`,
-      subText: `下次投球捕获阈值 +15%（当前累计加成 +${meta2.breakBallBonus}%）`,
+      subText: calc.breakoutFlavorCn,
     });
 
     if (isDoubles) {
@@ -5364,6 +5398,17 @@ export class ModdedPokemonBattle {
       uid: meta.uid,
       speciesId: meta.isDiySpecies ? meta.source.speciesId : mon.species.id,
       speciesNum: meta.isDiySpecies ? (meta.source.speciesNum || 9001) : (mon.species.num || store.findSpecies(mon.species.id)?.num || 25),
+      catchRate: resolveSpeciesCatchRate(
+        meta.isDiySpecies ? meta.source.speciesId : mon.species.id,
+        meta.diyBaseStats
+          ? meta.diyBaseStats.hp +
+              meta.diyBaseStats.atk +
+              meta.diyBaseStats.def +
+              meta.diyBaseStats.spa +
+              meta.diyBaseStats.spd +
+              meta.diyBaseStats.spe
+          : undefined,
+      ),
       nameCn: this.displayName(mon),
       nickname: meta.source.nickname,
       level: mon.level,
