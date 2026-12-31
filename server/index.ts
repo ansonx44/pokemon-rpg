@@ -103,6 +103,7 @@ import {
 } from './battle/pokeball-rules';
 import { checkGithubUpdate, getUpdateProgress, startInPlaceUpdate } from './update-checker';
 import {
+  compressCharacterVisualAnchor,
   deleteIllustrationFileByUrl,
   generateIllustrationPromptWithSeparateLlm,
   generateImageWithNovelAI,
@@ -113,6 +114,11 @@ import {
   testNovelAiConnection,
   type GeneratedScenePrompt,
 } from './illustration/nai-service';
+import {
+  buildRedactedDiagnosticsMarkdown,
+  clearModelTraces,
+  getRecentModelTraces,
+} from './ai/diagnostics';
 import {
   CURATED_POKEMON_TRACKS,
   LOCAL_BGM_DIR,
@@ -1363,8 +1369,8 @@ app.get('/api/personas', (_req, res) => {
 });
 
 app.post('/api/personas', (req, res) => {
-  const { name, gender, description } = req.body || {};
-  res.json(store.createPersona({ name, gender, description }));
+  const { name, gender, description, visualAnchor, avatarDataUrl } = req.body || {};
+  res.json(store.createPersona({ name, gender, description, visualAnchor, avatarDataUrl }));
 });
 
 app.put('/api/personas/active', (req, res) => {
@@ -1373,8 +1379,8 @@ app.put('/api/personas/active', (req, res) => {
 });
 
 app.put('/api/personas/:id', (req, res) => {
-  const { name, gender, description } = req.body || {};
-  res.json(store.updatePersona(req.params.id, { name, gender, description }));
+  const { name, gender, description, visualAnchor, avatarDataUrl } = req.body || {};
+  res.json(store.updatePersona(req.params.id, { name, gender, description, visualAnchor, avatarDataUrl }));
 });
 
 app.delete('/api/personas/:id', (req, res) => {
@@ -3027,16 +3033,76 @@ app.post('/api/story/regenerate', async (req, res) => {
     const isAbnormalFinish =
       result.finishReason && !/^(?:stop|end_turn)$/i.test(result.finishReason);
 
-    const aiMsg = {
-      id: `msg_${Date.now()}_a`,
-      role: 'assistant' as const,
+    const newSwipe: import('../shared/types').StoryMessageSwipe = {
+      id: `swipe_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       timestamp: new Date().toISOString(),
+      rawText: parsed.rawText,
+      prose: parsed.prose,
+      drafting: parsed.drafting,
+      timePlace: parsed.timePlace,
+      whisper: parsed.whisper,
+      loreSearch: parsed.loreSearch,
+      specialStatus: parsed.specialStatus,
+      currentEvent: parsed.currentEvent,
+      progressSummary: parsed.progressSummary,
+      proofreadReport: parsed.proofreadReport,
+      appliedPatches: parsed.appliedPatches,
+      actionOptions: parsed.actionOptions,
+      battleTrigger: parsed.battleTrigger,
+      bgm: parsed.bgm,
+      finishReason: isAbnormalFinish ? result.finishReason : undefined,
+      diceSequence: turnDiceSequence,
+      stateSnapshot: updatedState,
+    };
+
+    // Preserve same-floor multi-branch swipes when regenerating the latest assistant message
+    const isLatestAssistant = target.role === 'assistant' && idx === save.messages.length - 1;
+    let swipes: import('../shared/types').StoryMessageSwipe[] | undefined;
+    let activeSwipeIndex: number | undefined;
+    if (isLatestAssistant) {
+      const existingSwipes: import('../shared/types').StoryMessageSwipe[] =
+        Array.isArray(target.swipes) && target.swipes.length > 0
+          ? [...target.swipes]
+          : [
+              {
+                id: `swipe_${target.id}_0`,
+                timestamp: target.timestamp,
+                rawText: target.rawText,
+                prose: target.prose,
+                drafting: target.drafting,
+                timePlace: target.timePlace,
+                whisper: target.whisper,
+                loreSearch: target.loreSearch,
+                specialStatus: target.specialStatus,
+                currentEvent: target.currentEvent,
+                progressSummary: target.progressSummary,
+                proofreadReport: target.proofreadReport,
+                appliedPatches: target.appliedPatches,
+                actionOptions: target.actionOptions,
+                battleTrigger: target.battleTrigger,
+                bgm: target.bgm,
+                illustrations: target.illustrations,
+                finishReason: target.finishReason,
+                diceSequence: target.diceSequence,
+                stateSnapshot: target.stateSnapshot,
+              },
+            ];
+      swipes = [...existingSwipes, newSwipe];
+      activeSwipeIndex = swipes.length - 1;
+    }
+
+    const aiMsg: import('../shared/types').ParsedStoryMessage = {
+      id: isLatestAssistant ? target.id : `msg_${Date.now()}_a`,
+      role: 'assistant' as const,
+      timestamp: newSwipe.timestamp,
       ...parsed,
       finishReason: isAbnormalFinish ? result.finishReason : undefined,
       diceSequence: turnDiceSequence,
       stateSnapshot: updatedState,
       stateSnapshotBefore: baseState,
       lastBattleSummaryBefore: baseLastBattle,
+      swipes,
+      activeSwipeIndex,
     };
 
     const nextMessages = preservedUserMsg
@@ -3058,6 +3124,9 @@ app.post('/api/story/regenerate', async (req, res) => {
     const autoMedals = applyAutoMedalUnlocks(nextSaveObj);
     if (autoMedals.newlyUnlocked.length > 0) {
       aiMsg.stateSnapshot = JSON.parse(JSON.stringify(nextSaveObj.state));
+      if (aiMsg.swipes && typeof aiMsg.activeSwipeIndex === 'number' && aiMsg.swipes[aiMsg.activeSwipeIndex]) {
+        aiMsg.swipes[aiMsg.activeSwipeIndex].stateSnapshot = aiMsg.stateSnapshot;
+      }
     }
     const updatedSave = store.writeSave(nextSaveObj);
 
@@ -3071,6 +3140,141 @@ app.post('/api/story/regenerate', async (req, res) => {
   } catch (err: any) {
     sendSse('error', { message: err?.message || String(err) });
     res.end();
+  }
+});
+
+// ---------- Same-Floor Multi-Branch Swipe Switcher ----------
+app.post('/api/saves/:id/messages/:msgId/swipe', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const msgIdx = save.messages.findIndex(m => m.id === req.params.msgId);
+  if (msgIdx < 0) return res.status(404).json({ error: '未找到目标楼层' });
+
+  const msg = save.messages[msgIdx];
+  const swipes = Array.isArray(msg.swipes) ? msg.swipes : [];
+  if (swipes.length <= 1) {
+    return res.status(400).json({ error: '该楼层当前没有可切换的多分支版本' });
+  }
+
+  let nextIdx = Number(req.body?.index);
+  const delta = Number(req.body?.delta);
+  const curIdx = typeof msg.activeSwipeIndex === 'number' ? msg.activeSwipeIndex : swipes.length - 1;
+  if (!Number.isFinite(nextIdx)) {
+    nextIdx = Number.isFinite(delta) ? (curIdx + delta + swipes.length) % swipes.length : curIdx;
+  }
+  nextIdx = Math.max(0, Math.min(swipes.length - 1, Math.round(nextIdx)));
+
+  // Persist current illustrations back to the outgoing swipe before switching
+  if (swipes[curIdx] && msg.illustrations) {
+    swipes[curIdx] = { ...swipes[curIdx], illustrations: msg.illustrations };
+  }
+
+  const chosen = swipes[nextIdx];
+  const updatedMsg = {
+    ...msg,
+    timestamp: chosen.timestamp || msg.timestamp,
+    rawText: chosen.rawText,
+    prose: chosen.prose,
+    drafting: chosen.drafting,
+    timePlace: chosen.timePlace,
+    whisper: chosen.whisper,
+    loreSearch: chosen.loreSearch,
+    specialStatus: chosen.specialStatus,
+    currentEvent: chosen.currentEvent,
+    progressSummary: chosen.progressSummary,
+    proofreadReport: chosen.proofreadReport,
+    appliedPatches: chosen.appliedPatches,
+    actionOptions: chosen.actionOptions,
+    battleTrigger: chosen.battleTrigger,
+    bgm: chosen.bgm,
+    illustrations: chosen.illustrations,
+    finishReason: chosen.finishReason,
+    diceSequence: chosen.diceSequence,
+    stateSnapshot: chosen.stateSnapshot,
+    swipes,
+    activeSwipeIndex: nextIdx,
+  };
+
+  const nextMessages = [...save.messages];
+  nextMessages[msgIdx] = updatedMsg;
+
+  let nextState = save.state;
+  if (msgIdx === save.messages.length - 1 && chosen.stateSnapshot) {
+    nextState = JSON.parse(JSON.stringify(chosen.stateSnapshot));
+  }
+
+  const updatedSave = store.writeSave({
+    ...save,
+    state: nextState,
+    messages: nextMessages,
+  });
+  res.json({ save: updatedSave, message: updatedMsg, activeSwipeIndex: nextIdx });
+});
+
+// ---------- Diagnostics, Trace Export & Storage Health Recovery ----------
+app.get('/api/diagnostics/summary', (_req, res) => {
+  res.json({
+    traces: getRecentModelTraces(),
+    storageHealth: store.inspectSavesStorageHealth(),
+    backups: store.listSaveBackups(),
+  });
+});
+
+app.get('/api/diagnostics/report', (_req, res) => {
+  const cfg = store.getConfig();
+  const storageHealth = store.inspectSavesStorageHealth();
+  const markdown = buildRedactedDiagnosticsMarkdown({
+    activeProvider: cfg.ai.provider,
+    activeModel: cfg.ai.model,
+    memoryRecallMode: cfg.memoryRecallMode || 'hybrid_local',
+    contextTokenBudget: cfg.contextTokenBudget || 0,
+    storageHealth,
+  });
+  res.json({ markdown });
+});
+
+app.post('/api/diagnostics/clear', (_req, res) => {
+  clearModelTraces();
+  res.json({ ok: true });
+});
+
+app.get('/api/saves/corrupted/:fileName/raw', (req, res) => {
+  const raw = store.readCorruptedSaveRaw(req.params.fileName);
+  if (raw === null) return res.status(404).json({ error: '未找到指定损坏存档文件' });
+  res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${path.basename(req.params.fileName)}"`);
+  res.send(raw);
+});
+
+app.post('/api/saves/backups/restore', (req, res) => {
+  const fileName = String(req.body?.fileName || '').trim();
+  if (!fileName) return res.status(400).json({ error: '缺少备份文件名' });
+  const restored = store.restoreSaveFromBackup(fileName);
+  if (!restored) return res.status(400).json({ error: '备份文件不存在或解析失败，无法恢复' });
+  res.json({ ok: true, save: restored, saves: store.listSaves() });
+});
+
+// ---------- Character Visual Anchor Appearance Compression ----------
+app.post('/api/illustration/compress-appearance', async (req, res) => {
+  try {
+    const { name, gender, description, outfit } = req.body || {};
+    if (!String(description || '').trim() && !String(outfit || '').trim()) {
+      return res.status(400).json({ error: '请先填写角色外貌或人设描述再提炼视觉锚点' });
+    }
+    const cfg = store.getConfig();
+    const aiCfg = store.getEffectiveSummaryAiConfig() || cfg.ai;
+    const visualAnchor = await compressCharacterVisualAnchor(
+      {
+        name: String(name || '角色'),
+        gender: gender ? String(gender) : undefined,
+        description: String(description || ''),
+        outfit: outfit ? String(outfit) : undefined,
+      },
+      aiCfg,
+    );
+    res.json({ ok: true, visualAnchor });
+  } catch (err: any) {
+    res.status(500).json({ error: err?.message || '外观标签提炼失败' });
   }
 });
 

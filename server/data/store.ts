@@ -11,12 +11,14 @@ import type {
   CustomUiSavedSlot,
   GameSave,
   JudgeAiConfig,
+  MemoryRecallMode,
   PokedexAbility,
   PokedexItem,
   PokedexMove,
   PokedexSpecies,
   PokemonSpriteStyle,
   StoryIllustrationConfig,
+  StoryReadingPrefs,
   SummaryAiConfig,
   UiTheme,
   UiThemeMode,
@@ -139,6 +141,9 @@ export interface AppConfig {
   aiProfiles: AiProfilesMap;
   judgeAi: JudgeAiConfig;
   summaryAi: SummaryAiConfig;
+  memoryRecallMode: MemoryRecallMode;
+  contextTokenBudget: number;
+  readingPrefs: StoryReadingPrefs;
   illustration: StoryIllustrationConfig;
   defaultUserPersona: string;
   activePresetId: string;
@@ -531,6 +536,15 @@ class DataStore {
         mode: resolvedSummaryMode,
         batchTurns: resolvedSummaryBatchTurns,
       },
+      memoryRecallMode: raw.memoryRecallMode === 'chronicle_only' ? 'chronicle_only' : 'hybrid_local',
+      contextTokenBudget: Math.max(0, Math.min(200000, Math.round(Number(raw.contextTokenBudget) || 0))),
+      readingPrefs: {
+        enableAiPolish: raw.readingPrefs?.enableAiPolish !== false,
+        stripNumericLeaks: Boolean(raw.readingPrefs?.stripNumericLeaks),
+        enableDialogueCards: raw.readingPrefs?.enableDialogueCards !== false,
+        enableSceneBackdrop: raw.readingPrefs?.enableSceneBackdrop !== false,
+        immersiveMode: Boolean(raw.readingPrefs?.immersiveMode),
+      },
       illustration,
       defaultUserPersona: raw.defaultUserPersona || '',
       activePresetId: raw.activePresetId || 'utaha_pokemon_v2',
@@ -639,6 +653,18 @@ class DataStore {
         ...nextSummaryRaw,
         mode: nextSummaryMode,
         batchTurns: nextSummaryBatchTurns,
+      },
+      memoryRecallMode:
+        next.memoryRecallMode === 'chronicle_only' || next.memoryRecallMode === 'hybrid_local'
+          ? next.memoryRecallMode
+          : cur.memoryRecallMode,
+      contextTokenBudget:
+        next.contextTokenBudget !== undefined
+          ? Math.max(0, Math.min(200000, Math.round(Number(next.contextTokenBudget) || 0)))
+          : cur.contextTokenBudget,
+      readingPrefs: {
+        ...cur.readingPrefs,
+        ...(next.readingPrefs || {}),
       },
       illustration: nextIllRaw,
       defaultUserPersona: next.defaultUserPersona ?? cur.defaultUserPersona,
@@ -753,6 +779,106 @@ class DataStore {
     return false;
   }
 
+  /**
+   * Storage health inspector: detects corrupted save JSON files and lists sync/pre-upgrade backups
+   * so one bad JSON never breaks the whole save manager.
+   */
+  inspectSavesStorageHealth(): {
+    healthyCount: number;
+    corruptedFiles: { fileName: string; error: string; sizeBytes: number }[];
+    backupCount: number;
+  } {
+    const corruptedFiles: { fileName: string; error: string; sizeBytes: number }[] = [];
+    let healthyCount = 0;
+    if (fs.existsSync(SAVES_DIR)) {
+      const files = fs.readdirSync(SAVES_DIR).filter(f => f.endsWith('.json'));
+      for (const file of files) {
+        const full = path.join(SAVES_DIR, file);
+        try {
+          const raw = fs.readFileSync(full, 'utf-8');
+          const parsed = JSON.parse(raw) as GameSave;
+          if (!parsed || !parsed.id || !parsed.state) {
+            corruptedFiles.push({
+              fileName: file,
+              error: '缺少必要存档结构字段 (id / state)',
+              sizeBytes: Buffer.byteLength(raw, 'utf-8'),
+            });
+          } else {
+            healthyCount++;
+          }
+        } catch (err: any) {
+          let sizeBytes = 0;
+          try {
+            sizeBytes = fs.statSync(full).size;
+          } catch {
+            sizeBytes = 0;
+          }
+          corruptedFiles.push({
+            fileName: file,
+            error: err?.message || 'JSON 解析失败',
+            sizeBytes,
+          });
+        }
+      }
+    }
+
+    let backupCount = 0;
+    const backupDir = path.join(SAVES_DIR, '.sync-backups');
+    if (fs.existsSync(backupDir)) {
+      try {
+        backupCount = fs.readdirSync(backupDir).filter(f => f.endsWith('.json')).length;
+      } catch {
+        backupCount = 0;
+      }
+    }
+
+    return { healthyCount, corruptedFiles, backupCount };
+  }
+
+  readCorruptedSaveRaw(fileName: string): string | null {
+    const safe = path.basename(String(fileName || ''));
+    if (!safe.endsWith('.json')) return null;
+    const full = path.join(SAVES_DIR, safe);
+    if (!fs.existsSync(full)) return null;
+    return fs.readFileSync(full, 'utf-8');
+  }
+
+  listSaveBackups(saveId?: string): { fileName: string; saveId: string; name: string; updatedAt: string; messageCount: number; sizeBytes: number }[] {
+    const backupDir = path.join(SAVES_DIR, '.sync-backups');
+    if (!fs.existsSync(backupDir)) return [];
+    const safeFilter = saveId ? saveId.replace(/[^a-zA-Z0-9_-]/g, '') : '';
+    const out: { fileName: string; saveId: string; name: string; updatedAt: string; messageCount: number; sizeBytes: number }[] = [];
+    for (const file of fs.readdirSync(backupDir).filter(f => f.endsWith('.json'))) {
+      if (safeFilter && !file.startsWith(`${safeFilter}__`)) continue;
+      const full = path.join(backupDir, file);
+      try {
+        const raw = fs.readFileSync(full, 'utf-8');
+        const parsed = JSON.parse(raw) as GameSave;
+        if (!parsed?.id) continue;
+        out.push({
+          fileName: file,
+          saveId: parsed.id,
+          name: parsed.name || parsed.id,
+          updatedAt: parsed.updatedAt || '',
+          messageCount: Array.isArray(parsed.messages) ? parsed.messages.length : 0,
+          sizeBytes: Buffer.byteLength(raw, 'utf-8'),
+        });
+      } catch {
+        // skip unreadable backup
+      }
+    }
+    return out.sort((a, b) => b.fileName.localeCompare(a.fileName));
+  }
+
+  restoreSaveFromBackup(fileName: string): GameSave | null {
+    const safe = path.basename(String(fileName || ''));
+    if (!safe.endsWith('.json')) return null;
+    const full = path.join(SAVES_DIR, '.sync-backups', safe);
+    const parsed = readJson<GameSave | null>(full, null);
+    if (!parsed || !parsed.id || !parsed.state) return null;
+    return this.writeSave(parsed, { preserveUpdatedAt: true });
+  }
+
   // ---------- Independent User Persona Profiles (Decoupled from Game Saves) ----------
   getPersonasState(): { activePersonaId: string; personas: UserPersonaProfile[] } {
     const raw = readJson<{ activePersonaId?: string; personas?: UserPersonaProfile[] } | null>(USER_PERSONAS_PATH, null);
@@ -794,7 +920,7 @@ class DataStore {
     return this.writePersonasState(state);
   }
 
-  createPersona(input: { name?: string; gender?: string; description?: string }): {
+  createPersona(input: { name?: string; gender?: string; description?: string; visualAnchor?: string; avatarDataUrl?: string }): {
     persona: UserPersonaProfile;
     state: { activePersonaId: string; personas: UserPersonaProfile[] };
   } {
@@ -804,6 +930,8 @@ class DataStore {
       name: (input.name || '').trim() || `玩家档案 ${cur.personas.length + 1}`,
       gender: (input.gender || '男').trim(),
       description: (input.description || '').trim(),
+      visualAnchor: input.visualAnchor ? String(input.visualAnchor).trim() : undefined,
+      avatarDataUrl: input.avatarDataUrl ? String(input.avatarDataUrl).trim() : undefined,
       updatedAt: new Date().toISOString(),
     };
     const next = this.writePersonasState({
@@ -815,7 +943,7 @@ class DataStore {
 
   updatePersona(
     id: string,
-    patch: { name?: string; gender?: string; description?: string },
+    patch: { name?: string; gender?: string; description?: string; visualAnchor?: string; avatarDataUrl?: string },
   ): { persona: UserPersonaProfile | null; state: { activePersonaId: string; personas: UserPersonaProfile[] } } {
     const cur = this.getPersonasState();
     let updated: UserPersonaProfile | null = null;
@@ -826,6 +954,8 @@ class DataStore {
         name: patch.name !== undefined ? patch.name.trim() || p.name : p.name,
         gender: patch.gender !== undefined ? patch.gender.trim() || p.gender : p.gender,
         description: patch.description !== undefined ? patch.description : p.description,
+        visualAnchor: patch.visualAnchor !== undefined ? String(patch.visualAnchor || '').trim() || undefined : p.visualAnchor,
+        avatarDataUrl: patch.avatarDataUrl !== undefined ? String(patch.avatarDataUrl || '').trim() || undefined : p.avatarDataUrl,
         updatedAt: new Date().toISOString(),
       };
       return updated;

@@ -17,8 +17,82 @@
       href="https://fonts.googleapis.com/css2?family=DotGothic16&family=Noto+Sans+SC:wght@400;500;700;900&family=Press+Start+2P&family=JetBrains+Mono:wght@400;600&display=swap"
       rel="stylesheet"
     />
+    <style>
+      #app-boot-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 99999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        background: radial-gradient(circle at 50% 42%, #1e293b 0%, #090e1c 74%);
+        color: #f8fafc;
+        font-family: -apple-system, 'Noto Sans SC', sans-serif;
+        transition: opacity 0.36s ease, visibility 0.36s ease;
+      }
+      #app-boot-splash.is-hidden {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+      .boot-ball-wrap {
+        position: relative;
+        width: 72px;
+        height: 72px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .boot-ball-ring {
+        position: absolute;
+        inset: -10px;
+        border-radius: 999px;
+        border: 2px solid rgba(248, 113, 113, 0.35);
+        animation: bootPulseRing 1.8s ease-out infinite;
+      }
+      .boot-ball-svg {
+        width: 60px;
+        height: 60px;
+        animation: bootBallFloat 2.1s ease-in-out infinite;
+        filter: drop-shadow(0 8px 18px rgba(239, 68, 68, 0.32));
+      }
+      .boot-title {
+        font-size: 20px;
+        font-weight: 900;
+        letter-spacing: 2px;
+      }
+      .boot-sub {
+        font-size: 12.5px;
+        color: #94a3b8;
+        letter-spacing: 0.5px;
+      }
+      @keyframes bootPulseRing {
+        0% { transform: scale(0.86); opacity: 0.85; }
+        100% { transform: scale(1.38); opacity: 0; }
+      }
+      @keyframes bootBallFloat {
+        0%, 100% { transform: translateY(0) rotate(-3deg); }
+        50% { transform: translateY(-5px) rotate(3deg); }
+      }
+    </style>
   </head>
   <body>
+    <div id="app-boot-splash" aria-label="加载中">
+      <div class="boot-ball-wrap">
+        <div class="boot-ball-ring"></div>
+        <svg class="boot-ball-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+          <circle cx="32" cy="32" r="29" fill="#fff" stroke="#0f172a" stroke-width="4.5" />
+          <path d="M3 32 A29 29 0 0 1 61 32 Z" fill="#ef4444" stroke="#0f172a" stroke-width="4.5" />
+          <line x1="3" y1="32" x2="61" y2="32" stroke="#0f172a" stroke-width="4.5" />
+          <circle cx="32" cy="32" r="9.5" fill="#fff" stroke="#0f172a" stroke-width="4.5" />
+          <circle cx="32" cy="32" r="4" fill="#e2e8f0" />
+        </svg>
+      </div>
+      <div class="boot-title">POKÉMON RPG</div>
+      <div id="boot-splash-msg" class="boot-sub">正在唤醒旅途世界……</div>
+    </div>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

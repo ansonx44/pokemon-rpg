@@ -26,6 +26,7 @@ import {
   DEFAULT_MAIN_LLM_ILLUSTRATION_INSTRUCTION,
 } from '../../shared/constants';
 import { ILLUSTRATIONS_DIR, store, type AppConfig } from '../data/store';
+import { diyRegistry } from '../data/diy-registry';
 import {
   generateWithAi,
   type AiCompletionOptions,
@@ -1231,11 +1232,33 @@ export async function generateIllustrationPromptWithSeparateLlm(
     .map(p => `${p.nickname || p.nameCn}(${p.speciesId}${p.shiny ? ', shiny' : ''})`)
     .join('、');
 
+  // Collect fixed visual anchors (protagonist + any enabled DIY characters appearing in current prose/history)
+  const targetCorpus = `${targetMsg.prose || targetMsg.rawText}\n${historySlice.map(m => m.prose || m.rawText).join('\n')}`;
+  const anchorLines: string[] = [];
+  if (boundPersona?.visualAnchor?.trim()) {
+    anchorLines.push(`- 主角 ${state.trainer.name}: ${boundPersona.visualAnchor.trim()}`);
+  }
+  try {
+    const diyChars = diyRegistry.listEnabledCharacters();
+    for (const ch of diyChars) {
+      if (!ch.visualAnchor?.trim()) continue;
+      const names = [ch.name, ...(ch.aliases || [])].filter(Boolean);
+      if (names.some(n => targetCorpus.includes(n))) {
+        anchorLines.push(`- ${ch.name}: ${ch.visualAnchor.trim()}`);
+      }
+    }
+  } catch {
+    // ignore
+  }
+
   const worldbookContext = [
     `- 地区/地点：${state.environment.region} · ${state.environment.location}`,
     `- 时间/天气：${state.environment.time} · ${state.environment.weather}`,
     `- 主角：${state.trainer.name}（身份：${state.trainer.identity}，服装：${state.trainer.outfit || '旅行装'}）`,
     personaText ? `- 主角外貌/人设参考：${personaText.slice(0, 360)}` : '',
+    anchorLines.length > 0
+      ? `【固定角色视觉锚点（生成对应角色时务必严格复用下列发色/瞳色/服装/配饰标签，保持插图外观一致）】\n${anchorLines.join('\n')}`
+      : '',
     partyText ? `- 同行宝可梦：${partyText}` : '',
   ]
     .filter(Boolean)
@@ -1295,6 +1318,59 @@ export async function generateIllustrationPromptWithSeparateLlm(
   const fullText = prefillPrefix && !text.trim().startsWith('<images') ? `${prefillPrefix}${text}` : text;
   const parsedList = parseChatu8LlmOutput(fullText, state.environment.location);
   return parsedList.slice(0, maxN);
+}
+
+/**
+ * Compress a verbose character profile/description into a concise, single-line
+ * English Danbooru/NovelAI visual anchor tag string for consistent illustrations.
+ */
+export async function compressCharacterVisualAnchor(
+  input: { name: string; gender?: string; description: string; outfit?: string },
+  aiCfg: AiProviderConfig,
+): Promise<string> {
+  const source = [
+    `角色名：${input.name || '主角'}`,
+    input.gender ? `性别：${input.gender}` : '',
+    input.outfit ? `常穿服装：${input.outfit}` : '',
+    `外貌与人设描述：\n${(input.description || '').slice(0, 1800)}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const messages: ChatMessage[] = [
+    {
+      role: 'system',
+      content:
+        'You are an anime character visual designer for NovelAI/Danbooru image generation. ' +
+        'Distill the provided character profile into ONE concise line of comma-separated English Danbooru visual tags (max 380 characters) covering ONLY durable physical & wardrobe traits: gender/build (1boy/1girl/etc.), hairstyle & hair color, eye color, facial features, iconic outfit, and signature accessories. ' +
+        'STRICT RULES: Output ONLY the comma-separated English tags on a single line. NO markdown, NO explanations, NO quality tags (masterpiece/best quality), NO lighting/camera/background/pose/personality/backstory.',
+    },
+    {
+      role: 'user',
+      content: source,
+    },
+  ];
+
+  const aiRes = await generateWithAi(
+    {
+      ...aiCfg,
+      temperature: 0.25,
+      maxTokens: 240,
+      stream: false,
+    },
+    messages,
+  );
+  const cleaned = String(aiRes.text || '')
+    .replace(/```[\s\S]*?```/g, '')
+    .replace(/^["'`\s\-*•]+|["'`\s]+$/g, '')
+    .replace(/\r?\n+/g, ', ')
+    .replace(/\s*,\s*/g, ', ')
+    .replace(/,{2,}/g, ',')
+    .trim();
+  if (!cleaned) {
+    throw new Error('AI 未返回有效视觉锚点标签，请检查当前模型配置或补充外貌描述后重试');
+  }
+  return cleaned.slice(0, 420);
 }
 
 /**

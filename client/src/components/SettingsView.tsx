@@ -32,6 +32,8 @@ import type {
   BattleAiMode,
   JudgeAiConfig,
   JudgeAiMode,
+  MemoryRecallMode,
+  ModelTraceRecord,
   PresetPromptBlock,
   StoryPresetPack,
   SummaryAiConfig,
@@ -136,6 +138,36 @@ export const SettingsView: React.FC = () => {
   const saveImportRef = useRef<HTMLInputElement>(null);
   const [renamingSaveId, setRenamingSaveId] = useState<string | null>(null);
   const [renameSaveDraft, setRenameSaveDraft] = useState('');
+  const [diagSummary, setDiagSummary] = useState<{
+    traces: ModelTraceRecord[];
+    storageHealth: {
+      healthyCount: number;
+      corruptedFiles: Array<{ fileName: string; error: string; sizeBytes: number }>;
+      backupCount: number;
+    };
+    backups: Array<{ fileName: string; sizeBytes: number; mtime: string }>;
+  } | null>(null);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [compressingPersona, setCompressingPersona] = useState(false);
+  const personaAvatarInputRef = useRef<HTMLInputElement>(null);
+
+  const loadDiagnostics = async () => {
+    setDiagLoading(true);
+    try {
+      const res = await api.getDiagnosticsSummary();
+      setDiagSummary(res);
+    } catch {
+      // ignore
+    } finally {
+      setDiagLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (subTab === 'ai' || subTab === 'saves') {
+      void loadDiagnostics();
+    }
+  }, [subTab]);
 
   const autoSaveTimer = useRef<number | null>(null);
   const latestStateRef = useRef({ activeProvider, profiles, judgeAi, summaryAi });
@@ -889,6 +921,145 @@ export const SettingsView: React.FC = () => {
               )}
             </div>
 
+            {/* Long-Term Memory Recall Mode & Context Token Budget Guard */}
+            <div style={{ borderTop: '1px dashed var(--border-color)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div>
+                <strong style={{ fontSize: 13.5, color: 'var(--accent)' }}>🧬 长线记忆本地召回 &amp; 上下文 Token 预算保护</strong>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                  混合算法本地召回会在玩家提及旧 NPC / 伏笔 / 地点时，纯脚本 0 Token 捞回最相关的 3~4 条历史场记；Token 预算保护会在上下文快超限时优先折叠旧细节，绝不截断核心规则、编年史与最近 4 轮对话。
+                </div>
+              </div>
+              <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                <div>
+                  <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>长线记忆召回策略</label>
+                  <select
+                    className="select"
+                    value={config.memoryRecallMode || 'hybrid_local'}
+                    onChange={async e => {
+                      const mode = e.target.value as MemoryRecallMode;
+                      await updateConfig({ memoryRecallMode: mode });
+                      showToast(mode === 'hybrid_local' ? '已启用 0-Token 混合算法本地记忆召回' : '已切换为仅编年史长线记忆模式');
+                    }}
+                  >
+                    <option value="hybrid_local">⚡ 混合算法本地召回 + 编年史（推荐 · 0 Token 等待）</option>
+                    <option value="chronicle_only">📚 仅使用编年史章节摘要（最省上下文）</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>上下文 Token 预算上限保护</label>
+                  <select
+                    className="select"
+                    value={String(config.contextTokenBudget || 0)}
+                    onChange={async e => {
+                      const budget = Number(e.target.value) || 0;
+                      await updateConfig({ contextTokenBudget: budget });
+                      showToast(budget > 0 ? `上下文预算保护已设为 ${Math.round(budget / 1000)}K Tokens` : '上下文预算保护已设为自动（115K 安全帽）');
+                    }}
+                  >
+                    <option value="0">✨ 自动保护（默认 115K Tokens 安全帽）</option>
+                    <option value="32000">32K Tokens（紧凑省费）</option>
+                    <option value="64000">64K Tokens（均衡推荐）</option>
+                    <option value="96000">96K Tokens（长篇丰富）</option>
+                    <option value="128000">128K Tokens（高容量模型）</option>
+                    <option value="200000">200K Tokens（超大窗口模型）</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Streaming Diagnostics Trace & Redacted .md Report Export */}
+            <div style={{ borderTop: '1px dashed var(--border-color)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div>
+                  <strong style={{ fontSize: 13.5, color: 'var(--accent)' }}>🔬 模型调用诊断追踪 &amp; 一键脱敏报告</strong>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                    自动记录首字延迟、思考耗时、估算 Token 与断流/思考耗尽原因；导出的 <code>.md</code> 报告会自动脱敏清除所有 API Key 与私钥。
+                  </div>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button type="button" className="btn" style={{ fontSize: 11.5, padding: '4px 10px' }} disabled={diagLoading} onClick={() => void loadDiagnostics()}>
+                    <RefreshCw size={12} /> {diagLoading ? '刷新中...' : '刷新追踪'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ fontSize: 11.5, padding: '4px 10px' }}
+                    onClick={async () => {
+                      try {
+                        const { markdown } = await api.getDiagnosticsReport();
+                        const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = `pokemon-rpg-diagnostics-${new Date().toISOString().slice(0, 10)}.md`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        showToast('已导出脱敏诊断报告 (.md)！');
+                      } catch (err: any) {
+                        showToast(`导出诊断报告失败：${err?.message || err}`);
+                      }
+                    }}
+                  >
+                    <Download size={12} /> 导出脱敏报告 (.md)
+                  </button>
+                  {(diagSummary?.traces?.length || 0) > 0 && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ fontSize: 11.5, padding: '4px 9px' }}
+                      onClick={async () => {
+                        await api.clearDiagnosticsTraces();
+                        await loadDiagnostics();
+                        showToast('已清空模型调用追踪记录');
+                      }}
+                    >
+                      清空
+                    </button>
+                  )}
+                </div>
+              </div>
+              {diagSummary && diagSummary.traces.length > 0 ? (
+                <div style={{ maxHeight: 200, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 5 }}>
+                  {diagSummary.traces.slice(0, 10).map(tr => (
+                    <div
+                      key={tr.id}
+                      style={{
+                        fontSize: 11.5,
+                        padding: '6px 9px',
+                        borderRadius: 'var(--radius-sm)',
+                        background: 'var(--bg-subtle)',
+                        border: `1px solid ${tr.ok ? 'var(--border-color)' : 'var(--danger)'}`,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 2,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                        <span>
+                          <strong>{tr.ok ? '✅' : '❌'} {tr.provider}/{tr.model}</strong>
+                          {' · '}总耗时 {(tr.durationMs / 1000).toFixed(1)}s
+                          {tr.firstContentMs != null ? ` · 正文首字 ${(tr.firstContentMs / 1000).toFixed(1)}s` : ''}
+                          {tr.firstThoughtMs != null ? ` · 思考首字 ${(tr.firstThoughtMs / 1000).toFixed(1)}s` : ''}
+                        </span>
+                        <span style={{ color: 'var(--text-muted)' }}>
+                          约 {tr.estPromptTokens} tok · 思考 {tr.thoughtChars}字 / 正文 {tr.textChars}字
+                        </span>
+                      </div>
+                      {tr.errorMessage && (
+                        <div style={{ color: 'var(--danger)', wordBreak: 'break-word' }}>
+                          [{tr.errorCategory || 'error'}] {tr.errorMessage}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '6px 2px' }}>
+                  本次会话尚未记录到模型调用追踪；发送一轮剧情或测试连接后会自动展示。
+                </div>
+              )}
+            </div>
+
             {/* Local Tactical Battle AI Difficulty Tier Selector */}
             <div style={{ borderTop: '1px dashed var(--border-color)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
@@ -1539,6 +1710,85 @@ export const SettingsView: React.FC = () => {
               ))}
             </div>
 
+            {/* Storage Health Inspection & Auto-Backup Restoration */}
+            <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                <div>
+                  <strong style={{ fontSize: 13 }}>🛡️ 存档健康体检 &amp; 自动防丢备份恢复</strong>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                    {diagSummary
+                      ? `正常存档 ${diagSummary.storageHealth.healthyCount} 份 · 异常损坏 ${diagSummary.storageHealth.corruptedFiles.length} 份 · 自动防丢备份 ${diagSummary.backups.length} 份`
+                      : '正在检测本地存档存储健康度…'}
+                  </div>
+                </div>
+                <button type="button" className="btn" style={{ padding: '4px 9px', fontSize: 11.5 }} onClick={() => void loadDiagnostics()}>
+                  <RefreshCw size={12} /> 重新扫描
+                </button>
+              </div>
+              {diagSummary && diagSummary.storageHealth.corruptedFiles.length > 0 && (
+                <div style={{ padding: '8px 10px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--danger)', background: 'rgba(239,68,68,0.08)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <strong style={{ fontSize: 12, color: 'var(--danger)' }}>⚠️ 检测到以下损坏的存档 JSON（已自动隔离，不影响其他存档）：</strong>
+                  {diagSummary.storageHealth.corruptedFiles.map(cf => (
+                    <div key={cf.fileName} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 11.5 }}>
+                      <span><code>{cf.fileName}</code> ({cf.sizeBytes}B) — {cf.error}</span>
+                      <a className="btn" style={{ padding: '3px 8px', fontSize: 11 }} href={api.getCorruptedSaveRawUrl(cf.fileName)} download={cf.fileName}>
+                        <Download size={11} /> 抢救下载原文件
+                      </a>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {diagSummary && diagSummary.backups.length > 0 && (
+                <details>
+                  <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 700, color: 'var(--accent)' }}>
+                    查看可恢复的自动防丢备份（{diagSummary.backups.length} 份）
+                  </summary>
+                  <div style={{ marginTop: 8, display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 200, overflowY: 'auto' }}>
+                    {diagSummary.backups.slice(0, 12).map(bk => (
+                      <div
+                        key={bk.fileName}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          gap: 8,
+                          flexWrap: 'wrap',
+                          padding: '6px 9px',
+                          borderRadius: 'var(--radius-sm)',
+                          background: 'var(--bg-subtle)',
+                          fontSize: 11.5,
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 700 }}>{bk.fileName}</div>
+                          <div style={{ color: 'var(--text-muted)' }}>
+                            {(bk.sizeBytes / 1024).toFixed(1)} KB · {new Date(bk.mtime).toLocaleString()}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-gold"
+                          style={{ padding: '3px 9px', fontSize: 11 }}
+                          onClick={async () => {
+                            try {
+                              const res = await api.restoreSaveBackup(bk.fileName);
+                              await refreshSaves();
+                              setCurrentSave(res.save);
+                              showToast(`已成功从备份恢复存档「${res.save.name}」！`);
+                            } catch (err: any) {
+                              showToast(`恢复备份失败：${err?.message || err}`);
+                            }
+                          }}
+                        >
+                          ♻️ 恢复此备份
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </div>
+
             {/* Hidden / Collapsible Developer & Cheat Mode Drawer at bottom of Saves tab */}
             <details style={{ marginTop: 4, opacity: 0.85 }}>
               <summary style={{ cursor: 'pointer', fontSize: 12, color: 'var(--text-muted)', userSelect: 'none' }}>
@@ -1683,6 +1933,111 @@ export const SettingsView: React.FC = () => {
                       }}
                       placeholder="自由描述你的主角外貌、性格、身世、口癖、随身习惯……"
                     />
+                  </div>
+
+                  {/* Protagonist Dialogue Avatar + Fixed Visual Anchor for Consistent NAI Illustrations */}
+                  <div style={{ padding: 10, borderRadius: 'var(--radius-sm)', background: 'var(--bg-subtle)', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      {editingPersona.avatarDataUrl ? (
+                        <img
+                          src={editingPersona.avatarDataUrl}
+                          alt={editingPersona.name}
+                          style={{ width: 46, height: 46, borderRadius: 10, objectFit: 'cover', border: '2px solid var(--accent)' }}
+                        />
+                      ) : (
+                        <div style={{ width: 46, height: 46, borderRadius: 10, border: '1px dashed var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 18 }}>
+                          🧢
+                        </div>
+                      )}
+                      <input
+                        ref={personaAvatarInputRef}
+                        type="file"
+                        accept="image/*"
+                        style={{ display: 'none' }}
+                        onChange={async e => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          if (file.size > 1024 * 1024) {
+                            showToast('头像图片请控制在 1MB 以内！');
+                            e.target.value = '';
+                            return;
+                          }
+                          const reader = new FileReader();
+                          reader.onload = async () => {
+                            const dataUrl = String(reader.result || '');
+                            await api.updatePersona(editingPersona.id, { avatarDataUrl: dataUrl });
+                            await refreshPersonas();
+                            showToast('主角对话头像已更新！');
+                          };
+                          reader.readAsDataURL(file);
+                          e.target.value = '';
+                        }}
+                      />
+                      <button type="button" className="btn" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => personaAvatarInputRef.current?.click()}>
+                        <ImageIcon size={12} /> 上传主角头像（用于对话卡片）
+                      </button>
+                      {editingPersona.avatarDataUrl && (
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ padding: '4px 8px', fontSize: 11, color: 'var(--danger)' }}
+                          onClick={async () => {
+                            await api.updatePersona(editingPersona.id, { avatarDataUrl: '' });
+                            await refreshPersonas();
+                            showToast('已清除主角自定义头像');
+                          }}
+                        >
+                          移除头像
+                        </button>
+                      )}
+                    </div>
+
+                    <div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 4 }}>
+                        <label style={{ fontSize: 11.5, fontWeight: 700 }}>
+                          🎨 固定视觉外观锚点（英文 Danbooru Tag，锁定 NAI 剧情插图长相）
+                        </label>
+                        <button
+                          type="button"
+                          className="btn btn-gold"
+                          style={{ padding: '3px 9px', fontSize: 11 }}
+                          disabled={compressingPersona || !(editingPersona.description || '').trim()}
+                          onClick={async () => {
+                            setCompressingPersona(true);
+                            try {
+                              const res = await api.compressAppearance({
+                                name: editingPersona.name,
+                                gender: editingPersona.gender,
+                                description: editingPersona.description || '',
+                                outfit: currentSave?.state?.trainer?.outfit,
+                              });
+                              await api.updatePersona(editingPersona.id, { visualAnchor: res.visualAnchor });
+                              await refreshPersonas();
+                              showToast('已由 AI 提炼并保存主角视觉锚点！');
+                            } catch (err: any) {
+                              showToast(`视觉锚点提炼失败：${err?.message || err}`);
+                            } finally {
+                              setCompressingPersona(false);
+                            }
+                          }}
+                        >
+                          <Sparkles size={11} /> {compressingPersona ? '提炼中...' : 'AI 一键提炼外观标签'}
+                        </button>
+                      </div>
+                      <input
+                        className="input"
+                        key={editingPersona.id + '_anchor_' + (editingPersona.visualAnchor || '')}
+                        defaultValue={editingPersona.visualAnchor || ''}
+                        onBlur={async e => {
+                          const val = e.target.value.trim();
+                          if (val === (editingPersona.visualAnchor || '')) return;
+                          await api.updatePersona(editingPersona.id, { visualAnchor: val });
+                          await refreshPersonas();
+                          showToast('主角视觉锚点已保存！');
+                        }}
+                        placeholder="例：1boy, messy black hair, amber eyes, red trainer cap, navy jacket, fingerless gloves"
+                      />
+                    </div>
                   </div>
 
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>

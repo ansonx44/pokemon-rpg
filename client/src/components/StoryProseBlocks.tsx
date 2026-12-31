@@ -1,4 +1,10 @@
-import React, { memo } from 'react';
+import React, { memo, useState } from 'react';
+import { PokemonSprite } from './PokemonSprite';
+import {
+  extractDialogueSegmentsFromLine,
+  type ResolvedSpeakerAvatar,
+  type SpeakerRegistry,
+} from '../utils/speakerAvatars';
 
 export type CalloutCategory =
   | 'check'
@@ -497,7 +503,68 @@ function renderCalloutLine(rawLine: string, idx: number): React.ReactNode {
   );
 }
 
-export const StoryProseBlockView = memo<{ block: ProseBlock }>(({ block }) => {
+const SpeakerAvatarBadge: React.FC<{
+  avatar: ResolvedSpeakerAvatar;
+  isPixelSprite?: boolean;
+}> = ({ avatar, isPixelSprite }) => {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  if (avatar.kind === 'pokemon' && avatar.speciesId) {
+    return (
+      <div
+        className="story-dialogue-avatar is-pokemon"
+        style={{ borderColor: avatar.accentColor }}
+        title={`${avatar.name}（${avatar.roleTag}）`}
+      >
+        <PokemonSprite
+          speciesId={avatar.speciesId}
+          num={avatar.speciesNum || 25}
+          shiny={avatar.shiny}
+          pixel={Boolean(isPixelSprite)}
+          size={42}
+          disableUserScale
+        />
+      </div>
+    );
+  }
+
+  if ((avatar.kind === 'trainer_sprite' || avatar.kind === 'custom_image') && avatar.imageUrl && !imgFailed) {
+    return (
+      <div
+        className={`story-dialogue-avatar ${avatar.kind === 'trainer_sprite' ? 'is-trainer-sprite' : 'is-custom-img'}`}
+        style={{ borderColor: avatar.accentColor }}
+        title={`${avatar.name}（${avatar.roleTag}）`}
+      >
+        <img
+          src={avatar.imageUrl}
+          alt={avatar.name}
+          loading="lazy"
+          onError={() => setImgFailed(true)}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="story-dialogue-avatar is-monogram"
+      style={{
+        background: `linear-gradient(135deg, ${avatar.accentColor}, color-mix(in srgb, ${avatar.accentColor} 68%, #0f172a))`,
+        borderColor: avatar.accentColor,
+      }}
+      title={`${avatar.name}（${avatar.roleTag}）`}
+    >
+      <span>{avatar.monogram}</span>
+    </div>
+  );
+};
+
+export const StoryProseBlockView = memo<{
+  block: ProseBlock;
+  speakerRegistry?: SpeakerRegistry;
+  enableDialogueCards?: boolean;
+  isPixelSprite?: boolean;
+}>(({ block, speakerRegistry, enableDialogueCards = false, isPixelSprite = false }) => {
   switch (block.kind) {
     case 'callout': {
       const meta = getCategoryMeta(block.category);
@@ -567,7 +634,51 @@ export const StoryProseBlockView = memo<{ block: ProseBlock }>(({ block }) => {
       );
     }
     case 'paragraph':
-    default:
+    default: {
+      if (enableDialogueCards && speakerRegistry) {
+        const allSegments = block.lines.flatMap(line => extractDialogueSegmentsFromLine(line, speakerRegistry));
+        const hasDialogue = allSegments.some(s => s.kind === 'dialogue');
+        if (hasDialogue) {
+          return (
+            <div className="story-md-paragraph-flow">
+              {allSegments.map((seg, idx) => {
+                if (seg.kind === 'dialogue' && seg.speaker) {
+                  return (
+                    <div
+                      key={idx}
+                      className={`story-dialogue-card ${seg.speaker.kind === 'pokemon' ? 'is-pokemon-speaker' : ''}`}
+                      style={{ '--speaker-accent': seg.speaker.accentColor } as React.CSSProperties}
+                    >
+                      <SpeakerAvatarBadge avatar={seg.speaker} isPixelSprite={isPixelSprite} />
+                      <div className="story-dialogue-body">
+                        <div className="story-dialogue-meta">
+                          <span className="story-dialogue-name">{seg.speaker.name}</span>
+                          {seg.speaker.roleTag && (
+                            <span className="story-dialogue-role">{seg.speaker.roleTag}</span>
+                          )}
+                          {seg.actionNote && (
+                            <span className="story-dialogue-action">· {renderInlineMarkdown(seg.actionNote, `da_${idx}`)}</span>
+                          )}
+                        </div>
+                        <div className="story-dialogue-speech">
+                          {seg.quoteOpen || '“'}
+                          {renderInlineMarkdown(seg.speech || seg.text, `ds_${idx}`)}
+                          {seg.quoteClose || '”'}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+                return (
+                  <p key={idx} className="story-md-paragraph">
+                    {renderInlineMarkdown(seg.text, `dn_${idx}`)}
+                  </p>
+                );
+              })}
+            </div>
+          );
+        }
+      }
       return (
         <p className="story-md-paragraph">
           {block.lines.map((line, idx) => (
@@ -578,5 +689,6 @@ export const StoryProseBlockView = memo<{ block: ProseBlock }>(({ block }) => {
           ))}
         </p>
       );
+    }
   }
 });

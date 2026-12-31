@@ -81,6 +81,7 @@ function makeEmptyCharacterDraft(): Partial<DiyCharacterEntry> {
     isDlc: false,
     dlcPackName: '',
     avatarDataUrl: '',
+    visualAnchor: '',
     defaultAffinity: 40,
     sampleLines: [],
     aiDifficulty: 'tactical',
@@ -693,6 +694,46 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
                   <input type="checkbox" checked={Boolean(charDraft.constant)} onChange={e => setCharDraft({ ...charDraft, constant: e.target.checked })} />
                   世界书常驻（不勾选则按关键词按需触发）
                 </label>
+              </div>
+
+              {/* DIY Character Visual Anchor for Consistent NAI Illustrations */}
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 4 }}>
+                  <label style={{ fontSize: 11.5, fontWeight: 700 }}>
+                    🎨 固定视觉外观锚点（可选 · 英文 Tag，该角色出场时自动注入剧情插图提示词）
+                  </label>
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    style={{ padding: '2px 8px', fontSize: 11 }}
+                    onClick={async () => {
+                      const desc = `${charDraft.summary || ''}\n${charDraft.loreContent || ''}`.trim();
+                      if (!desc) {
+                        showToast('请先填写角色简介或完整人设后再一键提炼！');
+                        return;
+                      }
+                      try {
+                        const res = await api.compressAppearance({
+                          name: charDraft.name || 'DIY角色',
+                          gender: charDraft.gender,
+                          description: desc,
+                        });
+                        setCharDraft({ ...charDraft, visualAnchor: res.visualAnchor });
+                        showToast('已提炼 DIY 角色视觉锚点，记得点保存角色！');
+                      } catch (err: any) {
+                        showToast(`提炼失败：${err?.message || err}`);
+                      }
+                    }}
+                  >
+                    ✨ AI 提炼外观标签
+                  </button>
+                </div>
+                <input
+                  className="input"
+                  value={charDraft.visualAnchor || ''}
+                  onChange={e => setCharDraft({ ...charDraft, visualAnchor: e.target.value })}
+                  placeholder="例：1girl, silver long hair, red eyes, black gothic coat, star hairpin"
+                />
               </div>
 
               {/* Exclusive Aura */}

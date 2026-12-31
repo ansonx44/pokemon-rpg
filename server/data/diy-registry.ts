@@ -82,6 +82,7 @@ function normalizeCharacter(raw: Partial<DiyCharacterEntry>): DiyCharacterEntry 
     isDlc: Boolean(raw.isDlc),
     dlcPackName: raw.dlcPackName ? String(raw.dlcPackName).trim() : undefined,
     avatarDataUrl: raw.avatarDataUrl ? String(raw.avatarDataUrl).trim() : undefined,
+    visualAnchor: raw.visualAnchor ? String(raw.visualAnchor).trim() : undefined,
     defaultAffinity: typeof raw.defaultAffinity === 'number' ? Math.max(0, Math.min(100, Math.round(raw.defaultAffinity))) : 40,
     sampleLines: Array.isArray(raw.sampleLines)
       ? raw.sampleLines.map(s => String(s || '').trim()).filter(Boolean).slice(0, 8)

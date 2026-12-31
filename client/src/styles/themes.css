@@ -6176,4 +6176,372 @@ body {
     padding: 4px 6px;
     gap: 5px;
   }
+
+  .story-dialogue-card {
+    padding: 8px 10px;
+    gap: 9px;
+  }
+  .story-dialogue-avatar {
+    width: 40px;
+    height: 40px;
+  }
+  .reading-prefs-popover {
+    left: auto;
+    right: 0;
+    width: min(300px, calc(100vw - 24px));
+  }
+}
+
+/* ============================================================================
+   v1.9.0 READING EXPERIENCE: DIALOGUE AVATAR CARDS, SWIPE PILL, DUSK DIAL,
+   3-TIER DYNAMIC BIOME/TIME SCENE BACKDROP & IMMERSIVE BOOK MODE
+   ============================================================================ */
+
+/* Extracted NPC & Pokémon Dialogue Cards */
+.story-md-paragraph-flow {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.story-md-paragraph-flow > .story-md-paragraph {
+  margin: 0;
+}
+
+.story-dialogue-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 10px 13px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--bg-subtle) 78%, var(--bg-card));
+  border: 1px solid color-mix(in srgb, var(--speaker-accent, var(--accent)) 28%, var(--border-color));
+  border-left: 3.5px solid var(--speaker-accent, var(--accent));
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+
+.story-dialogue-card.is-pokemon-speaker {
+  background: color-mix(in srgb, #0ea5e9 6%, var(--bg-card));
+}
+
+.story-dialogue-avatar {
+  width: 46px;
+  height: 46px;
+  border-radius: 12px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border: 2px solid var(--speaker-accent, var(--accent));
+  background: var(--bg-card);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.story-dialogue-avatar.is-trainer-sprite img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: radial-gradient(circle at 50% 60%, rgba(255, 255, 255, 0.25), transparent 72%);
+}
+
+.story-dialogue-avatar.is-custom-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.story-dialogue-avatar.is-pokemon {
+  background: radial-gradient(circle at 50% 55%, rgba(56, 189, 248, 0.16), var(--bg-card) 75%);
+}
+
+.story-dialogue-avatar.is-monogram {
+  color: #ffffff;
+  font-weight: 900;
+  font-size: 17px;
+  letter-spacing: 0.5px;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}
+
+.story-dialogue-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.story-dialogue-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  line-height: 1.3;
+}
+
+.story-dialogue-name {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: var(--speaker-accent, var(--accent));
+}
+
+.story-dialogue-role {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--speaker-accent, var(--accent)) 14%, transparent);
+  color: var(--text-secondary);
+}
+
+.story-dialogue-action {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.story-dialogue-speech {
+  font-size: var(--story-font-size, 14.5px);
+  line-height: var(--story-line-height, 1.78);
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+/* Same-Floor Multi-Branch Swipe Switcher (< 1 / N >) */
+.swipe-nav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px;
+  border-radius: 999px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--text-primary);
+}
+
+.swipe-nav-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.swipe-nav-btn:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.swipe-nav-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.swipe-nav-count {
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+}
+
+/* Dusk / Time Visual Dial Pill */
+.dusk-dial-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 700;
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.dusk-dial-pill.phase-dawn {
+  background: linear-gradient(90deg, rgba(251, 146, 60, 0.16), rgba(244, 114, 182, 0.12));
+  border-color: rgba(251, 146, 60, 0.45);
+}
+
+.dusk-dial-pill.phase-day {
+  background: linear-gradient(90deg, rgba(56, 189, 248, 0.14), rgba(250, 204, 21, 0.12));
+  border-color: rgba(56, 189, 248, 0.42);
+}
+
+.dusk-dial-pill.phase-dusk {
+  background: linear-gradient(90deg, rgba(249, 115, 22, 0.2), rgba(168, 85, 247, 0.16));
+  border-color: rgba(249, 115, 22, 0.48);
+}
+
+.dusk-dial-pill.phase-night {
+  background: linear-gradient(90deg, rgba(30, 41, 59, 0.28), rgba(99, 102, 241, 0.2));
+  border-color: rgba(99, 102, 241, 0.45);
+}
+
+.dusk-dial-orb {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.dusk-dial-sep {
+  opacity: 0.5;
+}
+
+/* Reading Enhancement Popover */
+.reading-prefs-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  z-index: 60;
+  width: 310px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+
+.reading-pref-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+  padding: 5px 6px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+}
+
+.reading-pref-row:hover {
+  background: var(--bg-subtle);
+}
+
+.reading-pref-row input[type='checkbox'] {
+  margin-top: 3px;
+  flex-shrink: 0;
+}
+
+.reading-pref-row span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.reading-pref-row small {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.story-polish-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--text-muted);
+  padding: 2px 8px;
+  margin-bottom: 8px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-color);
+}
+
+/* 3-Tier Dynamic Biome x Time Scene Ambient Backdrop (Pure CSS, Zero Battery Impact) */
+.story-feed.has-scene-backdrop {
+  position: relative;
+  background-attachment: local;
+  transition: background-image 0.45s ease;
+}
+
+.story-feed.has-scene-backdrop.biome-forest {
+  background-image:
+    radial-gradient(ellipse at 12% 8%, rgba(34, 197, 94, 0.11), transparent 52%),
+    radial-gradient(ellipse at 88% 92%, rgba(16, 185, 129, 0.08), transparent 50%);
+}
+
+.story-feed.has-scene-backdrop.biome-cave {
+  background-image:
+    radial-gradient(ellipse at 18% 12%, rgba(100, 116, 139, 0.14), transparent 52%),
+    radial-gradient(ellipse at 84% 85%, rgba(245, 158, 11, 0.08), transparent 48%);
+}
+
+.story-feed.has-scene-backdrop.biome-ocean {
+  background-image:
+    radial-gradient(ellipse at 14% 10%, rgba(14, 165, 233, 0.12), transparent 55%),
+    radial-gradient(ellipse at 85% 90%, rgba(6, 182, 212, 0.09), transparent 52%);
+}
+
+.story-feed.has-scene-backdrop.biome-volcano {
+  background-image:
+    radial-gradient(ellipse at 20% 10%, rgba(239, 68, 68, 0.12), transparent 52%),
+    radial-gradient(ellipse at 82% 88%, rgba(249, 115, 22, 0.1), transparent 48%);
+}
+
+.story-feed.has-scene-backdrop.biome-snow {
+  background-image:
+    radial-gradient(ellipse at 16% 8%, rgba(125, 211, 252, 0.14), transparent 54%),
+    radial-gradient(ellipse at 86% 90%, rgba(224, 242, 254, 0.12), transparent 50%);
+}
+
+.story-feed.has-scene-backdrop.biome-ruins {
+  background-image:
+    radial-gradient(ellipse at 15% 10%, rgba(168, 85, 247, 0.11), transparent 52%),
+    radial-gradient(ellipse at 85% 88%, rgba(234, 179, 8, 0.09), transparent 50%);
+}
+
+.story-feed.has-scene-backdrop.biome-city {
+  background-image:
+    radial-gradient(ellipse at 14% 8%, rgba(59, 130, 246, 0.09), transparent 52%),
+    radial-gradient(ellipse at 88% 90%, rgba(236, 72, 153, 0.07), transparent 50%);
+}
+
+.story-feed.has-scene-backdrop.biome-meadow {
+  background-image:
+    radial-gradient(ellipse at 15% 10%, rgba(132, 204, 22, 0.09), transparent 52%),
+    radial-gradient(ellipse at 85% 88%, rgba(56, 189, 248, 0.07), transparent 50%);
+}
+
+.story-feed.has-scene-backdrop.time-dusk {
+  box-shadow: inset 0 28px 46px -28px rgba(249, 115, 22, 0.24);
+}
+
+.story-feed.has-scene-backdrop.time-night {
+  box-shadow: inset 0 32px 54px -26px rgba(79, 70, 229, 0.26);
+}
+
+.story-feed.has-scene-backdrop.time-dawn {
+  box-shadow: inset 0 26px 44px -28px rgba(251, 146, 60, 0.2);
+}
+
+/* Immersive Book-Reading Mode (Hide Right HUD, Center Comfortable Reading Column) */
+.story-layout.is-immersive {
+  grid-template-columns: minmax(0, 1fr) !important;
+}
+
+.story-layout.is-immersive > .hud-sidebar {
+  display: none !important;
+}
+
+.story-layout.is-immersive .story-feed {
+  padding-left: max(20px, calc((100% - 820px) / 2));
+  padding-right: max(20px, calc((100% - 820px) / 2));
+}
+
+.story-layout.is-immersive .story-composer {
+  padding-left: max(18px, calc((100% - 820px) / 2));
+  padding-right: max(18px, calc((100% - 820px) / 2));
+}
+
+.story-layout.is-immersive .msg-prose {
+  line-height: 1.92;
+  letter-spacing: 0.015em;
 }

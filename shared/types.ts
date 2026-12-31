@@ -482,7 +482,46 @@ export interface UserPersonaProfile {
   name: string;
   gender: string;
   description: string;
+  /** Concise English visual anchor tags locked for consistent NAI story illustrations */
+  visualAnchor?: string;
+  /** Optional custom portrait/avatar data URL shown on dialogue cards */
+  avatarDataUrl?: string;
   updatedAt: string;
+}
+
+export type MemoryRecallMode = 'hybrid_local' | 'chronicle_only';
+
+export interface StoryReadingPrefs {
+  /** 0-Token local AI cliché & translationese polisher (narration only, never alters dialogue) */
+  enableAiPolish: boolean;
+  /** Strip leaked raw RPG ledger sentences (e.g. "HP -20") from story narration */
+  stripNumericLeaks: boolean;
+  /** Extract NPC & Pokémon spoken lines into dedicated avatar dialogue cards */
+  enableDialogueCards: boolean;
+  /** Render 3-tier dynamic biome/time ambient backdrop behind story feed */
+  enableSceneBackdrop: boolean;
+  /** Focused book-reading mode hiding sidebars */
+  immersiveMode: boolean;
+}
+
+export interface ModelTraceRecord {
+  id: string;
+  startedAt: string;
+  provider: AiProviderType;
+  model: string;
+  label?: string;
+  stream: boolean;
+  ok: boolean;
+  durationMs: number;
+  firstThoughtMs?: number;
+  firstContentMs?: number;
+  thoughtChars: number;
+  textChars: number;
+  estPromptTokens: number;
+  budgetTruncated?: boolean;
+  finishReason?: string;
+  errorCategory?: string;
+  errorMessage?: string;
 }
 
 export interface OpeningConfig {
@@ -1067,6 +1106,29 @@ export interface StoryActionOption {
   text: string;
 }
 
+export interface StoryMessageSwipe {
+  id: string;
+  timestamp: string;
+  rawText: string;
+  prose: string;
+  drafting?: string;
+  timePlace?: string;
+  whisper?: string;
+  loreSearch?: string;
+  specialStatus?: string;
+  currentEvent?: string;
+  progressSummary?: string;
+  proofreadReport?: string;
+  bgm?: string;
+  finishReason?: string;
+  appliedPatches?: { old: string; next: string }[];
+  actionOptions?: StoryActionOption[];
+  illustrations?: StoryIllustrationItem[];
+  battleTrigger?: PendingBattleTrigger;
+  diceSequence?: number[];
+  stateSnapshot?: TrainerStateSnapshot;
+}
+
 export interface ParsedStoryMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
@@ -1091,6 +1153,9 @@ export interface ParsedStoryMessage {
   stateSnapshot?: TrainerStateSnapshot;
   stateSnapshotBefore?: TrainerStateSnapshot;
   lastBattleSummaryBefore?: BattleSummary | null;
+  /** Multiple alternate regeneration branches on the same floor (Swipe support) */
+  swipes?: StoryMessageSwipe[];
+  activeSwipeIndex?: number;
 }
 
 export interface PendingBattleTrigger {
@@ -1237,6 +1302,8 @@ export interface DiyCharacterEntry {
   enabled: boolean;
   isDlc?: boolean;
   dlcPackName?: string;
+  /** Concise English visual tags locked for consistent NAI story illustrations */
+  visualAnchor?: string;
   avatarDataUrl?: string;
   defaultAffinity?: number;
   sampleLines?: string[];

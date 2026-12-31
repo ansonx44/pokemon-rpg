@@ -46,6 +46,7 @@ import { matchLocationEncounter, scanEcologyNearbyPokemon } from '../data/nearby
 import { collectAssistantTurnRecords, resolveLastCoveredAssistantTurn } from './story-summarizer';
 import { autoEvolvePartyFromStoryIfMatched, evolvePokemonInstance } from '../pokemon/evolution-service';
 import type { ChatMessage } from '../ai/providers';
+import { estimatePromptTokens } from '../ai/diagnostics';
 import { sanitizePromptForStandalone } from './preset-manager';
 import { StMacroContext } from './macro-eval';
 import { buildPhoneStoryContextBlock } from '../phone/phone-service';
@@ -1125,6 +1126,23 @@ export function buildStoryPromptMessages(
       r => olderMsgIds.has(r.msg.id) && r.turn > coveredUntilTurn,
     );
 
+    // 0-Token Hybrid Local Memory Recall: surface top relevant older turns (including archived chronicle turns)
+    const recallMode = store.getConfig().memoryRecallMode || 'hybrid_local';
+    if (recallMode !== 'chronicle_only') {
+      const uncoveredIds = new Set(uncoveredOlderRecords.map(r => r.msg.id));
+      const candidateOlderRecords = allRecords.filter(r => olderMsgIds.has(r.msg.id) && !uncoveredIds.has(r.msg.id));
+      const recalled = recallRelevantLocalMemories(save, userInput, candidateOlderRecords, 4);
+      if (recalled.length > 0) {
+        const recalledBody = recalled
+          .map(r => `- [第${r.turn}幕 · 命中:${r.matchedKeywords.slice(0, 3).join('/')}] ${r.snippet}`)
+          .join('\n');
+        messages.push({
+          role: 'system',
+          content: `<recalled_memories>\n以下为脚本本地 0-Token 关键词召回的相关过往场记细节（仅作前文呼应参考，勿与当前状态冲突）：\n${recalledBody}\n</recalled_memories>`,
+        });
+      }
+    }
+
     if (uncoveredOlderRecords.length > 0) {
       const olderSummaries = uncoveredOlderRecords
         .map(r => r.msg.progressSummary || `[第${r.turn}幕简记] ${r.msg.prose.slice(0, 160)}...`)
@@ -1206,7 +1224,187 @@ export function buildStoryPromptMessages(
     }
   }
 
-  return messages;
+  // 10. Context Token Budget Guard: gracefully trim low-priority context before hitting model limits
+  const cfgBudget = Number(store.getConfig().contextTokenBudget) || 0;
+  return applyContextTokenBudget(messages, cfgBudget);
+}
+
+const MEMORY_STOPWORDS = new Set([
+  '我们', '你们', '他们', '她们', '自己', '这里', '那里', '什么', '怎么', '为什么',
+  '一个', '一些', '一下', '一起', '开始', '继续', '准备', '决定', '看着', '说道',
+  '询问', '回答', '转身', '前往', '来到', '回到', '使用', '打开', '查看', '进行',
+  '宝可梦', '训练家', '精灵球', '对战', '战斗', '剧情', '时候', '今天', '刚才', '现在',
+  '然后', '但是', '不过', '因为', '所以', '如果', '已经', '可以', '应该', '没有', '不是',
+]);
+
+export interface RecalledMemoryHit {
+  turn: number;
+  msgId: string;
+  score: number;
+  matchedKeywords: string[];
+  snippet: string;
+}
+
+/**
+ * Zero-token local hybrid recall over older assistant turns.
+ * Extracts proper nouns & CJK phrases from player input + active scene/NPCs/party,
+ * scores older turns locally, and returns top relevant memories.
+ */
+export function recallRelevantLocalMemories(
+  save: GameSave,
+  userInput: string,
+  candidateRecords: Array<{ turn: number; msg: ParsedStoryMessage }>,
+  maxItems = 4,
+): RecalledMemoryHit[] {
+  if (!candidateRecords || candidateRecords.length === 0) return [];
+
+  const weightedKeywords = new Map<string, number>();
+  const addKw = (raw: string, weight: number) => {
+    const kw = String(raw || '').trim();
+    if (kw.length < 2 || kw.length > 12) return;
+    if (MEMORY_STOPWORDS.has(kw)) return;
+    const prev = weightedKeywords.get(kw) || 0;
+    if (weight > prev) weightedKeywords.set(kw, weight);
+  };
+
+  // High-weight proper nouns from current input, relationships, party, and location
+  const cleanInput = String(userInput || '').replace(/[，。！？、；：“”‘’「」『』（）()【】\[\]\s]+/g, ' ');
+  for (const seg of cleanInput.split(' ')) {
+    if (!seg) continue;
+    if (/^[a-zA-Z0-9_-]{3,16}$/.test(seg)) {
+      addKw(seg.toLowerCase(), 2.5);
+    } else if (/^[\u4e00-\u9fff]{2,8}$/.test(seg)) {
+      addKw(seg, 3);
+      if (seg.length >= 4) {
+        // Also extract 2-3 char sub-tokens for natural Chinese phrasing
+        for (let i = 0; i <= seg.length - 2 && i < 6; i++) {
+          addKw(seg.slice(i, i + 2), 1.2);
+          if (i <= seg.length - 3) addKw(seg.slice(i, i + 3), 1.8);
+        }
+      }
+    }
+  }
+
+  // Known NPCs & active quests mentioned in userInput get strong boost
+  const relNames = Object.keys(save.state.relationships || {});
+  for (const npc of relNames) {
+    if (npc && userInput.includes(npc)) addKw(npc, 5);
+  }
+  const locationParts = String(save.state.environment?.location || '')
+    .split(/[·•\s\-—\/]+/)
+    .map(s => s.trim())
+    .filter(s => s.length >= 2);
+  for (const loc of locationParts) {
+    addKw(loc, 2.2);
+  }
+  for (const mon of save.state.party || []) {
+    if (mon.nickname && userInput.includes(mon.nickname)) addKw(mon.nickname, 4);
+    if (mon.nameCn && userInput.includes(mon.nameCn)) addKw(mon.nameCn, 3.5);
+  }
+
+  if (weightedKeywords.size === 0) return [];
+
+  const hits: RecalledMemoryHit[] = [];
+  for (const rec of candidateRecords) {
+    const summaryText = String(rec.msg.progressSummary || '').trim();
+    const prosePreview = String(rec.msg.prose || '').slice(0, 480);
+    const haystack = `${summaryText}\n${prosePreview}`;
+    const haystackLower = haystack.toLowerCase();
+    if (!haystack.trim()) continue;
+
+    let score = 0;
+    const matched: string[] = [];
+    for (const [kw, weight] of weightedKeywords.entries()) {
+      if (haystackLower.includes(kw.toLowerCase())) {
+        score += weight;
+        matched.push(kw);
+      }
+    }
+    if (score >= 3 && matched.length >= 1) {
+      const snippet = summaryText
+        ? summaryText.replace(/\s+/g, ' ').slice(0, 220)
+        : prosePreview.replace(/\s+/g, ' ').slice(0, 180) + '…';
+      hits.push({
+        turn: rec.turn,
+        msgId: rec.msg.id,
+        score,
+        matchedKeywords: matched,
+        snippet,
+      });
+    }
+  }
+
+  hits.sort((a, b) => b.score - a.score || b.turn - a.turn);
+  return hits.slice(0, Math.max(1, maxItems)).sort((a, b) => a.turn - b.turn);
+}
+
+function estimateMessagesTokens(messages: ChatMessage[]): number {
+  let total = 0;
+  for (const m of messages) {
+    total += estimatePromptTokens(m.content) + 6;
+  }
+  return total;
+}
+
+/**
+ * Progressive context token budget guard.
+ * Never truncates core rules, grand chronicle, current state, supreme custom rules, battle canon, or the last 4 messages.
+ */
+export function applyContextTokenBudget(messages: ChatMessage[], budgetTokens: number): ChatMessage[] {
+  const effectiveBudget = budgetTokens > 0 ? Math.max(8000, budgetTokens) : 115000;
+  const total = estimateMessagesTokens(messages);
+  if (total <= effectiveBudget) return messages;
+
+  const cloned: ChatMessage[] = messages.map(m => ({ ...m }));
+  const protectedTailStart = Math.max(0, cloned.length - 4);
+  const isCritical = (idx: number, content: string): boolean => {
+    if (idx === 0 || idx >= protectedTailStart) return true;
+    return (
+      content.includes('<current_game_state>') ||
+      content.includes('<grand_story_chronicle>') ||
+      content.includes('<supreme_custom_rules>') ||
+      content.includes('<mandatory_battle_canon_report>') ||
+      content.includes('【开战交接锚点】')
+    );
+  };
+
+  // Pass 1: Trim <recalled_memories> if still over budget
+  for (let i = 0; i < cloned.length && estimateMessagesTokens(cloned) > effectiveBudget; i++) {
+    if (cloned[i].role === 'system' && cloned[i].content.includes('<recalled_memories>')) {
+      cloned.splice(i, 1);
+      i--;
+    }
+  }
+
+  // Pass 2: Trim oldest lines in <earlier_story_summaries>
+  for (let i = 0; i < cloned.length && estimateMessagesTokens(cloned) > effectiveBudget; i++) {
+    if (cloned[i].role === 'system' && cloned[i].content.includes('<earlier_story_summaries>')) {
+      const lines = cloned[i].content.split('\n');
+      if (lines.length > 6) {
+        const kept = [lines[0], lines[1], '...（更早过渡轮次因上下文预算已自动省略）...', ...lines.slice(-4)];
+        cloned[i].content = kept.join('\n');
+      }
+    }
+  }
+
+  // Pass 3: Trim older non-critical assistant history prose (keep newest turns intact)
+  const safeTail = Math.max(0, cloned.length - 4);
+  for (let i = 1; i < safeTail && estimateMessagesTokens(cloned) > effectiveBudget; i++) {
+    if (isCritical(i, cloned[i].content)) continue;
+    if (cloned[i].role === 'assistant' && cloned[i].content.length > 360) {
+      cloned[i].content = `${cloned[i].content.slice(0, 300)}\n...（前文长段因上下文预算自动折叠）`;
+    }
+  }
+
+  // Pass 4: If still over budget, shrink non-critical large system lore blocks (>1800 chars)
+  for (let i = 1; i < safeTail && estimateMessagesTokens(cloned) > effectiveBudget; i++) {
+    if (isCritical(i, cloned[i].content)) continue;
+    if (cloned[i].role === 'system' && cloned[i].content.length > 1800) {
+      cloned[i].content = `${cloned[i].content.slice(0, 1400)}\n...（参考设定因上下文预算自动截断）`;
+    }
+  }
+
+  return cloned;
 }
 
 export function previewSystemPrompt(save: GameSave | null, pack: StoryPresetPack): string {

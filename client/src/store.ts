@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { AppLanguage, BattleSnapshot, CustomUiConfig, CustomUiSavedSlot, GameSave, PokemonSpriteStyle, StoryPresetPack, UiTheme, UiThemeMode, UserPersonaProfile } from '@shared/types';
+import type { AppLanguage, BattleSnapshot, CustomUiConfig, CustomUiSavedSlot, GameSave, PokemonSpriteStyle, StoryPresetPack, StoryReadingPrefs, UiTheme, UiThemeMode, UserPersonaProfile } from '@shared/types';
 import { DEFAULT_AI_CONFIG, DEFAULT_AI_PROFILES, DEFAULT_ILLUSTRATION_CONFIG, DEFAULT_JUDGE_AI_CONFIG, DEFAULT_SUMMARY_AI_CONFIG, DEFAULT_UTAHA_PRESET } from '@shared/constants';
 import {
   DEFAULT_SPRITE_SCALE,
@@ -93,6 +93,8 @@ interface AppStore {
   setLanguage: (language: AppLanguage) => Promise<void>;
   setCustomUi: (customUi: CustomUiConfig) => Promise<void>;
   saveCustomUiSlots: (slots: CustomUiSavedSlot[]) => Promise<void>;
+  updateReadingPrefs: (patch: Partial<StoryReadingPrefs>) => Promise<void>;
+  swipeStoryMessage: (messageId: string, payload: { index?: number; delta?: number }) => Promise<void>;
   updateConfig: (patch: Partial<AppConfig>) => Promise<AppConfig>;
   refreshPresets: () => Promise<void>;
   refreshPersonas: () => Promise<void>;
@@ -135,6 +137,15 @@ export const useAppStore = create<AppStore>((set, get) => ({
     defaultUserPersona: '',
     activePresetId: 'utaha_pokemon_v2',
     utaha: DEFAULT_UTAHA_PRESET,
+    memoryRecallMode: 'hybrid_local',
+    contextTokenBudget: 0,
+    readingPrefs: {
+      enableDialogueCards: true,
+      enableAiPolish: false,
+      stripNumericLeaks: false,
+      enableSceneBackdrop: true,
+      immersiveMode: false,
+    },
   },
   presetPacks: [],
   personas: [],
@@ -279,6 +290,36 @@ export const useAppStore = create<AppStore>((set, get) => ({
   saveCustomUiSlots: async customUiSlots => {
     const next = await api.saveConfig({ customUiSlots });
     set({ config: next });
+  },
+
+  updateReadingPrefs: async patch => {
+    const cur = get().config.readingPrefs || {
+      enableDialogueCards: true,
+      enableAiPolish: false,
+      stripNumericLeaks: false,
+      enableSceneBackdrop: true,
+      immersiveMode: false,
+    };
+    const merged: StoryReadingPrefs = { ...cur, ...patch };
+    set(s => ({ config: { ...s.config, readingPrefs: merged } }));
+    try {
+      const next = await api.saveConfig({ readingPrefs: merged });
+      set({ config: next });
+    } catch {
+      // keep local optimistic prefs
+    }
+  },
+
+  swipeStoryMessage: async (messageId, payload) => {
+    const save = get().currentSave;
+    if (!save || get().storyGen.streaming) return;
+    try {
+      const res = await api.swipeStoryMessage(save.id, messageId, payload);
+      set({ currentSave: res.save });
+      sfx.play('click');
+    } catch (err: any) {
+      get().showToast(`切换分支失败：${err?.message || err}`);
+    }
   },
 
   updateConfig: async patch => {

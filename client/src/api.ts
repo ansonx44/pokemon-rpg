@@ -25,6 +25,8 @@ import type {
   HomeStoredPokemon,
   JudgeAiConfig,
   LanShareStatus,
+  MemoryRecallMode,
+  ModelTraceRecord,
   OpeningConfig,
   ParsedStoryMessage,
   PastureBiomeId,
@@ -42,6 +44,7 @@ import type {
   StoryIllustrationItem,
   StoryChapterSummary,
   StoryPresetPack,
+  StoryReadingPrefs,
   SummaryAiConfig,
   SyncBundleV1,
   SyncConflictStrategy,
@@ -76,6 +79,9 @@ export interface AppConfig {
   defaultUserPersona: string;
   activePresetId: string;
   utaha: UtahaPresetConfig;
+  memoryRecallMode?: MemoryRecallMode;
+  contextTokenBudget?: number;
+  readingPrefs?: StoryReadingPrefs;
 }
 
 export interface BgmTrack {
@@ -308,12 +314,27 @@ export const api = {
   // Independent User Persona Profiles
   listPersonas: () =>
     req<{ activePersonaId: string; personas: UserPersonaProfile[] }>('/api/personas'),
-  createPersona: (payload: { name?: string; gender?: string; description?: string }) =>
+  createPersona: (payload: {
+    name?: string;
+    gender?: string;
+    description?: string;
+    visualAnchor?: string;
+    avatarDataUrl?: string;
+  }) =>
     req<{ persona: UserPersonaProfile; state: { activePersonaId: string; personas: UserPersonaProfile[] } }>('/api/personas', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  updatePersona: (id: string, patch: { name?: string; gender?: string; description?: string }) =>
+  updatePersona: (
+    id: string,
+    patch: {
+      name?: string;
+      gender?: string;
+      description?: string;
+      visualAnchor?: string;
+      avatarDataUrl?: string;
+    },
+  ) =>
     req<{ persona: UserPersonaProfile | null; state: { activePersonaId: string; personas: UserPersonaProfile[] } }>(
       `/api/personas/${encodeURIComponent(id)}`,
       { method: 'PUT', body: JSON.stringify(patch) },
@@ -1233,4 +1254,48 @@ export const api = {
         body: JSON.stringify(payload),
       },
     ),
+
+  // Same-floor multi-branch swipe switcher
+  swipeStoryMessage: (saveId: string, msgId: string, payload: { index?: number; delta?: number }) =>
+    req<{ save: GameSave; message: ParsedStoryMessage; activeSwipeIndex: number }>(
+      `/api/saves/${encodeURIComponent(saveId)}/messages/${encodeURIComponent(msgId)}/swipe`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+
+  // Diagnostics, trace report & corrupted save recovery
+  getDiagnosticsSummary: () =>
+    req<{
+      traces: ModelTraceRecord[];
+      storageHealth: {
+        healthyCount: number;
+        corruptedFiles: Array<{ fileName: string; error: string; sizeBytes: number }>;
+        backupCount: number;
+      };
+      backups: Array<{ fileName: string; sizeBytes: number; mtime: string }>;
+    }>('/api/diagnostics/summary'),
+  getDiagnosticsReport: () => req<{ markdown: string }>('/api/diagnostics/report'),
+  clearDiagnosticsTraces: () =>
+    req<{ ok: boolean }>('/api/diagnostics/clear', { method: 'POST' }),
+  getCorruptedSaveRawUrl: (fileName: string) =>
+    `/api/saves/corrupted/${encodeURIComponent(fileName)}/raw`,
+  restoreSaveBackup: (fileName: string) =>
+    req<{ ok: boolean; save: GameSave; saves: SaveSummary[] }>('/api/saves/backups/restore', {
+      method: 'POST',
+      body: JSON.stringify({ fileName }),
+    }),
+
+  // Character visual anchor compression for consistent illustrations
+  compressAppearance: (payload: {
+    name: string;
+    gender?: string;
+    description: string;
+    outfit?: string;
+  }) =>
+    req<{ ok: boolean; visualAnchor: string }>('/api/illustration/compress-appearance', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

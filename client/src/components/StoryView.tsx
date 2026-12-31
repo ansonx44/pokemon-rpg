@@ -1,4 +1,4 @@
-import React, { memo, useCallback, useEffect, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Sparkles,
   Swords,
@@ -6,6 +6,9 @@ import {
   Music,
   ChevronDown,
   ChevronUp,
+  ChevronLeft,
+  ChevronRight,
+  BookOpen,
   Heart,
   Shield,
   Coins,
@@ -52,6 +55,7 @@ import type {
   AuraRank,
   BattleKind,
   BattleStatKey,
+  DiyCharacterEntry,
   DynamicFieldId,
   EvolutionCandidate,
   GameSave,
@@ -75,6 +79,8 @@ import { useStoryStreamStore } from '../storyStreamStore';
 import { PokemonSprite } from './PokemonSprite';
 import { UtahaEventProgressCard, UtahaOptionsCard, UtahaProofreadCard, UtahaSpecialStatusCard } from './UtahaWidgets';
 import { StoryProseBlockView, splitProseToLogicalBlocks } from './StoryProseBlocks';
+import { polishStoryProse } from '@shared/prose-polish';
+import { buildSpeakerRegistry } from '../utils/speakerAvatars';
 import {
   ALL_HONOR_MEDALS,
   BADGE_GALLERY_TABS,
@@ -295,6 +301,8 @@ export const StoryView: React.FC = () => {
     setSettingsSubTab,
     setCheatModalOpen,
     setStoryFontSize,
+    updateReadingPrefs,
+    swipeStoryMessage,
     pendingOpeningPrompt,
     setPendingOpeningPrompt,
     pendingStoryDraft,
@@ -780,6 +788,49 @@ export const StoryView: React.FC = () => {
     }
   };
 
+  const [readingMenuOpen, setReadingMenuOpen] = useState(false);
+  const [diyCharacters, setDiyCharacters] = useState<DiyCharacterEntry[]>([]);
+
+  useEffect(() => {
+    let alive = true;
+    api
+      .getDiyRegistry()
+      .then(res => {
+        if (alive && Array.isArray(res?.characters)) setDiyCharacters(res.characters);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  const activeBoundPersona = useMemo(() => {
+    const pid = currentSave?.personaId || activePersonaId;
+    return personas.find(p => p.id === pid) || personas[0] || null;
+  }, [currentSave?.personaId, activePersonaId, personas]);
+
+  const speakerRegistry = useMemo(
+    () => buildSpeakerRegistry(currentSave, activeBoundPersona, diyCharacters),
+    [
+      currentSave?.id,
+      currentSave?.state?.trainer?.name,
+      currentSave?.state?.party,
+      currentSave?.state?.box,
+      currentSave?.state?.relationships,
+      currentSave?.state?.nearbyPokemon,
+      activeBoundPersona,
+      diyCharacters,
+    ],
+  );
+
+  const readingPrefs = config.readingPrefs || {
+    enableDialogueCards: true,
+    enableAiPolish: false,
+    stripNumericLeaks: false,
+    enableSceneBackdrop: true,
+    immersiveMode: false,
+  };
+
   const isPixel = config.spriteStyle === 'pixel';
 
   useEffect(() => {
@@ -1066,6 +1117,34 @@ export const StoryView: React.FC = () => {
             </button>
           )}
           <div className="floor-actions">
+            {Array.isArray(m.swipes) && m.swipes.length > 1 && (() => {
+              const swipeIdx = typeof m.activeSwipeIndex === 'number' ? m.activeSwipeIndex : m.swipes.length - 1;
+              return (
+                <div className="swipe-nav-pill" title="同楼层多分支切换（切换后同步恢复该分支对应的剧情与状态快照）">
+                  <button
+                    type="button"
+                    className="swipe-nav-btn"
+                    disabled={streaming}
+                    title="切换到上一版剧情分支"
+                    onClick={() => void swipeStoryMessage(m.id, { delta: -1 })}
+                  >
+                    <ChevronLeft size={12} />
+                  </button>
+                  <span className="swipe-nav-count">
+                    {swipeIdx + 1} / {m.swipes.length}
+                  </span>
+                  <button
+                    type="button"
+                    className="swipe-nav-btn"
+                    disabled={streaming}
+                    title="切换到下一版剧情分支"
+                    onClick={() => void swipeStoryMessage(m.id, { delta: 1 })}
+                  >
+                    <ChevronRight size={12} />
+                  </button>
+                </div>
+              );
+            })()}
             {config.illustration?.enabled && (
               <button
                 type="button"
@@ -1151,7 +1230,15 @@ export const StoryView: React.FC = () => {
         )}
 
         {(() => {
-          const blocks = splitProseToLogicalBlocks(m.prose);
+          const polishRes =
+            readingPrefs.enableAiPolish || readingPrefs.stripNumericLeaks
+              ? polishStoryProse(m.prose, {
+                  stripAiCliches: readingPrefs.enableAiPolish,
+                  stripNumericLeaks: readingPrefs.stripNumericLeaks,
+                })
+              : null;
+          const displayProse = polishRes ? polishRes.text : m.prose;
+          const blocks = splitProseToLogicalBlocks(displayProse);
           const placementMode = config.illustration?.placementMode || 'inline';
           const { byPara, trailing } = mapIllustrationsToParagraphs(
             blocks.map(b => b.rawText),
@@ -1214,11 +1301,21 @@ export const StoryView: React.FC = () => {
           ) : (
             <>
               <div className="msg-prose">
+                {polishRes && (polishRes.clicheFixes + polishRes.numericLeaksRemoved) > 0 && (
+                  <div className="story-polish-badge" title="纯前端展示层润色，存档原文完整保留，点击修改仍可编辑原稿">
+                    ✨ 本地已润色 {polishRes.clicheFixes + polishRes.numericLeaksRemoved} 处 AI 腔 / 账本句（0 Token）
+                  </div>
+                )}
                 {blocks.map((block, bIdx) => {
                   const inlineItems = byPara.get(bIdx);
                   return (
                     <React.Fragment key={bIdx}>
-                      <StoryProseBlockView block={block} />
+                      <StoryProseBlockView
+                        block={block}
+                        speakerRegistry={speakerRegistry}
+                        enableDialogueCards={readingPrefs.enableDialogueCards}
+                        isPixelSprite={isPixel}
+                      />
                       {inlineItems && inlineItems.length > 0 && (
                         <StoryIllustrationCard
                           messageId={m.id}
@@ -1378,8 +1475,47 @@ export const StoryView: React.FC = () => {
     );
   };
 
+  // Resolve 3-tier dynamic scene atmosphere & Dusk/Time visual dial
+  const sceneMeta = (() => {
+    const tStr = String(state.environment.time || '');
+    const wStr = String(state.environment.weather || '');
+    const locStr = `${state.environment.region || ''} ${state.environment.location || ''}`;
+
+    // Parse time phase
+    const hm = tStr.match(/(\d{1,2})\s*[:：]/);
+    const hour = hm ? Number(hm[1]) : -1;
+    let timePhase: 'dawn' | 'day' | 'dusk' | 'night' = 'day';
+    if (/黎明|拂晓|清晨|破晓|凌晨/.test(tStr) || (hour >= 5 && hour < 8)) timePhase = 'dawn';
+    else if (/黄昏|傍晚|日落|夕阳|暮色/.test(tStr) || (hour >= 17 && hour < 20)) timePhase = 'dusk';
+    else if (/夜|深夜|午夜|星空|月色|晚间|凌晨/.test(tStr) || hour >= 20 || (hour >= 0 && hour < 5)) timePhase = 'night';
+
+    const dialIcon = timePhase === 'dawn' ? '🌅' : timePhase === 'dusk' ? '🌇' : timePhase === 'night' ? '🌙' : '☀️';
+    const weatherIcon = /雷|电/.test(wStr)
+      ? '⛈️'
+      : /雨|暴雨|阵雨/.test(wStr)
+        ? '🌧️'
+        : /雪|暴雪|冰雹/.test(wStr)
+          ? '❄️'
+          : /沙暴|风沙/.test(wStr)
+            ? '🌪️'
+            : /雾|阴|多云/.test(wStr)
+              ? '☁️'
+              : '✨';
+
+    let biome: 'forest' | 'cave' | 'ocean' | 'volcano' | 'snow' | 'ruins' | 'city' | 'meadow' = 'meadow';
+    if (/炭坑|矿|洞|洞窟|山洞|地下|隧道|闸口|溶洞/.test(locStr)) biome = 'cave';
+    else if (/海|洋|湾|沙滩|岛|航道|湖|河|灯塔|运河|港口/.test(locStr)) biome = 'ocean';
+    else if (/火山|熔岩|烟囱|灼热|炎/.test(locStr)) biome = 'volcano';
+    else if (/雪|冰|切锋|冻|寒|雪山/.test(locStr)) biome = 'snow';
+    else if (/遗迹|神殿|塔|墓|古|神都|枪之柱/.test(locStr)) biome = 'ruins';
+    else if (/森|林|树|草原|湿地|花园|公园|牧场/.test(locStr)) biome = 'forest';
+    else if (/市|镇|道馆|中心|学院|大厦|街|商业|广场|百货/.test(locStr)) biome = 'city';
+
+    return { timePhase, dialIcon, weatherIcon, biome };
+  })();
+
   return (
-    <div className="story-layout">
+    <div className={`story-layout ${readingPrefs.immersiveMode ? 'is-immersive' : ''}`}>
       {/* LEFT: Main Story Feed & Composer */}
       <div className="story-column">
         <div className="story-toolbar">
@@ -1449,9 +1585,106 @@ export const StoryView: React.FC = () => {
                 )
               </button>
             )}
-            <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
-              {state.environment.date} {state.environment.time} · {state.environment.weather}
+            <span
+              className={`dusk-dial-pill phase-${sceneMeta.timePhase}`}
+              title={`当前旅途时间与气象：${state.environment.date} ${state.environment.time} · ${state.environment.weather}`}
+            >
+              <span className="dusk-dial-orb">{sceneMeta.dialIcon}</span>
+              <span>{state.environment.date} {state.environment.time}</span>
+              <span className="dusk-dial-sep">·</span>
+              <span>{sceneMeta.weatherIcon} {state.environment.weather}</span>
             </span>
+            <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+              <button
+                type="button"
+                className={`btn ${readingMenuOpen ? 'btn-primary' : ''}`}
+                style={{ padding: '4px 9px', fontSize: 12 }}
+                title="阅读体验：对话头像卡片、0-Token 本地去AI味、场景氛围背景、沉浸书卷模式"
+                onClick={() => {
+                  sfx.play('click');
+                  setReadingMenuOpen(v => !v);
+                }}
+              >
+                <BookOpen size={12} /> 阅读
+              </button>
+              <button
+                type="button"
+                className={`btn ${readingPrefs.immersiveMode ? 'btn-gold' : ''}`}
+                style={{ padding: '4px 9px', fontSize: 12 }}
+                title={readingPrefs.immersiveMode ? '退出沉浸阅读并恢复右侧状态栏' : '沉浸阅读模式：收起右侧栏，宽幅舒适看书'}
+                onClick={() => {
+                  sfx.play('click');
+                  void updateReadingPrefs({ immersiveMode: !readingPrefs.immersiveMode });
+                }}
+              >
+                {readingPrefs.immersiveMode ? '退出沉浸' : '沉浸'}
+              </button>
+              {readingMenuOpen && (
+                <div className="reading-prefs-popover card">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                    <strong style={{ fontSize: 12.5 }}>📖 剧情阅读增强（纯本地 0 Token）</strong>
+                    <button type="button" className="btn" style={{ padding: '1px 6px', fontSize: 11 }} onClick={() => setReadingMenuOpen(false)}>
+                      ✕
+                    </button>
+                  </div>
+                  <label className="reading-pref-row">
+                    <input
+                      type="checkbox"
+                      checked={readingPrefs.enableDialogueCards}
+                      onChange={e => void updateReadingPrefs({ enableDialogueCards: e.target.checked })}
+                    />
+                    <span>
+                      <strong>💬 角色对话独立卡片 + NPC/宝可梦头像</strong>
+                      <small>自动摘出角色与宝可梦台词，配官方训练家/队伍立绘头像</small>
+                    </span>
+                  </label>
+                  <label className="reading-pref-row">
+                    <input
+                      type="checkbox"
+                      checked={readingPrefs.enableAiPolish}
+                      onChange={e => void updateReadingPrefs({ enableAiPolish: e.target.checked })}
+                    />
+                    <span>
+                      <strong>✨ 本地去 AI 味 / 去翻译腔润色</strong>
+                      <small>仅作用于旁白展示（不改角色台词，不篡改存档原稿）</small>
+                    </span>
+                  </label>
+                  <label className="reading-pref-row">
+                    <input
+                      type="checkbox"
+                      checked={readingPrefs.stripNumericLeaks}
+                      onChange={e => void updateReadingPrefs({ stripNumericLeaks: e.target.checked })}
+                    />
+                    <span>
+                      <strong>🧹 隐藏正文孤立数值账本句</strong>
+                      <small>自动折叠正文里偶发的「好感度+5」类独立数值流水句</small>
+                    </span>
+                  </label>
+                  <label className="reading-pref-row">
+                    <input
+                      type="checkbox"
+                      checked={readingPrefs.enableSceneBackdrop}
+                      onChange={e => void updateReadingPrefs({ enableSceneBackdrop: e.target.checked })}
+                    />
+                    <span>
+                      <strong>🌄 3 层动态生态与昼夜氛围背景</strong>
+                      <small>按洞窟/森林/海滨/城镇与昼夜自动切换纯 CSS 轻量光晕</small>
+                    </span>
+                  </label>
+                  <label className="reading-pref-row">
+                    <input
+                      type="checkbox"
+                      checked={readingPrefs.immersiveMode}
+                      onChange={e => void updateReadingPrefs({ immersiveMode: e.target.checked })}
+                    />
+                    <span>
+                      <strong>📚 沉浸书卷模式（隐藏右侧 HUD）</strong>
+                      <small>收起右侧状态栏，居中展开最佳阅读行宽</small>
+                    </span>
+                  </label>
+                </div>
+              )}
+            </div>
             {bgmPlayerEnabled && (
               <button
                 type="button"
@@ -1704,7 +1937,14 @@ export const StoryView: React.FC = () => {
           );
         })()}
 
-        <div className="story-feed" ref={feedRef}>
+        <div
+          className={`story-feed ${
+            readingPrefs.enableSceneBackdrop
+              ? `has-scene-backdrop biome-${sceneMeta.biome} time-${sceneMeta.timePhase}`
+              : ''
+          }`}
+          ref={feedRef}
+        >
           {currentSave.messages.length === 0 && !streaming && (
             <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <strong style={{ fontSize: 15 }}>✦ 开局档案已就绪：{currentSave.name}</strong>

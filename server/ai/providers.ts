@@ -1,5 +1,6 @@
 import { GoogleAuth } from 'google-auth-library';
 import type { AiProviderConfig } from '../../shared/types';
+import { classifyAiError, estimatePromptTokens, recordModelTrace } from './diagnostics';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -824,26 +825,92 @@ export async function generateWithAi(
     throw new Error('请先在 AI 设置中填写模型名称（Model）。');
   }
 
+  const startedMs = Date.now();
+  const startedAt = new Date(startedMs).toISOString();
+  const estPromptTokens = messages.reduce((sum, m) => sum + estimatePromptTokens(m.content || ''), 0);
+
   let emittedTextChars = 0;
+  let emittedThoughtChars = 0;
+  let firstThoughtMs: number | undefined;
+  let firstContentMs: number | undefined;
+
   const trackedCb: StreamCallbacks | undefined = cb
     ? {
-        onThought: cb.onThought ? delta => cb.onThought!(delta) : undefined,
+        onThought: cb.onThought
+          ? delta => {
+              if (delta && firstThoughtMs === undefined) firstThoughtMs = Date.now() - startedMs;
+              emittedThoughtChars += (delta || '').length;
+              cb.onThought!(delta);
+            }
+          : undefined,
         onText: delta => {
+          if (delta && firstContentMs === undefined) firstContentMs = Date.now() - startedMs;
           emittedTextChars += (delta || '').length;
           cb.onText(delta);
         },
       }
     : undefined;
 
+  const validateAndRecordSuccess = (res: AiCompletionResult): AiCompletionResult => {
+    const finalText = (res.text || '').trim();
+    const finalThought = (res.thought || '').trim();
+    if (!finalText && finalThought.length >= 40) {
+      const err = new Error(
+        `ASSISTANT_FINAL_CONTENT_MISSING_AFTER_REASONING: 模型已完成 ${finalThought.length} 字思考但未输出正文内容（finishReason: ${res.finishReason || 'unknown'}）。请调大 maxTokens 或降低 Thinking Budget 后重试。`,
+      );
+      recordModelTrace({
+        id: `tr_${startedMs}_${Math.random().toString(36).slice(2, 6)}`,
+        startedAt,
+        provider: config.provider,
+        model: config.model,
+        stream: Boolean(config.stream),
+        ok: false,
+        durationMs: Date.now() - startedMs,
+        firstThoughtMs,
+        firstContentMs,
+        thoughtChars: finalThought.length,
+        textChars: 0,
+        estPromptTokens,
+        finishReason: res.finishReason,
+        errorCategory: 'empty_after_reasoning',
+        errorMessage: err.message,
+      });
+      throw err;
+    }
+
+    recordModelTrace({
+      id: `tr_${startedMs}_${Math.random().toString(36).slice(2, 6)}`,
+      startedAt,
+      provider: config.provider,
+      model: config.model,
+      stream: Boolean(config.stream),
+      ok: true,
+      durationMs: Date.now() - startedMs,
+      firstThoughtMs,
+      firstContentMs: firstContentMs ?? Date.now() - startedMs,
+      thoughtChars: Math.max(emittedThoughtChars, finalThought.length),
+      textChars: Math.max(emittedTextChars, finalText.length),
+      estPromptTokens,
+      finishReason: res.finishReason || 'STOP',
+    });
+    return res;
+  };
+
   try {
-    return await dispatchProvider(config, messages, trackedCb, options);
+    const res = await dispatchProvider(config, messages, trackedCb, options);
+    return validateAndRecordSuccess(res);
   } catch (err) {
     const isMobileStandalone = Boolean((globalThis as any).__POKEMON_RPG_IS_MOBILE_STANDALONE__);
     const nativeFetch = (globalThis as any).__POKEMON_RPG_NATIVE_FETCH__ as
       | ((url: string, init?: RequestInit) => Promise<Response>)
       | undefined;
 
-    if (isMobileStandalone && config.stream && emittedTextChars < 40) {
+    if (
+      isMobileStandalone &&
+      config.stream &&
+      emittedTextChars < 40 &&
+      !(err instanceof Error && err.message.includes('ASSISTANT_FINAL_CONTENT_MISSING_AFTER_REASONING'))
+    ) {
       console.warn(
         '[AI] Mobile streaming interrupted early; retrying once with non-streaming native HTTP:',
         err instanceof Error ? err.message : String(err),
@@ -864,12 +931,51 @@ export async function generateWithAi(
         const res = await dispatchProvider(retryConfig, messages, undefined, options);
         if (res.thought && cb?.onThought) cb.onThought(res.thought);
         if (res.text && cb?.onText) cb.onText(res.text);
-        return res;
+        return validateAndRecordSuccess(res);
+      } catch (retryErr) {
+        const classified = classifyAiError(retryErr);
+        recordModelTrace({
+          id: `tr_${startedMs}_${Math.random().toString(36).slice(2, 6)}`,
+          startedAt,
+          provider: config.provider,
+          model: config.model,
+          stream: false,
+          ok: false,
+          durationMs: Date.now() - startedMs,
+          firstThoughtMs,
+          firstContentMs,
+          thoughtChars: emittedThoughtChars,
+          textChars: emittedTextChars,
+          estPromptTokens,
+          errorCategory: classified.category,
+          errorMessage: classified.userMessageCn,
+        });
+        throw new Error(classified.userMessageCn);
       } finally {
         if (shouldSwapFetch) {
           globalThis.fetch = prevFetch;
         }
       }
+    }
+
+    if (!(err instanceof Error && err.message.includes('ASSISTANT_FINAL_CONTENT_MISSING_AFTER_REASONING'))) {
+      const classified = classifyAiError(err);
+      recordModelTrace({
+        id: `tr_${startedMs}_${Math.random().toString(36).slice(2, 6)}`,
+        startedAt,
+        provider: config.provider,
+        model: config.model,
+        stream: Boolean(config.stream),
+        ok: false,
+        durationMs: Date.now() - startedMs,
+        firstThoughtMs,
+        firstContentMs,
+        thoughtChars: emittedThoughtChars,
+        textChars: emittedTextChars,
+        estPromptTokens,
+        errorCategory: classified.category,
+        errorMessage: classified.userMessageCn,
+      });
     }
     throw err;
   }
