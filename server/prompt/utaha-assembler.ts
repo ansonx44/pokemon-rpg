@@ -722,12 +722,12 @@ function selectDynamicWorldbook(save: GameSave, userInput: string, stripLegacyBa
     .map(e => `### ${e.comment}\n${e.cleanedContent}`);
 }
 
-function buildMandatoryBattleCanonBlock(lastBattle: BattleSummary): string {
+function buildMandatoryBattleCanonBlock(lastBattle: BattleSummary, userInput?: string): string {
   const hasChronicleInBrief = (lastBattle.narrativeBrief || '').includes('逐回合交锋实况');
   const extraLines: string[] = [];
   if (!hasChronicleInBrief && Array.isArray(lastBattle.opponentRoster) && lastBattle.opponentRoster.length > 0) {
     extraLines.push(
-      `对手阵容实况：${lastBattle.opponentRoster.map(s => `${s.shiny ? '✨闪光' : ''}${s.nameCn}(Lv.${s.level} ${s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`}${!s.fainted && s.status ? `·${s.status}` : ''})`).join('、')}。`,
+      `对手阵容实况：${lastBattle.opponentRoster.map(s => `${s.shiny ? '✨闪光' : ''}${s.nameCn}(Lv.${s.level} ${s.caught ? '已收服' : s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`}${!s.caught && !s.fainted && s.status ? `·${s.status}` : ''})`).join('、')}。`,
     );
   }
   if (!hasChronicleInBrief && lastBattle.usedMechanics) {
@@ -743,6 +743,14 @@ function buildMandatoryBattleCanonBlock(lastBattle: BattleSummary): string {
     extraLines.push(`逐回合交锋实况：\n${lastBattle.turnChronicle.map(l => `  - ${l}`).join('\n')}`);
   }
 
+  const cleanUserAct = (userInput || '').trim();
+  const isDefaultAutoPrompt = cleanUserAct.startsWith('（战斗已按真实战报结束，请严格依照逐回合战报实况');
+  const effectivePostAction =
+    (lastBattle.playerPostAction || '').trim() || (!isDefaultAutoPrompt ? cleanUserAct : '');
+  if (effectivePostAction) {
+    extraLines.push(`\n【玩家战后紧接行动指令】：「${effectivePostAction}」`);
+  }
+
   return [
     '<mandatory_battle_canon_report>',
     lastBattle.narrativeBrief,
@@ -752,8 +760,11 @@ function buildMandatoryBattleCanonBlock(lastBattle: BattleSummary): string {
     '1. 阵容与胜负锁定：必须严格按战报中的对手阵容、出场宝可梦与最终结果（获胜/战败/平局/收服/脱离）续写战后剧情，严禁虚构战报外未出场的宝可梦，严禁把败仗写成险胜或反杀。',
     '2. 招式与过程锁定：必须顺着「逐回合交锋实况」还原关键招式、属性克制、暴击、未命中、换人、道具与投球过程，严禁编造战报中从未出现过的必杀技、一击秒杀或相反战况。',
     '3. 机制锁定：若战报写明双方未发动 Mega / 极巨化 / 太晶化 / Z 招式，绝对禁止在正文中编造这些机制；若已发动，必须准确写清发动方、宝可梦与形态/太晶属性。',
-    '4. 伤亡与成长锁定：战报中标记「濒死」、残血或带异常状态的宝可梦，必须在战后演出中准确体现受伤、收回球中或亟需治疗的状态；升级、新领悟招式与收服（含所用精灵球）需自然融入战后反应。',
-    '5. 禁止重复扣发数值：本场战斗的 HP 损耗、异常状态、经验升级/学招、消耗的精灵球与伤药、收服入队及奖金已由战斗引擎自动同步写入存档！严禁在 <state_patch> 中再次扣除同一批球/药，严禁用 partyAdd 重复添加刚收服的宝可梦，严禁重复发放战利品奖金（仅道馆徽章/认可/好感度/任务推进正常写回）。',
+    '4. 伤亡与成长锁定：战报中标记「濒死」、残血或带异常状态的宝可梦，必须在战后演出中准确体现受伤、收回球中或亟需治疗的状态；升级、新领悟招式与收服（含所用精灵球及动画式战后力竭收服）需自然融入战后反应。',
+    '5. 禁止重复扣发数值：本场战斗的 HP 损耗、异常状态、经验升级/学招、消耗的精灵球与伤药、收服入队（含战后投球收服）及奖金已由战斗引擎自动同步写入存档！严禁在 <state_patch> 中再次扣除同一批球/药，严禁用 partyAdd 重复添加战报已标记收服的宝可梦，严禁重复发放战利品奖金（仅道馆徽章/认可/好感度/任务推进正常写回）。',
+    effectivePostAction
+      ? '6. 衔接玩家战后行动：在完整体现上述真实战斗结局后，必须紧接着生动演绎【玩家战后紧接行动指令】中的动作、台词与周围宝可梦/NPC 的即时互动反馈（注：若战报已记录【动画规则·战后收服】，直接精彩演出趁对手倒下投球收服的动画名场面即可，勿重复 partyAdd；若战报未记录收服但玩家在文字中尝试战后收服野生宝可梦，且背包仍有精灵球，可按宝可梦动画规则合理描写投球收服并通过 <state_patch> 扣除 1 颗对应精灵球 + partyAdd 写入该野生对手真实等级与形态，严禁对训练家的宝可梦投球！）。'
+      : '',
     '</mandatory_battle_canon_report>',
   ]
     .filter(Boolean)
@@ -1141,7 +1152,7 @@ export function buildStoryPromptMessages(
 
   // 5b. High-priority post-history battle canon lock so AI strictly matches actual battle engine facts
   if (lastBattle) {
-    const canonBlock = buildMandatoryBattleCanonBlock(lastBattle);
+    const canonBlock = buildMandatoryBattleCanonBlock(lastBattle, userInput);
     const tail = messages[messages.length - 1];
     if (tail && tail.role === 'system') {
       tail.content = `${tail.content}\n\n${canonBlock}`;

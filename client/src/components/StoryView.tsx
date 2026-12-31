@@ -307,6 +307,12 @@ export const StoryView: React.FC = () => {
     syncCurrentSaveFromServer,
   } = useAppStore();
   const [input, setInput] = useState('');
+  const [postBattleBannerInput, setPostBattleBannerInput] = useState('');
+  const [postCatchBannerBusy, setPostCatchBannerBusy] = useState(false);
+
+  useEffect(() => {
+    setPostBattleBannerInput(currentSave?.lastBattleSummary?.playerPostAction || '');
+  }, [currentSave?.id, currentSave?.lastBattleSummary?.playerPostAction]);
   const [chronicleModalOpen, setChronicleModalOpen] = useState(false);
   const [chronicleStatus, setChronicleStatus] = useState<{
     totalAssistantTurns: number;
@@ -1538,71 +1544,165 @@ export const StoryView: React.FC = () => {
         </div>
 
         {/* Pending battle summary ready to feed back to AI */}
-        {currentSave.lastBattleSummary && (
-          <div
-            style={{
-              margin: '10px 18px 0',
-              padding: '10px 14px',
-              borderRadius: 'var(--radius-sm)',
-              border: 'var(--border-width) solid var(--gold)',
-              background: 'rgba(251, 191, 36, 0.14)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-              fontSize: 12.5,
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-              <div style={{ flex: 1, minWidth: 180 }}>
-                <strong>📋 刚打完的真实战报已强约束挂入上下文：</strong>
-                <span>{currentSave.lastBattleSummary.narrativeBrief.split('\n')[0]}</span>
+        {currentSave.lastBattleSummary && (() => {
+          const lbs = currentSave.lastBattleSummary;
+          const canPostCatchHere =
+            (lbs.canCatch !== undefined
+              ? lbs.canCatch
+              : lbs.battleKind === 'wild' || lbs.battleKind === 'boss_legendary') &&
+            (lbs.winner === 'player' || lbs.winner === 'caught');
+          const uncaughtHere = (lbs.opponentRoster || [])
+            .map((r, idx) => ({ ...r, idx }))
+            .filter(r => !r.caught);
+          const availableBallsHere = Object.entries(state.bag || {}).filter(
+            ([k, v]) => v > 0 && BAG_ITEM_CATALOG[normalizeBagItemKey(k)]?.category === 'ball',
+          );
+
+          return (
+            <div
+              style={{
+                margin: '10px 18px 0',
+                padding: '10px 14px',
+                borderRadius: 'var(--radius-sm)',
+                border: 'var(--border-width) solid var(--gold)',
+                background: 'rgba(251, 191, 36, 0.14)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+                fontSize: 12.5,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <div style={{ flex: 1, minWidth: 180 }}>
+                  <strong>📋 刚打完的真实战报已强约束挂入上下文：</strong>
+                  <span>{lbs.narrativeBrief.split('\n')[0]}</span>
+                </div>
+                <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '5px 9px', fontSize: 12 }}
+                    onClick={() => setBattleReportExpanded(v => !v)}
+                  >
+                    {battleReportExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                    {battleReportExpanded ? '收起战报' : '展开核对战报'}
+                  </button>
+                  <button
+                    className="btn btn-gold"
+                    style={{ padding: '5px 10px', fontSize: 12, fontWeight: 800 }}
+                    disabled={streaming}
+                    onClick={async () => {
+                      const cleanAct = postBattleBannerInput.trim();
+                      if (cleanAct && cleanAct !== (lbs.playerPostAction || '')) {
+                        try {
+                          const saved = await api.setPostBattleAction(currentSave.id, cleanAct);
+                          setCurrentSave(saved.save);
+                        } catch {
+                          // continue
+                        }
+                      }
+                      void handleSend(
+                        cleanAct ||
+                          '（战斗已按真实战报结束，请严格依照逐回合战报实况、出场阵容、招式过程、机制发动、伤亡残血、升级与收服结果续写战后演出与在场角色反应，严禁篡改战果或编造未发生的招式与机制）',
+                      );
+                    }}
+                  >
+                    <Sparkles size={13} /> {postBattleBannerInput.trim() ? '发送战报与战后行动' : '让 AI 写战后剧情'}
+                  </button>
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: 6, flexShrink: 0, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn"
-                  style={{ padding: '5px 9px', fontSize: 12 }}
-                  onClick={() => setBattleReportExpanded(v => !v)}
-                >
-                  {battleReportExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                  {battleReportExpanded ? '收起战报' : '展开核对战报'}
-                </button>
-                <button
-                  className="btn btn-gold"
-                  style={{ padding: '5px 10px', fontSize: 12 }}
+
+              {/* Anime Post-Battle Capture shortcut directly inside StoryView banner */}
+              {canPostCatchHere && uncaughtHere.length > 0 && availableBallsHere.length > 0 && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5 }}>
+                  <strong style={{ color: 'var(--danger)' }}>
+                    🔴 动画战后补投收服（{uncaughtHere[0].shiny ? '✨' : ''}{uncaughtHere[0].nameCn} Lv.{uncaughtHere[0].level}）：
+                  </strong>
+                  {availableBallsHere.map(([rawKey, count]) => {
+                    const bId = normalizeBagItemKey(rawKey);
+                    return (
+                      <button
+                        key={rawKey}
+                        type="button"
+                        className="btn"
+                        disabled={postCatchBannerBusy || streaming}
+                        style={{ padding: '3px 8px', fontSize: 11.5 }}
+                        onClick={async () => {
+                          setPostCatchBannerBusy(true);
+                          try {
+                            const res = await api.postBattleCatch(currentSave.id, {
+                              ballId: bId,
+                              opponentIndex: uncaughtHere[0].idx,
+                            });
+                            setCurrentSave(res.save);
+                            showToast(res.message);
+                          } catch (err: any) {
+                            showToast(`战后收服失败：${err?.message || err}`);
+                          } finally {
+                            setPostCatchBannerBusy(false);
+                          }
+                        }}
+                      >
+                        投{BAG_ITEM_CATALOG[bId]?.nameCn || rawKey} ×{count}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Inline Post-Battle Player Action Input */}
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input
+                  className="input"
+                  style={{ flex: 1, fontSize: 12, padding: '5px 9px' }}
                   disabled={streaming}
-                  onClick={() =>
-                    handleSend(
-                      '（战斗已按真实战报结束，请严格依照逐回合战报实况、出场阵容、招式过程、机制发动、伤亡残血、升级与收服结果续写战后演出与在场角色反应，严禁篡改战果或编造未发生的招式与机制）',
-                    )
-                  }
-                >
-                  <Sparkles size={13} /> 让 AI 写战后剧情
-                </button>
+                  value={postBattleBannerInput}
+                  onChange={e => setPostBattleBannerInput(e.target.value)}
+                  onKeyDown={async e => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing && !streaming) {
+                      e.preventDefault();
+                      const cleanAct = postBattleBannerInput.trim();
+                      if (cleanAct) {
+                        try {
+                          const saved = await api.setPostBattleAction(currentSave.id, cleanAct);
+                          setCurrentSave(saved.save);
+                        } catch {
+                          // ignore
+                        }
+                      }
+                      void handleSend(
+                        cleanAct ||
+                          '（战斗已按真实战报结束，请严格依照逐回合战报实况、出场阵容、招式过程、机制发动、伤亡残血、升级与收服结果续写战后演出与在场角色反应，严禁篡改战果或编造未发生的招式与机制）',
+                      );
+                    }
+                  }}
+                  placeholder="✍️ 可选：输入战斗结束后的行动或对话（如安抚伙伴、向对手致意等，按 Enter 随战报一起发给 AI）"
+                />
               </div>
+
+              {battleReportExpanded && (
+                <pre
+                  style={{
+                    margin: 0,
+                    padding: '8px 10px',
+                    borderRadius: 'var(--radius-sm)',
+                    background: 'var(--bg-card)',
+                    border: '1px solid var(--border-color)',
+                    fontFamily: 'var(--font-main)',
+                    fontSize: 12,
+                    lineHeight: 1.6,
+                    whiteSpace: 'pre-wrap',
+                    maxHeight: 240,
+                    overflowY: 'auto',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {lbs.narrativeBrief}
+                </pre>
+              )}
             </div>
-            {battleReportExpanded && (
-              <pre
-                style={{
-                  margin: 0,
-                  padding: '8px 10px',
-                  borderRadius: 'var(--radius-sm)',
-                  background: 'var(--bg-card)',
-                  border: '1px solid var(--border-color)',
-                  fontFamily: 'var(--font-main)',
-                  fontSize: 12,
-                  lineHeight: 1.6,
-                  whiteSpace: 'pre-wrap',
-                  maxHeight: 240,
-                  overflowY: 'auto',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                {currentSave.lastBattleSummary.narrativeBrief}
-              </pre>
-            )}
-          </div>
-        )}
+          );
+        })()}
 
         <div className="story-feed" ref={feedRef}>
           {currentSave.messages.length === 0 && !streaming && (

@@ -1070,7 +1070,7 @@ export class ModdedPokemonBattle {
 
     // Dedicated 2v2 Doubles branch (preserves 100% of singles path untouched below!)
     if (this.effectiveFormat === 'doubles' && action.type !== 'run') {
-      return this.submitDoublesAction(action);
+      return this.submitDoublesAction(action, physicsVerdict);
     }
 
     // Handle Trainer Battle Shift Mode offer ("Opponent is about to send in X. Will you switch Pokémon?")
@@ -4602,15 +4602,24 @@ export class ModdedPokemonBattle {
 
     const opponentRoster = this.battle.p2.pokemon.map(p => {
       const m = this.metaBySim.get(p);
+      const src = m?.source;
       return {
+        speciesId: m?.isDiySpecies ? src?.speciesId : p.species.id,
+        speciesNum: src?.speciesNum || p.species.num,
         nameCn: this.displayName(p),
         level: p.level,
         hp: Math.max(0, p.hp),
         maxHp: p.maxhp,
         fainted: p.fainted || p.hp <= 0,
         status: p.status ? statusCnMap[p.status] || String(p.status) : '',
-        shiny: Boolean(m?.source?.shiny),
+        shiny: Boolean(src?.shiny),
         caught: Boolean(m?.caught),
+        gender: src?.gender,
+        nature: src?.nature,
+        abilityId: src?.abilityId,
+        isIllegalAbility: src?.isIllegalAbility,
+        moves: p.moveSlots.map(ms => ms.id),
+        ivs: src?.ivs,
       };
     });
 
@@ -4678,6 +4687,7 @@ export class ModdedPokemonBattle {
       battleKind: this.config.kind,
       format: this.effectiveFormat,
       fieldNameCn: this.field.nameCn,
+      canCatch: Boolean(this.config.canCatch),
       caughtPokemon: this.caughtPokemon,
       caughtPokemonList: this.caughtList.length > 0 ? [...this.caughtList] : undefined,
       playerSurvivors,
@@ -4904,7 +4914,7 @@ export class ModdedPokemonBattle {
     }
   }
 
-  private submitDoublesAction(action: BattlePlayerAction): BattleSnapshot {
+  private submitDoublesAction(action: BattlePlayerAction, physicsVerdict?: PhysicsVerdict | null): BattleSnapshot {
     const p1 = this.battle.p1;
     const p2 = this.battle.p2;
 
@@ -5049,9 +5059,58 @@ export class ModdedPokemonBattle {
       p2Z: oppDoubles.usedZ,
       p1MoveId: p1MovesBySlot[0] || p1MovesBySlot[1],
       p2MoveId: p2MovesBySlot[0] || p2MovesBySlot[1],
-      p1Physics: null,
+      p1Physics: physicsVerdict || null,
       p2Physics: null,
     };
+
+    if (physicsVerdict) {
+      if (physicsVerdict.patternKey) {
+        this.playerPhysicsPatternCounts[physicsVerdict.patternKey] =
+          (this.playerPhysicsPatternCounts[physicsVerdict.patternKey] || 0) + 1;
+      }
+      const verdictTag = physicsVerdict.isMoveClash
+        ? '协同突进'
+        : `D100=${physicsVerdict.roll}/${physicsVerdict.threshold}% · ${physicsVerdict.succeeded ? '成功' : '失误'}${physicsVerdict.seenThroughPenalty ? ` · 被看穿-${physicsVerdict.seenThroughPenalty}%` : ''}`;
+      this.pushLog('field', `【物理交互·${physicsVerdict.title}】(${verdictTag}) ${physicsVerdict.narration}（${physicsVerdict.reason}）`);
+      this.pushStep({
+        kind: 'physics',
+        actorSide: 'player',
+        playerHp: p1Act0?.hp ?? 0,
+        playerMaxHp: p1Act0?.maxhp ?? 1,
+        opponentHp: p2Act0?.hp ?? 0,
+        opponentMaxHp: p2Act0?.maxhp ?? 1,
+        bannerText: `🎬 ${physicsVerdict.title} [${verdictTag}]`,
+        subText: `${physicsVerdict.narration} — ${physicsVerdict.reason}`,
+      });
+      this.highlights.push(
+        `【口糊名场面·${physicsVerdict.succeeded ? '成功' : '受挫'}】「${physicsVerdict.title}」：${physicsVerdict.narration}（${physicsVerdict.reason}）`,
+      );
+      if (physicsVerdict.succeeded) {
+        if (physicsVerdict.selfBoosts && p1Act0 && !p1Act0.fainted) {
+          this.battle.boost(physicsVerdict.selfBoosts as any, p1Act0, p1Act0);
+          const bTxt = formatBoostsCn(physicsVerdict.selfBoosts);
+          if (bTxt) this.pushLog('status', `【战术能力变动】${this.displayName(p1Act0)} ${bTxt}！`);
+        }
+        if (physicsVerdict.foeBoosts && p2Act0 && !p2Act0.fainted) {
+          this.battle.boost(physicsVerdict.foeBoosts as any, p2Act0, p1Act0 || p2Act0);
+          const bTxt = formatBoostsCn(physicsVerdict.foeBoosts);
+          if (bTxt) this.pushLog('status', `【战术能力压制】${this.displayName(p2Act0)} ${bTxt}！`);
+        }
+        if (physicsVerdict.fieldChange && DYNAMIC_FIELDS[physicsVerdict.fieldChange]) {
+          this.field = DYNAMIC_FIELDS[physicsVerdict.fieldChange];
+          this.pushLog('field', `【场地变动】战场环境已被改写为【${this.field.nameCn}】：${this.field.rules.join('；')}`);
+          this.pushStep({
+            kind: 'field',
+            playerHp: p1Act0?.hp ?? 0,
+            playerMaxHp: p1Act0?.maxhp ?? 1,
+            opponentHp: p2Act0?.hp ?? 0,
+            opponentMaxHp: p2Act0?.maxhp ?? 1,
+            bannerText: `🌍 场地变动 → ${this.field.nameCn}！`,
+            subText: this.field.rules.join('；'),
+          });
+        }
+      }
+    }
 
     const tempRestore = this.applyDoublesPreTurnModifiers(
       p1MovesBySlot,
@@ -5149,6 +5208,14 @@ export class ModdedPokemonBattle {
 
         if (isZSlot(slot)) boostTemp(act, 1.65);
         else if (meta.isDynamax) boostTemp(act, 1.3);
+        if (
+          ownSide === this.battle.p1 &&
+          this.turnTempFlags.p1Physics?.succeeded &&
+          this.turnTempFlags.p1Physics.damageMultiplier &&
+          this.turnTempFlags.p1Physics.damageMultiplier !== 1
+        ) {
+          boostTemp(act, this.turnTempFlags.p1Physics.damageMultiplier);
+        }
 
         const chosenMoveId = moveIds[slot];
         const diyMove = chosenMoveId ? meta.diyMovesByProxy?.[chosenMoveId] : undefined;

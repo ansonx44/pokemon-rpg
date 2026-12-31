@@ -756,6 +756,34 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ difficulty }),
     }),
+  postBattleCatch: (
+    saveId: string,
+    payload: { ballId: string; opponentIndex?: number; battleId?: string },
+  ) =>
+    req<{
+      ok: boolean;
+      caught: boolean;
+      destination?: 'party' | 'box';
+      ballId: string;
+      ballCn: string;
+      targetNameCn: string;
+      pokemon?: PokemonInstance;
+      message: string;
+      save: GameSave;
+      summary: GameSave['lastBattleSummary'];
+      bagItems: Record<string, number>;
+    }>(`/api/saves/${encodeURIComponent(saveId)}/post-battle-catch`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  setPostBattleAction: (saveId: string, playerPostAction: string) =>
+    req<{ save: GameSave; summary: GameSave['lastBattleSummary'] }>(
+      `/api/saves/${encodeURIComponent(saveId)}/post-battle-action`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ playerPostAction }),
+      },
+    ),
   getBattleAiEngines: () =>
     req<{ engines: BattleAiEngineInfo[]; activeEngineId: string }>('/api/battle/ai-engines'),
   setBattleAiEngine: (battleId: string, engineId: string) =>

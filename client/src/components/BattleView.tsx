@@ -13,6 +13,7 @@ import {
   FastForward,
   Calculator,
   ScrollText,
+  Send,
 } from 'lucide-react';
 import {
   BAG_ITEM_CATALOG,
@@ -64,7 +65,17 @@ const SPEED_MS: Record<SpeedPreset, number> = {
 };
 
 export const BattleView: React.FC = () => {
-  const { battle, setBattle, config, currentSave, setCurrentSave, setTab, showToast } = useAppStore();
+  const {
+    battle,
+    setBattle,
+    config,
+    currentSave,
+    setCurrentSave,
+    setTab,
+    showToast,
+    sendStoryTurn,
+    setPendingStoryDraft,
+  } = useAppStore();
   const [subMenu, setSubMenu] = useState<'moves' | 'switch' | 'bag'>('moves');
   const [rightTab, setRightTab] = useState<'report' | 'log'>('report');
   const [mobileLogOpen, setMobileLogOpen] = useState(false);
@@ -74,6 +85,10 @@ export const BattleView: React.FC = () => {
   const [selectedBond, setSelectedBond] = useState<BondCommandType | undefined>(undefined);
   const [physicsPreset, setPhysicsPreset] = useState<PhysicsPresetId>('none');
   const [physicsText, setPhysicsText] = useState('');
+  const [physicsMoveIdx, setPhysicsMoveIdx] = useState<number>(0);
+  const [postBattleActionText, setPostBattleActionText] = useState('');
+  const [postCatchTargetIdx, setPostCatchTargetIdx] = useState<number>(0);
+  const [postCatchBusy, setPostCatchBusy] = useState(false);
   const [enableEnemyPhysics, setEnableEnemyPhysics] = useState<boolean>(Boolean(config.judgeAi?.enableEnemyPhysics));
   const [doublesCursor, setDoublesCursor] = useState<0 | 1>(0);
   const [doublesTarget, setDoublesTarget] = useState<number>(1);
@@ -306,7 +321,11 @@ export const BattleView: React.FC = () => {
   const doAction = async (payload: any) => {
     if (busy || isPlaying) return;
     setBusy(true);
-    const hasFreePhysics = payload.type === 'move' && Boolean(payload.physicsText?.trim());
+    const hasFreePhysics =
+      (payload.type === 'move' && Boolean(payload.physicsText?.trim())) ||
+      (payload.type === 'doubles_turn' &&
+        Array.isArray(payload.slotActions) &&
+        payload.slotActions.some((sa: BattlePlayerSlotAction) => Boolean(sa.physicsText?.trim())));
     if (hasFreePhysics) setJudgingPhysics(true);
     const prevP1Mon = battle.playerActive;
     const prevP2Mon = battle.opponentActive;
@@ -745,9 +764,17 @@ export const BattleView: React.FC = () => {
 
   const submitDoublesSlotAction = (slotAct: BattlePlayerSlotAction) => {
     sfx.play('click');
-    const nextList = [...doublesPending.filter(x => x.slot !== slotAct.slot), slotAct];
+    const enrichedAct: BattlePlayerSlotAction = {
+      ...slotAct,
+      physicsPreset:
+        slotAct.physicsPreset ?? (physicsPreset !== 'none' ? physicsPreset : undefined),
+      physicsText: slotAct.physicsText ?? (physicsText.trim() || undefined),
+    };
+    setPhysicsPreset('none');
+    setPhysicsText('');
+    const nextList = [...doublesPending.filter(x => x.slot !== enrichedAct.slot), enrichedAct];
     // Find if slot 1 still needs an order
-    const otherSlot: 0 | 1 = slotAct.slot === 0 ? 1 : 0;
+    const otherSlot: 0 | 1 = enrichedAct.slot === 0 ? 1 : 0;
     const otherMon = pSlots[otherSlot];
     const otherNeedsOrder =
       Boolean(otherMon && !otherMon.fainted) && !nextList.some(x => x.slot === otherSlot);
@@ -762,6 +789,50 @@ export const BattleView: React.FC = () => {
       void doAction({
         type: 'doubles_turn',
         slotActions: nextList,
+      });
+    }
+  };
+
+  const resolvedPhysicsMoveIdx = (() => {
+    if (cmdMon.moves[physicsMoveIdx] && !cmdMon.moves[physicsMoveIdx].disabled) {
+      return physicsMoveIdx;
+    }
+    const firstValid = cmdMon.moves.findIndex(m => !m.disabled);
+    return firstValid >= 0 ? firstValid : 0;
+  })();
+
+  const handleSendFreeformAction = () => {
+    if (busy || isPlaying) return;
+    if (!physicsText.trim() && physicsPreset === 'none') {
+      showToast('请先输入自由口糊战术，或点选上方一个动画战术预设！');
+      return;
+    }
+    const targetMove = cmdMon.moves[resolvedPhysicsMoveIdx];
+    if (!targetMove || targetMove.disabled) {
+      showToast('当前宝可梦没有可配合施展的招式！');
+      return;
+    }
+    if (isDoubles) {
+      submitDoublesSlotAction({
+        slot: doublesCursor,
+        type: 'move',
+        moveIndex: resolvedPhysicsMoveIdx,
+        target: doublesTarget,
+        mechanic: selectedMechanic,
+        teraType: selectedMechanic === 'tera' ? teraType : undefined,
+        physicsPreset: physicsPreset !== 'none' ? physicsPreset : undefined,
+        physicsText: physicsText.trim() || undefined,
+      });
+    } else {
+      void doAction({
+        type: 'move',
+        moveIndex: resolvedPhysicsMoveIdx,
+        mechanic: selectedMechanic,
+        teraType: selectedMechanic === 'tera' ? teraType : undefined,
+        bond: selectedBond,
+        physicsPreset: physicsPreset !== 'none' ? physicsPreset : undefined,
+        physicsText: physicsText.trim() || undefined,
+        enableEnemyPhysics,
       });
     }
   };
@@ -1142,35 +1213,257 @@ export const BattleView: React.FC = () => {
         </div>
 
         {/* Ended Summary Card */}
-        {battle.ended && !isPlaying && battle.summary ? (
-          <div ref={summaryCardRef} className="card" style={{ padding: 16, borderColor: 'var(--gold)' }}>
-            <div style={{ fontWeight: 900, fontSize: 16, color: 'var(--gold)', marginBottom: 8 }}>
-              🏆 对战结算完成！
-            </div>
-            <pre
-              style={{
-                margin: 0,
-                fontFamily: 'var(--font-main)',
-                fontSize: 13,
-                whiteSpace: 'pre-wrap',
-                lineHeight: 1.7,
-              }}
+        {battle.ended && !isPlaying && battle.summary ? (() => {
+          const summary = battle.summary;
+          const canPostCatch = Boolean(
+            currentSave &&
+              battle.canCatch &&
+              (summary.winner === 'player' || summary.winner === 'caught'),
+          );
+          const uncaughtFoes = (summary.opponentRoster || [])
+            .map((r, idx) => ({ ...r, idx }))
+            .filter(r => !r.caught);
+          const activeCatchFoe =
+            uncaughtFoes.find(r => r.idx === postCatchTargetIdx) || uncaughtFoes[0] || null;
+          const mentionsCatchWithoutBallClick =
+            canPostCatch &&
+            uncaughtFoes.length > 0 &&
+            /球|收服|捕捉|抓住|抓起来/.test(postBattleActionText);
+
+          return (
+            <div
+              ref={summaryCardRef}
+              className="card"
+              style={{ padding: 16, borderColor: 'var(--gold)', display: 'flex', flexDirection: 'column', gap: 12 }}
             >
-              {battle.summary.narrativeBrief}
-            </pre>
-            <div style={{ display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' }}>
-              <button
-                className="btn btn-primary"
-                onClick={() => {
-                  setBattle(null);
-                  setTab('story');
+              <div style={{ fontWeight: 900, fontSize: 16, color: 'var(--gold)' }}>
+                🏆 对战结算完成！
+              </div>
+              <pre
+                style={{
+                  margin: 0,
+                  fontFamily: 'var(--font-main)',
+                  fontSize: 13,
+                  whiteSpace: 'pre-wrap',
+                  lineHeight: 1.7,
+                  maxHeight: 260,
+                  overflowY: 'auto',
+                  padding: '8px 10px',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--bg-subtle)',
+                  border: '1px solid var(--border-color)',
                 }}
               >
-                <ArrowLeft size={15} /> 带着战报返回 AI 剧情续写演出
-              </button>
+                {summary.narrativeBrief}
+              </pre>
+
+              {/* Anime-Style Post-Defeat Poké Ball Capture Panel */}
+              {canPostCatch && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 'var(--radius-sm)',
+                    border: '1px solid rgba(239, 68, 68, 0.45)',
+                    background: 'rgba(239, 68, 68, 0.08)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                    <strong style={{ fontSize: 13, color: 'var(--danger)' }}>
+                      🔴 动画规则 · 战后投球收服（趁野生宝可梦力竭倒下直接收服入队）
+                    </strong>
+                    {uncaughtFoes.length === 0 && (
+                      <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--success)' }}>
+                        ✅ 本场野生宝可梦已成功收服！
+                      </span>
+                    )}
+                  </div>
+
+                  {uncaughtFoes.length > 0 && (
+                    <>
+                      {uncaughtFoes.length > 1 && (
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', fontSize: 12 }}>
+                          <span style={{ color: 'var(--text-secondary)', fontWeight: 700 }}>🎯 选择收服目标：</span>
+                          {uncaughtFoes.map(f => (
+                            <button
+                              key={f.idx}
+                              type="button"
+                              className={`btn ${(activeCatchFoe?.idx ?? 0) === f.idx ? 'btn-danger' : ''}`}
+                              style={{ padding: '3px 9px', fontSize: 11.5 }}
+                              onClick={() => setPostCatchTargetIdx(f.idx)}
+                            >
+                              {f.shiny ? '✨' : ''}{f.nameCn} (Lv.{f.level})
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {ballsInBag.length === 0 ? (
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                          背包中没有剩余精灵球可供投掷。
+                        </div>
+                      ) : (
+                        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                          {ballsInBag.map(([ballKey, count]) => (
+                            <button
+                              key={ballKey}
+                              type="button"
+                              className="btn"
+                              disabled={postCatchBusy}
+                              style={{ padding: '5px 10px', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}
+                              onClick={async () => {
+                                if (!currentSave || !activeCatchFoe) return;
+                                setPostCatchBusy(true);
+                                sfx.play('ball_throw');
+                                try {
+                                  const res = await api.postBattleCatch(currentSave.id, {
+                                    ballId: ballKey,
+                                    opponentIndex: activeCatchFoe.idx,
+                                    battleId: battle.battleId,
+                                  });
+                                  setCurrentSave(res.save);
+                                  setBattle({
+                                    ...battle,
+                                    bagItems: res.bagItems,
+                                    summary: res.summary || battle.summary,
+                                  });
+                                  if (res.caught) {
+                                    sfx.play('catch_success');
+                                    showToast(res.message);
+                                  } else {
+                                    sfx.play('miss');
+                                    showToast(res.message);
+                                  }
+                                } catch (err: any) {
+                                  showToast(`战后收服失败：${err?.message || err}`);
+                                } finally {
+                                  setPostCatchBusy(false);
+                                }
+                              }}
+                            >
+                              <ItemIcon itemId={ballKey} nameCn={BAG_ITEM_CATALOG[ballKey]?.nameCn || ballKey} size={18} />
+                              <span>投掷{BAG_ITEM_CATALOG[ballKey]?.nameCn || ballKey}</span>
+                              <strong style={{ opacity: 0.8 }}>×{count}</strong>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+
+              {/* Post-Battle Player Custom Action Input */}
+              {currentSave && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: 'var(--radius-sm)',
+                    border: '1px solid var(--border-color)',
+                    background: 'var(--bg-subtle)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 7,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                    <strong style={{ fontSize: 13 }}>
+                      ✍️ 战后附加行动 / 台词输入（可选，随真实战报一并输出给 AI 演绎）
+                    </strong>
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                      {(battle.canCatch
+                        ? [
+                            '收回出战宝可梦并摸摸头夸奖它的表现',
+                            '上前查看刚收服/倒下宝可梦的状况并温柔安抚',
+                            '拿出伤药帮受伤的伙伴简单处理伤口',
+                          ]
+                        : [
+                            '收回出战宝可梦，走上前与对手握手致意',
+                            '摸摸头夸奖立功的伙伴，询问对手接下来的打算',
+                            '拿出伤药照顾疲惫的伙伴，总结刚才的战术得失',
+                          ]
+                      ).map(chip => (
+                        <button
+                          key={chip}
+                          type="button"
+                          className="btn"
+                          style={{ padding: '2px 7px', fontSize: 11 }}
+                          onClick={() =>
+                            setPostBattleActionText(prev => (prev.trim() ? `${prev.trim()}；${chip}` : chip))
+                          }
+                        >
+                          + {chip}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <textarea
+                    className="textarea"
+                    rows={2}
+                    style={{ fontSize: 12.5, padding: '7px 10px' }}
+                    value={postBattleActionText}
+                    onChange={e => setPostBattleActionText(e.target.value)}
+                    placeholder="自由输入你在战斗结束瞬间的行动或对话（留空则直接让 AI 按战报续写战后演出）……"
+                  />
+                  {mentionsCatchWithoutBallClick && (
+                    <div style={{ fontSize: 11.5, color: 'var(--gold)', fontWeight: 700 }}>
+                      💡 提示：点击上方【动画规则 · 战后投球收服】中的精灵球按钮，即可在引擎内真实扣球并将这只野生宝可梦直接编入队伍/盒子！
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                <button
+                  className="btn btn-gold"
+                  style={{ fontWeight: 800 }}
+                  onClick={async () => {
+                    const cleanAct = postBattleActionText.trim();
+                    if (currentSave && cleanAct) {
+                      try {
+                        const saved = await api.setPostBattleAction(currentSave.id, cleanAct);
+                        setCurrentSave(saved.save);
+                      } catch {
+                        // continue cleanly
+                      }
+                    }
+                    setBattle(null);
+                    setTab('story');
+                    if (currentSave) {
+                      const promptToSend =
+                        cleanAct ||
+                        '（战斗已按真实战报结束，请严格依照逐回合战报实况、出场阵容、招式过程、机制发动、伤亡残血、升级与收服结果续写战后演出与在场角色反应，严禁篡改战果或编造未发生的招式与机制）';
+                      void sendStoryTurn(promptToSend);
+                    }
+                  }}
+                >
+                  <Sparkles size={15} /> {postBattleActionText.trim() ? '带着战报与战后行动立即生成剧情' : '带着战报立即生成战后剧情'}
+                </button>
+                <button
+                  className="btn"
+                  onClick={async () => {
+                    const cleanAct = postBattleActionText.trim();
+                    if (currentSave && cleanAct) {
+                      try {
+                        const saved = await api.setPostBattleAction(currentSave.id, cleanAct);
+                        setCurrentSave(saved.save);
+                      } catch {
+                        // ignore
+                      }
+                      setPendingStoryDraft(cleanAct);
+                    }
+                    setBattle(null);
+                    setTab('story');
+                  }}
+                >
+                  <ArrowLeft size={15} /> 仅返回剧情页（稍后手动发送）
+                </button>
+              </div>
             </div>
-          </div>
-        ) : (
+          );
+        })() : (
           /* Action Command Deck */
           <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 12, opacity: isPlaying ? 0.65 : 1 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
@@ -1387,19 +1680,49 @@ export const BattleView: React.FC = () => {
                       </label>
                     </div>
                   </div>
-                  <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
                     <input
                       className="input"
-                      style={{ fontSize: 12, padding: '6px 9px' }}
+                      style={{ flex: '1 1 220px', fontSize: 12, padding: '6px 9px', minWidth: 160 }}
                       disabled={busy || isPlaying}
                       value={physicsText}
                       onChange={e => setPhysicsText(e.target.value)}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                          e.preventDefault();
+                          handleSendFreeformAction();
+                        }
+                      }}
                       placeholder={
                         (config.judgeAi?.mode || 'disabled') === 'disabled'
-                          ? '自由口糊（当前对战小AI未设置→纯本地0延迟裁决，支持能力阶/场地/对波；不可破免疫改属性）'
-                          : '自由口糊（走对战小AI裁决：支持能力阶升降/地形/对波，重复同类将被看穿衰减；不可破免疫改属性）'
+                          ? '输入自由口糊战术（按 Enter 或点右侧「发送口糊」立即配合招式出击）'
+                          : '输入自由口糊战术（走小AI裁决：按 Enter 或点右侧「发送口糊」立即配合招式出击）'
                       }
                     />
+                    <select
+                      className="select"
+                      style={{ width: 'auto', minWidth: 124, maxWidth: 175, padding: '5px 8px', fontSize: 11.5, fontWeight: 700, flexShrink: 0 }}
+                      disabled={busy || isPlaying}
+                      value={resolvedPhysicsMoveIdx}
+                      onChange={e => setPhysicsMoveIdx(Number(e.target.value))}
+                      title="选择本条动画口糊要配合施展的招式（也可填好口糊后直接点下方任意招式卡片出击）"
+                    >
+                      {cmdMon.moves.map((mv, idx) => (
+                        <option key={mv.id + idx} value={idx} disabled={mv.disabled}>
+                          配合：{mv.nameCn}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ padding: '5px 11px', fontSize: 12, fontWeight: 800, flexShrink: 0 }}
+                      disabled={busy || isPlaying || (!physicsText.trim() && physicsPreset === 'none')}
+                      title="立即将当前口糊/动画战术配合所选招式发送执行！"
+                      onClick={handleSendFreeformAction}
+                    >
+                      <Send size={12} /> 发送口糊
+                    </button>
                     {(physicsText.trim() || physicsPreset !== 'none') && (
                       <button
                         type="button"
@@ -1547,6 +1870,14 @@ export const BattleView: React.FC = () => {
                             <span className="tag-badge" style={{ fontSize: 10.5 }}>
                               {mv.categoryCn}
                             </span>
+                            {!mv.disabled && (physicsText.trim() || physicsPreset !== 'none') && (
+                              <span
+                                className="tag-badge"
+                                style={{ fontSize: 10, background: 'rgba(139, 92, 246, 0.22)', color: 'var(--purple)', fontWeight: 800 }}
+                              >
+                                🎬 附带口糊
+                              </span>
+                            )}
                           </div>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, color: 'var(--text-secondary)' }}>

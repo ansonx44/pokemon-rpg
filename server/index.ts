@@ -94,7 +94,7 @@ import {
   getEvolutionCandidates,
 } from './pokemon/evolution-service';
 import { evaluateD100Check, generateTurnDiceSequence, rollDice, rollPokemonPotentialIvs, rollRandomNature } from './dice';
-import { getPokeballNameCn, normalizePokeballId } from './battle/pokeball-rules';
+import { evaluatePokeballCatchRule, getPokeballNameCn, normalizePokeballId } from './battle/pokeball-rules';
 import { checkGithubUpdate, getUpdateProgress, startInPlaceUpdate } from './update-checker';
 import {
   deleteIllustrationFileByUrl,
@@ -3552,28 +3552,65 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
   // - Freeform text -> lightweight Judge AI -> clamped JSON verdict + local D100
   let physicsVerdict = null;
   const preSnap = battle.getSnapshot();
-  if (!preSnap.ended && !preSnap.awaitingForceSwitch && action.type === 'move') {
-    const hasFreeText = Boolean(action.physicsText?.trim());
-    const hasPreset = Boolean(action.physicsPreset && action.physicsPreset !== 'none');
-    if (hasFreeText || hasPreset) {
-      const moveIdx = action.moveIndex ?? 0;
-      const chosenMove = preSnap.playerActive.moves[moveIdx] || preSnap.playerActive.moves[0];
-      const judgeCtx: PhysicsJudgeContext = {
-        playerMon: preSnap.playerActive,
-        opponentMon: preSnap.opponentActive,
-        moveNameCn: chosenMove?.nameCn || '普通攻击',
-        moveType: chosenMove?.type || 'Normal',
-        movePower: chosenMove?.basePower || 0,
-        field: preSnap.field,
-        weather: preSnap.weather,
-        preset: action.physicsPreset,
-        freeText: action.physicsText?.trim(),
-        usedPatternCounts: battle.getPhysicsPatternCounts(),
-      };
-      if (hasFreeText) {
-        physicsVerdict = await evaluateFreeformPhysicsWithAi(judgeCtx, store.getEffectiveJudgeAiConfig());
-      } else {
-        physicsVerdict = evaluateLocalPhysicsPreset(judgeCtx);
+  if (!preSnap.ended && !preSnap.awaitingForceSwitch) {
+    if (action.type === 'move') {
+      const hasFreeText = Boolean(action.physicsText?.trim());
+      const hasPreset = Boolean(action.physicsPreset && action.physicsPreset !== 'none');
+      if (hasFreeText || hasPreset) {
+        const moveIdx = action.moveIndex ?? 0;
+        const chosenMove = preSnap.playerActive.moves[moveIdx] || preSnap.playerActive.moves[0];
+        const judgeCtx: PhysicsJudgeContext = {
+          playerMon: preSnap.playerActive,
+          opponentMon: preSnap.opponentActive,
+          moveNameCn: chosenMove?.nameCn || '普通攻击',
+          moveType: chosenMove?.type || 'Normal',
+          movePower: chosenMove?.basePower || 0,
+          field: preSnap.field,
+          weather: preSnap.weather,
+          preset: action.physicsPreset,
+          freeText: action.physicsText?.trim(),
+          usedPatternCounts: battle.getPhysicsPatternCounts(),
+        };
+        if (hasFreeText) {
+          physicsVerdict = await evaluateFreeformPhysicsWithAi(judgeCtx, store.getEffectiveJudgeAiConfig());
+        } else {
+          physicsVerdict = evaluateLocalPhysicsPreset(judgeCtx);
+        }
+      }
+    } else if (action.type === 'doubles_turn') {
+      const physSlotAct =
+        action.slotActions?.find(
+          sa => sa.type === 'move' && (Boolean(sa.physicsText?.trim()) || (sa.physicsPreset && sa.physicsPreset !== 'none')),
+        ) || null;
+      const freeText = physSlotAct?.physicsText?.trim() || action.physicsText?.trim() || '';
+      const preset =
+        (physSlotAct?.physicsPreset && physSlotAct.physicsPreset !== 'none'
+          ? physSlotAct.physicsPreset
+          : action.physicsPreset) || 'none';
+      if (freeText || preset !== 'none') {
+        const slotIdx = physSlotAct?.slot ?? 0;
+        const pMon = preSnap.playerActiveSlots?.[slotIdx] || preSnap.playerActive;
+        const targetIdx = Math.max(0, (physSlotAct?.target || 1) - 1);
+        const oMon = preSnap.opponentActiveSlots?.[targetIdx] || preSnap.opponentActive;
+        const moveIdx = physSlotAct?.moveIndex ?? 0;
+        const chosenMove = pMon.moves[moveIdx] || pMon.moves[0];
+        const judgeCtx: PhysicsJudgeContext = {
+          playerMon: pMon,
+          opponentMon: oMon,
+          moveNameCn: chosenMove?.nameCn || '协同攻击',
+          moveType: chosenMove?.type || 'Normal',
+          movePower: chosenMove?.basePower || 0,
+          field: preSnap.field,
+          weather: preSnap.weather,
+          preset: preset !== 'none' ? preset : undefined,
+          freeText: freeText || undefined,
+          usedPatternCounts: battle.getPhysicsPatternCounts(),
+        };
+        if (freeText) {
+          physicsVerdict = await evaluateFreeformPhysicsWithAi(judgeCtx, store.getEffectiveJudgeAiConfig());
+        } else {
+          physicsVerdict = evaluateLocalPhysicsPreset(judgeCtx);
+        }
       }
     }
   }
@@ -3756,6 +3793,246 @@ app.put('/api/battle/:battleId/ai-engine', (req, res) => {
   if (!battle) return res.status(404).json({ error: '战斗实例不存在' });
   const engineId = String(req.body?.engineId || 'builtin_tactical_v2');
   res.json(battle.setAiEngine(engineId));
+});
+
+// Anime-Style Post-Battle Poké Ball Capture (catching a defeated/fainted wild Pokémon after victory)
+app.post('/api/saves/:id/post-battle-catch', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const summary = save.lastBattleSummary;
+  if (!summary) {
+    return res.status(400).json({ error: '当前没有待结算的战后记录' });
+  }
+  const canCatch =
+    summary.canCatch !== undefined
+      ? summary.canCatch
+      : summary.battleKind === 'wild' || summary.battleKind === 'boss_legendary';
+  if (!canCatch) {
+    return res.status(400).json({ error: '正式训练家对战结束后不可投球抢夺他人的宝可梦！' });
+  }
+  if (summary.winner !== 'player' && summary.winner !== 'caught') {
+    return res.status(400).json({ error: '仅在击败野生宝可梦获胜后可执行战后投球收服！' });
+  }
+
+  const roster = Array.isArray(summary.opponentRoster) ? [...summary.opponentRoster] : [];
+  const requestedIdx = typeof req.body?.opponentIndex === 'number' ? req.body.opponentIndex : -1;
+  const targetIdx =
+    requestedIdx >= 0 && requestedIdx < roster.length && !roster[requestedIdx].caught
+      ? requestedIdx
+      : roster.findIndex(r => !r.caught);
+  if (targetIdx < 0 || !roster[targetIdx]) {
+    return res.status(400).json({ error: '本场野生宝可梦已全部收服，没有剩余可捕捉目标！' });
+  }
+  const foe = roster[targetIdx];
+
+  const rawBallId = String(req.body?.ballId || 'pokeball');
+  const ballId = normalizePokeballId(rawBallId);
+  const ballCn = getPokeballNameCn(ballId);
+  const nextBag = consolidateBagRecord(save.state.bag || {});
+  if (!nextBag[ballId] || nextBag[ballId] <= 0) {
+    return res.status(400).json({ error: `背包中没有可用的【${ballCn}】！` });
+  }
+
+  // Deduct 1 Poké Ball from bag
+  nextBag[ballId] -= 1;
+  if (nextBag[ballId] <= 0) delete nextBag[ballId];
+
+  const sp = store.findSpecies(foe.speciesId || foe.nameCn);
+  const rule = evaluatePokeballCatchRule({
+    ballId,
+    turn: Math.max(1, summary.turns || 1),
+    locationName: save.state.environment?.location,
+    fieldId: save.state.environment?.fieldId,
+    timeOfDay: save.state.environment?.time,
+    ownedSpeciesNums: new Set(
+      [...save.state.party, ...save.state.box]
+        .map(p => p.speciesNum)
+        .filter((n): n is number => typeof n === 'number' && n > 0),
+    ),
+    target: {
+      speciesId: sp?.id || foe.speciesId || 'pikachu',
+      speciesNum: sp?.num || foe.speciesNum || 25,
+      nameCn: foe.nameCn,
+      level: foe.level,
+      gender: foe.gender,
+      types: sp?.types || ['Normal'],
+      status: foe.status || '',
+      baseSpeed: sp?.baseStats?.spe,
+    },
+  });
+
+  // Anime knocked-out capture rule:
+  // Normal wild Pokémon defeated into swirling-eyes exhaustion cannot resist -> 100% caught!
+  // Legendary Boss deities still test divine willpower unless Master Ball / Origin Ball is used.
+  let caught = true;
+  if (summary.battleKind === 'boss_legendary' && !rule.guaranteed) {
+    const baseRate = sp?.catchRate ?? 3;
+    const chance = Math.min(0.95, Math.max(0.22, ((baseRate * Math.max(1.5, rule.multiplier) * 2.5) / 255)));
+    caught = Math.random() < chance;
+  }
+
+  const nextState: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
+  nextState.bag = nextBag;
+
+  // Also sync in-memory battle snapshot bagItems if battleId was passed
+  const battleId = req.body?.battleId as string | undefined;
+
+  if (!caught) {
+    const breakLine = `【战后投球】玩家趁传说宝可梦 ${foe.nameCn} 力竭倒下投出【${ballCn}】，但神圣威压震碎了精灵球（消耗 1 颗${ballCn}）！`;
+    const nextSummary = {
+      ...summary,
+      narrativeBrief: `${summary.narrativeBrief}\n${breakLine}`,
+    };
+    const updatedSave = store.writeSave({
+      ...save,
+      state: nextState,
+      lastBattleSummary: nextSummary,
+    });
+    return res.json({
+      ok: true,
+      caught: false,
+      ballId,
+      ballCn,
+      targetNameCn: foe.nameCn,
+      message: `${foe.nameCn} 凭借传说级意志挣脱了【${ballCn}】！你可以再投一颗试试！`,
+      save: updatedSave,
+      summary: nextSummary,
+      bagItems: nextBag,
+    });
+  }
+
+  const cmdLv = nextState.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
+  const caughtInst = createPokemonInstance(sp?.id || foe.speciesId || foe.nameCn, foe.level, {
+    shiny: Boolean(foe.shiny),
+    gender: foe.gender,
+    nature: foe.nature,
+    ivs: foe.ivs,
+    abilityId: foe.abilityId,
+    isIllegalAbility: foe.isIllegalAbility,
+    moves: foe.moves && foe.moves.length > 0 ? foe.moves : undefined,
+    ballId,
+    happiness: rule.postCatch.initialHappiness ?? (ballId === 'friendball' ? 150 : 70),
+  });
+
+  const calcMax = Math.max(1, calculatePokemonStatsSummary(caughtInst, cmdLv).stats.hp);
+  caughtInst.maxHp = calcMax;
+  if (rule.postCatch.healFull || ballId === 'healball') {
+    caughtInst.currentHp = calcMax;
+    caughtInst.status = '';
+  } else {
+    // Anime post-defeat capture: caught at 1 HP exhausted state so player can heal or visit Poké Center
+    caughtInst.currentHp = 1;
+    caughtInst.status = '';
+  }
+
+  const eggCheck = rollInnateEggMoves(caughtInst.speciesId, {
+    shiny: caughtInst.shiny,
+    existingMoves: caughtInst.learnedMoves || caughtInst.moves,
+  });
+  caughtInst.innateEggMoveNote = eggCheck.note;
+  if (eggCheck.grantedMoves.length > 0) {
+    const pool = new Set(ensureLearnedMoves(caughtInst));
+    for (const em of eggCheck.grantedMoves) {
+      pool.add(em);
+      if (caughtInst.moves.length < 4 && !caughtInst.moves.includes(em)) {
+        caughtInst.moves.push(em);
+      }
+    }
+    caughtInst.learnedMoves = Array.from(pool);
+  }
+
+  let destination: 'party' | 'box' = 'party';
+  if (nextState.party.length < 6) {
+    nextState.party.push(caughtInst);
+  } else {
+    destination = 'box';
+    healPokemonForBox(caughtInst, cmdLv);
+    nextState.box.push(caughtInst);
+    ensureBoxLayout(nextState);
+  }
+
+  roster[targetIdx] = { ...foe, caught: true };
+  const caughtEntry: NonNullable<typeof summary.caughtPokemon> = {
+    speciesId: caughtInst.speciesId,
+    nameCn: foe.nameCn,
+    level: foe.level,
+    shiny: Boolean(foe.shiny),
+    ballId,
+    ballCn,
+    gender: caughtInst.gender,
+    nature: caughtInst.nature,
+    abilityId: caughtInst.abilityId,
+    isIllegalAbility: caughtInst.isIllegalAbility,
+    moves: caughtInst.moves,
+    ivs: caughtInst.ivs,
+    hp: caughtInst.currentHp,
+    maxHp: caughtInst.maxHp,
+    status: '',
+    postCatchHealFull: Boolean(rule.postCatch.healFull),
+    postCatchHappiness: rule.postCatch.initialHappiness,
+  };
+  const nextCaughtList = [...(summary.caughtPokemonList || (summary.caughtPokemon ? [summary.caughtPokemon] : [])), caughtEntry];
+  const eggNote = eggCheck.grantedMoves.length > 0 ? `（先天遗传：${eggCheck.note}）` : '';
+  const postCatchLine = `【动画规则·战后收服】战斗获胜后，玩家趁野生 ${foe.shiny ? '✨闪光' : ''}${foe.nameCn}（Lv.${foe.level}）力竭倒下投出【${ballCn}】，成功将其收服（已自动扣除 1 颗${ballCn}并存入${destination === 'party' ? '同行队伍' : '电脑盒子'}）${eggNote}！`;
+
+  const nextSummary = {
+    ...summary,
+    opponentRoster: roster,
+    caughtPokemon: nextCaughtList[0],
+    caughtPokemonList: nextCaughtList,
+    narrativeBrief: `${summary.narrativeBrief}\n${postCatchLine}`,
+  };
+
+  const seenSet = new Set<number>(save.seenSpecies || []);
+  if (caughtInst.speciesNum && caughtInst.speciesNum > 0) seenSet.add(caughtInst.speciesNum);
+
+  const nextSaveDraft: GameSave = {
+    ...save,
+    state: nextState,
+    lastBattleSummary: nextSummary,
+    seenSpecies: Array.from(seenSet),
+  };
+  applyAutoMedalUnlocks(nextSaveDraft);
+  const updatedSave = store.writeSave(nextSaveDraft);
+
+  if (battleId && activeBattles.has(battleId)) {
+    activeBattles.delete(battleId);
+  }
+
+  res.json({
+    ok: true,
+    caught: true,
+    destination,
+    ballId,
+    ballCn,
+    targetNameCn: foe.nameCn,
+    pokemon: caughtInst,
+    message: `🎉 趁 ${foe.nameCn} 力竭倒下投出【${ballCn}】收服成功！已编入${destination === 'party' ? '同行队伍' : '电脑盒子'}！`,
+    save: updatedSave,
+    summary: nextSummary,
+    bagItems: nextBag,
+  });
+});
+
+app.patch('/api/saves/:id/post-battle-action', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  if (!save.lastBattleSummary) {
+    return res.status(400).json({ error: '当前没有待结算的战报' });
+  }
+  const playerPostAction = String(req.body?.playerPostAction ?? '').trim();
+  const nextSummary = {
+    ...save.lastBattleSummary,
+    playerPostAction: playerPostAction || undefined,
+  };
+  const updatedSave = store.writeSave(
+    {
+      ...save,
+      lastBattleSummary: nextSummary,
+    },
+    { preserveUpdatedAt: true },
+  );
+  res.json({ save: updatedSave, summary: nextSummary });
 });
 
 // ---------- DIY / DLC Workshop Registry Endpoints ----------

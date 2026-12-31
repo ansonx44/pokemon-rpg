@@ -922,6 +922,9 @@ export interface BattleSummary {
   battleKind: BattleKind;
   format?: 'singles' | 'doubles';
   fieldNameCn?: string;
+  canCatch?: boolean;
+  /** Optional post-battle action / follow-up behavior entered by the player to send alongside the battle report to Story LLM */
+  playerPostAction?: string;
   caughtPokemon?: {
     speciesId: string;
     nameCn: string;
@@ -943,7 +946,24 @@ export interface BattleSummary {
   };
   caughtPokemonList?: NonNullable<BattleSummary['caughtPokemon']>[];
   playerSurvivors: { nameCn: string; hp: number; maxHp: number; level: number; fainted: boolean; status?: string }[];
-  opponentRoster?: { nameCn: string; level: number; hp: number; maxHp: number; fainted: boolean; status?: string; shiny?: boolean; caught?: boolean }[];
+  opponentRoster?: {
+    speciesId?: string;
+    speciesNum?: number;
+    nameCn: string;
+    level: number;
+    hp: number;
+    maxHp: number;
+    fainted: boolean;
+    status?: string;
+    shiny?: boolean;
+    caught?: boolean;
+    gender?: 'M' | 'F' | 'N';
+    nature?: string;
+    abilityId?: string;
+    isIllegalAbility?: boolean;
+    moves?: string[];
+    ivs?: StatsBlock;
+  }[];
   usedMechanics?: { player: string[]; opponent: string[] };
   turnChronicle?: string[];
   expGains: { uid: string; nameCn: string; expAdded: number; oldLevel: number; newLevel: number; evolvedTo?: string; learnedMoves?: string[] }[];
@@ -1020,6 +1040,8 @@ export interface BattlePlayerSlotAction {
   target?: number; // Showdown target: 1=foe left, 2=foe right, -1=ally left, -2=ally right
   mechanic?: 'none' | 'mega' | 'zmove' | 'dynamax' | 'tera';
   teraType?: string;
+  physicsPreset?: PhysicsPresetId;
+  physicsText?: string;
 }
 
 export interface BattlePlayerAction {
