@@ -1731,6 +1731,7 @@ export interface SyncBundleV1 {
   deviceName: string;
   options: SyncExportOptions;
   saves?: GameSave[];
+  customRulesLibrary?: CustomRuleEntry[];
   personas?: { activePersonaId: string; personas: UserPersonaProfile[] };
   home?: HomeStoredPokemon[];
   diy?: DiyRegistryData;

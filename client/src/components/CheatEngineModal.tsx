@@ -4,16 +4,20 @@ import {
   ArrowLeft,
   ArrowUp,
   Backpack,
+  BookMarked,
   Check,
+  Download,
   Edit3,
   Heart,
   PackagePlus,
   Plus,
+  RotateCcw,
   Save,
   ScrollText,
   Search,
   Sparkles,
   Trash2,
+  Upload,
   Wrench,
   X,
 } from 'lucide-react';
@@ -494,21 +498,91 @@ export const CheatEngineModal: React.FC<CheatEngineModalProps> = ({ onClose }) =
     });
   }, [itemPresets, addCat, addQuery]);
 
-  // ---------------- Tab 3: Custom Rules Editor state ----------------
-  const [newRuleTitle, setNewRuleTitle] = useState('');
-  const [newRuleContent, setNewRuleContent] = useState('');
+  // ---------------- Tab 3: Custom Rules Editor state (with persistent global library & localStorage mirror) ----------------
+  const RULE_DRAFT_STORAGE_KEY = 'pokemon_rpg_cheat_rule_draft_v1';
+  const [newRuleTitle, setNewRuleTitle] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem(RULE_DRAFT_STORAGE_KEY);
+      return raw ? JSON.parse(raw).title || '' : '';
+    } catch {
+      return '';
+    }
+  });
+  const [newRuleContent, setNewRuleContent] = useState(() => {
+    try {
+      const raw = window.localStorage.getItem(RULE_DRAFT_STORAGE_KEY);
+      return raw ? JSON.parse(raw).content || '' : '';
+    } catch {
+      return '';
+    }
+  });
   const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
   const [editRuleTitle, setEditRuleTitle] = useState('');
   const [editRuleContent, setEditRuleContent] = useState('');
+  const [rulesLibrary, setRulesLibrary] = useState<CustomRuleEntry[]>([]);
+  const [lastSavedRuleAt, setLastSavedRuleAt] = useState<string | null>(null);
+  const ruleImportFileRef = React.useRef<HTMLInputElement>(null);
 
   const rules: CustomRuleEntry[] = currentSave?.customRules || [];
 
-  const persistRules = async (nextRules: CustomRuleEntry[], msg?: string) => {
+  // Auto-persist unfinished draft in localStorage so closing modal or refreshing never loses typing
+  useEffect(() => {
+    try {
+      if (newRuleTitle.trim() || newRuleContent.trim()) {
+        window.localStorage.setItem(
+          RULE_DRAFT_STORAGE_KEY,
+          JSON.stringify({ title: newRuleTitle, content: newRuleContent }),
+        );
+      } else {
+        window.localStorage.removeItem(RULE_DRAFT_STORAGE_KEY);
+      }
+    } catch {
+      // ignore quota errors
+    }
+  }, [newRuleTitle, newRuleContent]);
+
+  // Load persistent global custom rules library whenever modal opens
+  useEffect(() => {
+    api
+      .getCustomRulesLibrary()
+      .then(res => {
+        if (Array.isArray(res.rules)) setRulesLibrary(res.rules);
+      })
+      .catch(() => {});
+  }, [currentSave?.id]);
+
+  // Read local browser mirror backup for current save (extra safety net across updates/syncs)
+  const mirroredRulesForSave: CustomRuleEntry[] = useMemo(() => {
+    if (!currentSave?.id) return [];
+    try {
+      const raw = window.localStorage.getItem(`pokemon_rpg_rules_mirror_${currentSave.id}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  }, [currentSave?.id, rules.length, lastSavedRuleAt]);
+
+  const writeMirrorBackup = (saveId: string, nextRules: CustomRuleEntry[]) => {
+    try {
+      window.localStorage.setItem(`pokemon_rpg_rules_mirror_${saveId}`, JSON.stringify(nextRules));
+      window.localStorage.setItem('pokemon_rpg_rules_mirror_global', JSON.stringify(nextRules));
+    } catch {
+      // ignore storage errors
+    }
+  };
+
+  const persistRules = async (nextRules: CustomRuleEntry[], msg?: string, syncToLibrary = true) => {
     if (!currentSave) return;
     setBusy(true);
     try {
-      const res = await api.cheatSaveRules(currentSave.id, nextRules);
+      const res = await api.cheatSaveRules(currentSave.id, nextRules, syncToLibrary);
       setCurrentSave(res.save);
+      writeMirrorBackup(currentSave.id, res.rules || nextRules);
+      if (Array.isArray(res.library)) {
+        setRulesLibrary(res.library);
+      }
+      setLastSavedRuleAt(new Date().toLocaleTimeString());
       if (msg) showToast(msg);
     } catch (err: any) {
       showToast(`规则保存失败：${err?.message || err}`);
@@ -533,7 +607,86 @@ export const CheatEngineModal: React.FC<CheatEngineModalProps> = ({ onClose }) =
     };
     setNewRuleTitle('');
     setNewRuleContent('');
-    await persistRules([...rules, entry], `已添加并启用最高规则「${title}」`);
+    await persistRules([...rules, entry], `已添加并永久保存规则「${title}」（已同步备份至全局规则库）`, true);
+  };
+
+  /** Unified explicit Save button: commits any in-progress edit or draft + persists to both current save & global library */
+  const handleSaveAllRulesNow = async () => {
+    if (!currentSave) return;
+    let nextList = [...rules];
+    if (editingRuleId) {
+      nextList = nextList.map(x =>
+        x.id === editingRuleId
+          ? {
+              ...x,
+              title: editRuleTitle.trim() || '自定义规则',
+              content: editRuleContent.trim() || x.content,
+              updatedAt: new Date().toISOString(),
+            }
+          : x,
+      );
+      setEditingRuleId(null);
+    }
+    if (newRuleContent.trim()) {
+      const draftEntry: CustomRuleEntry = {
+        id: `rule_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+        title: newRuleTitle.trim() || '自定义规则',
+        content: newRuleContent.trim(),
+        enabled: true,
+        updatedAt: new Date().toISOString(),
+      };
+      nextList.push(draftEntry);
+      setNewRuleTitle('');
+      setNewRuleContent('');
+    }
+    await persistRules(
+      nextList,
+      `✅ 已永久保存 ${nextList.length} 条规则至当前存档与全局规则库（版本更新与双端同步均不会丢失）！`,
+      true,
+    );
+  };
+
+  const handleImportRulesIntoSave = async (incoming: CustomRuleEntry[], sourceLabel: string) => {
+    if (!currentSave || incoming.length === 0) return;
+    const merged = [...rules];
+    let added = 0;
+    for (const r of incoming) {
+      if (!r?.content?.trim()) continue;
+      const dup = merged.some(
+        x => x.id === r.id || (x.title.trim() === r.title.trim() && x.content.trim() === r.content.trim()),
+      );
+      if (!dup) {
+        merged.push({
+          ...r,
+          id: r.id || `rule_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+          enabled: r.enabled !== false,
+          updatedAt: r.updatedAt || new Date().toISOString(),
+        });
+        added++;
+      }
+    }
+    if (added === 0) {
+      showToast('当前存档已包含全部所选规则，无需重复导入。');
+      return;
+    }
+    await persistRules(merged, `已从${sourceLabel}恢复/导入 ${added} 条规则到当前存档！`, true);
+  };
+
+  const handleExportRulesJson = () => {
+    const payload = {
+      format: 'pokemon-rpg-custom-rules-v1',
+      exportedAt: new Date().toISOString(),
+      saveRules: rules,
+      libraryRules: rulesLibrary,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pokemon-rpg-rules-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('已导出自定义规则备份 JSON！');
   };
 
   if (!currentSave) return null;
@@ -1793,11 +1946,113 @@ export const CheatEngineModal: React.FC<CheatEngineModalProps> = ({ onClose }) =
                   background: 'rgba(251, 191, 36, 0.12)',
                   fontSize: 12.5,
                   lineHeight: 1.65,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
                 }}
               >
-                <strong style={{ color: 'var(--gold)' }}>👑 最高法则说明：</strong>
-                所有已启用的自定义规则拥有<strong>本局最高优先级，凌驾于世界书设定、原作常识与预设规则之上</strong>。每回合推进剧情时都会在上下文前部与末尾双重强注入，要求模型无条件严格遵守。规则随当前存档保存与双端同步。
+                <div>
+                  <strong style={{ color: 'var(--gold)' }}>👑 最高法则说明：</strong>
+                  所有已启用的自定义规则拥有<strong>本局最高优先级，凌驾于世界书设定、原作常识与预设规则之上</strong>。每回合推进剧情时都会在上下文前部与末尾双重强注入。保存后会自动写入当前存档、<strong>永久全局规则库（更新与双端同步均不会丢失）</strong>及本地防丢镜像。
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 6 }}>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      className="btn btn-gold"
+                      style={{ padding: '5px 12px', fontSize: 12, fontWeight: 800 }}
+                      disabled={busy}
+                      onClick={() => void handleSaveAllRulesNow()}
+                    >
+                      <Save size={13} /> 保存当前全部规则（同步至永久规则库）
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '5px 9px', fontSize: 11.5 }}
+                      onClick={handleExportRulesJson}
+                    >
+                      <Download size={12} /> 导出规则备份
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '5px 9px', fontSize: 11.5 }}
+                      onClick={() => ruleImportFileRef.current?.click()}
+                    >
+                      <Upload size={12} /> 导入规则 JSON
+                    </button>
+                    <input
+                      ref={ruleImportFileRef}
+                      type="file"
+                      accept=".json,application/json"
+                      style={{ display: 'none' }}
+                      onChange={async e => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        try {
+                          const parsed = JSON.parse(await file.text());
+                          const imported: CustomRuleEntry[] = Array.isArray(parsed)
+                            ? parsed
+                            : [
+                                ...(Array.isArray(parsed?.saveRules) ? parsed.saveRules : []),
+                                ...(Array.isArray(parsed?.libraryRules) ? parsed.libraryRules : []),
+                              ];
+                          await handleImportRulesIntoSave(imported, '规则备份文件');
+                        } catch (err: any) {
+                          showToast(`导入规则文件失败：${err?.message || err}`);
+                        }
+                      }}
+                    />
+                  </div>
+                  {lastSavedRuleAt && (
+                    <span style={{ fontSize: 11, color: 'var(--success)', fontWeight: 700 }}>
+                      ✅ 已保存于 {lastSavedRuleAt}
+                    </span>
+                  )}
+                </div>
               </div>
+
+              {/* One-click restore banner when current save rules are empty but backup exists */}
+              {rules.length === 0 && (mirroredRulesForSave.length > 0 || rulesLibrary.length > 0) && (
+                <div
+                  className="card"
+                  style={{
+                    padding: '9px 12px',
+                    borderColor: 'var(--accent)',
+                    background: 'rgba(59, 130, 246, 0.1)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 8,
+                    fontSize: 12,
+                  }}
+                >
+                  <span>
+                    ♻️ 检测到本地已保存的规则备份（
+                    {mirroredRulesForSave.length > 0
+                      ? `本档镜像 ${mirroredRulesForSave.length} 条`
+                      : `全局规则库 ${rulesLibrary.length} 条`}
+                    ），可一键恢复到当前存档！
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ padding: '4px 11px', fontSize: 12 }}
+                    disabled={busy}
+                    onClick={() =>
+                      void handleImportRulesIntoSave(
+                        mirroredRulesForSave.length > 0 ? mirroredRulesForSave : rulesLibrary,
+                        mirroredRulesForSave.length > 0 ? '本地防丢镜像' : '全局规则库',
+                      )
+                    }
+                  >
+                    <RotateCcw size={12} /> 一键恢复规则
+                  </button>
+                </div>
+              )}
 
               {/* Add rule composer */}
               <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -1999,6 +2254,126 @@ export const CheatEngineModal: React.FC<CheatEngineModalProps> = ({ onClose }) =
                   })}
                 </div>
               )}
+
+              {/* Persistent Global Saved Rules Library */}
+              <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+                  <strong style={{ fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                    <BookMarked size={14} color="var(--gold)" /> 全局已保存规则库 ({rulesLibrary.length}) · 跨存档永久保留
+                  </strong>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {rules.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '3px 9px', fontSize: 11.5 }}
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          try {
+                            const mergedLib = [...rulesLibrary];
+                            for (const r of rules) {
+                              const idx = mergedLib.findIndex(
+                                x => x.id === r.id || (x.title.trim() === r.title.trim() && x.content.trim() === r.content.trim()),
+                              );
+                              if (idx >= 0) mergedLib[idx] = r;
+                              else mergedLib.push(r);
+                            }
+                            const res = await api.saveCustomRulesLibrary(mergedLib);
+                            setRulesLibrary(res.rules);
+                            showToast(`已将当前存档的 ${rules.length} 条规则保存到全局永久规则库！`);
+                          } catch (err: any) {
+                            showToast(`保存全局规则库失败：${err?.message || err}`);
+                          } finally {
+                            setBusy(false);
+                          }
+                        }}
+                      >
+                        <Save size={11} /> 归档本档规则入库
+                      </button>
+                    )}
+                    {rulesLibrary.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ padding: '3px 9px', fontSize: 11.5 }}
+                        disabled={busy}
+                        onClick={() => void handleImportRulesIntoSave(rulesLibrary, '全局规则库')}
+                      >
+                        📥 全部导入当前存档
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {rulesLibrary.length === 0 ? (
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    添加或保存任意规则后，都会自动在此永久归档；以后换新开局、软件更新或双端同步后，随时可从这里一键载入。
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
+                    {rulesLibrary.map(lr => {
+                      const alreadyInSave = rules.some(
+                        x => x.id === lr.id || (x.title.trim() === lr.title.trim() && x.content.trim() === lr.content.trim()),
+                      );
+                      return (
+                        <div
+                          key={lr.id}
+                          style={{
+                            padding: '7px 10px',
+                            borderRadius: 'var(--radius-sm)',
+                            background: 'var(--bg-subtle)',
+                            border: '1px solid var(--border-color)',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'flex-start',
+                            gap: 8,
+                          }}
+                        >
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <div style={{ fontWeight: 800, fontSize: 12.5 }}>{lr.title}</div>
+                            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', whiteSpace: 'pre-wrap', marginTop: 2 }}>
+                              {lr.content}
+                            </div>
+                          </div>
+                          <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                            <button
+                              type="button"
+                              className={`btn ${alreadyInSave ? '' : 'btn-gold'}`}
+                              style={{ padding: '3px 8px', fontSize: 11 }}
+                              disabled={busy || alreadyInSave}
+                              onClick={() => void handleImportRulesIntoSave([lr], '全局规则库')}
+                            >
+                              {alreadyInSave ? '已在档内' : '载入本档'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '3px 6px', color: 'var(--danger)' }}
+                              disabled={busy}
+                              title="从全局规则库删除此条备份"
+                              onClick={async () => {
+                                setBusy(true);
+                                try {
+                                  const nextLib = rulesLibrary.filter(x => x.id !== lr.id);
+                                  const res = await api.saveCustomRulesLibrary(nextLib);
+                                  setRulesLibrary(res.rules);
+                                  showToast('已从全局规则库移除该条备份');
+                                } catch (err: any) {
+                                  showToast(`移除失败：${err?.message || err}`);
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </>
           )}
           </div>

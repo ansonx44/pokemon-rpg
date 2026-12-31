@@ -1988,6 +1988,30 @@ app.put('/api/saves/:id/cheat/trainer', (req, res) => {
   res.json({ save: updated });
 });
 
+app.get('/api/cheat/rules-library', (_req, res) => {
+  res.json({ rules: store.getCustomRulesLibrary() });
+});
+
+app.put('/api/cheat/rules-library', (req, res) => {
+  const rawRules = Array.isArray(req.body?.rules) ? req.body.rules : [];
+  const sanitized: CustomRuleEntry[] = [];
+  for (const r of rawRules) {
+    if (!r || typeof r !== 'object') continue;
+    const title = String(r.title || '').trim();
+    const content = String(r.content || '').trim();
+    if (!title && !content) continue;
+    sanitized.push({
+      id: String(r.id || '').trim() || `rule_${crypto.randomBytes(4).toString('hex')}`,
+      title: title || '自定义规则',
+      content,
+      enabled: r.enabled !== false,
+      updatedAt: String(r.updatedAt || '').trim() || new Date().toISOString(),
+    });
+  }
+  const saved = store.saveCustomRulesLibrary(sanitized);
+  res.json({ rules: saved });
+});
+
 app.put('/api/saves/:id/cheat/rules', (req, res) => {
   if (!store.getConfig().cheatMode) {
     return res.status(403).json({ error: '请先在「存档与档案」开启作弊模式后再使用规则修改器！' });
@@ -2012,7 +2036,12 @@ app.put('/api/saves/:id/cheat/rules', (req, res) => {
   }
   save.customRules = sanitized;
   const updated = store.writeSave(save);
-  res.json({ save: updated, rules: sanitized });
+  const syncToLibrary = req.body?.syncToLibrary !== false;
+  const library =
+    syncToLibrary && sanitized.length > 0
+      ? store.upsertCustomRulesLibrary(sanitized)
+      : store.getCustomRulesLibrary();
+  res.json({ save: updated, rules: sanitized, library });
 });
 
 // ---------- Non-Battle Move Loadout & TM Learning Endpoints ----------

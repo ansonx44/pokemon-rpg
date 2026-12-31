@@ -652,11 +652,18 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify(body),
     }),
-  cheatSaveRules: (saveId: string, rules: CustomRuleEntry[]) =>
-    req<{ save: GameSave; rules: CustomRuleEntry[] }>(
+  cheatSaveRules: (saveId: string, rules: CustomRuleEntry[], syncToLibrary = true) =>
+    req<{ save: GameSave; rules: CustomRuleEntry[]; library?: CustomRuleEntry[] }>(
       `/api/saves/${encodeURIComponent(saveId)}/cheat/rules`,
-      { method: 'PUT', body: JSON.stringify({ rules }) },
+      { method: 'PUT', body: JSON.stringify({ rules, syncToLibrary }) },
     ),
+  getCustomRulesLibrary: () =>
+    req<{ rules: CustomRuleEntry[] }>('/api/cheat/rules-library'),
+  saveCustomRulesLibrary: (rules: CustomRuleEntry[]) =>
+    req<{ rules: CustomRuleEntry[] }>('/api/cheat/rules-library', {
+      method: 'PUT',
+      body: JSON.stringify({ rules }),
+    }),
 
   // Pokedex Search & Encyclopedia APIs
   getPokedexMeta: () =>

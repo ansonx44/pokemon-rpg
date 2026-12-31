@@ -2477,7 +2477,8 @@ body {
 
 .region-map-spot {
   position: absolute;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(var(--pin-scale, 1));
+  transform-origin: center center;
   padding: 2px 6px;
   border-radius: 999px;
   border: 1px solid rgba(255, 255, 255, 0.45);
@@ -2493,7 +2494,7 @@ body {
 }
 .region-map-spot:hover,
 .region-map-spot.active {
-  transform: translate(-50%, -50%) scale(1.12);
+  transform: translate(-50%, -50%) scale(calc(var(--pin-scale, 1) * 1.18));
   border-color: #fbbf24;
   background: rgba(30, 58, 138, 0.95);
   z-index: 12;
@@ -2515,7 +2516,8 @@ body {
 
 .region-map-island {
   position: absolute;
-  transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%) scale(var(--pin-scale, 1));
+  transform-origin: center center;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -2536,13 +2538,14 @@ body {
   box-shadow: 0 0 14px rgba(251, 191, 36, 0.85);
 }
 .region-map-island:hover {
-  transform: translate(-50%, -50%) scale(1.08);
+  transform: translate(-50%, -50%) scale(calc(var(--pin-scale, 1) * 1.12));
   z-index: 15;
 }
 
 .region-map-player-pin {
   position: absolute;
-  transform: translate(-50%, -100%);
+  transform: translate(-50%, -100%) scale(var(--pin-scale, 1));
+  transform-origin: bottom center;
   display: flex;
   flex-direction: column;
   align-items: center;

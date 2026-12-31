@@ -227,6 +227,9 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
   const [showSpots, setShowSpots] = useState(true);
   const [catFilter, setCatFilter] = useState({ town: true, road: false, special: false });
   const [labelSize, setLabelSize] = useState(11);
+  const [stageWidth, setStageWidth] = useState<number>(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1024,
+  );
   const [selectedSpot, setSelectedSpot] = useState<MapSpot | null>(null);
   const [selectedSpecialStage, setSelectedSpecialStage] = useState<SpecialStageShortcut | null>(null);
   const [specialStagesOpen, setSpecialStagesOpen] = useState(() =>
@@ -285,6 +288,42 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
   );
 
   const { scale, tx, ty } = viewTransform;
+
+  // Track rendered map viewport width so mobile labels shrink accurately (>=66% smaller on phones!)
+  useEffect(() => {
+    const updateWidth = () => {
+      const w = imgRef.current?.clientWidth || viewportRef.current?.clientWidth || window.innerWidth;
+      if (w > 0) setStageWidth(w);
+    };
+    updateWidth();
+    window.addEventListener('resize', updateWidth);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined' && viewportRef.current) {
+      ro = new ResizeObserver(updateWidth);
+      ro.observe(viewportRef.current);
+    }
+    return () => {
+      window.removeEventListener('resize', updateWidth);
+      ro?.disconnect();
+    };
+  }, [activeRegion, subIslandIdx]);
+
+  // Compute responsive pin scale factor:
+  // On narrow mobile screens (< 680px), shrink map markers to ~0.32x (>= 66% smaller than desktop!)
+  // Uses CSS transform scale(--pin-scale) to bypass Android WebView minimum font-size clamping!
+  const isCompactMapScreen = stageWidth < 680;
+  const responsiveBasePinScale = isCompactMapScreen
+    ? Math.max(0.28, Math.min(0.33, stageWidth / 1120))
+    : stageWidth < 920
+      ? Math.max(0.55, Math.min(0.85, stageWidth / 1020))
+      : 1;
+  // Gentle inverse zoom compensation so pinching to 2x~4x reveals readable spacing instead of giant pills
+  const effectivePinScale = Number(
+    Math.max(
+      0.22,
+      Math.min(1.6, (responsiveBasePinScale * (labelSize / 11)) / Math.pow(Math.max(1, scale), 0.45)),
+    ).toFixed(3),
+  );
 
   const curRegionRaw = currentSave?.state.environment.region || '';
   const curLocationRaw = currentSave?.state.environment.location || '';
@@ -810,7 +849,7 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
                   字号
                   <input
                     type="range"
-                    min={8}
+                    min={5}
                     max={18}
                     value={labelSize}
                     onChange={e => setLabelSize(Number(e.target.value))}
@@ -871,7 +910,11 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
                 className="region-map-img"
                 style={{ maxHeight: compact ? 'min(50vh, 420px)' : 'min(58vh, 540px)' }}
                 draggable={false}
-                onLoad={() => applyTransform(transformRef.current.scale, transformRef.current.tx, transformRef.current.ty)}
+                onLoad={() => {
+                  const w = imgRef.current?.clientWidth || viewportRef.current?.clientWidth;
+                  if (w && w > 0) setStageWidth(w);
+                  applyTransform(transformRef.current.scale, transformRef.current.tx, transformRef.current.ty);
+                }}
                 onError={() => {
                   if (!imgFallback) setImgFallback(true);
                 }}
@@ -889,7 +932,14 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
                     key={is.name}
                     type="button"
                     className={`region-map-island ${isHere ? 'here' : ''}`}
-                    style={{ left: `${is.x}%`, top: `${is.y}%`, fontSize: `${Math.max(10, labelSize)}px` }}
+                    style={
+                      {
+                        left: `${is.x}%`,
+                        top: `${is.y}%`,
+                        fontSize: '11px',
+                        '--pin-scale': effectivePinScale,
+                      } as React.CSSProperties
+                    }
                     title={is.img ? `点击进入 ${is.name} 子地图` : `${is.name}（点击规划前往）`}
                     onClick={e => {
                       e.stopPropagation();
@@ -919,7 +969,14 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
                   key={`${sp.cat}_${sp.name}_${sp.x}_${sp.y}`}
                   type="button"
                   className={`region-map-spot cat-${sp.cat} ${selectedSpot?.name === sp.name ? 'active' : ''}`}
-                  style={{ left: `${sp.x}%`, top: `${sp.y}%`, fontSize: `${labelSize}px` }}
+                  style={
+                    {
+                      left: `${sp.x}%`,
+                      top: `${sp.y}%`,
+                      fontSize: '11px',
+                      '--pin-scale': effectivePinScale,
+                    } as React.CSSProperties
+                  }
                   onClick={e => {
                     e.stopPropagation();
                     setSelectedSpot(sp);
@@ -938,13 +995,16 @@ export const RegionMapViewer: React.FC<RegionMapViewerProps> = ({ compact = fals
                 : detectedPlayerLocation.islandIdx === -1) && (
                 <div
                   className="region-map-player-pin"
-                  style={{
-                    left: `${detectedPlayerLocation.spot.x}%`,
-                    top: `${detectedPlayerLocation.spot.y}%`,
-                  }}
+                  style={
+                    {
+                      left: `${detectedPlayerLocation.spot.x}%`,
+                      top: `${detectedPlayerLocation.spot.y}%`,
+                      '--pin-scale': Number(Math.min(1.3, effectivePinScale * 1.08).toFixed(3)),
+                    } as React.CSSProperties
+                  }
                   title={`当前位置：${detectedPlayerLocation.spot.name}`}
                 >
-                  <div className="region-map-pin-label" style={{ fontSize: `${Math.max(11, labelSize + 1)}px` }}>
+                  <div className="region-map-pin-label" style={{ fontSize: '12px' }}>
                     📍 {detectedPlayerLocation.spot.name}
                   </div>
                   <span className="region-map-pin-dot" />

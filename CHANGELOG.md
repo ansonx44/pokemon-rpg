@@ -1,8 +1,18 @@
 # 更新日志（Changelog）
 
-本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.8.2` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
+本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.8.3` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
 
 ---
+
+## [v1.8.3](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.8.3) - 2026-12-31
+
+- **作弊器「规则修改器」永久保存机制与防丢重构**：
+  - 新增独立的全局永久规则库（`data/custom_rules.json`，Android 离线端持久化至 IndexedDB，版本更新绝不重置），并增加显式的 **「💾 保存当前全部规则（同步至永久规则库）」** 按钮、未提交草稿自动暂存、本地防丢镜像一键恢复以及 **规则 JSON 导出/导入**；
+  - 规则修改器底部新增「📚 全局已保存规则库」，支持跨存档一键载入单条或全部规则；
+  - 双端同步（`sync-service.ts`）合并存档时自动按 `id` 合并保留双方 `customRules`（绝不再出现新进度存档覆盖旧进度存档时把自定义规则一起刷掉的问题），并同步携带全局规则库。
+- **修复手机端交互地图标识过大、互相挤压重叠的问题**：
+  - 地图城镇、道路、特殊地点、子岛屿入口及玩家定位标签改为基于容器宽度的 CSS `transform: scale(--pin-scale)` 等比缩放（绕过 Android WebView 最小字号强撑限制），手机窄屏下默认缩小 **67%–71%**（满足至少缩小 66%），彻底不再挤成一团；
+  - 捏合/按钮放大地图时加入温和逆缩放补偿，放大查看局部区域时标签清晰易点且不膨胀遮挡画面，字号滑杆下限同步拓宽至 `5~18`。
 
 ## [v1.8.2](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.8.2) - 2026-12-31
 

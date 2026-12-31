@@ -6,6 +6,7 @@ import type {
   AiProviderType,
   AppLanguage,
   BattleAiMode,
+  CustomRuleEntry,
   CustomUiConfig,
   CustomUiSavedSlot,
   GameSave,
@@ -53,6 +54,7 @@ export const ILLUSTRATIONS_DIR = path.join(DATA_DIR, 'illustrations');
 export const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 export const USER_PERSONAS_PATH = path.join(DATA_DIR, 'user_personas.json');
 export const WORLDBOOK_OVERRIDES_PATH = path.join(DATA_DIR, 'worldbook_overrides.json');
+export const CUSTOM_RULES_LIB_PATH = path.join(DATA_DIR, 'custom_rules.json');
 
 export interface WorldbookUserOverride {
   enabled?: boolean;
@@ -877,6 +879,49 @@ class DataStore {
       fs.unlinkSync(WORLDBOOK_OVERRIDES_PATH);
     }
     return empty;
+  }
+
+  getCustomRulesLibrary(): CustomRuleEntry[] {
+    const raw = readJson<CustomRuleEntry[]>(CUSTOM_RULES_LIB_PATH, []);
+    if (!Array.isArray(raw)) return [];
+    return raw.filter(r => r && typeof r === 'object' && (r.title || r.content));
+  }
+
+  saveCustomRulesLibrary(rules: CustomRuleEntry[]): CustomRuleEntry[] {
+    const clean = (Array.isArray(rules) ? rules : []).filter(
+      r => r && typeof r === 'object' && (String(r.title || '').trim() || String(r.content || '').trim()),
+    );
+    fs.mkdirSync(path.dirname(CUSTOM_RULES_LIB_PATH), { recursive: true });
+    fs.writeFileSync(CUSTOM_RULES_LIB_PATH, JSON.stringify(clean, null, 2), 'utf-8');
+    return clean;
+  }
+
+  upsertCustomRulesLibrary(incoming: CustomRuleEntry[]): CustomRuleEntry[] {
+    const existing = this.getCustomRulesLibrary();
+    const map = new Map<string, CustomRuleEntry>();
+    for (const r of existing) {
+      map.set(r.id, r);
+    }
+    for (const r of incoming) {
+      if (!r || !r.id || (!r.title?.trim() && !r.content?.trim())) continue;
+      const prev = map.get(r.id);
+      if (!prev) {
+        // Also avoid duplicating identical title+content under a different id
+        const sameText = Array.from(map.values()).find(
+          x => x.title.trim() === r.title.trim() && x.content.trim() === r.content.trim(),
+        );
+        if (sameText) {
+          map.set(sameText.id, { ...sameText, ...r, id: sameText.id });
+        } else {
+          map.set(r.id, r);
+        }
+      } else {
+        const prevTs = Date.parse(prev.updatedAt || '') || 0;
+        const nextTs = Date.parse(r.updatedAt || '') || 0;
+        map.set(r.id, nextTs >= prevTs ? r : prev);
+      }
+    }
+    return this.saveCustomRulesLibrary(Array.from(map.values()));
   }
 }
 

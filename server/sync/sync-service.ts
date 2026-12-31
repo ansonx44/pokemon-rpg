@@ -181,6 +181,7 @@ export function exportSyncBundle(rawOpts?: Partial<SyncExportOptions>): SyncBund
       if (full) saves.push(full);
     }
     bundle.saves = saves;
+    bundle.customRulesLibrary = store.getCustomRulesLibrary();
   }
 
   if (options.includePersonas) {
@@ -420,19 +421,47 @@ export function mergeSyncBundle(
     illustrations: emptyModuleCount(),
   };
 
-  // 1. Saves
+  // 1. Saves (always preserve non-empty customRules from both sides when merging!)
+  const mergeRuleArrays = (
+    primary?: GameSave['customRules'],
+    secondary?: GameSave['customRules'],
+  ): GameSave['customRules'] => {
+    const pArr = Array.isArray(primary) ? primary : [];
+    const sArr = Array.isArray(secondary) ? secondary : [];
+    if (pArr.length === 0 && sArr.length === 0) return primary;
+    if (pArr.length === 0) return sArr;
+    if (sArr.length === 0) return pArr;
+    const byId = new Map<string, NonNullable<GameSave['customRules']>[number]>();
+    for (const r of sArr) if (r?.id) byId.set(r.id, r);
+    for (const r of pArr) {
+      if (!r?.id) continue;
+      const old = byId.get(r.id);
+      if (!old || parseTs(r.updatedAt) >= parseTs(old.updatedAt)) {
+        byId.set(r.id, r);
+      }
+    }
+    return Array.from(byId.values());
+  };
+
   if (applyOpts.includeSaves !== false && Array.isArray(bundle.saves)) {
     for (const inc of bundle.saves) {
       if (!inc || !inc.id || !inc.state) continue;
       const loc = store.getSave(inc.id);
       if (!loc) {
         store.writeSave(inc, { preserveUpdatedAt: true });
+        if (Array.isArray(inc.customRules) && inc.customRules.length > 0) {
+          store.upsertCustomRulesLibrary(inc.customRules);
+        }
         modules.saves.added++;
         continue;
       }
       if (strategy === 'overwrite_local') {
         backupSaveBeforeOverwrite(loc);
-        store.writeSave(inc, { preserveUpdatedAt: true });
+        const mergedSave: GameSave = {
+          ...inc,
+          customRules: mergeRuleArrays(inc.customRules, loc.customRules),
+        };
+        store.writeSave(mergedSave, { preserveUpdatedAt: true });
         modules.saves.updated++;
         continue;
       }
@@ -456,17 +485,39 @@ export function mergeSyncBundle(
           },
           { preserveUpdatedAt: true },
         );
-        store.writeSave({ ...newer, id: inc.id }, { preserveUpdatedAt: true });
+        store.writeSave(
+          {
+            ...newer,
+            id: inc.id,
+            customRules: mergeRuleArrays(newer.customRules, older.customRules),
+          },
+          { preserveUpdatedAt: true },
+        );
         modules.saves.updated++;
         modules.saves.conflictCopies++;
       } else if (cmp > 0) {
         backupSaveBeforeOverwrite(loc);
-        store.writeSave(inc, { preserveUpdatedAt: true });
+        store.writeSave(
+          {
+            ...inc,
+            customRules: mergeRuleArrays(inc.customRules, loc.customRules),
+          },
+          { preserveUpdatedAt: true },
+        );
         modules.saves.updated++;
       } else {
+        // Local kept, but still merge any new customRules added on incoming side
+        const mergedRules = mergeRuleArrays(loc.customRules, inc.customRules);
+        if ((mergedRules?.length || 0) > (loc.customRules?.length || 0)) {
+          store.writeSave({ ...loc, customRules: mergedRules }, { preserveUpdatedAt: true });
+        }
         modules.saves.keptLocal++;
       }
     }
+  }
+
+  if (applyOpts.includeSaves !== false && Array.isArray(bundle.customRulesLibrary) && bundle.customRulesLibrary.length > 0) {
+    store.upsertCustomRulesLibrary(bundle.customRulesLibrary);
   }
 
   // 2. Personas
