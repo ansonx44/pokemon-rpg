@@ -1,8 +1,18 @@
 # 更新日志（Changelog）
 
-本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.9.0` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
+本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.9.1` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
 
 ---
+
+## [v1.9.1](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.9.1) - 2027-01-01
+
+- **修复剧情顶栏日期与地区重复拼接的问题（如「旅途第 1 天 旅途第 2 天 12:15」及「神奥地区 · 神奥地区 · 百代市…」）**：
+  - 新增前后端共用的 `normalizeEnvironmentFields` / `formatEnvDateTimeDisplay` / `formatEnvRegionLocationDisplay` 清洗工具；
+  - 后端 `applyStatePatch` 写入状态时，若 AI 在 `time` 中自带日期前缀（如 `旅途第 2 天 12:15`），会自动同步推进 `date` 并剥除 `time` 中的重复日期；若 `location` 头部已带当前地区名，也会自动去重；前端展示层同时做实时去重，老存档打开即可立刻恢复干净显示。
+- **修复手机端「📖 阅读」增强选项弹窗飞出屏幕右侧被截断的问题**：
+  - 将阅读增强面板重构为带半透明遮罩的全屏居中弹层（`.reading-prefs-backdrop` + `.reading-prefs-dialog`），无论在手机竖屏还是桌面端、常规模式还是沉浸模式，点击始终完整居中展开，点空白遮罩即可关闭。
+- **重构移动端真正的「📖 沉浸阅读模式」**：
+  - 手机端开启沉浸模式后，自动隐藏最顶层 App 顶栏（`.topbar`）、臃肿的 4 行剧情工具栏（`.story-toolbar`）以及底部固定导航栏（`.mobile-bottom-nav`），替换为仅 36px 的极简单行悬浮沉浸顶条（保留地点/地图、字号 `A-/A+`、阅读、队伍抽屉与一键「✕ 退出沉浸」），并收紧多余边距，手机正文可视阅读面积提升约 70%，真正实现全屏电子书级阅读体验。
 
 ## [v1.9.0](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.9.0) - 2026-12-31
 

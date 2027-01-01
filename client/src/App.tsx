@@ -157,10 +157,11 @@ export const App: React.FC = () => {
 
   const mainAiReady = isAiProviderConfigured(config.ai);
   const showStartupAiModal = !loading && !mainAiReady && !aiPromptDismissed && tab !== 'settings' && tab !== 'ui';
+  const isImmersiveStory = tab === 'story' && Boolean(config.readingPrefs?.immersiveMode);
 
   return (
     <div
-      className="app-shell"
+      className={`app-shell ${isImmersiveStory ? 'is-immersive-story' : ''}`}
       data-theme={themeDef.id}
       data-era={ui.era}
       data-topbar-family={ui.topbarFamily}

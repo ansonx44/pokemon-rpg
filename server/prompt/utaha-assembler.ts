@@ -47,6 +47,7 @@ import { collectAssistantTurnRecords, resolveLastCoveredAssistantTurn } from './
 import { autoEvolvePartyFromStoryIfMatched, evolvePokemonInstance } from '../pokemon/evolution-service';
 import type { ChatMessage } from '../ai/providers';
 import { estimatePromptTokens } from '../ai/diagnostics';
+import { normalizeEnvironmentFields } from '../../shared/prose-polish';
 import { sanitizePromptForStandalone } from './preset-manager';
 import { StMacroContext } from './macro-eval';
 import { buildPhoneStoryContextBlock } from '../phone/phone-service';
@@ -2388,6 +2389,7 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
   if (patch.date) next.environment.date = patch.date;
   if (patch.time) next.environment.time = patch.time;
   if (patch.weather) next.environment.weather = patch.weather;
+  next.environment = normalizeEnvironmentFields(next.environment);
   if (typeof patch.moneyDelta === 'number') {
     next.trainer.money = Math.max(0, next.trainer.money + Math.round(patch.moneyDelta));
   }

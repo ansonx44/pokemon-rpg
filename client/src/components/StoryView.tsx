@@ -79,7 +79,11 @@ import { useStoryStreamStore } from '../storyStreamStore';
 import { PokemonSprite } from './PokemonSprite';
 import { UtahaEventProgressCard, UtahaOptionsCard, UtahaProofreadCard, UtahaSpecialStatusCard } from './UtahaWidgets';
 import { StoryProseBlockView, splitProseToLogicalBlocks } from './StoryProseBlocks';
-import { polishStoryProse } from '@shared/prose-polish';
+import {
+  formatEnvDateTimeDisplay,
+  formatEnvRegionLocationDisplay,
+  polishStoryProse,
+} from '@shared/prose-polish';
 import { buildSpeakerRegistry } from '../utils/speakerAvatars';
 import {
   ALL_HONOR_MEDALS,
@@ -1514,10 +1518,90 @@ export const StoryView: React.FC = () => {
     return { timePhase, dialIcon, weatherIcon, biome };
   })();
 
+  const formattedRegionLocation = formatEnvRegionLocationDisplay(
+    state.environment.region,
+    state.environment.location,
+  );
+  const formattedDateTime = formatEnvDateTimeDisplay(state.environment.date, state.environment.time);
+
   return (
     <div className={`story-layout ${readingPrefs.immersiveMode ? 'is-immersive' : ''}`}>
       {/* LEFT: Main Story Feed & Composer */}
       <div className="story-column">
+        {readingPrefs.immersiveMode ? (
+          <div className="story-immersive-bar">
+            <button
+              type="button"
+              className="story-immersive-loc"
+              title="点击查看交互地图"
+              onClick={() => setMapModalOpen(true)}
+            >
+              <span>{sceneMeta.dialIcon}</span>
+              <span className="story-immersive-loc-text">{formattedRegionLocation}</span>
+              {formattedDateTime && <span className="story-immersive-time">· {formattedDateTime}</span>}
+            </button>
+            <div className="story-immersive-actions">
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '2px 7px', fontSize: 11, fontWeight: 800 }}
+                disabled={storyFontSize <= MIN_STORY_FONT_SIZE}
+                onClick={() => {
+                  sfx.play('click');
+                  void setStoryFontSize(storyFontSize - 1);
+                }}
+              >
+                A-
+              </button>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '2px 7px', fontSize: 11, fontWeight: 800 }}
+                disabled={storyFontSize >= MAX_STORY_FONT_SIZE}
+                onClick={() => {
+                  sfx.play('click');
+                  void setStoryFontSize(storyFontSize + 1);
+                }}
+              >
+                A+
+              </button>
+              <button
+                type="button"
+                className={`btn ${readingMenuOpen ? 'btn-primary' : ''}`}
+                style={{ padding: '3px 8px', fontSize: 11.5 }}
+                onClick={() => {
+                  sfx.play('click');
+                  setReadingMenuOpen(v => !v);
+                }}
+              >
+                <BookOpen size={11} /> 阅读
+              </button>
+              <button
+                type="button"
+                className="btn mobile-hud-toggle-btn"
+                style={{ padding: '3px 8px', fontSize: 11.5 }}
+                onClick={() => {
+                  sfx.play('click');
+                  setMobileHudOpen(true);
+                }}
+              >
+                <Backpack size={11} /> {state.party.length}/6
+              </button>
+              <button
+                type="button"
+                className="btn btn-gold"
+                style={{ padding: '3px 9px', fontSize: 11.5, fontWeight: 800 }}
+                title="退出沉浸阅读并恢复完整工具栏与导航"
+                onClick={() => {
+                  sfx.play('click');
+                  void updateReadingPrefs({ immersiveMode: false });
+                }}
+              >
+                ✕ 退出沉浸
+              </button>
+            </div>
+          </div>
+        ) : (
         <div className="story-toolbar">
           <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <button
@@ -1527,7 +1611,7 @@ export const StoryView: React.FC = () => {
               title="点击打开当前地区高清交互地图，查看周边城镇/道路/特殊地点"
               onClick={() => setMapModalOpen(true)}
             >
-              <MapPin size={12} color="var(--accent)" /> {state.environment.region} · {state.environment.location}
+              <MapPin size={12} color="var(--accent)" /> {formattedRegionLocation}
               <span style={{ opacity: 0.72, fontSize: 11, marginLeft: 3 }}>🗺️ 地图</span>
             </button>
             <button
@@ -1587,14 +1671,14 @@ export const StoryView: React.FC = () => {
             )}
             <span
               className={`dusk-dial-pill phase-${sceneMeta.timePhase}`}
-              title={`当前旅途时间与气象：${state.environment.date} ${state.environment.time} · ${state.environment.weather}`}
+              title={`当前旅途时间与气象：${formattedDateTime} · ${state.environment.weather}`}
             >
               <span className="dusk-dial-orb">{sceneMeta.dialIcon}</span>
-              <span>{state.environment.date} {state.environment.time}</span>
+              <span>{formattedDateTime || '旅途第 1 天'}</span>
               <span className="dusk-dial-sep">·</span>
               <span>{sceneMeta.weatherIcon} {state.environment.weather}</span>
             </span>
-            <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
               <button
                 type="button"
                 className={`btn ${readingMenuOpen ? 'btn-primary' : ''}`}
@@ -1611,79 +1695,14 @@ export const StoryView: React.FC = () => {
                 type="button"
                 className={`btn ${readingPrefs.immersiveMode ? 'btn-gold' : ''}`}
                 style={{ padding: '4px 9px', fontSize: 12 }}
-                title={readingPrefs.immersiveMode ? '退出沉浸阅读并恢复右侧状态栏' : '沉浸阅读模式：收起右侧栏，宽幅舒适看书'}
+                title="沉浸阅读模式：手机隐藏上下导航与多行工具栏全屏阅读，电脑隐藏右侧栏居中看书"
                 onClick={() => {
                   sfx.play('click');
-                  void updateReadingPrefs({ immersiveMode: !readingPrefs.immersiveMode });
+                  void updateReadingPrefs({ immersiveMode: true });
                 }}
               >
-                {readingPrefs.immersiveMode ? '退出沉浸' : '沉浸'}
+                沉浸
               </button>
-              {readingMenuOpen && (
-                <div className="reading-prefs-popover card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                    <strong style={{ fontSize: 12.5 }}>📖 剧情阅读增强（纯本地 0 Token）</strong>
-                    <button type="button" className="btn" style={{ padding: '1px 6px', fontSize: 11 }} onClick={() => setReadingMenuOpen(false)}>
-                      ✕
-                    </button>
-                  </div>
-                  <label className="reading-pref-row">
-                    <input
-                      type="checkbox"
-                      checked={readingPrefs.enableDialogueCards}
-                      onChange={e => void updateReadingPrefs({ enableDialogueCards: e.target.checked })}
-                    />
-                    <span>
-                      <strong>💬 角色对话独立卡片 + NPC/宝可梦头像</strong>
-                      <small>自动摘出角色与宝可梦台词，配官方训练家/队伍立绘头像</small>
-                    </span>
-                  </label>
-                  <label className="reading-pref-row">
-                    <input
-                      type="checkbox"
-                      checked={readingPrefs.enableAiPolish}
-                      onChange={e => void updateReadingPrefs({ enableAiPolish: e.target.checked })}
-                    />
-                    <span>
-                      <strong>✨ 本地去 AI 味 / 去翻译腔润色</strong>
-                      <small>仅作用于旁白展示（不改角色台词，不篡改存档原稿）</small>
-                    </span>
-                  </label>
-                  <label className="reading-pref-row">
-                    <input
-                      type="checkbox"
-                      checked={readingPrefs.stripNumericLeaks}
-                      onChange={e => void updateReadingPrefs({ stripNumericLeaks: e.target.checked })}
-                    />
-                    <span>
-                      <strong>🧹 隐藏正文孤立数值账本句</strong>
-                      <small>自动折叠正文里偶发的「好感度+5」类独立数值流水句</small>
-                    </span>
-                  </label>
-                  <label className="reading-pref-row">
-                    <input
-                      type="checkbox"
-                      checked={readingPrefs.enableSceneBackdrop}
-                      onChange={e => void updateReadingPrefs({ enableSceneBackdrop: e.target.checked })}
-                    />
-                    <span>
-                      <strong>🌄 3 层动态生态与昼夜氛围背景</strong>
-                      <small>按洞窟/森林/海滨/城镇与昼夜自动切换纯 CSS 轻量光晕</small>
-                    </span>
-                  </label>
-                  <label className="reading-pref-row">
-                    <input
-                      type="checkbox"
-                      checked={readingPrefs.immersiveMode}
-                      onChange={e => void updateReadingPrefs({ immersiveMode: e.target.checked })}
-                    />
-                    <span>
-                      <strong>📚 沉浸书卷模式（隐藏右侧 HUD）</strong>
-                      <small>收起右侧状态栏，居中展开最佳阅读行宽</small>
-                    </span>
-                  </label>
-                </div>
-              )}
             </div>
             {bgmPlayerEnabled && (
               <button
@@ -1775,6 +1794,79 @@ export const StoryView: React.FC = () => {
             </div>
           )}
         </div>
+        )}
+
+        {/* Centered Reading Enhancement Dialog (Never clips off screen on mobile or desktop) */}
+        {readingMenuOpen && (
+          <div className="reading-prefs-backdrop" onClick={() => setReadingMenuOpen(false)}>
+            <div className="reading-prefs-dialog card" onClick={e => e.stopPropagation()}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6 }}>
+                <strong style={{ fontSize: 13.5 }}>📖 剧情阅读增强（纯本地 0 Token）</strong>
+                <button type="button" className="btn" style={{ padding: '2px 8px', fontSize: 12 }} onClick={() => setReadingMenuOpen(false)}>
+                  ✕
+                </button>
+              </div>
+              <label className="reading-pref-row">
+                <input
+                  type="checkbox"
+                  checked={readingPrefs.enableDialogueCards}
+                  onChange={e => void updateReadingPrefs({ enableDialogueCards: e.target.checked })}
+                />
+                <span>
+                  <strong>💬 角色对话独立卡片 + NPC/宝可梦头像</strong>
+                  <small>自动摘出角色与宝可梦台词，配官方训练家 / 队伍立绘头像</small>
+                </span>
+              </label>
+              <label className="reading-pref-row">
+                <input
+                  type="checkbox"
+                  checked={readingPrefs.enableAiPolish}
+                  onChange={e => void updateReadingPrefs({ enableAiPolish: e.target.checked })}
+                />
+                <span>
+                  <strong>✨ 本地去 AI 味 / 去翻译腔润色</strong>
+                  <small>仅作用于旁白展示（严守角色台词一字不改，不篡改存档原稿）</small>
+                </span>
+              </label>
+              <label className="reading-pref-row">
+                <input
+                  type="checkbox"
+                  checked={readingPrefs.stripNumericLeaks}
+                  onChange={e => void updateReadingPrefs({ stripNumericLeaks: e.target.checked })}
+                />
+                <span>
+                  <strong>🧹 隐藏正文孤立数值账本句</strong>
+                  <small>自动折叠正文里偶发的「好感度+5」类独立数值流水句</small>
+                </span>
+              </label>
+              <label className="reading-pref-row">
+                <input
+                  type="checkbox"
+                  checked={readingPrefs.enableSceneBackdrop}
+                  onChange={e => void updateReadingPrefs({ enableSceneBackdrop: e.target.checked })}
+                />
+                <span>
+                  <strong>🌄 3 层动态生态与昼夜氛围背景</strong>
+                  <small>按洞窟/森林/海滨/城镇与昼夜自动切换纯 CSS 轻量光晕</small>
+                </span>
+              </label>
+              <label className="reading-pref-row">
+                <input
+                  type="checkbox"
+                  checked={readingPrefs.immersiveMode}
+                  onChange={e => {
+                    void updateReadingPrefs({ immersiveMode: e.target.checked });
+                    setReadingMenuOpen(false);
+                  }}
+                />
+                <span>
+                  <strong>📚 沉浸阅读模式（全屏专注看小说）</strong>
+                  <small>手机端自动收起顶部栏、4 行工具栏与底部导航；电脑端隐藏右侧栏并居中书卷排版</small>
+                </span>
+              </label>
+            </div>
+          </div>
+        )}
 
         {/* Pending battle summary ready to feed back to AI */}
         {currentSave.lastBattleSummary && (() => {
@@ -1949,7 +2041,7 @@ export const StoryView: React.FC = () => {
             <div className="card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 10 }}>
               <strong style={{ fontSize: 15 }}>✦ 开局档案已就绪：{currentSave.name}</strong>
               <div style={{ fontSize: 13, color: 'var(--text-secondary)' }}>
-                {state.trainer.name}（{state.trainer.identity}）位于 <strong>{state.environment.region} · {state.environment.location}</strong>。
+                {state.trainer.name}（{state.trainer.identity}）位于 <strong>{formattedRegionLocation}</strong>。
               </div>
               {currentSave.openingConfig?.openingPromptText && (
                 <div>

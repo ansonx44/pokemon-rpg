@@ -259,3 +259,90 @@ export function polishStoryProse(rawProse: string, opts?: ProsePolishOptions): P
     numericLeaksRemoved,
   };
 }
+
+const DAY_PREFIX_RE = /(?:旅途\s*)?第\s*[0-9一二三四五六七八九十百两]+\s*天|Day\s*\d+|\d{1,2}\s*月\s*\d{1,2}\s*日/giu;
+
+/**
+ * Normalizes environment date/time and region/location fields so redundant prefixes
+ * like "旅途第 1 天 旅途第 2 天 12:15" or "神奥地区 · 神奥地区 · 百代市" never occur.
+ */
+export function normalizeEnvironmentFields<
+  T extends { region: string; location: string; date: string; time: string; weather?: string },
+>(env: T): T {
+  let region = String(env.region || '').trim();
+  let location = String(env.location || '').trim();
+  let date = String(env.date || '').trim();
+  let time = String(env.time || '').trim();
+
+  // 1. Deduplicate repeated region prefix inside location (e.g. "神奥地区 · 神奥地区 · 百代市")
+  if (region && location) {
+    const regionShort = region.replace(/地区$/u, '').trim();
+    const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const prefixRe = new RegExp(
+      `^(?:${esc(region)}${regionShort && regionShort !== region ? `|${esc(regionShort)}(?:地区)?` : ''})\\s*[·•\\-—/\\s]+`,
+      'u',
+    );
+    while (prefixRe.test(location)) {
+      const stripped = location.replace(prefixRe, '').trim();
+      if (!stripped || stripped === location) break;
+      location = stripped;
+    }
+  }
+
+  // 2. If `time` embeds a date token (e.g. "旅途第 2 天 12:15"), promote the latest date to `date` and strip it from `time`
+  const timeDateMatches = time.match(DAY_PREFIX_RE);
+  if (timeDateMatches && timeDateMatches.length > 0) {
+    const latestFromTime = timeDateMatches[timeDateMatches.length - 1].replace(/\s+/g, ' ').trim();
+    if (latestFromTime) {
+      date = latestFromTime;
+    }
+    time = time
+      .replace(DAY_PREFIX_RE, ' ')
+      .replace(/^[\s·•\-—,/，、:：]+/, '')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+  }
+
+  // 3. Deduplicate repeated date tokens inside `date` itself (e.g. "旅途第 1 天 旅途第 2 天")
+  const dateMatches = date.match(DAY_PREFIX_RE);
+  if (dateMatches && dateMatches.length > 1) {
+    date = dateMatches[dateMatches.length - 1].replace(/\s+/g, ' ').trim();
+  }
+
+  // 4. If `time` still begins with exact `date`, strip it
+  if (date && time && time.startsWith(date)) {
+    time = time
+      .slice(date.length)
+      .replace(/^[\s·•\-—,/，、]+/, '')
+      .trim();
+  }
+
+  return {
+    ...env,
+    region,
+    location,
+    date,
+    time,
+  };
+}
+
+export function formatEnvDateTimeDisplay(date?: string, time?: string): string {
+  const norm = normalizeEnvironmentFields({
+    region: '',
+    location: '',
+    date: date || '',
+    time: time || '',
+  });
+  return [norm.date, norm.time].filter(Boolean).join(' ').trim();
+}
+
+export function formatEnvRegionLocationDisplay(region?: string, location?: string): string {
+  const norm = normalizeEnvironmentFields({
+    region: region || '',
+    location: location || '',
+    date: '',
+    time: '',
+  });
+  if (norm.region && norm.location) return `${norm.region} · ${norm.location}`;
+  return norm.location || norm.region || '未知地点';
+}
