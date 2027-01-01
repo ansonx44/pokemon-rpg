@@ -355,6 +355,19 @@ export const api = {
       body: JSON.stringify({ personaId }),
     }),
 
+  // Global Custom Character / NPC Avatars
+  getCustomAvatars: () => req<{ avatars: Record<string, string> }>('/api/custom-avatars'),
+  saveCustomAvatar: (name: string, dataUrl: string) =>
+    req<{ ok: boolean; avatars: Record<string, string> }>('/api/custom-avatars', {
+      method: 'PUT',
+      body: JSON.stringify({ name, dataUrl }),
+    }),
+  deleteCustomAvatar: (name: string) =>
+    req<{ ok: boolean; avatars: Record<string, string> }>(
+      `/api/custom-avatars/${encodeURIComponent(name)}`,
+      { method: 'DELETE' },
+    ),
+
   // Card Unlocked Aura Roster Switching
   setActiveAura: (saveId: string, auraId: string) =>
     req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/aura/active`, {

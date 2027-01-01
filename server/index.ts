@@ -1387,6 +1387,27 @@ app.delete('/api/personas/:id', (req, res) => {
   res.json(store.deletePersona(req.params.id));
 });
 
+// ---------- Global Custom Character / NPC Avatars (Dialogue & Contacts) ----------
+app.get('/api/custom-avatars', (_req, res) => {
+  res.json({ avatars: store.getCustomAvatars() });
+});
+
+app.put('/api/custom-avatars', (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  const dataUrl = String(req.body?.dataUrl || '').trim();
+  if (!name) return res.status(400).json({ error: '请填写角色名称' });
+  if (dataUrl && dataUrl.length > 2_000_000) {
+    return res.status(400).json({ error: '头像数据过大，请选择更小的图片或等待自动压缩' });
+  }
+  const avatars = store.setCustomAvatar(name, dataUrl);
+  res.json({ ok: true, avatars });
+});
+
+app.delete('/api/custom-avatars/:name', (req, res) => {
+  const avatars = store.deleteCustomAvatar(req.params.name);
+  res.json({ ok: true, avatars });
+});
+
 app.put('/api/saves/:id/persona', (req, res) => {
   const save = store.getSave(req.params.id);
   if (!save) return res.status(404).json({ error: '存档不存在' });

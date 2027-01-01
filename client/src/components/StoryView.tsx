@@ -78,13 +78,22 @@ import { useAppStore } from '../store';
 import { useStoryStreamStore } from '../storyStreamStore';
 import { PokemonSprite } from './PokemonSprite';
 import { UtahaEventProgressCard, UtahaOptionsCard, UtahaProofreadCard, UtahaSpecialStatusCard } from './UtahaWidgets';
-import { StoryProseBlockView, splitProseToLogicalBlocks } from './StoryProseBlocks';
+import {
+  SpeakerAvatarBadge,
+  StoryProseBlockView,
+  precomputeFloorDialogueSegments,
+  splitProseToLogicalBlocks,
+} from './StoryProseBlocks';
 import {
   formatEnvDateTimeDisplay,
   formatEnvRegionLocationDisplay,
   polishStoryProse,
 } from '@shared/prose-polish';
-import { buildSpeakerRegistry } from '../utils/speakerAvatars';
+import {
+  buildSpeakerRegistry,
+  compressAvatarImageFile,
+  resolveSpeakerAvatar,
+} from '../utils/speakerAvatars';
 import {
   ALL_HONOR_MEDALS,
   BADGE_GALLERY_TABS,
@@ -297,6 +306,9 @@ export const StoryView: React.FC = () => {
     personas,
     activePersonaId,
     refreshPersonas,
+    customAvatars,
+    setCustomAvatar,
+    deleteCustomAvatar,
     battle,
     setCurrentSave,
     startQuickBattle,
@@ -794,6 +806,16 @@ export const StoryView: React.FC = () => {
 
   const [readingMenuOpen, setReadingMenuOpen] = useState(false);
   const [diyCharacters, setDiyCharacters] = useState<DiyCharacterEntry[]>([]);
+  const [avatarModalName, setAvatarModalName] = useState<string | null>(null);
+  const [avatarNameDraft, setAvatarNameDraft] = useState('');
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const npcAvatarInputRef = useRef<HTMLInputElement>(null);
+
+  const openAvatarUploadModal = useCallback((initialName: string) => {
+    const clean = initialName.trim();
+    setAvatarModalName(clean || '__new__');
+    setAvatarNameDraft(clean);
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -814,7 +836,7 @@ export const StoryView: React.FC = () => {
   }, [currentSave?.personaId, activePersonaId, personas]);
 
   const speakerRegistry = useMemo(
-    () => buildSpeakerRegistry(currentSave, activeBoundPersona, diyCharacters),
+    () => buildSpeakerRegistry(currentSave, activeBoundPersona, diyCharacters, customAvatars),
     [
       currentSave?.id,
       currentSave?.state?.trainer?.name,
@@ -824,6 +846,7 @@ export const StoryView: React.FC = () => {
       currentSave?.state?.nearbyPokemon,
       activeBoundPersona,
       diyCharacters,
+      customAvatars,
     ],
   );
 
@@ -1243,6 +1266,9 @@ export const StoryView: React.FC = () => {
               : null;
           const displayProse = polishRes ? polishRes.text : m.prose;
           const blocks = splitProseToLogicalBlocks(displayProse);
+          const floorDialogueMap = readingPrefs.enableDialogueCards
+            ? precomputeFloorDialogueSegments(blocks, speakerRegistry)
+            : null;
           const placementMode = config.illustration?.placementMode || 'inline';
           const { byPara, trailing } = mapIllustrationsToParagraphs(
             blocks.map(b => b.rawText),
@@ -1317,8 +1343,10 @@ export const StoryView: React.FC = () => {
                       <StoryProseBlockView
                         block={block}
                         speakerRegistry={speakerRegistry}
+                        dialogueSegments={floorDialogueMap?.get(bIdx)}
                         enableDialogueCards={readingPrefs.enableDialogueCards}
                         isPixelSprite={isPixel}
+                        onClickSpeakerAvatar={openAvatarUploadModal}
                       />
                       {inlineItems && inlineItems.length > 0 && (
                         <StoryIllustrationCard
@@ -3107,20 +3135,165 @@ export const StoryView: React.FC = () => {
 
         {hudSubTab === 'npc' && (
           <div className="card" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
-            <div style={{ fontWeight: 800 }}>人际与好感度</div>
-            {Object.entries(state.relationships).map(([npc, info]) => (
-              <div key={npc} style={{ borderBottom: '1px dashed var(--border-color)', paddingBottom: 6 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                  <strong>{npc}</strong>
-                  <span style={{ color: 'var(--danger)' }}>♥ {info.affinity}</span>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <div style={{ fontWeight: 800 }}>人际与好感度</div>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '2px 7px', fontSize: 11 }}
+                title="给任意 NPC 或角色上传自定义对话头像"
+                onClick={() => openAvatarUploadModal('')}
+              >
+                🖼️ 上传NPC头像
+              </button>
+            </div>
+            {Object.entries(state.relationships).map(([npc, info]) => {
+              const npcAv = resolveSpeakerAvatar(npc, speakerRegistry);
+              return (
+                <div key={npc} className="npc-contact-row">
+                  <SpeakerAvatarBadge
+                    avatar={npcAv}
+                    isPixelSprite={isPixel}
+                    size={36}
+                    onClick={() => openAvatarUploadModal(npc)}
+                  />
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                      <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{npc}</strong>
+                      <span style={{ color: 'var(--danger)', flexShrink: 0 }}>♥ {info.affinity}</span>
+                    </div>
+                    {info.note && <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 1 }}>{info.note}</div>}
+                  </div>
                 </div>
-                {info.note && <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>{info.note}</div>}
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </aside>
       </>
+        );
+      })()}
+
+      {/* Custom NPC / Character Avatar Quick Upload Modal */}
+      {avatarModalName !== null && (() => {
+        const targetKey = avatarNameDraft.trim();
+        const previewAv = targetKey
+          ? resolveSpeakerAvatar(targetKey, speakerRegistry)
+          : resolveSpeakerAvatar('新角色', speakerRegistry);
+        const hasUploaded = Boolean(targetKey && customAvatars[targetKey]);
+        return (
+          <div className="reading-prefs-backdrop" onClick={() => !avatarBusy && setAvatarModalName(null)}>
+            <div className="reading-prefs-dialog card" onClick={e => e.stopPropagation()}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <strong style={{ fontSize: 13.5 }}>🖼️ 自定义角色 / NPC 头像</strong>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '2px 8px', fontSize: 12 }}
+                  disabled={avatarBusy}
+                  onClick={() => setAvatarModalName(null)}
+                >
+                  ✕
+                </button>
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+                上传任意本地或相册图片（自动居中裁切压缩，全存档与手机/电脑同步生效），会直接应用到剧情对话卡片与人际通讯录中。
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '6px 0' }}>
+                <SpeakerAvatarBadge avatar={previewAv} isPixelSprite={isPixel} size={56} />
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>
+                    角色 / NPC / 宝可梦名称
+                  </label>
+                  <input
+                    className="input"
+                    value={avatarNameDraft}
+                    onChange={e => setAvatarNameDraft(e.target.value)}
+                    placeholder="如：天宫心、乔伊小姐、竹兰、圆圆"
+                  />
+                </div>
+              </div>
+              <input
+                ref={npcAvatarInputRef}
+                type="file"
+                accept="image/*"
+                style={{ display: 'none' }}
+                onChange={async e => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file) return;
+                  const cleanName = avatarNameDraft.trim();
+                  if (!cleanName) {
+                    showToast('请先填写角色或 NPC 名称！');
+                    return;
+                  }
+                  setAvatarBusy(true);
+                  try {
+                    const dataUrl = await compressAvatarImageFile(file, 256);
+                    await setCustomAvatar(cleanName, dataUrl);
+                    showToast(`已为「${cleanName}」换上新自定义头像！`);
+                    setAvatarModalName(null);
+                  } catch (err: any) {
+                    showToast(`头像上传失败：${err?.message || err}`);
+                  } finally {
+                    setAvatarBusy(false);
+                  }
+                }}
+              />
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  style={{ flex: 1, fontSize: 12 }}
+                  disabled={avatarBusy || !targetKey}
+                  onClick={() => npcAvatarInputRef.current?.click()}
+                >
+                  <ImageIcon size={13} /> {avatarBusy ? '处理上传中...' : '选择图片上传头像'}
+                </button>
+                {hasUploaded && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ fontSize: 12, color: 'var(--danger)' }}
+                    disabled={avatarBusy}
+                    onClick={async () => {
+                      setAvatarBusy(true);
+                      try {
+                        await deleteCustomAvatar(targetKey);
+                        showToast(`已恢复「${targetKey}」的默认头像`);
+                        setAvatarModalName(null);
+                      } catch (err: any) {
+                        showToast(`操作失败：${err?.message || err}`);
+                      } finally {
+                        setAvatarBusy(false);
+                      }
+                    }}
+                  >
+                    恢复默认
+                  </button>
+                )}
+              </div>
+              {Object.keys(state.relationships || {}).length > 0 && (
+                <div style={{ marginTop: 4 }}>
+                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 4 }}>快捷点选当前存档已遇见 NPC：</div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                    {Object.keys(state.relationships).slice(0, 12).map(npc => (
+                      <button
+                        key={npc}
+                        type="button"
+                        className={`btn ${avatarNameDraft.trim() === npc ? 'btn-gold' : ''}`}
+                        style={{ padding: '2px 7px', fontSize: 11 }}
+                        onClick={() => setAvatarNameDraft(npc)}
+                      >
+                        {customAvatars[npc] ? '🖼️ ' : ''}
+                        {npc}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
         );
       })()}
 

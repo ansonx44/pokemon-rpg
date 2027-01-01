@@ -11,6 +11,8 @@ export interface ResolvedSpeakerAvatar {
   shiny?: boolean;
   // For kind === 'trainer_sprite' | 'custom_image'
   imageUrl?: string;
+  /** Whether this avatar came from user's uploaded custom_avatars library */
+  isUserUploaded?: boolean;
   // Fallback initials
   monogram: string;
 }
@@ -101,7 +103,7 @@ const OFFICIAL_NPC_LIST: OfficialNpcMeta[] = [
   // Hoenn
   { slug: 'brendan', title: '丰缘训练家', color: '#ef4444', aliases: ['佑树', '小悠'] },
   { slug: 'may', title: '协调训练家', color: '#f43f5e', aliases: ['小遥'] },
-  { slug: 'wally', title: '丰缘劲敌', color: '#22c55e', aliases: ['满充', '小光(丰缘)'] },
+  { slug: 'wally', title: '丰缘劲敌', color: '#22c55e', aliases: ['满充'] },
   { slug: 'roxanne', title: '卡那兹馆主', color: '#a16207', aliases: ['杜娟'] },
   { slug: 'brawly', title: '武斗馆主', color: '#0284c7', aliases: ['藤树'] },
   { slug: 'wattson', title: '紫堇馆主', color: '#eab308', aliases: ['铁旋'] },
@@ -234,7 +236,7 @@ const OFFICIAL_NPC_LIST: OfficialNpcMeta[] = [
   { slug: 'bugcatcher', title: '捕虫少年', color: '#65a30d', aliases: ['捕虫少年'] },
   { slug: 'rocketgrunt', title: '火箭队手下', color: '#334155', aliases: ['火箭队手下', '火箭队队员'] },
   { slug: 'galacticgrunt', title: '银河队手下', color: '#0ea5e9', aliases: ['银河队手下', '银河队队员'] },
-  { slug: 'clerk', title: '商店店员', color: '#0ea5e9', aliases: ['店员', '友好商店店员'] },
+  { slug: 'clerk', title: '商店店员', color: '#0ea5e9', aliases: ['店员', '友好商店店员', '自行车店店长', '店长'] },
 ];
 
 /** Popular Pokémon species index for quick avatar resolution even when not in party/box */
@@ -262,9 +264,12 @@ const COMMON_POKEMON_SPEAKERS: Array<{ nameCn: string; speciesId: string; num: n
   { nameCn: '自爆磁怪', speciesId: 'magnezone', num: 462 },
   { nameCn: '大岩蛇', speciesId: 'onix', num: 95 },
   { nameCn: '大钢蛇', speciesId: 'steelix', num: 208 },
+  { nameCn: '可可多拉', speciesId: 'aron', num: 304 },
   { nameCn: '波加曼', speciesId: 'piplup', num: 393, cry: /^波加/ },
   { nameCn: '草苗龟', speciesId: 'turtwig', num: 387, cry: /^草苗|嫩苗/ },
   { nameCn: '小火焰猴', speciesId: 'chimchar', num: 390, cry: /^恰[~！!]|小猴/ },
+  { nameCn: '魅力喵', speciesId: 'glameow', num: 431 },
+  { nameCn: '无壳海兔', speciesId: 'shellos', num: 422 },
   { nameCn: '烈咬陆鲨', speciesId: 'garchomp', num: 445 },
   { nameCn: '圆陆鲨', speciesId: 'gible', num: 443 },
   { nameCn: '路卡利欧', speciesId: 'lucario', num: 448 },
@@ -327,6 +332,58 @@ function pickMonogram(name: string): string {
   return clean.slice(0, 1);
 }
 
+/**
+ * Client-side avatar image square-crop & compression helper (keeps custom NPC avatars crisp and <60KB).
+ */
+export function compressAvatarImageFile(file: File, maxDim = 256): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!file) return reject(new Error('未选择图片文件'));
+    if (file.size > 15 * 1024 * 1024) {
+      return reject(new Error('原始图片不能超过 15MB'));
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('读取图片文件失败'));
+    reader.onload = () => {
+      const rawUrl = String(reader.result || '');
+      if (typeof document === 'undefined' || typeof Image === 'undefined') {
+        resolve(rawUrl);
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => resolve(rawUrl);
+      img.onload = () => {
+        try {
+          const side = Math.min(img.width, img.height);
+          const sx = Math.max(0, Math.floor((img.width - side) / 2));
+          // Slightly bias crop toward top-center for anime portraits (face stays framed!)
+          const sy = Math.max(0, Math.floor((img.height - side) * 0.25));
+          const target = Math.min(maxDim, Math.max(96, side));
+          const canvas = document.createElement('canvas');
+          canvas.width = target;
+          canvas.height = target;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            resolve(rawUrl);
+            return;
+          }
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, sx, sy, side, side, 0, 0, target, target);
+          let out = canvas.toDataURL('image/webp', 0.86);
+          if (!out.startsWith('data:image/webp')) {
+            out = canvas.toDataURL('image/jpeg', 0.86);
+          }
+          resolve(out);
+        } catch {
+          resolve(rawUrl);
+        }
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 function makePokemonAvatar(mon: PokemonInstance, roleTag: string): ResolvedSpeakerAvatar {
   const displayName = mon.nickname?.trim() || mon.nameCn;
   return {
@@ -342,12 +399,14 @@ function makePokemonAvatar(mon: PokemonInstance, roleTag: string): ResolvedSpeak
 }
 
 /**
- * Build a speaker avatar registry for the current save, DIY roster, and official Pokémon cast.
+ * Build a speaker avatar registry for the current save, DIY roster, official Pokémon cast,
+ * and user-uploaded custom avatars (which take top priority for any NPC/Pokémon/protagonist).
  */
 export function buildSpeakerRegistry(
   save: GameSave | null,
   boundPersona?: UserPersonaProfile | null,
   diyCharacters?: DiyCharacterEntry[],
+  customAvatars?: Record<string, string>,
 ): SpeakerRegistry {
   const byName = new Map<string, ResolvedSpeakerAvatar>();
   const cryMatches: Array<{ pattern: RegExp; avatar: ResolvedSpeakerAvatar }> = [];
@@ -392,7 +451,7 @@ export function buildSpeakerRegistry(
     }
   }
 
-  // 3. DIY / DLC custom characters (override official if same name)
+  // 3. DIY / DLC custom characters
   if (Array.isArray(diyCharacters)) {
     for (const ch of diyCharacters) {
       if (!ch || !ch.name) continue;
@@ -419,9 +478,8 @@ export function buildSpeakerRegistry(
     }
   }
 
-  // 4. Current save: relationships NPCs, party & box Pokémon, and player protagonist (highest priority)
+  // 4. Current save: nearby wilds, box, party, relationships NPCs, and protagonist
   if (save?.state) {
-    // Nearby wild Pokémon in current scene
     for (const nb of save.state.nearbyPokemon || []) {
       if (!nb?.nameCn) continue;
       register(
@@ -439,21 +497,18 @@ export function buildSpeakerRegistry(
       );
     }
 
-    // Box Pokémon
     for (const mon of save.state.box || []) {
       const av = makePokemonAvatar(mon, `盒子 Lv.${mon.level}`);
       if (mon.nickname?.trim()) register(mon.nickname.trim(), av, true);
       if (mon.nameCn) register(mon.nameCn, { ...av, name: mon.nickname?.trim() || mon.nameCn }, false);
     }
 
-    // Party Pokémon (highest Pokémon priority — custom nicknames + species)
     for (const mon of save.state.party || []) {
       const av = makePokemonAvatar(mon, `同行 Lv.${mon.level}`);
       if (mon.nickname?.trim()) register(mon.nickname.trim(), av, true);
       if (mon.nameCn) register(mon.nameCn, av, true);
     }
 
-    // Known relationship NPCs (keep Showdown/DIY sprite if already registered, upgrade role tag with affinity)
     for (const [npcName, rel] of Object.entries(save.state.relationships || {})) {
       const clean = npcName.trim();
       if (!clean) continue;
@@ -468,14 +523,13 @@ export function buildSpeakerRegistry(
         register(clean, {
           kind: 'monogram',
           name: clean,
-          roleTag: rel?.note?.trim() ? rel.note.trim().slice(0, 12) : affTag,
+          roleTag: rel?.note?.trim() ? rel.note.trim().slice(0, 14) : affTag,
           accentColor: hashColor(clean),
           monogram: pickMonogram(clean),
         });
       }
     }
 
-    // Player protagonist
     const trainerName = (save.state.trainer?.name || boundPersona?.name || '').trim();
     if (trainerName) {
       const playerAvatar: ResolvedSpeakerAvatar = boundPersona?.avatarDataUrl
@@ -485,6 +539,7 @@ export function buildSpeakerRegistry(
             roleTag: '主角',
             accentColor: '#dc2626',
             imageUrl: boundPersona.avatarDataUrl,
+            isUserUploaded: true,
             monogram: pickMonogram(trainerName),
           }
         : {
@@ -498,6 +553,25 @@ export function buildSpeakerRegistry(
       if (boundPersona?.name && boundPersona.name.trim() !== trainerName) {
         register(boundPersona.name.trim(), playerAvatar, true);
       }
+    }
+  }
+
+  // 5. User-uploaded Custom Avatars (HIGHEST priority — overrides Showdown/Monogram/Pokemon for any matched name)
+  if (customAvatars && typeof customAvatars === 'object') {
+    for (const [rawName, dataUrl] of Object.entries(customAvatars)) {
+      const name = String(rawName || '').trim();
+      const url = String(dataUrl || '').trim();
+      if (!name || !url) continue;
+      const prev = byName.get(name);
+      byName.set(name, {
+        kind: 'custom_image',
+        name,
+        roleTag: prev?.roleTag || '自定义头像',
+        accentColor: prev?.accentColor || hashColor(name),
+        imageUrl: url,
+        isUserUploaded: true,
+        monogram: pickMonogram(name),
+      });
     }
   }
 
@@ -516,7 +590,6 @@ export function resolveSpeakerAvatar(rawName: string, registry: SpeakerRegistry)
   const direct = registry.byName.get(clean);
   if (direct) return direct;
 
-  // Try matching known name as suffix or substring (e.g. "神奥冠军竹兰" -> "竹兰", "一旁的小磁怪" -> "小磁怪")
   for (const kn of registry.knownNames) {
     if (kn.length >= 2 && clean.includes(kn)) {
       const found = registry.byName.get(kn)!;
@@ -534,31 +607,137 @@ export function resolveSpeakerAvatar(rawName: string, registry: SpeakerRegistry)
 }
 
 const SPEECH_VERBS =
-  '(?:开口|说道|说着|笑道|笑着|轻笑|冷笑|苦笑|哼笑|低语|轻声|冷声|沉声|柔声|朗声|高声|大喊|喊道|叫道|唤道|问道|反问|追问|回答|回应|回道|笑道|提醒|叮嘱|警告|感叹|叹道|叹气|嘀咕|抱怨|欢呼|插嘴|打断|叫唤|鸣叫|低鸣|嘶鸣|欢叫|发声|传音|道|说|喊|叫|问|答|笑)';
+  '(?:开口|说道|说着|笑道|笑着|轻笑|冷笑|苦笑|哼笑|低语|轻声|冷声|沉声|柔声|朗声|高声|大喊|喊道|叫道|唤道|问道|反问|追问|回答|回应|回道|提醒|叮嘱|警告|感叹|叹道|叹气|嘀咕|抱怨|欢呼|惊呼|插嘴|打断|叫唤|鸣叫|低鸣|嘶鸣|欢叫|发声|传音|问道|答道|笑道|解释道|补充道|抱怨道|喃喃道|自言自语|传了过来|传来|响起|道|说|喊|叫|问|答)';
 
 const INVALID_SPEAKER_RE =
-  /^(?:这|那|它|他|她|我|你|众人|大家|空气|风|雨|光|声音|四周|远处|前方|耳边|此时|突然|忽然|接着|随后|只见|不过|然而|但是|因为|所以|如果|虽然|其实|刚才|此刻|顿时|于是|随后|仿佛|像是|似乎|好像|什么|怎么|为什么|系统|提示|注意|说明|规则|结算|判定|检定)$/;
+  /^(?:这|那|它|他|她|我|你|众人|大家|空气|风|雨|光|声音|四周|远处|前方|耳边|此时|突然|忽然|接着|随后|只见|不过|然而|但是|因为|所以|如果|虽然|其实|刚才|此刻|顿时|于是|仿佛|像是|似乎|好像|什么|怎么|为什么|系统|提示|注意|说明|规则|结算|判定|检定|目标|主线|任务|道路|地方|这里|那里)$/;
 
-function isLikelySpokenQuote(inner: string): boolean {
-  const s = inner.trim();
-  if (s.length < 3) return false;
-  // Single short noun/title without punctuation like “黑金炭坑” or “技能” is narration emphasis, not speech
-  if (s.length <= 6 && !/[，。！？!?…—~～]/.test(s)) return false;
+/** Preceding words that almost always introduce a quoted NOUN / TITLE / PLACE rather than dialogue */
+const NOUN_INTRO_BEFORE_QUOTE_RE =
+  /(?:的|之|名为|叫做|称作|叫作|写着|印着|标着|刻着|挂着|贴着|所谓|称为|穿越|来到|前往|进入|离开|位于|指向|名为|写有|取名|起名|号称|俗称|使用|使出|发动|触发|施展|学会|领悟)\s*$/u;
+
+/** Following characters that indicate the quote is an inline NOUN inside an ongoing sentence (e.g. 「206号自行车道」前往天冠山) */
+const NOUN_CONTINUE_AFTER_QUOTE_RE =
+  /^(?:的|之|中|内|里|上|下|前|后|旁|边|与|和|及|或|等|前往|通往|方向|区域|路线|地点|招式|技能|特性|气场|徽章|道具|状态|模式|效果|系统|文字|招牌|牌子|名字|称号|一词|二字|三字|四字)/u;
+
+interface QuoteSpan {
+  start: number;
+  end: number;
+  open: string;
+  inner: string;
+  close: string;
+}
+
+/**
+ * Find all properly paired quote spans in a line, supporting:
+ * - Chinese curly quotes: “...”
+ * - Corner brackets: 「...」 and 『...』
+ * - Straight ASCII double quotes: "..."
+ */
+function findQuoteSpans(text: string): QuoteSpan[] {
+  const spans: QuoteSpan[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    let closeCh = '';
+    if (ch === '“') closeCh = '”';
+    else if (ch === '「') closeCh = '」';
+    else if (ch === '『') closeCh = '』';
+    else if (ch === '"') closeCh = '"';
+
+    if (!closeCh) {
+      i++;
+      continue;
+    }
+
+    // Avoid treating HTML/code attribute quotes like attr="val" as speech
+    if (ch === '"' && i > 0 && text[i - 1] === '=') {
+      i++;
+      continue;
+    }
+
+    const endIdx = text.indexOf(closeCh, i + 1);
+    if (endIdx > i + 1) {
+      const inner = text.slice(i + 1, endIdx).trim();
+      spans.push({
+        start: i,
+        end: endIdx + 1,
+        open: ch,
+        inner,
+        close: closeCh,
+      });
+      i = endIdx + 1;
+      continue;
+    }
+    i++;
+  }
+  return spans;
+}
+
+/**
+ * Strict spoken-dialogue heuristic:
+ * Rejects inline nouns/places/moves like 「206号自行车道」 or “十万伏特” while accepting real character speech.
+ */
+function isSpokenQuoteStrict(
+  span: QuoteSpan,
+  before: string,
+  after: string,
+  isStandaloneWholeLine: boolean,
+): boolean {
+  const inner = span.inner.trim();
+  if (inner.length < 2) return false;
+
+  const beforeTrim = before.trim();
+  const afterTrim = after.trim();
+
+  // Rule 1: Inline noun introducer before quote (e.g. "南边的「206号自行车道」", "写着「欢迎光临」")
+  if (!isStandaloneWholeLine && NOUN_INTRO_BEFORE_QUOTE_RE.test(beforeTrim)) {
+    return false;
+  }
+
+  // Rule 2: Quote acts as grammatical noun/object continuing directly into next clause without speech verb
+  if (!isStandaloneWholeLine && afterTrim) {
+    if (NOUN_CONTINUE_AFTER_QUOTE_RE.test(afterTrim)) {
+      return false;
+    }
+    // If quote is followed immediately by non-punctuation Chinese text that has NO speech verb in its first clause,
+    // e.g. `「206号自行车道」沿着海边延伸`, it's almost certainly an embedded noun, not speech.
+    const firstAfterChar = afterTrim[0];
+    const startsWithCjk = /[\u4e00-\u9fff]/.test(firstAfterChar);
+    if (startsWithCjk) {
+      const firstClause = afterTrim.split(/[，。！？；\n]/)[0] || '';
+      const hasAfterSpeechVerb = new RegExp(SPEECH_VERBS).test(firstClause);
+      if (!hasAfterSpeechVerb) {
+        return false;
+      }
+    }
+  }
+
+  // Rule 3: Short unpunctuated phrases (<= 14 chars, no dialogue punctuation like ，。！？!?…—~～)
+  // are almost always proper nouns/moves/locations unless standalone explicit speech line.
+  const hasSpeechPunct = /[，。！？!?…—~～、]/.test(inner);
+  if (!hasSpeechPunct && inner.length <= 14) {
+    // Allow short explicit dialogue ONLY if introduced with an explicit colon right before the quote (e.g. 竹兰：“走吧”)
+    const hasExplicitColonIntro = /[：:]\s*$/.test(beforeTrim);
+    if (!hasExplicitColonIntro && !isStandaloneWholeLine) {
+      return false;
+    }
+    // Even on standalone line, reject pure title/location/label like 「206号自行车道」 without speech punctuation
+    if (!hasSpeechPunct && /^(?:[0-9一二三四五六七八九十]+号)?[\u4e00-\u9fffA-Za-z0-9·\s]{2,12}(?:道|市|镇|村|岛|山|洞|馆|店|区|馆|塔|港|湾|湖|河|林|森|路|街|桥|中心|遗迹|大道|车道|广场|学院|球)$/.test(inner)) {
+      return false;
+    }
+  }
+
   return true;
 }
 
-function findKnownSpeakerInLead(leadText: string, registry: SpeakerRegistry): {
-  avatar: ResolvedSpeakerAvatar;
-  actionNote: string;
-} | null {
-  const trimmed = leadText.trim();
+function findKnownSpeakerInClause(clause: string, registry: SpeakerRegistry): ResolvedSpeakerAvatar | null {
+  const trimmed = clause.trim();
   if (!trimmed) return null;
 
-  // Prefer the last-mentioned known character/Pokémon in the lead clause (closest to the quote)
   let bestPos = -1;
   let bestName = '';
   for (const kn of registry.knownNames) {
-    // Require >= 2 chars unless exact "N"
     if (kn.length < 2 && kn !== 'N') continue;
     const pos = trimmed.lastIndexOf(kn);
     if (pos >= 0 && (pos > bestPos || (pos === bestPos && kn.length > bestName.length))) {
@@ -567,34 +746,73 @@ function findKnownSpeakerInLead(leadText: string, registry: SpeakerRegistry): {
     }
   }
   if (bestPos >= 0 && bestName) {
-    // Make sure the matched character is within ~42 chars of the end of the lead clause
-    if (trimmed.length - bestPos <= 48) {
-      const avatar = registry.byName.get(bestName)!;
-      return { avatar, actionNote: trimmed };
-    }
+    return registry.byName.get(bestName)!;
   }
   return null;
 }
 
 /**
- * Splits a single prose line into ordered narration & extracted dialogue card segments.
- * Preserves all original wording without loss; only promotes genuine spoken lines to dialogue cards.
+ * Infer an unnamed dramatic speaker from a colon-ending lead-in narration line, e.g.:
+ * "...一阵软绵绵的少女惊呼声，便从店堂中央传了过来：" -> "少女"
+ */
+function inferPendingSpeakerFromColonLine(
+  line: string,
+  registry: SpeakerRegistry,
+): ResolvedSpeakerAvatar | null {
+  const trimmed = line.trim();
+  if (!/[：:]\s*$/.test(trimmed)) return null;
+
+  // 1. Prefer any known NPC / Pokémon / Protagonist / DIY character in the last sentence
+  const lastSentence = trimmed.split(/[。！？]/).filter(Boolean).pop() || trimmed;
+  const known = findKnownSpeakerInClause(lastSentence, registry);
+  if (known) return known;
+
+  // 2. Fallback to descriptive character role right before speech/sound clue
+  const roleMatches = lastSentence.match(
+    /(少女|女孩|女生|女子|女性|小姐|大小姐|少年|男孩|男生|青年|男子|大叔|老人|老者|老爷爷|老奶奶|店长|老板|店员|服务员|护士|警官|研究员|博士|矿工|登山男|训练家|黑衣人|声音)/g,
+  );
+  if (roleMatches && roleMatches.length > 0) {
+    const roleLabel = roleMatches[roleMatches.length - 1];
+    return resolveSpeakerAvatar(roleLabel, registry);
+  }
+  return null;
+}
+
+export interface DialogueParseContext {
+  pendingSpeaker?: ResolvedSpeakerAvatar | null;
+  lastSpeaker?: ResolvedSpeakerAvatar | null;
+}
+
+/**
+ * Splits a single prose line into ordered narration & extracted dialogue card segments,
+ * optionally using cross-paragraph context (e.g. a colon-ending lead-in paragraph before a standalone quote).
  */
 export function extractDialogueSegmentsFromLine(
   line: string,
   registry: SpeakerRegistry,
+  ctx?: DialogueParseContext,
 ): DialogueSegment[] {
   const trimmed = line.trim();
   if (!trimmed) return [];
 
-  // Fast exit if no Chinese/curly quotes present
-  if (!/[“「『]/.test(trimmed)) {
+  const spans = findQuoteSpans(trimmed);
+  if (spans.length === 0) {
+    // Check if this narration line ends with a colon introducing the speaker of the next paragraph!
+    if (ctx) {
+      const nextPending = inferPendingSpeakerFromColonLine(trimmed, registry);
+      if (nextPending) {
+        ctx.pendingSpeaker = nextPending;
+      } else if (/[。！？]$/.test(trimmed)) {
+        // Check if narration mentions a known character as subject, gently clearing stale pendingSpeaker
+        ctx.pendingSpeaker = null;
+      }
+    }
     return [{ kind: 'narration', text: trimmed }];
   }
 
-  // Case 1: Explicit colon-prefixed speaker line:  `竹兰：“台词”` / `【瓢太】：「台词」` / `**乔伊小姐**：“台词”`
+  // Case 1: Explicit colon-prefixed speaker line: `竹兰：“台词”` / `【瓢太】：「台词」` / `阿航："台词"`
   const explicitMatch = trimmed.match(
-    /^(?:\*{1,2})?(?:【([^】]{1,16})】|([^\s，。！？：:“”「」『』]{1,14}))(?:\*{1,2})?\s*[:：]\s*([“「『])([^”」』]+)([”」』])\s*(.*)$/,
+    /^(?:\*{1,2})?(?:【([^】]{1,16})】|([^\s，。！？：:“”「」『』"]{1,14}))(?:\*{1,2})?\s*[:：]\s*([“「『"])([^”」』"]+)([”」』"])\s*(.*)$/,
   );
   if (explicitMatch) {
     const rawName = (explicitMatch[1] || explicitMatch[2] || '').trim();
@@ -603,11 +821,16 @@ export function extractDialogueSegmentsFromLine(
     const quoteClose = explicitMatch[5];
     const tail = explicitMatch[6].trim();
     if (rawName && !INVALID_SPEAKER_RE.test(rawName) && speech.length >= 2) {
+      const spk = resolveSpeakerAvatar(rawName, registry);
+      if (ctx) {
+        ctx.pendingSpeaker = null;
+        ctx.lastSpeaker = spk;
+      }
       const segments: DialogueSegment[] = [
         {
           kind: 'dialogue',
           text: `${rawName}：${quoteOpen}${speech}${quoteClose}`,
-          speaker: resolveSpeakerAvatar(rawName, registry),
+          speaker: spk,
           speech,
           quoteOpen,
           quoteClose,
@@ -620,68 +843,93 @@ export function extractDialogueSegmentsFromLine(
     }
   }
 
-  // Case 2: Single-line standalone quote (possibly with attribution before or after)
-  // Find all quote pairs on this line: “...” or 「...」 or 『...』
-  const quoteRegex = /([“「『])([^”」』]+)([”」』])/g;
-  const matches: Array<{
-    start: number;
-    end: number;
-    open: string;
-    inner: string;
-    close: string;
-  }> = [];
-  let m: RegExpExecArray | null;
-  while ((m = quoteRegex.exec(trimmed)) !== null) {
-    if (isLikelySpokenQuote(m[2])) {
-      matches.push({
-        start: m.index,
-        end: m.index + m[0].length,
-        open: m[1],
-        inner: m[2].trim(),
-        close: m[3],
-      });
+  // Case 2: Whole-line standalone spoken quote (e.g. `"哇啊——等、等一下喵呀！..."` or `“皮卡——丘！”`)
+  const isSingleWholeLineQuote =
+    spans.length === 1 && spans[0].start === 0 && spans[0].end === trimmed.length;
+  if (isSingleWholeLineQuote) {
+    const q = spans[0];
+    if (!isSpokenQuoteStrict(q, '', '', true)) {
+      return [{ kind: 'narration', text: trimmed }];
     }
-  }
 
-  if (matches.length === 0) {
+    let speaker: ResolvedSpeakerAvatar | null = null;
+    // 2a. Check Pokémon cry first (e.g. “皮卡——丘！” / “洛托！...”)
+    for (const cm of registry.cryMatches) {
+      if (cm.pattern.test(q.inner)) {
+        speaker = cm.avatar;
+        break;
+      }
+    }
+    // 2b. Use pending speaker introduced by the previous colon-ending paragraph!
+    if (!speaker && ctx?.pendingSpeaker) {
+      speaker = ctx.pendingSpeaker;
+      ctx.pendingSpeaker = null;
+    }
+    // 2c. Standalone full-line spoken sentence with clear speech punctuation -> still render sleek dialogue card
+    if (!speaker && /[，。！？!?…—~～]/.test(q.inner) && q.inner.length >= 4) {
+      speaker = {
+        kind: 'monogram',
+        name: '角色台词',
+        roleTag: '点头像可自定义',
+        accentColor: '#6366f1',
+        monogram: '话',
+      };
+    }
+
+    if (speaker) {
+      if (ctx) ctx.lastSpeaker = speaker;
+      return [
+        {
+          kind: 'dialogue',
+          text: trimmed,
+          speaker,
+          speech: q.inner,
+          quoteOpen: q.open,
+          quoteClose: q.close,
+        },
+      ];
+    }
     return [{ kind: 'narration', text: trimmed }];
   }
 
-  // Extract each spoken quote when we can confidently attribute a speaker (or Pokémon cry)
+  // Case 3: Mixed narration + dialogue on the same line (strictly requires explicit speech attribution!)
   const out: DialogueSegment[] = [];
   let cursor = 0;
 
-  for (let i = 0; i < matches.length; i++) {
-    const q = matches[i];
+  for (let i = 0; i < spans.length; i++) {
+    const q = spans[i];
     const before = trimmed.slice(cursor, q.start);
-    const nextStart = i + 1 < matches.length ? matches[i + 1].start : trimmed.length;
+    const nextStart = i + 1 < spans.length ? spans[i + 1].start : trimmed.length;
     const after = trimmed.slice(q.end, nextStart);
+
+    if (!isSpokenQuoteStrict(q, before, after, false)) {
+      continue;
+    }
 
     let speaker: ResolvedSpeakerAvatar | null = null;
     let consumedBefore = false;
     let actionNote: string | undefined;
 
-    // 2a. Check known speaker in the text immediately before the quote
+    // 3a. Leading explicit speech introducer (MUST end with speech verb or colon — no blind <=30 char guessing!)
     const beforeClause = before.split(/[。！？]/).pop() || before;
+    const beforeClauseTrim = beforeClause.trim();
     const hasSpeechIntro =
-      new RegExp(`${SPEECH_VERBS}[^。！？]{0,10}[：:，,]?$`).test(beforeClause.trim()) ||
-      /[：:]\s*$/.test(beforeClause.trim());
+      new RegExp(`${SPEECH_VERBS}[^。！？]{0,10}[：:，,]?$`).test(beforeClauseTrim) ||
+      /[：:]\s*$/.test(beforeClauseTrim);
 
-    if (beforeClause.trim()) {
-      const knownLead = findKnownSpeakerInLead(beforeClause, registry);
-      if (knownLead && (hasSpeechIntro || beforeClause.trim().length <= 30)) {
-        speaker = knownLead.avatar;
-        // If entire `before` is a short action beat (<= 44 chars), fold it nicely into the card's actionNote
+    if (beforeClauseTrim && hasSpeechIntro) {
+      const knownLead = findKnownSpeakerInClause(beforeClauseTrim, registry);
+      if (knownLead) {
+        speaker = knownLead;
         if (before.trim().length <= 44 && !before.trim().includes('。')) {
           consumedBefore = true;
           actionNote = before.trim().replace(/[：:,，]\s*$/, '');
         }
-      } else if (hasSpeechIntro) {
-        // Try extracting a generic NPC name right before the speech verb (e.g. "矿工队长笑着说道：")
+      } else {
         const nameRe = new RegExp(
           `(?:^|[，,、；;\\s])([\\u4e00-\\u9fff]{2,6})(?:[^，。！？]{0,14}?)${SPEECH_VERBS}[^。！？]{0,8}[：:，,]?$`,
         );
-        const nm = beforeClause.trim().match(nameRe);
+        const nm = beforeClauseTrim.match(nameRe);
         if (nm && nm[1] && !INVALID_SPEAKER_RE.test(nm[1])) {
           speaker = resolveSpeakerAvatar(nm[1], registry);
           if (before.trim().length <= 44 && !before.trim().includes('。')) {
@@ -692,23 +940,25 @@ export function extractDialogueSegmentsFromLine(
       }
     }
 
-    // 2b. Check speaker attributed right AFTER the quote (e.g. “准备好了吗？”竹兰回过头问道。)
+    // 3b. Trailing speech attribution right AFTER the quote (e.g. “准备好了吗？”竹兰回过头问道。)
     if (!speaker && after.trim()) {
       const afterFirstClause = after.trim().split(/[。！？]/)[0] || '';
       const afterHasVerb = new RegExp(SPEECH_VERBS).test(afterFirstClause);
-      const knownAfter = findKnownSpeakerInLead(afterFirstClause, registry);
-      if (knownAfter && (afterHasVerb || afterFirstClause.length <= 24)) {
-        speaker = knownAfter.avatar;
-      } else if (afterHasVerb) {
-        const afterNameRe = new RegExp(`^(?:——|--)?\\s*([\\u4e00-\\u9fff]{2,6})[^，。！？]{0,12}${SPEECH_VERBS}`);
-        const anm = afterFirstClause.match(afterNameRe);
-        if (anm && anm[1] && !INVALID_SPEAKER_RE.test(anm[1])) {
-          speaker = resolveSpeakerAvatar(anm[1], registry);
+      if (afterHasVerb) {
+        const knownAfter = findKnownSpeakerInClause(afterFirstClause, registry);
+        if (knownAfter) {
+          speaker = knownAfter;
+        } else {
+          const afterNameRe = new RegExp(`^(?:——|--)?\\s*([\\u4e00-\\u9fff]{2,6})[^，。！？]{0,12}${SPEECH_VERBS}`);
+          const anm = afterFirstClause.match(afterNameRe);
+          if (anm && anm[1] && !INVALID_SPEAKER_RE.test(anm[1])) {
+            speaker = resolveSpeakerAvatar(anm[1], registry);
+          }
         }
       }
     }
 
-    // 2c. Standalone Pokémon cry detection (e.g. “皮卡——丘！” or “洛托！...”)
+    // 3c. Standalone Pokémon cry inside mixed line
     if (!speaker) {
       for (const cm of registry.cryMatches) {
         if (cm.pattern.test(q.inner)) {
@@ -731,16 +981,22 @@ export function extractDialogueSegmentsFromLine(
         quoteOpen: q.open,
         quoteClose: q.close,
       });
+      if (ctx) {
+        ctx.pendingSpeaker = null;
+        ctx.lastSpeaker = speaker;
+      }
       cursor = q.end;
     }
   }
 
-  // Remaining tail narration
   if (cursor < trimmed.length) {
     const rest = trimmed.slice(cursor).trim();
     if (rest) {
-      // If we extracted nothing at all, return whole line as narration
       if (out.length === 0) {
+        if (ctx) {
+          const nextPending = inferPendingSpeakerFromColonLine(trimmed, registry);
+          if (nextPending) ctx.pendingSpeaker = nextPending;
+        }
         return [{ kind: 'narration', text: trimmed }];
       }
       out.push({ kind: 'narration', text: rest });

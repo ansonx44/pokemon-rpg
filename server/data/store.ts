@@ -57,6 +57,7 @@ export const CONFIG_PATH = path.join(DATA_DIR, 'config.json');
 export const USER_PERSONAS_PATH = path.join(DATA_DIR, 'user_personas.json');
 export const WORLDBOOK_OVERRIDES_PATH = path.join(DATA_DIR, 'worldbook_overrides.json');
 export const CUSTOM_RULES_LIB_PATH = path.join(DATA_DIR, 'custom_rules.json');
+export const CUSTOM_AVATARS_PATH = path.join(DATA_DIR, 'custom_avatars.json');
 
 export interface WorldbookUserOverride {
   enabled?: boolean;
@@ -1015,6 +1016,56 @@ class DataStore {
     const raw = readJson<CustomRuleEntry[]>(CUSTOM_RULES_LIB_PATH, []);
     if (!Array.isArray(raw)) return [];
     return raw.filter(r => r && typeof r === 'object' && (r.title || r.content));
+  }
+
+  getCustomAvatars(): Record<string, string> {
+    const raw = readJson<Record<string, string>>(CUSTOM_AVATARS_PATH, {});
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw)) {
+      const name = String(k || '').trim();
+      const val = String(v || '').trim();
+      if (name && val) clean[name] = val;
+    }
+    return clean;
+  }
+
+  setCustomAvatar(name: string, dataUrl: string): Record<string, string> {
+    const cleanName = String(name || '').trim().slice(0, 32);
+    const cleanUrl = String(dataUrl || '').trim();
+    const cur = this.getCustomAvatars();
+    if (!cleanName) return cur;
+    if (!cleanUrl) {
+      delete cur[cleanName];
+    } else {
+      cur[cleanName] = cleanUrl;
+    }
+    fs.mkdirSync(path.dirname(CUSTOM_AVATARS_PATH), { recursive: true });
+    fs.writeFileSync(CUSTOM_AVATARS_PATH, JSON.stringify(cur, null, 2), 'utf-8');
+    return cur;
+  }
+
+  deleteCustomAvatar(name: string): Record<string, string> {
+    return this.setCustomAvatar(name, '');
+  }
+
+  mergeCustomAvatars(incoming: Record<string, string>, overwriteExisting = false): Record<string, string> {
+    const cur = this.getCustomAvatars();
+    let changed = false;
+    for (const [k, v] of Object.entries(incoming || {})) {
+      const name = String(k || '').trim().slice(0, 32);
+      const val = String(v || '').trim();
+      if (!name || !val) continue;
+      if (overwriteExisting || !cur[name]) {
+        cur[name] = val;
+        changed = true;
+      }
+    }
+    if (changed) {
+      fs.mkdirSync(path.dirname(CUSTOM_AVATARS_PATH), { recursive: true });
+      fs.writeFileSync(CUSTOM_AVATARS_PATH, JSON.stringify(cur, null, 2), 'utf-8');
+    }
+    return cur;
   }
 
   saveCustomRulesLibrary(rules: CustomRuleEntry[]): CustomRuleEntry[] {

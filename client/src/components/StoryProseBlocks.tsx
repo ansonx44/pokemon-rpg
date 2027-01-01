@@ -2,6 +2,8 @@ import React, { memo, useState } from 'react';
 import { PokemonSprite } from './PokemonSprite';
 import {
   extractDialogueSegmentsFromLine,
+  type DialogueParseContext,
+  type DialogueSegment,
   type ResolvedSpeakerAvatar,
   type SpeakerRegistry,
 } from '../utils/speakerAvatars';
@@ -503,27 +505,60 @@ function renderCalloutLine(rawLine: string, idx: number): React.ReactNode {
   );
 }
 
-const SpeakerAvatarBadge: React.FC<{
+/**
+ * Precomputes cross-paragraph dialogue segments across an entire story floor so that
+ * a colon-ending narration paragraph ("...一阵少女惊呼声传了过来：") smoothly attributes
+ * the following standalone quoted speech line ("哇啊——...").
+ */
+export function precomputeFloorDialogueSegments(
+  blocks: ProseBlock[],
+  registry: SpeakerRegistry,
+): Map<number, DialogueSegment[]> {
+  const result = new Map<number, DialogueSegment[]>();
+  const ctx: DialogueParseContext = { pendingSpeaker: null, lastSpeaker: null };
+  blocks.forEach((blk, idx) => {
+    if (blk.kind === 'paragraph') {
+      const segs = blk.lines.flatMap(line => extractDialogueSegmentsFromLine(line, registry, ctx));
+      result.set(idx, segs);
+    } else if (blk.kind === 'heading' || blk.kind === 'hr') {
+      ctx.pendingSpeaker = null;
+    }
+  });
+  return result;
+}
+
+export const SpeakerAvatarBadge: React.FC<{
   avatar: ResolvedSpeakerAvatar;
   isPixelSprite?: boolean;
-}> = ({ avatar, isPixelSprite }) => {
+  size?: number;
+  onClick?: () => void;
+}> = ({ avatar, isPixelSprite, size, onClick }) => {
   const [imgFailed, setImgFailed] = useState(false);
+  const clickableCls = onClick ? 'is-clickable' : '';
+  const sizeStyle: React.CSSProperties | undefined = size
+    ? { width: size, height: size, borderColor: avatar.accentColor }
+    : { borderColor: avatar.accentColor };
+  const titleText = onClick
+    ? `${avatar.name}（${avatar.roleTag}）· 点击上传或更换自定义头像`
+    : `${avatar.name}（${avatar.roleTag}）`;
 
   if (avatar.kind === 'pokemon' && avatar.speciesId) {
     return (
       <div
-        className="story-dialogue-avatar is-pokemon"
-        style={{ borderColor: avatar.accentColor }}
-        title={`${avatar.name}（${avatar.roleTag}）`}
+        className={`story-dialogue-avatar is-pokemon ${clickableCls}`}
+        style={sizeStyle}
+        title={titleText}
+        onClick={onClick}
       >
         <PokemonSprite
           speciesId={avatar.speciesId}
           num={avatar.speciesNum || 25}
           shiny={avatar.shiny}
           pixel={Boolean(isPixelSprite)}
-          size={42}
+          size={size ? Math.max(24, size - 4) : 42}
           disableUserScale
         />
+        {onClick && <span className="story-avatar-edit-dot">✎</span>}
       </div>
     );
   }
@@ -531,9 +566,10 @@ const SpeakerAvatarBadge: React.FC<{
   if ((avatar.kind === 'trainer_sprite' || avatar.kind === 'custom_image') && avatar.imageUrl && !imgFailed) {
     return (
       <div
-        className={`story-dialogue-avatar ${avatar.kind === 'trainer_sprite' ? 'is-trainer-sprite' : 'is-custom-img'}`}
-        style={{ borderColor: avatar.accentColor }}
-        title={`${avatar.name}（${avatar.roleTag}）`}
+        className={`story-dialogue-avatar ${avatar.kind === 'trainer_sprite' ? 'is-trainer-sprite' : 'is-custom-img'} ${clickableCls}`}
+        style={sizeStyle}
+        title={titleText}
+        onClick={onClick}
       >
         <img
           src={avatar.imageUrl}
@@ -541,20 +577,24 @@ const SpeakerAvatarBadge: React.FC<{
           loading="lazy"
           onError={() => setImgFailed(true)}
         />
+        {onClick && <span className="story-avatar-edit-dot">✎</span>}
       </div>
     );
   }
 
   return (
     <div
-      className="story-dialogue-avatar is-monogram"
+      className={`story-dialogue-avatar is-monogram ${clickableCls}`}
       style={{
+        ...(size ? { width: size, height: size, fontSize: Math.max(12, Math.round(size * 0.38)) } : {}),
         background: `linear-gradient(135deg, ${avatar.accentColor}, color-mix(in srgb, ${avatar.accentColor} 68%, #0f172a))`,
         borderColor: avatar.accentColor,
       }}
-      title={`${avatar.name}（${avatar.roleTag}）`}
+      title={titleText}
+      onClick={onClick}
     >
       <span>{avatar.monogram}</span>
+      {onClick && <span className="story-avatar-edit-dot">✎</span>}
     </div>
   );
 };
@@ -562,9 +602,11 @@ const SpeakerAvatarBadge: React.FC<{
 export const StoryProseBlockView = memo<{
   block: ProseBlock;
   speakerRegistry?: SpeakerRegistry;
+  dialogueSegments?: DialogueSegment[];
   enableDialogueCards?: boolean;
   isPixelSprite?: boolean;
-}>(({ block, speakerRegistry, enableDialogueCards = false, isPixelSprite = false }) => {
+  onClickSpeakerAvatar?: (speakerName: string) => void;
+}>(({ block, speakerRegistry, dialogueSegments, enableDialogueCards = false, isPixelSprite = false, onClickSpeakerAvatar }) => {
   switch (block.kind) {
     case 'callout': {
       const meta = getCategoryMeta(block.category);
@@ -635,26 +677,37 @@ export const StoryProseBlockView = memo<{
     }
     case 'paragraph':
     default: {
-      if (enableDialogueCards && speakerRegistry) {
-        const allSegments = block.lines.flatMap(line => extractDialogueSegmentsFromLine(line, speakerRegistry));
+      if (enableDialogueCards && (dialogueSegments || speakerRegistry)) {
+        const allSegments =
+          dialogueSegments ||
+          block.lines.flatMap(line => extractDialogueSegmentsFromLine(line, speakerRegistry!));
         const hasDialogue = allSegments.some(s => s.kind === 'dialogue');
         if (hasDialogue) {
           return (
             <div className="story-md-paragraph-flow">
               {allSegments.map((seg, idx) => {
                 if (seg.kind === 'dialogue' && seg.speaker) {
+                  const spk = seg.speaker;
                   return (
                     <div
                       key={idx}
-                      className={`story-dialogue-card ${seg.speaker.kind === 'pokemon' ? 'is-pokemon-speaker' : ''}`}
-                      style={{ '--speaker-accent': seg.speaker.accentColor } as React.CSSProperties}
+                      className={`story-dialogue-card ${spk.kind === 'pokemon' ? 'is-pokemon-speaker' : ''}`}
+                      style={{ '--speaker-accent': spk.accentColor } as React.CSSProperties}
                     >
-                      <SpeakerAvatarBadge avatar={seg.speaker} isPixelSprite={isPixelSprite} />
+                      <SpeakerAvatarBadge
+                        avatar={spk}
+                        isPixelSprite={isPixelSprite}
+                        onClick={
+                          onClickSpeakerAvatar
+                            ? () => onClickSpeakerAvatar(spk.name === '角色台词' ? '' : spk.name)
+                            : undefined
+                        }
+                      />
                       <div className="story-dialogue-body">
                         <div className="story-dialogue-meta">
-                          <span className="story-dialogue-name">{seg.speaker.name}</span>
-                          {seg.speaker.roleTag && (
-                            <span className="story-dialogue-role">{seg.speaker.roleTag}</span>
+                          <span className="story-dialogue-name">{spk.name}</span>
+                          {spk.roleTag && (
+                            <span className="story-dialogue-role">{spk.roleTag}</span>
                           )}
                           {seg.actionNote && (
                             <span className="story-dialogue-action">· {renderInlineMarkdown(seg.actionNote, `da_${idx}`)}</span>

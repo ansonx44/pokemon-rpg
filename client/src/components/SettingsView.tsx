@@ -49,6 +49,7 @@ import { api } from '../api';
 import { useAppStore } from '../store';
 import { IllustrationSettingsPanel } from './IllustrationSettingsPanel';
 import { MobileSyncPanel } from './MobileSyncPanel';
+import { compressAvatarImageFile } from '../utils/speakerAvatars';
 import { sfx } from '../utils/sfx';
 
 const PROVIDER_META: Record<AiProviderType, { label: string; hint: string; defaultBase: string }> = {
@@ -83,6 +84,9 @@ export const SettingsView: React.FC = () => {
     personas,
     activePersonaId,
     refreshPersonas,
+    customAvatars,
+    setCustomAvatar,
+    deleteCustomAvatar,
     saves,
     currentSave,
     loadSave,
@@ -150,6 +154,9 @@ export const SettingsView: React.FC = () => {
   const [diagLoading, setDiagLoading] = useState(false);
   const [compressingPersona, setCompressingPersona] = useState(false);
   const personaAvatarInputRef = useRef<HTMLInputElement>(null);
+  const customNpcAvatarInputRef = useRef<HTMLInputElement>(null);
+  const [customAvatarNameInput, setCustomAvatarNameInput] = useState('');
+  const [customAvatarUploading, setCustomAvatarUploading] = useState(false);
 
   const loadDiagnostics = async () => {
     setDiagLoading(true);
@@ -1956,21 +1963,16 @@ export const SettingsView: React.FC = () => {
                         style={{ display: 'none' }}
                         onChange={async e => {
                           const file = e.target.files?.[0];
+                          e.target.value = '';
                           if (!file) return;
-                          if (file.size > 1024 * 1024) {
-                            showToast('头像图片请控制在 1MB 以内！');
-                            e.target.value = '';
-                            return;
-                          }
-                          const reader = new FileReader();
-                          reader.onload = async () => {
-                            const dataUrl = String(reader.result || '');
+                          try {
+                            const dataUrl = await compressAvatarImageFile(file, 256);
                             await api.updatePersona(editingPersona.id, { avatarDataUrl: dataUrl });
                             await refreshPersonas();
                             showToast('主角对话头像已更新！');
-                          };
-                          reader.readAsDataURL(file);
-                          e.target.value = '';
+                          } catch (err: any) {
+                            showToast(`上传失败：${err?.message || err}`);
+                          }
                         }}
                       />
                       <button type="button" className="btn" style={{ padding: '4px 10px', fontSize: 11.5 }} onClick={() => personaAvatarInputRef.current?.click()}>
@@ -2088,6 +2090,118 @@ export const SettingsView: React.FC = () => {
                   </div>
                 </div>
               )}
+
+              {/* Global Custom NPC / Character Avatar Library */}
+              <div className="card" style={{ padding: 13, display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div>
+                  <strong style={{ fontSize: 13.5 }}>🖼️ 自定义 NPC / 角色头像库（全局持久化 · 双端同步）</strong>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                    可为任意 NPC（如乔伊小姐、竹兰、天宫心、菜种）、原创路人或宝可梦昵称上传自定义头像，自动压缩保存并在剧情对话卡片与人际通讯录中全局生效；在剧情中直接点击任意对话头像也能一键更换。
+                  </div>
+                </div>
+
+                <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 8, alignItems: 'center' }}>
+                  <input
+                    className="input"
+                    value={customAvatarNameInput}
+                    onChange={e => setCustomAvatarNameInput(e.target.value)}
+                    placeholder="输入 NPC / 角色 / 宝可梦名称（如：天宫心、乔伊小姐、竹兰）"
+                  />
+                  <input
+                    ref={customNpcAvatarInputRef}
+                    type="file"
+                    accept="image/*"
+                    style={{ display: 'none' }}
+                    onChange={async e => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      const cleanName = customAvatarNameInput.trim();
+                      if (!cleanName) {
+                        showToast('请先输入角色或 NPC 名称！');
+                        return;
+                      }
+                      setCustomAvatarUploading(true);
+                      try {
+                        const dataUrl = await compressAvatarImageFile(file, 256);
+                        await setCustomAvatar(cleanName, dataUrl);
+                        setCustomAvatarNameInput('');
+                        showToast(`已为「${cleanName}」保存自定义头像！`);
+                      } catch (err: any) {
+                        showToast(`头像上传失败：${err?.message || err}`);
+                      } finally {
+                        setCustomAvatarUploading(false);
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ padding: '7px 12px', fontSize: 12, whiteSpace: 'nowrap' }}
+                    disabled={customAvatarUploading || !customAvatarNameInput.trim()}
+                    onClick={() => customNpcAvatarInputRef.current?.click()}
+                  >
+                    <ImageIcon size={13} /> {customAvatarUploading ? '处理中...' : '选择图片上传'}
+                  </button>
+                </div>
+
+                {currentSave && Object.keys(currentSave.state.relationships || {}).length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>快速填入当前存档 NPC：</span>
+                    {Object.keys(currentSave.state.relationships).slice(0, 14).map(npc => (
+                      <button
+                        key={npc}
+                        type="button"
+                        className={`btn ${customAvatarNameInput.trim() === npc ? 'btn-gold' : ''}`}
+                        style={{ padding: '2px 8px', fontSize: 11 }}
+                        onClick={() => setCustomAvatarNameInput(npc)}
+                      >
+                        {customAvatars[npc] ? '🖼️ ' : ''}
+                        {npc}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {Object.keys(customAvatars || {}).length > 0 ? (
+                  <div className="custom-avatar-grid">
+                    {Object.entries(customAvatars).map(([name, url]) => (
+                      <div key={name} className="custom-avatar-tile">
+                        <img src={url} alt={name} className="custom-avatar-thumb" />
+                        <div className="custom-avatar-name" title={name}>{name}</div>
+                        <div style={{ display: 'flex', gap: 4 }}>
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ padding: '2px 6px', fontSize: 10.5 }}
+                            onClick={() => {
+                              setCustomAvatarNameInput(name);
+                              window.setTimeout(() => customNpcAvatarInputRef.current?.click(), 10);
+                            }}
+                          >
+                            更换
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ padding: '2px 6px', fontSize: 10.5, color: 'var(--danger)' }}
+                            onClick={async () => {
+                              await deleteCustomAvatar(name);
+                              showToast(`已移除「${name}」的自定义头像`);
+                            }}
+                          >
+                            删除
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    暂未上传自定义 NPC 头像；输入角色名上传或直接在剧情对话卡片点击头像即可快速设置。
+                  </div>
+                )}
+              </div>
             </div>
           );
         })()}

@@ -186,6 +186,7 @@ export function exportSyncBundle(rawOpts?: Partial<SyncExportOptions>): SyncBund
 
   if (options.includePersonas) {
     bundle.personas = store.getPersonasState();
+    bundle.customAvatars = store.getCustomAvatars();
   }
 
   if (options.includeHome) {
@@ -531,6 +532,9 @@ export function mergeSyncBundle(
         : res.merged[0]?.id || 'persona_default';
     store.replacePersonasState({ activePersonaId: activeId, personas: res.merged });
     modules.personas = res.count;
+  }
+  if (applyOpts.includePersonas !== false && bundle.customAvatars && typeof bundle.customAvatars === 'object') {
+    store.mergeCustomAvatars(bundle.customAvatars, strategy === 'overwrite_local');
   }
 
   // 3. Home (Pokemon Cloud Storage)

@@ -60,6 +60,7 @@ interface AppStore {
   presetPacks: StoryPresetPack[];
   personas: UserPersonaProfile[];
   activePersonaId: string;
+  customAvatars: Record<string, string>;
   saves: SaveSummary[];
   currentSave: GameSave | null;
   pendingOpeningPrompt: string | null;
@@ -98,6 +99,9 @@ interface AppStore {
   updateConfig: (patch: Partial<AppConfig>) => Promise<AppConfig>;
   refreshPresets: () => Promise<void>;
   refreshPersonas: () => Promise<void>;
+  refreshCustomAvatars: () => Promise<void>;
+  setCustomAvatar: (name: string, dataUrl: string) => Promise<void>;
+  deleteCustomAvatar: (name: string) => Promise<void>;
   loadSave: (id: string) => Promise<void>;
   refreshSaves: () => Promise<void>;
   setCurrentSave: (save: GameSave | null) => void;
@@ -150,6 +154,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
   presetPacks: [],
   personas: [],
   activePersonaId: '',
+  customAvatars: {},
   saves: [],
   currentSave: null,
   pendingOpeningPrompt: null,
@@ -196,12 +201,13 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   init: async () => {
     try {
-      const [config, saves, worldData, presetRes, personaRes] = await Promise.all([
+      const [config, saves, worldData, presetRes, personaRes, customAvatarRes] = await Promise.all([
         api.getConfig(),
         api.listSaves(),
         api.getWorldOverview(),
         api.listPresets(),
         api.listPersonas(),
+        api.getCustomAvatars().catch(() => ({ avatars: {} })),
       ]);
       let currentSave: GameSave | null = null;
       let initialTab: ActiveTab = 'opening';
@@ -217,6 +223,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         presetPacks: presetRes.packs,
         personas: personaRes.personas,
         activePersonaId: personaRes.activePersonaId,
+        customAvatars: customAvatarRes?.avatars || {},
         tab: initialTab,
         loading: false,
       });
@@ -339,6 +346,21 @@ export const useAppStore = create<AppStore>((set, get) => ({
   refreshPersonas: async () => {
     const res = await api.listPersonas();
     set({ personas: res.personas, activePersonaId: res.activePersonaId });
+  },
+
+  refreshCustomAvatars: async () => {
+    const res = await api.getCustomAvatars();
+    set({ customAvatars: res.avatars || {} });
+  },
+
+  setCustomAvatar: async (name, dataUrl) => {
+    const res = await api.saveCustomAvatar(name, dataUrl);
+    set({ customAvatars: res.avatars || {} });
+  },
+
+  deleteCustomAvatar: async name => {
+    const res = await api.deleteCustomAvatar(name);
+    set({ customAvatars: res.avatars || {} });
   },
 
   loadSave: async id => {

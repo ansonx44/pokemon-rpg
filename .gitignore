@@ -16,6 +16,8 @@ node_modules/
 /data/pokemon_home.json
 /data/arena_teams.json
 /data/worldbook_overrides.json
+/data/custom_rules.json
+/data/custom_avatars.json
 /data/bgm/
 /data/diy/
 /data/illustrations/

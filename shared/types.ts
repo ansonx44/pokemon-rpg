@@ -1800,6 +1800,7 @@ export interface SyncBundleV1 {
   saves?: GameSave[];
   customRulesLibrary?: CustomRuleEntry[];
   personas?: { activePersonaId: string; personas: UserPersonaProfile[] };
+  customAvatars?: Record<string, string>;
   home?: HomeStoredPokemon[];
   diy?: DiyRegistryData;
   worldbookOverrides?: {
