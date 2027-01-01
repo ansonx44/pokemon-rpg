@@ -1,8 +1,15 @@
 # 更新日志（Changelog）
 
-本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.9.1` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
+本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.9.2` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
 
 ---
+
+## [v1.9.2](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.9.2) - 2027-01-01
+
+- **在场角色专属状态栏默认收起（折叠关闭）**：
+  - 将正文楼层中的「在场角色专属状态栏」卡片（`UtahaSpecialStatusCard`）默认初始状态调整为折叠收起（点击标题栏随时展开），不再每楼默认展开占用大片阅读空间；默认内置预设配置同步对齐为关闭。
+- **修复开启「工具调用（ToolCall）」时模型被强制附带聊天选项的问题**：
+  - 移除 `buildStoryToolCallPayload` 尾部序列化指令与 `display_stream` schema 中硬编码的 `<options>` 要求，并明确指示模型仅按当前启用预设的格式要求输出，未启用选项模块时绝不凭空附带聊天选项列表。
 
 ## [v1.9.1](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.9.1) - 2027-01-01
 

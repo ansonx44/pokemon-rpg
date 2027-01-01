@@ -967,7 +967,7 @@ export const DEFAULT_UTAHA_PRESET: UtahaPresetConfig = {
   naturalDialogue: true,
   newSummary: true,
   summaryWindowTurns: 10,
-  specialStatusFemale: true,
+  specialStatusFemale: false,
   tlPatchProofread: true,
   selfReviewPatch: true,
   nsfwMode: 'gentle',

@@ -168,7 +168,7 @@ function buildStoryToolCallPayload(
   const toolName = 'emit_rpg_story_turn';
   const directive: ChatMessage = {
     role: 'user',
-    content: `[OUTPUT_SERIALIZATION]: Please invoke the function \`${toolName}\` and place the complete RPG response (including full narrative prose and all trailing structured tags such as \`<options>\`, \`<battle_trigger>\`, and \`<state_patch>\`) verbatim inside the \`display_stream\` argument.`,
+    content: `[OUTPUT_SERIALIZATION]: Please invoke the function \`${toolName}\` and place the complete RPG response verbatim inside the \`display_stream\` argument, strictly following ONLY the narrative format and trailing structured tags (e.g. \`<battle_trigger>\`, \`<state_patch>\`) requested by the active system prompt above. Do NOT generate extra optional sections (such as choice/option lists) unless explicitly enabled in the active system prompt.`,
   };
   return {
     messages: [...messages, directive],
@@ -176,7 +176,7 @@ function buildStoryToolCallPayload(
       tools: [
         {
           name: toolName,
-          description: 'Serialize the complete RPG narrative turn and trailing structured XML state tags into display_stream.',
+          description: 'Serialize the complete RPG narrative turn and only the trailing structured XML tags requested by the active system prompt into display_stream.',
           parameters: {
             type: 'object',
             properties: {
@@ -186,7 +186,7 @@ function buildStoryToolCallPayload(
               },
               display_stream: {
                 type: 'string',
-                description: 'Complete RPG story prose plus trailing <options>, <battle_trigger>, and <state_patch> tags.',
+                description: 'Complete RPG story prose plus only the trailing structured XML tags requested by the active system prompt (e.g. <battle_trigger>, <state_patch>).',
               },
             },
             required: ['display_stream'],

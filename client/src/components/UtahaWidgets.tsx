@@ -100,7 +100,7 @@ function parseSpecialStatusText(raw: string): ParsedCharacterStatus[] {
 /** Theme-integrated Female NPC Special Status Card (inspired by Utaha 1029 multi-tab status HUD) */
 export const UtahaSpecialStatusCard: React.FC<{ content: string }> = ({ content }) => {
   const chars = useMemo(() => parseSpecialStatusText(content), [content]);
-  const [open, setOpen] = useState(true);
+  const [open, setOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
   const [showIntimate, setShowIntimate] = useState(false);
 
