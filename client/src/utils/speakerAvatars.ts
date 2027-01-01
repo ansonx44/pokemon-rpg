@@ -332,10 +332,96 @@ function pickMonogram(name: string): string {
   return clean.slice(0, 1);
 }
 
+export interface AvatarCropOptions {
+  /** Zoom factor >= 1.0 (auto-computed for tall portraits when omitted) */
+  zoom?: number;
+  /** Horizontal center ratio 0..1 (default 0.5) */
+  focusX?: number;
+  /** Vertical focus ratio 0..1 (default auto: ~0.18 for tall portraits, ~0.35 for squares) */
+  focusY?: number;
+  maxDim?: number;
+}
+
 /**
- * Client-side avatar image square-crop & compression helper (keeps custom NPC avatars crisp and <60KB).
+ * Compute default head/bust focus crop parameters from natural image aspect ratio.
+ * Tall full-body anime portraits (e.g. 832x1216) automatically zoom in on the head & shoulders!
  */
-export function compressAvatarImageFile(file: File, maxDim = 256): Promise<string> {
+export function getAutoHeadCropDefaults(width: number, height: number): {
+  zoom: number;
+  focusX: number;
+  focusY: number;
+} {
+  const ratio = width > 0 ? height / width : 1;
+  if (ratio >= 1.55) {
+    // Full-body tall portrait: zoom into head & upper shoulders
+    return { zoom: 1.7, focusX: 0.5, focusY: 0.17 };
+  }
+  if (ratio >= 1.2) {
+    // Half-body / knee-up portrait (e.g. 832x1216)
+    return { zoom: 1.4, focusX: 0.5, focusY: 0.2 };
+  }
+  if (ratio <= 0.78) {
+    // Wide landscape illustration: gently zoom slightly toward upper-center face
+    return { zoom: 1.15, focusX: 0.5, focusY: 0.28 };
+  }
+  // Square headshot
+  return { zoom: 1.0, focusX: 0.5, focusY: 0.35 };
+}
+
+/**
+ * Crop and compress an image DataURL into a crisp square avatar focused on the character's head.
+ */
+export function cropAvatarDataUrl(rawUrl: string, opts?: AvatarCropOptions): Promise<string> {
+  return new Promise(resolve => {
+    if (typeof document === 'undefined' || typeof Image === 'undefined') {
+      resolve(rawUrl);
+      return;
+    }
+    const img = new Image();
+    img.onerror = () => resolve(rawUrl);
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        const auto = getAutoHeadCropDefaults(w, h);
+        const zoom = Math.max(1, Math.min(3.5, opts?.zoom ?? auto.zoom));
+        const focusX = Math.max(0, Math.min(1, opts?.focusX ?? auto.focusX));
+        const focusY = Math.max(0, Math.min(1, opts?.focusY ?? auto.focusY));
+
+        const baseSide = Math.min(w, h);
+        const cropSide = Math.max(32, baseSide / zoom);
+        const cx = w * focusX;
+        const cy = h * focusY;
+        const sx = Math.max(0, Math.min(w - cropSide, cx - cropSide / 2));
+        const sy = Math.max(0, Math.min(h - cropSide, cy - cropSide / 2));
+
+        const target = Math.min(opts?.maxDim || 256, Math.max(128, Math.round(cropSide)));
+        const canvas = document.createElement('canvas');
+        canvas.width = target;
+        canvas.height = target;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(rawUrl);
+          return;
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(img, sx, sy, cropSide, cropSide, 0, 0, target, target);
+        let out = canvas.toDataURL('image/webp', 0.88);
+        if (!out.startsWith('data:image/webp')) {
+          out = canvas.toDataURL('image/jpeg', 0.88);
+        }
+        resolve(out);
+      } catch {
+        resolve(rawUrl);
+      }
+    };
+    img.src = rawUrl;
+  });
+}
+
+/** Read a File to raw DataURL + natural dimensions for interactive head-crop preview. */
+export function readAvatarFileForCrop(file: File): Promise<{ dataUrl: string; width: number; height: number }> {
   return new Promise((resolve, reject) => {
     if (!file) return reject(new Error('未选择图片文件'));
     if (file.size > 15 * 1024 * 1024) {
@@ -344,44 +430,26 @@ export function compressAvatarImageFile(file: File, maxDim = 256): Promise<strin
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('读取图片文件失败'));
     reader.onload = () => {
-      const rawUrl = String(reader.result || '');
-      if (typeof document === 'undefined' || typeof Image === 'undefined') {
-        resolve(rawUrl);
+      const dataUrl = String(reader.result || '');
+      if (typeof Image === 'undefined') {
+        resolve({ dataUrl, width: 256, height: 256 });
         return;
       }
       const img = new Image();
-      img.onerror = () => resolve(rawUrl);
-      img.onload = () => {
-        try {
-          const side = Math.min(img.width, img.height);
-          const sx = Math.max(0, Math.floor((img.width - side) / 2));
-          // Slightly bias crop toward top-center for anime portraits (face stays framed!)
-          const sy = Math.max(0, Math.floor((img.height - side) * 0.25));
-          const target = Math.min(maxDim, Math.max(96, side));
-          const canvas = document.createElement('canvas');
-          canvas.width = target;
-          canvas.height = target;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(rawUrl);
-            return;
-          }
-          ctx.imageSmoothingEnabled = true;
-          ctx.imageSmoothingQuality = 'high';
-          ctx.drawImage(img, sx, sy, side, side, 0, 0, target, target);
-          let out = canvas.toDataURL('image/webp', 0.86);
-          if (!out.startsWith('data:image/webp')) {
-            out = canvas.toDataURL('image/jpeg', 0.86);
-          }
-          resolve(out);
-        } catch {
-          resolve(rawUrl);
-        }
-      };
-      img.src = rawUrl;
+      img.onerror = () => resolve({ dataUrl, width: 256, height: 256 });
+      img.onload = () => resolve({ dataUrl, width: img.naturalWidth || img.width, height: img.naturalHeight || img.height });
+      img.src = dataUrl;
     };
     reader.readAsDataURL(file);
   });
+}
+
+/**
+ * Client-side avatar image auto-head-crop & compression helper (keeps custom NPC avatars crisp and <60KB).
+ */
+export async function compressAvatarImageFile(file: File, maxDim = 256): Promise<string> {
+  const { dataUrl } = await readAvatarFileForCrop(file);
+  return cropAvatarDataUrl(dataUrl, { maxDim });
 }
 
 function makePokemonAvatar(mon: PokemonInstance, roleTag: string): ResolvedSpeakerAvatar {

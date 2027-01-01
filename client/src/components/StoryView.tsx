@@ -91,7 +91,9 @@ import {
 } from '@shared/prose-polish';
 import {
   buildSpeakerRegistry,
-  compressAvatarImageFile,
+  cropAvatarDataUrl,
+  getAutoHeadCropDefaults,
+  readAvatarFileForCrop,
   resolveSpeakerAvatar,
 } from '../utils/speakerAvatars';
 import {
@@ -809,13 +811,43 @@ export const StoryView: React.FC = () => {
   const [avatarModalName, setAvatarModalName] = useState<string | null>(null);
   const [avatarNameDraft, setAvatarNameDraft] = useState('');
   const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarCropSource, setAvatarCropSource] = useState<{
+    dataUrl: string;
+    width: number;
+    height: number;
+    zoom: number;
+    focusX: number;
+    focusY: number;
+  } | null>(null);
+  const [avatarCroppedPreview, setAvatarCroppedPreview] = useState<string | null>(null);
   const npcAvatarInputRef = useRef<HTMLInputElement>(null);
 
   const openAvatarUploadModal = useCallback((initialName: string) => {
     const clean = initialName.trim();
     setAvatarModalName(clean || '__new__');
     setAvatarNameDraft(clean);
+    setAvatarCropSource(null);
+    setAvatarCroppedPreview(null);
   }, []);
+
+  useEffect(() => {
+    if (!avatarCropSource) {
+      setAvatarCroppedPreview(null);
+      return;
+    }
+    let alive = true;
+    void cropAvatarDataUrl(avatarCropSource.dataUrl, {
+      zoom: avatarCropSource.zoom,
+      focusX: avatarCropSource.focusX,
+      focusY: avatarCropSource.focusY,
+      maxDim: 256,
+    }).then(out => {
+      if (alive) setAvatarCroppedPreview(out);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [avatarCropSource]);
 
   useEffect(() => {
     let alive = true;
@@ -3200,7 +3232,22 @@ export const StoryView: React.FC = () => {
                 上传任意本地或相册图片（自动居中裁切压缩，全存档与手机/电脑同步生效），会直接应用到剧情对话卡片与人际通讯录中。
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '6px 0' }}>
-                <SpeakerAvatarBadge avatar={previewAv} isPixelSprite={isPixel} size={56} />
+                {avatarCroppedPreview ? (
+                  <img
+                    src={avatarCroppedPreview}
+                    alt="裁切预览"
+                    style={{
+                      width: 64,
+                      height: 64,
+                      borderRadius: 14,
+                      objectFit: 'cover',
+                      border: '2px solid var(--accent)',
+                      flexShrink: 0,
+                    }}
+                  />
+                ) : (
+                  <SpeakerAvatarBadge avatar={previewAv} isPixelSprite={isPixel} size={56} />
+                )}
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 4 }}>
                     角色 / NPC / 宝可梦名称
@@ -3213,6 +3260,71 @@ export const StoryView: React.FC = () => {
                   />
                 </div>
               </div>
+              {avatarCropSource && (
+                <div
+                  style={{
+                    padding: '9px 11px',
+                    borderRadius: 10,
+                    background: 'var(--bg-subtle)',
+                    border: '1px solid var(--border-color)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 6,
+                    fontSize: 11.5,
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <strong>✂️ 自动头部裁切微调（所见即所得）</strong>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '2px 7px', fontSize: 10.5 }}
+                      onClick={() => {
+                        const auto = getAutoHeadCropDefaults(avatarCropSource.width, avatarCropSource.height);
+                        setAvatarCropSource({ ...avatarCropSource, ...auto });
+                      }}
+                    >
+                      🎯 重置聚焦头部
+                    </button>
+                  </div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ width: 58, flexShrink: 0 }}>放大 {avatarCropSource.zoom.toFixed(1)}x</span>
+                    <input
+                      type="range"
+                      min={1}
+                      max={3}
+                      step={0.05}
+                      style={{ flex: 1 }}
+                      value={avatarCropSource.zoom}
+                      onChange={e => setAvatarCropSource({ ...avatarCropSource, zoom: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ width: 58, flexShrink: 0 }}>上下 {Math.round(avatarCropSource.focusY * 100)}%</span>
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={0.95}
+                      step={0.01}
+                      style={{ flex: 1 }}
+                      value={avatarCropSource.focusY}
+                      onChange={e => setAvatarCropSource({ ...avatarCropSource, focusY: Number(e.target.value) })}
+                    />
+                  </label>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <span style={{ width: 58, flexShrink: 0 }}>左右 {Math.round(avatarCropSource.focusX * 100)}%</span>
+                    <input
+                      type="range"
+                      min={0.05}
+                      max={0.95}
+                      step={0.01}
+                      style={{ flex: 1 }}
+                      value={avatarCropSource.focusX}
+                      onChange={e => setAvatarCropSource({ ...avatarCropSource, focusX: Number(e.target.value) })}
+                    />
+                  </label>
+                </div>
+              )}
               <input
                 ref={npcAvatarInputRef}
                 type="file"
@@ -3222,34 +3334,56 @@ export const StoryView: React.FC = () => {
                   const file = e.target.files?.[0];
                   e.target.value = '';
                   if (!file) return;
-                  const cleanName = avatarNameDraft.trim();
-                  if (!cleanName) {
-                    showToast('请先填写角色或 NPC 名称！');
-                    return;
-                  }
-                  setAvatarBusy(true);
                   try {
-                    const dataUrl = await compressAvatarImageFile(file, 256);
-                    await setCustomAvatar(cleanName, dataUrl);
-                    showToast(`已为「${cleanName}」换上新自定义头像！`);
-                    setAvatarModalName(null);
+                    const loaded = await readAvatarFileForCrop(file);
+                    const auto = getAutoHeadCropDefaults(loaded.width, loaded.height);
+                    setAvatarCropSource({
+                      dataUrl: loaded.dataUrl,
+                      width: loaded.width,
+                      height: loaded.height,
+                      ...auto,
+                    });
                   } catch (err: any) {
-                    showToast(`头像上传失败：${err?.message || err}`);
-                  } finally {
-                    setAvatarBusy(false);
+                    showToast(`读取图片失败：${err?.message || err}`);
                   }
                 }}
               />
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className={avatarCroppedPreview ? 'btn' : 'btn btn-primary'}
                   style={{ flex: 1, fontSize: 12 }}
-                  disabled={avatarBusy || !targetKey}
+                  disabled={avatarBusy}
                   onClick={() => npcAvatarInputRef.current?.click()}
                 >
-                  <ImageIcon size={13} /> {avatarBusy ? '处理上传中...' : '选择图片上传头像'}
+                  <ImageIcon size={13} /> {avatarCroppedPreview ? '重选图片' : '选择图片（自动聚焦头部）'}
                 </button>
+                {avatarCroppedPreview && (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ flex: 1, fontSize: 12 }}
+                    disabled={avatarBusy || !targetKey}
+                    onClick={async () => {
+                      if (!targetKey) {
+                        showToast('请先填写角色或 NPC 名称！');
+                        return;
+                      }
+                      setAvatarBusy(true);
+                      try {
+                        await setCustomAvatar(targetKey, avatarCroppedPreview);
+                        showToast(`已为「${targetKey}」保存头部裁切头像！`);
+                        setAvatarModalName(null);
+                      } catch (err: any) {
+                        showToast(`保存头像失败：${err?.message || err}`);
+                      } finally {
+                        setAvatarBusy(false);
+                      }
+                    }}
+                  >
+                    <Save size={13} /> {avatarBusy ? '保存中...' : '确认裁切并保存'}
+                  </button>
+                )}
                 {hasUploaded && (
                   <button
                     type="button"
