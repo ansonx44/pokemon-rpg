@@ -8,6 +8,8 @@ import {
   type MedalUnlockMode,
 } from './badges';
 import { resolveIdentityUiProfile } from './identity-ui';
+import { NATIONAL_DEX_TOTAL, REGIONAL_DEX_NUMS } from './regional-dex-nums';
+import { resolveSpeciesTypes } from './species-types-map';
 import type { GameSave, PokemonInstance } from './types';
 
 export interface MedalUnlockInfo {
@@ -51,6 +53,58 @@ const LEGENDARY_OR_MYTHICAL_NUMS = new Set<number>([
   1001, 1002, 1003, 1004, 1007, 1008, 1014, 1015, 1016, 1017, 1024, 1025, // Gen 9
 ]);
 
+const SEEN_TIER_TARGETS: Record<string, number> = {
+  ach_seen_15: 15,
+  ach_seen_50: 50,
+  ach_seen_100: 100,
+  ach_seen_250: 250,
+  ach_seen_500: 500,
+  ach_seen_800: 800,
+};
+
+const CAUGHT_TIER_TARGETS: Record<string, number> = {
+  ach_caught_10: 10,
+  ach_caught_30: 30,
+  ach_caught_80: 80,
+  ach_caught_150: 150,
+  ach_caught_300: 300,
+  ach_caught_500: 500,
+};
+
+const REGIONAL_DEX_MEDAL_MAP: Record<string, string> = {
+  dex_complete_kanto: '关都',
+  dex_complete_johto: '城都',
+  dex_complete_hoenn: '丰缘',
+  dex_complete_sinnoh: '神奥',
+  dex_complete_hisui: '洗翠',
+  dex_complete_unova: '合众',
+  dex_complete_kalos: '卡洛斯',
+  dex_complete_alola: '阿罗拉',
+  dex_complete_galar: '伽勒尔',
+  dex_complete_paldea: '帕底亚',
+};
+
+const TYPE_MASTER_MEDAL_MAP: Record<string, { typeEn: string; typeCn: string }> = {
+  type_master_normal: { typeEn: 'Normal', typeCn: '一般' },
+  type_master_fire: { typeEn: 'Fire', typeCn: '火' },
+  type_master_water: { typeEn: 'Water', typeCn: '水' },
+  type_master_grass: { typeEn: 'Grass', typeCn: '草' },
+  type_master_electric: { typeEn: 'Electric', typeCn: '电' },
+  type_master_ice: { typeEn: 'Ice', typeCn: '冰' },
+  type_master_fighting: { typeEn: 'Fighting', typeCn: '格斗' },
+  type_master_poison: { typeEn: 'Poison', typeCn: '毒' },
+  type_master_ground: { typeEn: 'Ground', typeCn: '地面' },
+  type_master_flying: { typeEn: 'Flying', typeCn: '飞行' },
+  type_master_psychic: { typeEn: 'Psychic', typeCn: '超能力' },
+  type_master_bug: { typeEn: 'Bug', typeCn: '虫' },
+  type_master_rock: { typeEn: 'Rock', typeCn: '岩石' },
+  type_master_ghost: { typeEn: 'Ghost', typeCn: '幽灵' },
+  type_master_dragon: { typeEn: 'Dragon', typeCn: '龙' },
+  type_master_dark: { typeEn: 'Dark', typeCn: '恶' },
+  type_master_steel: { typeEn: 'Steel', typeCn: '钢' },
+  type_master_fairy: { typeEn: 'Fairy', typeCn: '妖精' },
+};
+
 const AUTO_MEDAL_RULES: Record<string, { conditionCn: string }> = {
   contest_star: {
     conditionCn: '集齐帅气、美丽、可爱、聪明、强壮全部 5 枚大师级华丽缎带后自动解锁。',
@@ -82,6 +136,56 @@ const AUTO_MEDAL_RULES: Record<string, { conditionCn: string }> = {
   mem_traveler: {
     conditionCn: '足迹跨越至少 2 个不同大地区（旅途前往或获得跨区徽章）后自动解锁。',
   },
+  // Seen Dex tiers
+  ...Object.fromEntries(
+    Object.entries(SEEN_TIER_TARGETS).map(([id, n]) => [
+      id,
+      { conditionCn: `在野外遭遇、对战或收服中累计在图鉴点亮「已见过」${n} 种不同宝可梦后自动解锁。` },
+    ]),
+  ),
+  // Caught Dex tiers
+  ...Object.fromEntries(
+    Object.entries(CAUGHT_TIER_TARGETS).map(([id, n]) => [
+      id,
+      { conditionCn: `累计捕捉/进化/孵化获得 ${n} 种不同宝可梦后自动解锁（存入云仓不倒退）。` },
+    ]),
+  ),
+  // Regional & National Dex completion diplomas
+  ...Object.fromEntries(
+    Object.entries(REGIONAL_DEX_MEDAL_MAP).map(([id, reg]) => [
+      id,
+      {
+        conditionCn: `累计捕捉集齐「${reg}地区图鉴」全部 ${REGIONAL_DEX_NUMS[reg]?.length || 150} 种宝可梦后自动颁发。`,
+      },
+    ]),
+  ),
+  dex_complete_national: {
+    conditionCn: `累计捕捉集齐全国图鉴全部 ${NATIONAL_DEX_TOTAL} 种宝可梦后自动颁发无上荣耀证书。`,
+  },
+  // Breeding & Growth achievements
+  breed_full_party: { conditionCn: '随身同行队伍编满 6 只宝可梦后自动解锁。' },
+  breed_lv50: { conditionCn: '队伍或盒子中任意一只宝可梦培育至 Lv.50 以上后自动解锁。' },
+  breed_lv100: { conditionCn: '队伍或盒子中任意一只宝可梦培育至 Lv.100 满级后自动解锁。' },
+  breed_six_lv100: { conditionCn: '随身同行 6 只宝可梦全部培育至 Lv.100 满级后自动解锁。' },
+  breed_ev_starter: { conditionCn: '任意一只宝可梦通过实战击败对手或服用营养增强剂使努力值总和 ≥ 100 后自动解锁。' },
+  breed_ev_three: { conditionCn: '累计至少 3 只不同宝可梦的努力值总和均修炼至满额（≥ 508）后自动解锁。' },
+  breed_bond_three: { conditionCn: '累计至少 3 只不同宝可梦的亲密度均达到满值（255）后自动解锁。' },
+  breed_egg_hatch: { conditionCn: '通过洛托姆小手机培育屋成功孵化至少 1 枚宝可梦蛋后自动解锁。' },
+  breed_evo_master: { conditionCn: '累计完成 5 次宝可梦进化（含升级/进化石/通信连接绳/剧情进化）后自动解锁。' },
+  breed_shiny_trio: { conditionCn: '在队伍或盒子中累计拥有至少 3 只异色闪光宝可梦后自动解锁。' },
+  breed_wins_50: { conditionCn: '在真实对战引擎中累计赢得 50 场胜利后自动解锁。' },
+  breed_wins_100: { conditionCn: '在真实对战引擎中累计赢得 100 场胜利后自动解锁。' },
+  breed_millionaire: { conditionCn: '当前所持资金达到 ₽100,000 后自动解锁。' },
+  breed_world_walker: { conditionCn: '冒险足迹跨越至少 5 个不同大地区后自动解锁。' },
+  // 18-Type Specialist Medals
+  ...Object.fromEntries(
+    Object.entries(TYPE_MASTER_MEDAL_MAP).map(([id, meta]) => [
+      id,
+      {
+        conditionCn: `在队伍或盒子中拥有至少 3 种不同【${meta.typeCn}】属性宝可梦，且其中至少 1 只达到 Lv.40+ 后自动解锁。`,
+      },
+    ]),
+  ),
 };
 
 const EXPLICIT_MEDAL_RULES: Record<string, { unlockMode: MedalUnlockMode; conditionCn: string }> = {
@@ -116,6 +220,12 @@ const EXPLICIT_MEDAL_RULES: Record<string, { unlockMode: MedalUnlockMode; condit
   champ_masters_eight: { unlockMode: 'battle', conditionCn: '在世界锦标赛大师球级淘汰赛击败八大师席位强敌，登顶世界之巅。' },
   champ_hisui: { unlockMode: 'story', conditionCn: '在洗翠时空异变或古代遗址剧情中完成银河队/金刚队/珍珠队高阶委托。' },
   champ_p6_tourney: { unlockMode: 'battle', conditionCn: '在官方邀请赛、合众 PWT 锦标赛或冠军联盟特别赛中夺冠。' },
+  league_top32: { unlockMode: 'battle', conditionCn: '在任一地区年度联盟大会预赛突围晋级 32 强后颁发。' },
+  league_top16: { unlockMode: 'battle', conditionCn: '在任一地区年度联盟大会淘汰赛晋级 16 强后颁发。' },
+  league_top8: { unlockMode: 'battle', conditionCn: '在任一地区年度联盟大会晋级 8 强（进入 6v6 全面对战舞台）后颁发。' },
+  league_top4: { unlockMode: 'battle', conditionCn: '在任一地区年度联盟大会晋级 4 强半决赛后颁发。' },
+  league_third: { unlockMode: 'battle', conditionCn: '在任一地区年度联盟大会赢得季军（第 3 名）后颁发。' },
+  league_runnerup: { unlockMode: 'battle', conditionCn: '在任一地区年度联盟大会杀入总决赛并荣获亚军（第 2 名）后颁发。' },
 
   // Frontier & Battle Facilities
   mem_orange_star: { unlockMode: 'battle', conditionCn: '前往橘子群岛，击败南十字星四馆主并在柑橘岛战胜首席训练家勇次。' },
@@ -184,6 +294,25 @@ export function getMedalUnlockInfo(medal: HonorMedalDef): MedalUnlockInfo {
 
 function getAllOwnedPokemon(save: GameSave): PokemonInstance[] {
   return [...(save.state.party || []), ...(save.state.box || [])];
+}
+
+function collectCaughtSpeciesSet(save: GameSave): Set<number> {
+  const caught = new Set<number>();
+  for (const n of save.caughtSpecies || []) {
+    if (Number.isFinite(n) && n > 0) caught.add(n);
+  }
+  for (const m of getAllOwnedPokemon(save)) {
+    if (m.speciesNum && m.speciesNum > 0) caught.add(m.speciesNum);
+  }
+  return caught;
+}
+
+function collectSeenSpeciesSet(save: GameSave): Set<number> {
+  const seen = collectCaughtSpeciesSet(save);
+  for (const n of save.seenSpecies || []) {
+    if (Number.isFinite(n) && n > 0) seen.add(n);
+  }
+  return seen;
 }
 
 function sumEvs(mon: PokemonInstance): number {
@@ -327,10 +456,7 @@ export function evaluateMedalProgress(save: GameSave, medalId: string): MedalPro
       };
     }
     case 'mem_dex_master': {
-      const dexSet = new Set<number>(save.seenSpecies || []);
-      for (const m of allMons) {
-        if (m.speciesNum && m.speciesNum > 0) dexSet.add(m.speciesNum);
-      }
+      const dexSet = collectSeenSpeciesSet(save);
       const cur = dexSet.size;
       return {
         current: Math.min(50, cur),
@@ -352,8 +478,224 @@ export function evaluateMedalProgress(save: GameSave, medalId: string): MedalPro
         detailCn: regions.size > 0 ? `已踏足：${Array.from(regions).join('、')}` : undefined,
       };
     }
-    default:
+    case 'dex_complete_national': {
+      const caught = collectCaughtSpeciesSet(save);
+      const cur = Math.min(NATIONAL_DEX_TOTAL, caught.size);
+      return {
+        current: cur,
+        target: NATIONAL_DEX_TOTAL,
+        unit: '种全国图鉴已捕捉',
+        percent: Math.min(100, Math.round((cur / NATIONAL_DEX_TOTAL) * 100)),
+        met: cur >= NATIONAL_DEX_TOTAL,
+      };
+    }
+    case 'breed_full_party': {
+      const cur = (save.state.party || []).length;
+      return {
+        current: Math.min(6, cur),
+        target: 6,
+        unit: '只同行伙伴',
+        percent: Math.min(100, Math.round((Math.min(6, cur) / 6) * 100)),
+        met: cur >= 6,
+      };
+    }
+    case 'breed_lv50': {
+      const maxLv = allMons.reduce((mx, m) => Math.max(mx, Number(m.level) || 0), 0);
+      return {
+        current: Math.min(50, maxLv),
+        target: 50,
+        unit: '最高等级',
+        percent: Math.min(100, Math.round((Math.min(50, maxLv) / 50) * 100)),
+        met: maxLv >= 50,
+      };
+    }
+    case 'breed_lv100': {
+      const maxLv = allMons.reduce((mx, m) => Math.max(mx, Number(m.level) || 0), 0);
+      return {
+        current: Math.min(100, maxLv),
+        target: 100,
+        unit: '最高等级',
+        percent: Math.min(100, Math.round((Math.min(100, maxLv) / 100) * 100)),
+        met: maxLv >= 100,
+      };
+    }
+    case 'breed_six_lv100': {
+      const party = save.state.party || [];
+      const cur = party.filter(m => (Number(m.level) || 0) >= 100).length;
+      return {
+        current: Math.min(6, cur),
+        target: 6,
+        unit: '只满级随行伙伴',
+        percent: Math.min(100, Math.round((Math.min(6, cur) / 6) * 100)),
+        met: party.length >= 6 && cur >= 6,
+      };
+    }
+    case 'breed_ev_starter': {
+      const maxEv = allMons.reduce((mx, m) => Math.max(mx, sumEvs(m)), 0);
+      return {
+        current: Math.min(100, maxEv),
+        target: 100,
+        unit: '最高努力值总和',
+        percent: Math.min(100, Math.round((Math.min(100, maxEv) / 100) * 100)),
+        met: maxEv >= 100,
+      };
+    }
+    case 'breed_ev_three': {
+      const cur = allMons.filter(m => sumEvs(m) >= 508).length;
+      return {
+        current: Math.min(3, cur),
+        target: 3,
+        unit: '只满努力宝可梦',
+        percent: Math.min(100, Math.round((Math.min(3, cur) / 3) * 100)),
+        met: cur >= 3,
+      };
+    }
+    case 'breed_bond_three': {
+      const cur = allMons.filter(m => (Number(m.happiness) || 0) >= 255).length;
+      return {
+        current: Math.min(3, cur),
+        target: 3,
+        unit: '只满亲密伙伴',
+        percent: Math.min(100, Math.round((Math.min(3, cur) / 3) * 100)),
+        met: cur >= 3,
+      };
+    }
+    case 'breed_egg_hatch': {
+      const cur = Math.max(0, Number(save.eggsHatched) || 0);
+      return {
+        current: Math.min(1, cur),
+        target: 1,
+        unit: '枚孵化宝可梦蛋',
+        percent: cur >= 1 ? 100 : 0,
+        met: cur >= 1,
+      };
+    }
+    case 'breed_evo_master': {
+      const cur = Math.max(0, Number(save.evolutionsCount) || 0);
+      return {
+        current: Math.min(5, cur),
+        target: 5,
+        unit: '次宝可梦进化',
+        percent: Math.min(100, Math.round((Math.min(5, cur) / 5) * 100)),
+        met: cur >= 5,
+      };
+    }
+    case 'breed_shiny_trio': {
+      const cur = allMons.filter(m => Boolean(m.shiny)).length;
+      return {
+        current: Math.min(3, cur),
+        target: 3,
+        unit: '只闪光宝可梦',
+        percent: Math.min(100, Math.round((Math.min(3, cur) / 3) * 100)),
+        met: cur >= 3,
+      };
+    }
+    case 'breed_wins_50': {
+      const cur = Math.max(0, Number(save.battleWins) || 0);
+      return {
+        current: Math.min(50, cur),
+        target: 50,
+        unit: '场实战胜利',
+        percent: Math.min(100, Math.round((Math.min(50, cur) / 50) * 100)),
+        met: cur >= 50,
+      };
+    }
+    case 'breed_wins_100': {
+      const cur = Math.max(0, Number(save.battleWins) || 0);
+      return {
+        current: Math.min(100, cur),
+        target: 100,
+        unit: '场实战胜利',
+        percent: Math.min(100, Math.round((Math.min(100, cur) / 100) * 100)),
+        met: cur >= 100,
+      };
+    }
+    case 'breed_millionaire': {
+      const money = Math.max(0, Number(save.state.trainer?.money) || 0);
+      return {
+        current: Math.min(100000, money),
+        target: 100000,
+        unit: '₽ 资金',
+        percent: Math.min(100, Math.round((Math.min(100000, money) / 100000) * 100)),
+        met: money >= 100000,
+      };
+    }
+    case 'breed_world_walker': {
+      const regions = collectVisitedRegionSet(save);
+      const cur = regions.size;
+      return {
+        current: Math.min(5, cur),
+        target: 5,
+        unit: '个大地区足迹',
+        percent: Math.min(100, Math.round((Math.min(5, cur) / 5) * 100)),
+        met: cur >= 5,
+        detailCn: regions.size > 0 ? `已踏足：${Array.from(regions).join('、')}` : undefined,
+      };
+    }
+    default: {
+      // Dynamic tables: Seen tiers, Caught tiers, 10 Regional Dex Diplomas, 18 Type Masters
+      if (SEEN_TIER_TARGETS[medalId]) {
+        const target = SEEN_TIER_TARGETS[medalId];
+        const cur = collectSeenSpeciesSet(save).size;
+        return {
+          current: Math.min(target, cur),
+          target,
+          unit: '种已见过',
+          percent: Math.min(100, Math.round((Math.min(target, cur) / target) * 100)),
+          met: cur >= target,
+        };
+      }
+      if (CAUGHT_TIER_TARGETS[medalId]) {
+        const target = CAUGHT_TIER_TARGETS[medalId];
+        const cur = collectCaughtSpeciesSet(save).size;
+        return {
+          current: Math.min(target, cur),
+          target,
+          unit: '种已捕捉',
+          percent: Math.min(100, Math.round((Math.min(target, cur) / target) * 100)),
+          met: cur >= target,
+        };
+      }
+      if (REGIONAL_DEX_MEDAL_MAP[medalId]) {
+        const regName = REGIONAL_DEX_MEDAL_MAP[medalId];
+        const reqList = REGIONAL_DEX_NUMS[regName] || [];
+        const caught = collectCaughtSpeciesSet(save);
+        let cur = 0;
+        for (const n of reqList) {
+          if (caught.has(n)) cur++;
+        }
+        const target = reqList.length || 150;
+        return {
+          current: cur,
+          target,
+          unit: `种${regName}图鉴已捕捉`,
+          percent: Math.min(100, Math.round((cur / target) * 100)),
+          met: cur >= target && target > 0,
+        };
+      }
+      if (TYPE_MASTER_MEDAL_MAP[medalId]) {
+        const meta = TYPE_MASTER_MEDAL_MAP[medalId];
+        const matched = allMons.filter(m => {
+          const types = resolveSpeciesTypes(m.speciesId, m.speciesNum);
+          return types.some(t => t.toLowerCase() === meta.typeEn.toLowerCase());
+        });
+        const distinctSpecies = new Set(matched.map(m => m.speciesNum || m.speciesId)).size;
+        const maxLv = matched.reduce((mx, m) => Math.max(mx, Number(m.level) || 0), 0);
+        const met = distinctSpecies >= 3 && maxLv >= 40;
+        const speciesRatio = Math.min(1, distinctSpecies / 3);
+        const lvRatio = Math.min(1, maxLv / 40);
+        const pct = met ? 100 : Math.min(99, Math.round(((speciesRatio * 0.65) + (lvRatio * 0.35)) * 100));
+        return {
+          current: Math.min(3, distinctSpecies),
+          target: 3,
+          unit: `种${meta.typeCn}系 (需主力Lv.40+)`,
+          percent: pct,
+          met,
+          detailCn: matched.length > 0 ? `最高等级 Lv.${maxLv}` : `尚未拥有${meta.typeCn}属性宝可梦`,
+        };
+      }
       return null;
+    }
   }
 }
 
@@ -377,6 +719,20 @@ export function applyAutoMedalUnlocks(save: GameSave): {
       save.visitedRegions = [...prev, curRegion];
       changed = true;
     }
+  }
+
+  // Keep caughtSpecies & seenSpecies monotonically synced from current party + box
+  const caughtSet = collectCaughtSpeciesSet(save);
+  const prevCaught = Array.isArray(save.caughtSpecies) ? save.caughtSpecies : [];
+  if (caughtSet.size > prevCaught.length) {
+    save.caughtSpecies = Array.from(caughtSet);
+    changed = true;
+  }
+  const seenSet = collectSeenSpeciesSet(save);
+  const prevSeen = Array.isArray(save.seenSpecies) ? save.seenSpecies : [];
+  if (seenSet.size > prevSeen.length) {
+    save.seenSpecies = Array.from(seenSet);
+    changed = true;
   }
 
   if (!Array.isArray(save.state.trainer.badges)) {
@@ -431,6 +787,14 @@ export function buildAwardReferencePromptBlock(save: GameSave): string {
       const champMedal = ALL_HONOR_MEDALS.find(m => m.category === 'champion' && m.originCn.includes(regionGroup.region));
       if (champMedal && !resolved.ownedHonorIds.has(champMedal.id)) {
         lines.push(`- 已集齐${regionGroup.regionFull}全部道馆徽章！击败本地区四天王与冠军后可颁发：「${champMedal.nameCn}」。`);
+      }
+      const unownedPlacements = ALL_HONOR_MEDALS.filter(
+        m => m.category === 'champion' && (m.id.startsWith('league_') || m.id === 'champ_league_cup') && !resolved.ownedHonorIds.has(m.id),
+      );
+      if (unownedPlacements.length > 0) {
+        lines.push(
+          `- 地区联盟大会名次纪念奖章（依实际淘汰赛/决赛最终名次颁发，严禁虚报）：${unownedPlacements.map(m => m.nameCn).join('、')}。`,
+        );
       }
     }
   }

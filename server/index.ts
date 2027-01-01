@@ -2279,9 +2279,15 @@ app.post('/api/saves/:id/pokemon/:uid/evolve', (req, res) => {
     return res.status(400).json({ error: evoRes.error || '当前未满足进化条件' });
   }
   save.state.bag = consolidateBagRecord(save.state.bag);
+  save.evolutionsCount = (save.evolutionsCount || 0) + 1;
   const seenSet = new Set<number>(save.seenSpecies || []);
-  if (mon.speciesNum && mon.speciesNum > 0) seenSet.add(mon.speciesNum);
+  const caughtSet = new Set<number>(save.caughtSpecies || []);
+  if (mon.speciesNum && mon.speciesNum > 0) {
+    seenSet.add(mon.speciesNum);
+    caughtSet.add(mon.speciesNum);
+  }
   save.seenSpecies = Array.from(seenSet);
+  save.caughtSpecies = Array.from(caughtSet);
   const autoMedals = applyAutoMedalUnlocks(save);
   const updated = store.writeSave(save);
   res.json({
@@ -2336,9 +2342,15 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
       return res.status(400).json({ error: evoRes.error || `${monLabel} 无法使用【${meta.nameCn}】进化` });
     }
     save.state.bag = consolidateBagRecord(save.state.bag);
+    save.evolutionsCount = (save.evolutionsCount || 0) + 1;
     const seenSet = new Set<number>(save.seenSpecies || []);
-    if (mon.speciesNum && mon.speciesNum > 0) seenSet.add(mon.speciesNum);
+    const caughtSet = new Set<number>(save.caughtSpecies || []);
+    if (mon.speciesNum && mon.speciesNum > 0) {
+      seenSet.add(mon.speciesNum);
+      caughtSet.add(mon.speciesNum);
+    }
     save.seenSpecies = Array.from(seenSet);
+    save.caughtSpecies = Array.from(caughtSet);
     const autoMedals = applyAutoMedalUnlocks(save);
     const updated = store.writeSave(save);
     const learnMsg =
@@ -2407,6 +2419,90 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
       canEvolve: readyEvos.length > 0,
       message: `🍬 ${monLabel} 升到了 Lv.${mon.level}（HP ${mon.currentHp}/${mon.maxHp}${learnStr}）！${evoHint}`,
     });
+  }
+
+  // 2b. EV Vitamins (+10 EV, Gen 8/9 no-100-cap) & EV-Reducing Friendship Berries (-10 EV, +5 happiness)
+  if (meta.evStat && meta.evDelta) {
+    const statKey = meta.evStat;
+    const statLabelMap: Record<string, string> = {
+      hp: 'HP',
+      atk: '攻击',
+      def: '防御',
+      spa: '特攻',
+      spd: '特防',
+      spe: '速度',
+    };
+    const statCn = statLabelMap[statKey] || statKey;
+    const prevEvs = {
+      hp: Math.max(0, Math.min(252, Math.floor(mon.evs?.hp || 0))),
+      atk: Math.max(0, Math.min(252, Math.floor(mon.evs?.atk || 0))),
+      def: Math.max(0, Math.min(252, Math.floor(mon.evs?.def || 0))),
+      spa: Math.max(0, Math.min(252, Math.floor(mon.evs?.spa || 0))),
+      spd: Math.max(0, Math.min(252, Math.floor(mon.evs?.spd || 0))),
+      spe: Math.max(0, Math.min(252, Math.floor(mon.evs?.spe || 0))),
+    };
+    const prevVal = prevEvs[statKey];
+    const prevTotal = prevEvs.hp + prevEvs.atk + prevEvs.def + prevEvs.spa + prevEvs.spd + prevEvs.spe;
+
+    if (meta.evDelta > 0) {
+      if (prevVal >= 252) {
+        return res.status(400).json({ error: `${monLabel} 的【${statCn}】努力值已达单项上限 252，无需再使用【${meta.nameCn}】！` });
+      }
+      if (prevTotal >= 510) {
+        return res.status(400).json({ error: `${monLabel} 的总努力值已达上限 510/510，如需调整请先喂食降努力树果！` });
+      }
+      const add = Math.min(meta.evDelta, 252 - prevVal, 510 - prevTotal);
+      mon.evs = { ...prevEvs, [statKey]: prevVal + add };
+      save.state.bag[bagLookupKey] -= 1;
+      if (save.state.bag[bagLookupKey] <= 0) delete save.state.bag[bagLookupKey];
+
+      const newMaxHp = Math.max(1, calculatePokemonStatsSummary(mon, cmdLv).stats.hp);
+      if (statKey === 'hp') {
+        const hpDiff = Math.max(0, newMaxHp - maxHp);
+        mon.maxHp = newMaxHp;
+        mon.currentHp = curHp > 0 ? Math.min(newMaxHp, curHp + hpDiff) : 0;
+      } else {
+        mon.maxHp = newMaxHp;
+      }
+      const autoMedals = applyAutoMedalUnlocks(save);
+      const updated = store.writeSave(save);
+      const nextTotal = prevTotal + add;
+      return res.json({
+        save: updated,
+        newlyUnlockedMedals: autoMedals.newlyUnlocked,
+        message: `💪 对 ${monLabel} 使用【${meta.nameCn}】成功！${statCn} 努力值 ${prevVal} → ${prevVal + add}（总计 ${nextTotal}/510）！`,
+      });
+    } else {
+      const curHap = mon.happiness ?? 70;
+      if (prevVal <= 0 && curHap >= 255) {
+        return res.status(400).json({ error: `${monLabel} 的【${statCn}】努力值已为 0 且亲密度已满，无需使用【${meta.nameCn}】！` });
+      }
+      const drop = Math.min(prevVal, Math.abs(meta.evDelta));
+      mon.evs = { ...prevEvs, [statKey]: prevVal - drop };
+      const hapMult =
+        normalizePokeballId(mon.ballId || 'pokeball') === 'luxuryball' ||
+        normalizeBagItemKey(mon.itemId || '') === 'soothebell'
+          ? 2
+          : 1;
+      const hapGain = (meta.happinessDelta || 5) * hapMult;
+      mon.happiness = Math.min(255, curHap + hapGain);
+      save.state.bag[bagLookupKey] -= 1;
+      if (save.state.bag[bagLookupKey] <= 0) delete save.state.bag[bagLookupKey];
+
+      const newMaxHp = Math.max(1, calculatePokemonStatsSummary(mon, cmdLv).stats.hp);
+      mon.maxHp = newMaxHp;
+      mon.currentHp = curHp > 0 ? Math.min(newMaxHp, curHp) : 0;
+
+      const autoMedals = applyAutoMedalUnlocks(save);
+      const updated = store.writeSave(save);
+      const nextTotal = prevTotal - drop;
+      const evPart = drop > 0 ? `${statCn} 努力值 ${prevVal} → ${prevVal - drop}（总计 ${nextTotal}/510），` : '';
+      return res.json({
+        save: updated,
+        newlyUnlockedMedals: autoMedals.newlyUnlocked,
+        message: `🍒 喂食【${meta.nameCn}】成功！${monLabel} ${evPart}亲密度提升至 ${mon.happiness}/255！`,
+      });
+    }
   }
 
   // 3. Revive / Max Revive
@@ -3925,6 +4021,16 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
           target.level = bMon.level;
           if (typeof bMon.exp === 'number') target.exp = bMon.exp;
           if (typeof bMon.nextLevelExp === 'number') target.nextLevelExp = bMon.nextLevelExp;
+          if (bMon.evs) {
+            target.evs = {
+              hp: Math.max(0, Math.min(252, Math.floor(bMon.evs.hp || 0))),
+              atk: Math.max(0, Math.min(252, Math.floor(bMon.evs.atk || 0))),
+              def: Math.max(0, Math.min(252, Math.floor(bMon.evs.def || 0))),
+              spa: Math.max(0, Math.min(252, Math.floor(bMon.evs.spa || 0))),
+              spd: Math.max(0, Math.min(252, Math.floor(bMon.evs.spd || 0))),
+              spe: Math.max(0, Math.min(252, Math.floor(bMon.evs.spe || 0))),
+            };
+          }
 
           // Always recompute canonical non-Dynamax MaxHP so ending mid-Dynamax NEVER leaks 2x HP into save!
           const normalMaxHp = Math.max(1, calculatePokemonStatsSummary(target, cmdLvForSync).stats.hp);
@@ -4028,11 +4134,15 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
       }
 
       const seenSet = new Set<number>(save.seenSpecies || []);
+      const caughtSet = new Set<number>(save.caughtSpecies || []);
       for (const opp of [snap.opponentActive, ...(snap.opponentBench || [])]) {
         if (opp?.speciesNum && opp.speciesNum > 0) seenSet.add(opp.speciesNum);
       }
       for (const own of [...nextState.party, ...nextState.box]) {
-        if (own?.speciesNum && own.speciesNum > 0) seenSet.add(own.speciesNum);
+        if (own?.speciesNum && own.speciesNum > 0) {
+          seenSet.add(own.speciesNum);
+          caughtSet.add(own.speciesNum);
+        }
       }
 
       const nextWins =
@@ -4055,6 +4165,7 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
         messages: nextMessages,
         lastBattleSummary: snap.summary,
         seenSpecies: Array.from(seenSet),
+        caughtSpecies: Array.from(caughtSet),
         battleWins: nextWins,
       };
       const autoMedals = applyAutoMedalUnlocks(nextSaveDraft);
@@ -4286,15 +4397,20 @@ app.post('/api/saves/:id/post-battle-catch', (req, res) => {
   };
 
   const seenSet = new Set<number>(save.seenSpecies || []);
-  if (caughtInst.speciesNum && caughtInst.speciesNum > 0) seenSet.add(caughtInst.speciesNum);
+  const caughtSet = new Set<number>(save.caughtSpecies || []);
+  if (caughtInst.speciesNum && caughtInst.speciesNum > 0) {
+    seenSet.add(caughtInst.speciesNum);
+    caughtSet.add(caughtInst.speciesNum);
+  }
 
   const nextSaveDraft: GameSave = {
     ...save,
     state: nextState,
     lastBattleSummary: nextSummary,
     seenSpecies: Array.from(seenSet),
+    caughtSpecies: Array.from(caughtSet),
   };
-  applyAutoMedalUnlocks(nextSaveDraft);
+  const autoMedals = applyAutoMedalUnlocks(nextSaveDraft);
   const updatedSave = store.writeSave(nextSaveDraft);
 
   if (battleId && activeBattles.has(battleId)) {
@@ -4309,6 +4425,7 @@ app.post('/api/saves/:id/post-battle-catch', (req, res) => {
     ballCn,
     targetNameCn: foe.nameCn,
     pokemon: caughtInst,
+    newlyUnlockedMedals: autoMedals.newlyUnlocked,
     message: `🎉 趁 ${foe.nameCn} 力竭倒下投出【${ballCn}】收服成功！已编入${destination === 'party' ? '同行队伍' : '电脑盒子'}！`,
     save: updatedSave,
     summary: nextSummary,

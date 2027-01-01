@@ -20,6 +20,7 @@ import type {
   NaiSamplerId,
   NaiStylePreset,
   PartnerTier,
+  StatKey,
   StoryIllustrationConfig,
   SummaryAiConfig,
   UtahaPresetConfig,
@@ -657,6 +658,9 @@ export interface BagCatalogEntry {
   levelUp?: number;
   evoStone?: boolean;
   equippable?: boolean;
+  evStat?: StatKey;
+  evDelta?: number;
+  happinessDelta?: number;
   aliasesCn?: string[];
 }
 
@@ -795,8 +799,20 @@ export const BAG_ITEM_CATALOG: Record<string, BagCatalogEntry> = {
   sitrusberry: { nameCn: '文柚果', category: 'medicine', desc: '回复 25% 最大 HP（也可携带）', price: 600, healPercent: 0.25, equippable: true },
   lumberry: { nameCn: '木子果', category: 'status', desc: '解除全部异常状态（也可携带）', price: 800, cureStatus: true, equippable: true },
 
-  // === Growth Candy ===
+  // === Growth Candy & EV Vitamins / Reducing Berries ===
   rarecandy: { nameCn: '神奇糖果', category: 'candy', desc: '充满能量的糖果，让 1 只宝可梦立即提升 1 级', price: 4800, levelUp: 1 },
+  hpup: { nameCn: 'HP增强剂', category: 'medicine', desc: '营养饮料：提升 1 只宝可梦 HP 努力值 +10（单项上限 252，总和 510）', price: 2000, evStat: 'hp', evDelta: 10, aliasesCn: ['HP提升剂', '体力增强剂'] },
+  protein: { nameCn: '攻击增强剂', category: 'medicine', desc: '营养饮料：提升 1 只宝可梦物攻努力值 +10（单项上限 252，总和 510）', price: 2000, evStat: 'atk', evDelta: 10, aliasesCn: ['攻击提升剂', '蛋白质'] },
+  iron: { nameCn: '防御增强剂', category: 'medicine', desc: '营养饮料：提升 1 只宝可梦物防努力值 +10（单项上限 252，总和 510）', price: 2000, evStat: 'def', evDelta: 10, aliasesCn: ['防御提升剂', '落铁剂'] },
+  calcium: { nameCn: '特攻增强剂', category: 'medicine', desc: '营养饮料：提升 1 只宝可梦特攻努力值 +10（单项上限 252，总和 510）', price: 2000, evStat: 'spa', evDelta: 10, aliasesCn: ['特攻提升剂', '钙片'] },
+  zinc: { nameCn: '特防增强剂', category: 'medicine', desc: '营养饮料：提升 1 只宝可梦特防努力值 +10（单项上限 252，总和 510）', price: 2000, evStat: 'spd', evDelta: 10, aliasesCn: ['特防提升剂', '锌片'] },
+  carbos: { nameCn: '速度增强剂', category: 'medicine', desc: '营养饮料：提升 1 只宝可梦速度努力值 +10（单项上限 252，总和 510）', price: 2000, evStat: 'spe', evDelta: 10, aliasesCn: ['速度提升剂', '碳水剂'] },
+  pomegberry: { nameCn: '榴石果', category: 'medicine', desc: '亲密洗点树果：降低 HP 努力值 -10，同时提升亲密度 +5', price: 600, evStat: 'hp', evDelta: -10, happinessDelta: 5, equippable: true },
+  kelpsyberry: { nameCn: '藻根果', category: 'medicine', desc: '亲密洗点树果：降低物攻努力值 -10，同时提升亲密度 +5', price: 600, evStat: 'atk', evDelta: -10, happinessDelta: 5, equippable: true },
+  qualotberry: { nameCn: '比巴果', category: 'medicine', desc: '亲密洗点树果：降低物防努力值 -10，同时提升亲密度 +5', price: 600, evStat: 'def', evDelta: -10, happinessDelta: 5, equippable: true },
+  hondewberry: { nameCn: '哈密果', category: 'medicine', desc: '亲密洗点树果：降低特攻努力值 -10，同时提升亲密度 +5', price: 600, evStat: 'spa', evDelta: -10, happinessDelta: 5, equippable: true },
+  grepaberry: { nameCn: '萄葡果', category: 'medicine', desc: '亲密洗点树果：降低特防努力值 -10，同时提升亲密度 +5', price: 600, evStat: 'spd', evDelta: -10, happinessDelta: 5, equippable: true },
+  tamatoberry: { nameCn: '茄番果', category: 'medicine', desc: '亲密洗点树果：降低速度努力值 -10，同时提升亲密度 +5', price: 600, evStat: 'spe', evDelta: -10, happinessDelta: 5, equippable: true },
 
   // === Evolution Stones & Linking Cord ===
   firestone: { nameCn: '火之石', category: 'stone', desc: '能使特定宝可梦进化的火红石头', price: 3000, evoStone: true },
@@ -829,6 +845,13 @@ export const BAG_ITEM_CATALOG: Record<string, BagCatalogEntry> = {
   heavyboots: { nameCn: '厚底靴', category: 'held', desc: '携带后不受隐形岩、撒菱、黏黏网等入场钉影响', price: 4200, equippable: true },
   luckyegg: { nameCn: '幸运蛋', category: 'held', desc: '携带后战斗获得的经验值 ×1.5', price: 4500, equippable: true },
   soothebell: { nameCn: '安抚之铃', category: 'held', desc: '携带后获得的亲密度成长翻倍', price: 2500, equippable: true },
+  machobrace: { nameCn: '强制锻炼器', category: 'held', desc: '携带后战斗获得的全部努力值翻倍（×2）', price: 3000, equippable: true },
+  powerweight: { nameCn: '力量负重', category: 'held', desc: '携带后战斗击败对手额外获得 HP 努力值 +8', price: 3000, equippable: true },
+  powerbracer: { nameCn: '力量护腕', category: 'held', desc: '携带后战斗击败对手额外获得物攻努力值 +8', price: 3000, equippable: true },
+  powerbelt: { nameCn: '力量腰带', category: 'held', desc: '携带后战斗击败对手额外获得物防努力值 +8', price: 3000, equippable: true },
+  powerlens: { nameCn: '力量镜', category: 'held', desc: '携带后战斗击败对手额外获得特攻努力值 +8', price: 3000, equippable: true },
+  powerband: { nameCn: '力量束带', category: 'held', desc: '携带后战斗击败对手额外获得特防努力值 +8', price: 3000, equippable: true },
+  poweranklet: { nameCn: '力量护踝', category: 'held', desc: '携带后战斗击败对手额外获得速度努力值 +8', price: 3000, equippable: true },
   destinyknot: { nameCn: '红线', category: 'held', desc: '培育屋亲本携带时子代必遗传 5 项个体值', price: 3000, equippable: true },
   everstone: { nameCn: '不变之石', category: 'held', desc: '携带期间抑制自动升级进化；培育屋 100% 遗传性格', price: 2000, equippable: true },
   mirrorherb: { nameCn: '模仿香草', category: 'held', desc: '复制对手能力提升；可用于后天特训领悟遗传招式', price: 3200, equippable: true },

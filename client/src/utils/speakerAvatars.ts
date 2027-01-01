@@ -1,4 +1,5 @@
 import type { DiyCharacterEntry, GameSave, PokemonInstance, UserPersonaProfile } from '@shared/types';
+import { SPECIES_CN_TO_BASIC } from '@shared/species-types-map';
 
 export interface ResolvedSpeakerAvatar {
   kind: 'pokemon' | 'trainer_sprite' | 'custom_image' | 'monogram';
@@ -35,8 +36,13 @@ export interface SpeakerRegistry {
   /** Ordered longest-name-first so "大木博士" matches before "大木" */
   knownNames: string[];
   byName: Map<string, ResolvedSpeakerAvatar>;
-  /** Cry prefix -> avatar (e.g. "皮卡" -> Pikachu, "洛托" -> Rotom) */
-  cryMatches: Array<{ pattern: RegExp; avatar: ResolvedSpeakerAvatar }>;
+  /** Cry prefix -> avatar (party/box Pokémon take priority over generic species) */
+  cryMatches: Array<{ pattern: RegExp; avatar: ResolvedSpeakerAvatar; shortCryOnly?: boolean }>;
+  /** Protagonist avatar & name for first-person self-introduction resolution */
+  protagonistAvatar?: ResolvedSpeakerAvatar | null;
+  protagonistName?: string;
+  /** Party nicknames & species names (for matching "我怀里这孩子叫莎莎" -> protagonist) */
+  partyCallNames: string[];
 }
 
 const SHOWDOWN_TRAINER_BASE = 'https://play.pokemonshowdown.com/sprites/trainers';
@@ -262,14 +268,14 @@ const COMMON_POKEMON_SPEAKERS: Array<{ nameCn: string; speciesId: string; num: n
   { nameCn: '小磁怪', speciesId: 'magnemite', num: 81, cry: /^磁[~！!…—]|哔[~！!]/ },
   { nameCn: '三合一磁怪', speciesId: 'magneton', num: 82 },
   { nameCn: '自爆磁怪', speciesId: 'magnezone', num: 462 },
-  { nameCn: '大岩蛇', speciesId: 'onix', num: 95 },
+  { nameCn: '大岩蛇', speciesId: 'onix', num: 95, cry: /^(?:大岩|吼[~！!…—]|嘎吼)/ },
   { nameCn: '大钢蛇', speciesId: 'steelix', num: 208 },
-  { nameCn: '可可多拉', speciesId: 'aron', num: 304 },
-  { nameCn: '波加曼', speciesId: 'piplup', num: 393, cry: /^波加/ },
-  { nameCn: '草苗龟', speciesId: 'turtwig', num: 387, cry: /^草苗|嫩苗/ },
-  { nameCn: '小火焰猴', speciesId: 'chimchar', num: 390, cry: /^恰[~！!]|小猴/ },
-  { nameCn: '魅力喵', speciesId: 'glameow', num: 431 },
-  { nameCn: '无壳海兔', speciesId: 'shellos', num: 422 },
+  { nameCn: '可可多拉', speciesId: 'aron', num: 304, cry: /^(?:可多|可可|多拉)/ },
+  { nameCn: '波加曼', speciesId: 'piplup', num: 393, cry: /^(?:波加|波洽)/ },
+  { nameCn: '草苗龟', speciesId: 'turtwig', num: 387, cry: /^(?:草苗|嫩苗)/ },
+  { nameCn: '小火焰猴', speciesId: 'chimchar', num: 390, cry: /^(?:恰[~！!]|小猴)/ },
+  { nameCn: '魅力喵', speciesId: 'glameow', num: 431, cry: /^(?:波洽喵|喵呜|喵[~！!…—])/ },
+  { nameCn: '无壳海兔', speciesId: 'shellos', num: 422, cry: /^(?:慕呜|呜慕|姆呜|呜姆|海兔)/ },
   { nameCn: '烈咬陆鲨', speciesId: 'garchomp', num: 445 },
   { nameCn: '圆陆鲨', speciesId: 'gible', num: 443 },
   { nameCn: '路卡利欧', speciesId: 'lucario', num: 448 },
@@ -470,6 +476,34 @@ function makePokemonAvatar(mon: PokemonInstance, roleTag: string): ResolvedSpeak
  * Build a speaker avatar registry for the current save, DIY roster, official Pokémon cast,
  * and user-uploaded custom avatars (which take top priority for any NPC/Pokémon/protagonist).
  */
+/** Pre-sorted all-Pokédex Chinese species names (longest first, >=2 chars) for zero-I/O scene Pokémon avatar lookup */
+const ALL_POKEDEX_CN_NAMES_SORTED: string[] = Object.keys(SPECIES_CN_TO_BASIC)
+  .filter(n => n.length >= 2)
+  .sort((a, b) => b.length - a.length);
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Build a safe cry-matching RegExp from a Pokémon's Chinese species name (e.g. "可可多拉" -> "可多|可可|多拉"). */
+function deriveAutoCryPattern(nameCn: string): RegExp | null {
+  const clean = String(nameCn || '').replace(/^(?:小|大|超|巨|洗翠|阿罗拉|伽勒尔|帕底亚|Mega|超级)/, '').trim();
+  const tokens = new Set<string>();
+  if (clean.length >= 2) tokens.add(clean.slice(0, 2));
+  if (clean.length >= 3) {
+    tokens.add(clean.slice(1, 3));
+    if (clean[0] === clean[1]) tokens.add(clean.slice(1, 3)); // e.g. 可可多拉 -> 可多
+  }
+  if (nameCn.length >= 3 && nameCn.slice(0, 2) !== clean.slice(0, 2)) {
+    tokens.add(nameCn.slice(0, 2));
+  }
+  const filtered = Array.from(tokens).filter(
+    t => t.length >= 2 && !/^(?:什么|怎么|可以|这个|那个|没有|不是|已经|知道|现在|这里|那里|一下|大家|我们|你们|他们|她们)$/.test(t),
+  );
+  if (filtered.length === 0) return null;
+  return new RegExp(`^(?:${filtered.map(escapeRegExp).join('|')})`);
+}
+
 export function buildSpeakerRegistry(
   save: GameSave | null,
   boundPersona?: UserPersonaProfile | null,
@@ -477,7 +511,11 @@ export function buildSpeakerRegistry(
   customAvatars?: Record<string, string>,
 ): SpeakerRegistry {
   const byName = new Map<string, ResolvedSpeakerAvatar>();
-  const cryMatches: Array<{ pattern: RegExp; avatar: ResolvedSpeakerAvatar }> = [];
+  const priorityCryMatches: Array<{ pattern: RegExp; avatar: ResolvedSpeakerAvatar; shortCryOnly?: boolean }> = [];
+  const baseCryMatches: Array<{ pattern: RegExp; avatar: ResolvedSpeakerAvatar; shortCryOnly?: boolean }> = [];
+  const partyCallNames: string[] = [];
+  let protagonistAvatar: ResolvedSpeakerAvatar | null = null;
+  let protagonistName = '';
 
   const register = (key: string, avatar: ResolvedSpeakerAvatar, overwrite = false) => {
     const clean = String(key || '').trim();
@@ -503,6 +541,7 @@ export function buildSpeakerRegistry(
   }
 
   // 2. Common Pokémon species baseline
+  const commonCryBySpeciesId = new Map<string, RegExp>();
   for (const pk of COMMON_POKEMON_SPEAKERS) {
     const avatar: ResolvedSpeakerAvatar = {
       kind: 'pokemon',
@@ -515,7 +554,8 @@ export function buildSpeakerRegistry(
     };
     register(pk.nameCn, avatar);
     if (pk.cry) {
-      cryMatches.push({ pattern: pk.cry, avatar });
+      commonCryBySpeciesId.set(pk.speciesId.toLowerCase(), pk.cry);
+      baseCryMatches.push({ pattern: pk.cry, avatar });
     }
   }
 
@@ -573,8 +613,24 @@ export function buildSpeakerRegistry(
 
     for (const mon of save.state.party || []) {
       const av = makePokemonAvatar(mon, `同行 Lv.${mon.level}`);
-      if (mon.nickname?.trim()) register(mon.nickname.trim(), av, true);
-      if (mon.nameCn) register(mon.nameCn, av, true);
+      if (mon.nickname?.trim()) {
+        const nick = mon.nickname.trim();
+        register(nick, av, true);
+        partyCallNames.push(nick);
+      }
+      if (mon.nameCn) {
+        register(mon.nameCn, av, true);
+        partyCallNames.push(mon.nameCn);
+      }
+      // Bind priority cry match using the player's actual party Pokémon (preserves nickname, shiny & level tag!)
+      const knownCry = commonCryBySpeciesId.get(String(mon.speciesId || '').toLowerCase());
+      if (knownCry) {
+        priorityCryMatches.push({ pattern: knownCry, avatar: av });
+      }
+      const autoCry = deriveAutoCryPattern(mon.nameCn);
+      if (autoCry) {
+        priorityCryMatches.push({ pattern: autoCry, avatar: av, shortCryOnly: true });
+      }
     }
 
     for (const [npcName, rel] of Object.entries(save.state.relationships || {})) {
@@ -618,6 +674,8 @@ export function buildSpeakerRegistry(
             monogram: pickMonogram(trainerName),
           };
       register(trainerName, playerAvatar, true);
+      protagonistAvatar = playerAvatar;
+      protagonistName = trainerName;
       if (boundPersona?.name && boundPersona.name.trim() !== trainerName) {
         register(boundPersona.name.trim(), playerAvatar, true);
       }
@@ -631,7 +689,7 @@ export function buildSpeakerRegistry(
       const url = String(dataUrl || '').trim();
       if (!name || !url) continue;
       const prev = byName.get(name);
-      byName.set(name, {
+      const customAv: ResolvedSpeakerAvatar = {
         kind: 'custom_image',
         name,
         roleTag: prev?.roleTag || '自定义头像',
@@ -639,12 +697,23 @@ export function buildSpeakerRegistry(
         imageUrl: url,
         isUserUploaded: true,
         monogram: pickMonogram(name),
-      });
+      };
+      byName.set(name, customAv);
+      if (protagonistName && name === protagonistName) {
+        protagonistAvatar = customAv;
+      }
     }
   }
 
   const knownNames = Array.from(byName.keys()).sort((a, b) => b.length - a.length);
-  return { knownNames, byName, cryMatches };
+  return {
+    knownNames,
+    byName,
+    cryMatches: [...priorityCryMatches, ...baseCryMatches],
+    protagonistAvatar,
+    protagonistName,
+    partyCallNames: Array.from(new Set(partyCallNames)),
+  };
 }
 
 /** Resolve any speaker label to an avatar (fallback to monogram badge for brand-new NPCs). */
@@ -657,6 +726,20 @@ export function resolveSpeakerAvatar(rawName: string, registry: SpeakerRegistry)
 
   const direct = registry.byName.get(clean);
   if (direct) return direct;
+
+  // Check full 1,025 Pokédex Chinese species names
+  const dexBasic = SPECIES_CN_TO_BASIC[clean];
+  if (dexBasic) {
+    return {
+      kind: 'pokemon',
+      name: clean,
+      roleTag: '宝可梦',
+      accentColor: '#0284c7',
+      speciesId: dexBasic[0],
+      speciesNum: dexBasic[1],
+      monogram: pickMonogram(clean),
+    };
+  }
 
   for (const kn of registry.knownNames) {
     if (kn.length >= 2 && clean.includes(kn)) {
@@ -849,6 +932,198 @@ function inferPendingSpeakerFromColonLine(
 export interface DialogueParseContext {
   pendingSpeaker?: ResolvedSpeakerAvatar | null;
   lastSpeaker?: ResolvedSpeakerAvatar | null;
+  /** Previous non-empty narration line in the same story floor (for anime storyboard lookbehind) */
+  prevNarrationLine?: string;
+  /** Next non-empty narration line in the same story floor (for anime storyboard lookahead) */
+  nextNarrationLine?: string;
+}
+
+const HUMAN_SPEECH_CUE_RE = /(?:我|你|他|她|我们|你们|大家|什么|怎么|为什么|可以|好的|谢谢|请|不是|没有|知道|小姐|先生|博士|馆主|训练家|地区|城市|名字|你好|再见|欢迎|抱歉|对不起|不过|因为|所以|但是|其实|刚才)/;
+
+/** Detect short onomatopoeic Pokémon vocalizations like "可多！可多——！！" or "慕呜~？" */
+function looksLikePokemonCry(speech: string): boolean {
+  const clean = speech.replace(/[，。！？!?…—~～、\s·\-]/g, '');
+  if (!clean || clean.length > 10) return false;
+  if (HUMAN_SPEECH_CUE_RE.test(clean)) return false;
+  // Require cry punctuation, repetition, or very short length <= 5
+  const hasCryPunct = /[！？!?~～—…]/.test(speech);
+  return hasCryPunct || clean.length <= 5;
+}
+
+/** Check if a speech quote self-identifies its speaker (e.g. "你好，天宫小姐，我叫阿航……") */
+function inferSpeakerFromSpeechContent(
+  speech: string,
+  registry: SpeakerRegistry,
+): ResolvedSpeakerAvatar | null {
+  const introMatch = speech.match(/(?:我叫|我是|在下叫?|本人叫?|鄙人叫?)([\u4e00-\u9fffA-Za-z0-9]{1,6})/);
+  if (introMatch && introMatch[1]) {
+    const rawCandidate = introMatch[1].replace(/(?:啦|呀|哦|啊|呢|的|吧|嘛)$/, '');
+    if (rawCandidate) {
+      const direct = registry.byName.get(rawCandidate);
+      if (direct) return direct;
+      for (const kn of registry.knownNames) {
+        if (kn.length >= 2 && (rawCandidate === kn || rawCandidate.startsWith(kn))) {
+          return registry.byName.get(kn)!;
+        }
+      }
+      if (registry.protagonistName && (rawCandidate === registry.protagonistName || rawCandidate.startsWith(registry.protagonistName))) {
+        return registry.protagonistAvatar || null;
+      }
+    }
+  }
+  // Protagonist introducing their own party Pokémon ("我怀里这孩子叫莎莎 / 初始搭档圆圆 / 我的...")
+  if (
+    registry.protagonistAvatar &&
+    /(?:我怀里|我肩上|右肩上|左肩上|初始搭档|我的(?:搭档|伙伴|队伍)|我这(?:只|孩子))/.test(speech) &&
+    registry.partyCallNames.some(nm => nm.length >= 2 && speech.includes(nm))
+  ) {
+    return registry.protagonistAvatar;
+  }
+  return null;
+}
+
+/** Extract addressee names at the start of a speech ("你好，天宫小姐，...") so we never misattribute to the listener */
+function extractAddresseeNames(speech: string, registry: SpeakerRegistry): Set<string> {
+  const out = new Set<string>();
+  const head = speech.slice(0, 18);
+  const greetMatch = head.match(/^(?:你好|您好|嗨|喂|早安|晚安|请问|谢谢|抱歉|对不起)[，,、\s]+([\u4e00-\u9fffA-Za-z]{2,6})/);
+  if (greetMatch && greetMatch[1]) {
+    const addr = greetMatch[1].replace(/(?:小姐|先生|同学|前辈|大人|馆主|博士|冠军|老师)$/, '');
+    out.add(greetMatch[1]);
+    if (addr.length >= 2) out.add(addr);
+  }
+  const directVoc = head.match(/^([\u4e00-\u9fffA-Za-z]{2,5})[，,！!、]/);
+  if (directVoc && directVoc[1]) {
+    const v = directVoc[1];
+    if (registry.byName.has(v)) out.add(v);
+  }
+  return out;
+}
+
+const OBJECT_PREPOSITION_RE = /(?:被|冲着|朝着|对着|向着|向|对|给|跟|和|与|听见|听到|听懂了?|听了|看着|望着|盯着|瞄向|看向|问|叫|喊|拍了拍|摸了摸|抚摸|抱起|看着|面对)\s*$/;
+
+interface CandidateMention {
+  avatar: ResolvedSpeakerAvatar;
+  pos: number;
+  isObjectPosition: boolean;
+}
+
+/** Scan a clause for all known speakers AND all 1,025 Pokédex species names, tagging object positions. */
+function collectEntityMentions(
+  clause: string,
+  registry: SpeakerRegistry,
+  kindFilter: 'pokemon' | 'human' | 'any',
+  excludedNames?: Set<string>,
+): CandidateMention[] {
+  const trimmed = clause.trim();
+  if (!trimmed) return [];
+  const mentions: CandidateMention[] = [];
+  const seenSpan = new Set<string>();
+
+  const tryRecord = (name: string, av: ResolvedSpeakerAvatar) => {
+    if (kindFilter === 'pokemon' && av.kind !== 'pokemon') return;
+    if (kindFilter === 'human' && av.kind === 'pokemon') return;
+    if (excludedNames && excludedNames.size > 0) {
+      for (const ex of excludedNames) {
+        if (ex && (av.name === ex || name === ex || av.name.includes(ex) || ex.includes(av.name))) {
+          return;
+        }
+      }
+    }
+    let idx = trimmed.indexOf(name);
+    while (idx >= 0) {
+      const spanKey = `${idx}:${idx + name.length}`;
+      if (!seenSpan.has(spanKey)) {
+        seenSpan.add(spanKey);
+        const prefix = trimmed.slice(Math.max(0, idx - 6), idx);
+        const isObj = OBJECT_PREPOSITION_RE.test(prefix);
+        mentions.push({ avatar: av, pos: idx, isObjectPosition: isObj });
+      }
+      idx = trimmed.indexOf(name, idx + name.length);
+    }
+  };
+
+  for (const kn of registry.knownNames) {
+    if (kn.length < 2 && kn !== 'N') continue;
+    const av = registry.byName.get(kn)!;
+    tryRecord(kn, av);
+  }
+
+  // Also check full 1,025 Pokédex Chinese species names when looking for Pokémon speakers
+  if (kindFilter !== 'human') {
+    for (const spName of ALL_POKEDEX_CN_NAMES_SORTED) {
+      if (!trimmed.includes(spName)) continue;
+      if (registry.byName.has(spName)) continue;
+      const basic = SPECIES_CN_TO_BASIC[spName];
+      if (!basic) continue;
+      tryRecord(spName, {
+        kind: 'pokemon',
+        name: spName,
+        roleTag: '宝可梦',
+        accentColor: '#0284c7',
+        speciesId: basic[0],
+        speciesNum: basic[1],
+        monogram: pickMonogram(spName),
+      });
+    }
+  }
+
+  return mentions;
+}
+
+/** Pick the strongest grammatical subject in a preceding/following narration paragraph. */
+function inferSubjectSpeakerFromNarration(
+  narration: string | undefined,
+  registry: SpeakerRegistry,
+  opts: {
+    preferKind: 'pokemon' | 'human' | 'any';
+    direction: 'prev' | 'next';
+    excludedNames?: Set<string>;
+  },
+): ResolvedSpeakerAvatar | null {
+  const raw = String(narration || '').trim();
+  if (!raw) return null;
+  // Skip pure quoted dialogue lines
+  if (/^[“「『"]/.test(raw) && /[”」』"]$/.test(raw)) return null;
+
+  const sentences = raw.split(/[。！？!?]+/).map(s => s.trim()).filter(Boolean);
+  if (sentences.length === 0) return null;
+
+  // For prev narration: inspect the last sentence first (fallback to whole para if last sentence uses pronouns like "这只小家伙")
+  // For next narration: inspect ONLY the first sentence, and skip explicit listener reactions ("一听见...的话") unless it's a Pokémon cry beat!
+  const firstSentence = sentences[0];
+  if (
+    opts.direction === 'next' &&
+    opts.preferKind !== 'pokemon' &&
+    /^(?:一?听(?:见|到|完|了|懂)|闻言|话音(?:刚落|未落)|听到这)/.test(firstSentence)
+  ) {
+    return null;
+  }
+
+  const pickBest = (text: string, filter: 'pokemon' | 'human' | 'any'): ResolvedSpeakerAvatar | null => {
+    const ms = collectEntityMentions(text, registry, filter, opts.excludedNames);
+    if (ms.length === 0) return null;
+    const subjects = ms.filter(m => !m.isObjectPosition);
+    const pool = subjects.length > 0 ? subjects : ms;
+    // For next paragraph: earliest subject in sentence 1 is the grammatical actor ("趴在...的粉红色无壳海兔也听懂了...")
+    // For prev paragraph: prefer the earliest subject in the focused sentence (the grammatical actor of that beat), or last subject if multiple clauses
+    pool.sort((a, b) => (opts.direction === 'next' ? a.pos - b.pos : a.pos - b.pos));
+    return pool[0].avatar;
+  };
+
+  if (opts.direction === 'prev') {
+    const lastSent = sentences[sentences.length - 1];
+    // Try preferred kind on last sentence, then full prev paragraph (handles "大木博士放下碗。小火龙打喷嚏。" -> human speech picks 大木博士!)
+    const hitLast = pickBest(lastSent, opts.preferKind);
+    if (hitLast) return hitLast;
+    if (sentences.length > 1) {
+      const hitFull = pickBest(raw, opts.preferKind);
+      if (hitFull) return hitFull;
+    }
+    return null;
+  } else {
+    return pickBest(firstSentence, opts.preferKind);
+  }
 }
 
 /**
@@ -921,19 +1196,59 @@ export function extractDialogueSegmentsFromLine(
     }
 
     let speaker: ResolvedSpeakerAvatar | null = null;
-    // 2a. Check Pokémon cry first (e.g. “皮卡——丘！” / “洛托！...”)
-    for (const cm of registry.cryMatches) {
-      if (cm.pattern.test(q.inner)) {
-        speaker = cm.avatar;
-        break;
+    const isShortCry = looksLikePokemonCry(q.inner);
+    const addressees = extractAddresseeNames(q.inner, registry);
+
+    // 2a. Explicit self-identification inside speech ("你好，天宫小姐，我叫阿航……")
+    speaker = inferSpeakerFromSpeechContent(q.inner, registry);
+
+    // 2b. Check Pokémon cry (party/box Pokémon take priority over generic species!)
+    if (!speaker) {
+      for (const cm of registry.cryMatches) {
+        if (cm.shortCryOnly && !isShortCry) continue;
+        if (cm.pattern.test(q.inner)) {
+          speaker = cm.avatar;
+          break;
+        }
       }
     }
-    // 2b. Use pending speaker introduced by the previous colon-ending paragraph!
+
+    // 2c. Use pending speaker introduced by the previous colon-ending paragraph!
     if (!speaker && ctx?.pendingSpeaker) {
       speaker = ctx.pendingSpeaker;
       ctx.pendingSpeaker = null;
     }
-    // 2c. Standalone full-line spoken sentence with clear speech punctuation -> still render sleek dialogue card
+
+    // 2d. Anime-storyboard bidirectional context resolution (without requiring "xx说道："):
+    // - Short Pokémon cries ("可多！可多——！！", "慕呜~？") look at adjacent narration's Pokémon subject (prev then next).
+    // - Human dialogue looks at adjacent narration's human subject (prev then next), excluding addressees & listener reactions.
+    if (!speaker && ctx) {
+      if (isShortCry) {
+        speaker =
+          inferSubjectSpeakerFromNarration(ctx.prevNarrationLine, registry, {
+            preferKind: 'pokemon',
+            direction: 'prev',
+          }) ||
+          inferSubjectSpeakerFromNarration(ctx.nextNarrationLine, registry, {
+            preferKind: 'pokemon',
+            direction: 'next',
+          });
+      } else {
+        speaker =
+          inferSubjectSpeakerFromNarration(ctx.prevNarrationLine, registry, {
+            preferKind: 'human',
+            direction: 'prev',
+            excludedNames: addressees,
+          }) ||
+          inferSubjectSpeakerFromNarration(ctx.nextNarrationLine, registry, {
+            preferKind: 'human',
+            direction: 'next',
+            excludedNames: addressees,
+          });
+      }
+    }
+
+    // 2e. Standalone full-line spoken sentence with clear speech punctuation -> fallback dialogue card
     if (!speaker && /[，。！？!?…—~～]/.test(q.inner) && q.inner.length >= 4) {
       speaker = {
         kind: 'monogram',
@@ -1028,7 +1343,9 @@ export function extractDialogueSegmentsFromLine(
 
     // 3c. Standalone Pokémon cry inside mixed line
     if (!speaker) {
+      const isShort = looksLikePokemonCry(q.inner);
       for (const cm of registry.cryMatches) {
+        if (cm.shortCryOnly && !isShort) continue;
         if (cm.pattern.test(q.inner)) {
           speaker = cm.avatar;
           break;

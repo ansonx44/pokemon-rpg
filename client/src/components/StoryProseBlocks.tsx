@@ -515,15 +515,60 @@ export function precomputeFloorDialogueSegments(
   registry: SpeakerRegistry,
 ): Map<number, DialogueSegment[]> {
   const result = new Map<number, DialogueSegment[]>();
-  const ctx: DialogueParseContext = { pendingSpeaker: null, lastSpeaker: null };
+  // Flatten all paragraph lines with block indices so standalone anime-storyboard quotes can
+  // inspect both the immediately preceding and immediately following narration beats.
+  type FlatItem = { blockIdx: number; text: string; isBoundary?: boolean };
+  const flat: FlatItem[] = [];
   blocks.forEach((blk, idx) => {
     if (blk.kind === 'paragraph') {
-      const segs = blk.lines.flatMap(line => extractDialogueSegmentsFromLine(line, registry, ctx));
-      result.set(idx, segs);
+      for (const line of blk.lines) {
+        if (line.trim()) flat.push({ blockIdx: idx, text: line });
+      }
     } else if (blk.kind === 'heading' || blk.kind === 'hr') {
-      ctx.pendingSpeaker = null;
+      flat.push({ blockIdx: idx, text: '', isBoundary: true });
     }
   });
+
+  const isStandaloneQuoteText = (t: string): boolean => {
+    const s = t.trim();
+    return /^[“「『"].+[”」』"]$/.test(s);
+  };
+
+  const ctx: DialogueParseContext = { pendingSpeaker: null, lastSpeaker: null };
+  for (let i = 0; i < flat.length; i++) {
+    const item = flat[i];
+    if (item.isBoundary) {
+      ctx.pendingSpeaker = null;
+      continue;
+    }
+    // Find nearest preceding & following non-boundary lines (skipping another standalone quote only for prev/next narration check)
+    let prevNarration: string | undefined;
+    for (let p = i - 1; p >= 0; p--) {
+      if (flat[p].isBoundary) break;
+      if (!isStandaloneQuoteText(flat[p].text)) {
+        prevNarration = flat[p].text;
+        break;
+      }
+      // Don't reach past more than 1 adjacent quote
+      if (i - p >= 2) break;
+    }
+    let nextNarration: string | undefined;
+    for (let n = i + 1; n < flat.length; n++) {
+      if (flat[n].isBoundary) break;
+      if (!isStandaloneQuoteText(flat[n].text)) {
+        nextNarration = flat[n].text;
+        break;
+      }
+      if (n - i >= 2) break;
+    }
+
+    ctx.prevNarrationLine = prevNarration;
+    ctx.nextNarrationLine = nextNarration;
+    const segs = extractDialogueSegmentsFromLine(item.text, registry, ctx);
+    const existing = result.get(item.blockIdx) || [];
+    existing.push(...segs);
+    result.set(item.blockIdx, existing);
+  }
   return result;
 }
 

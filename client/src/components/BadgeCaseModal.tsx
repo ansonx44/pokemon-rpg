@@ -50,6 +50,21 @@ const CAREER_SUBGROUP_TABS: { id: 'all' | CareerSubGroupId; label: string }[] = 
   { id: 'order', label: '🚓 秩序勋章' },
 ];
 
+type MemorialFilterId = 'all' | 'dex_tier' | 'dex_complete' | 'breeding' | 'type_master' | 'story_mem';
+
+const MEMORIAL_SUBGROUP_TABS: { id: MemorialFilterId; label: string; matchSubGroups?: string[] }[] = [
+  { id: 'all', label: '全部纪念与成就' },
+  { id: 'dex_tier', label: '🔍 图鉴邂逅/捕捉', matchSubGroups: ['图鉴邂逅与捕捉成就'] },
+  { id: 'dex_complete', label: '🗺️ 地区/全国图鉴', matchSubGroups: ['地区与全国图鉴制霸证书'] },
+  { id: 'breeding', label: '🥚 育成与实战', matchSubGroups: ['宝可梦育成与实战成就'] },
+  { id: 'type_master', label: '🔥 18属性专家', matchSubGroups: ['18属性专家大师奖章'] },
+  {
+    id: 'story_mem',
+    label: '✨ 羁绊/剧场版',
+    matchSubGroups: ['特别地区与传奇事件纪念', '搭档羁绊与成长纪念', '收藏与历险纪念', '剧场版与外传特别纪念'],
+  },
+];
+
 export const BadgeIcon: React.FC<{
   dir: string;
   no: number;
@@ -296,6 +311,7 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
   const [careerFilter, setCareerFilter] = useState<'all' | CareerSubGroupId>(
     () => idProfile.defaultCareerSubGroup || 'all',
   );
+  const [memorialFilter, setMemorialFilter] = useState<MemorialFilterId>('all');
   const [selected, setSelected] = useState<SelectedItem>(null);
   const [polishedId, setPolishedId] = useState<string | null>(null);
 
@@ -315,8 +331,14 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
     if (activeCategory === 'career' && careerFilter !== 'all') {
       list = list.filter(m => m.careerSubGroup === careerFilter);
     }
+    if (activeCategory === 'memorial' && memorialFilter !== 'all') {
+      const tabDef = MEMORIAL_SUBGROUP_TABS.find(t => t.id === memorialFilter);
+      if (tabDef?.matchSubGroups) {
+        list = list.filter(m => tabDef.matchSubGroups!.includes(m.subGroup));
+      }
+    }
     return list;
-  }, [activeCategory, careerFilter]);
+  }, [activeCategory, careerFilter, memorialFilter]);
 
   // Group honors by subGroup preserving order
   const honorSubGroups = useMemo(() => {
@@ -488,6 +510,29 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
           </div>
         )}
 
+        {activeCategory === 'memorial' && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+            {MEMORIAL_SUBGROUP_TABS.map(tab => {
+              const matching = ALL_HONOR_MEDALS.filter(
+                m => m.category === 'memorial' && (!tab.matchSubGroups || tab.matchSubGroups.includes(m.subGroup)),
+              );
+              const ownedCnt = matching.filter(m => resolved.ownedHonorIds.has(m.id)).length;
+              const isActive = memorialFilter === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  className={`btn ${isActive ? 'btn-gold' : ''}`}
+                  style={{ padding: '3px 9px', fontSize: 11 }}
+                  onClick={() => setMemorialFilter(tab.id)}
+                >
+                  {tab.label} ({ownedCnt}/{matching.length})
+                </button>
+              );
+            })}
+          </div>
+        )}
+
         {/* Velvet Display Tray (Scrollable) */}
         <div className="badge-case-tray" style={{ maxHeight: 330, overflowY: 'auto' }}>
           {activeCategory === 'gym' ? (
@@ -592,6 +637,26 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
                           <div style={{ fontSize: 10, color: autoProg ? 'var(--accent)' : 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '100%' }}>
                             {autoProg ? `⚙️ ${autoProg.current}/${autoProg.target}` : medal.originCn.split('·')[0].trim()}
                           </div>
+                          {autoProg && (
+                            <div
+                              style={{
+                                width: '100%',
+                                height: 3.5,
+                                borderRadius: 99,
+                                background: 'var(--bg-subtle)',
+                                overflow: 'hidden',
+                                marginTop: 2,
+                              }}
+                            >
+                              <div
+                                style={{
+                                  width: `${Math.max(autoProg.current > 0 ? 5 : 0, autoProg.percent)}%`,
+                                  height: '100%',
+                                  background: autoProg.met ? 'var(--success)' : 'linear-gradient(90deg, var(--accent), var(--gold))',
+                                }}
+                              />
+                            </div>
+                          )}
                         </button>
                       );
                     })}

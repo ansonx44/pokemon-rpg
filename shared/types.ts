@@ -789,6 +789,7 @@ export interface ActiveMonView {
   itemId: string;
   itemCn: string;
   stats: StatsBlock;
+  evs?: StatsBlock;
   boosts: Record<BattleStatKey | 'accuracy' | 'evasion', number>;
   isPartner: boolean;
   partnerTier: PartnerTier;
@@ -1006,7 +1007,16 @@ export interface BattleSummary {
   }[];
   usedMechanics?: { player: string[]; opponent: string[] };
   turnChronicle?: string[];
-  expGains: { uid: string; nameCn: string; expAdded: number; oldLevel: number; newLevel: number; evolvedTo?: string; learnedMoves?: string[] }[];
+  expGains: {
+    uid: string;
+    nameCn: string;
+    expAdded: number;
+    oldLevel: number;
+    newLevel: number;
+    evolvedTo?: string;
+    learnedMoves?: string[];
+    evGains?: Partial<StatsBlock>;
+  }[];
   prizeMoney: number;
   highlights: string[];
   narrativeBrief: string;
@@ -1251,7 +1261,10 @@ export interface GameSave {
   messages: ParsedStoryMessage[];
   lastBattleSummary?: BattleSummary | null;
   seenSpecies?: number[]; // National dex numbers encountered in battle/story
+  caughtSpecies?: number[]; // National dex numbers ever caught/hatched/evolved (never decreases on release)
   battleWins?: number; // Cumulative victorious battles (for auto-unlockable milestones)
+  eggsHatched?: number; // Cumulative nursery eggs hatched
+  evolutionsCount?: number; // Cumulative Pokémon evolutions performed
   visitedRegions?: string[]; // Distinct regions visited across the journey
   phone?: SavePhoneData; // Card Phone Suite persistent save data
   customRules?: CustomRuleEntry[]; // Cheat-engine absolute override rules injected with top priority

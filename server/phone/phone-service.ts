@@ -34,6 +34,7 @@ import { generateWithAi, type AiCompletionOptions, type AiCompletionResult, type
 import { applyChatu8ToolCallTransform, extractMainPresetJailbreakMessages } from '../illustration/nai-service';
 import { ensureLearnedMoves, getSpeciesEggMoves } from '../battle/move-pool';
 import { calculatePokemonStatsSummary } from '../battle/modded-engine';
+import { applyAutoMedalUnlocks } from '../../shared/medal-evaluator';
 
 const POKEMON_HOME_PATH = path.join(DATA_DIR, 'pokemon_home.json');
 
@@ -224,6 +225,13 @@ export const DEVON_SHOP_CATALOG: DevonShopItem[] = [
   { id: 'razorclaw', nameCn: '锐利之爪', category: 'stone', price: 4200, sellPrice: 2100, descCn: '锋利钩爪道具，可让狃拉进化为玛狃拉、洗翠狃拉进化为【大狃拉】！', bagKey: 'razorclaw', iconItemId: 'razorclaw' },
   { id: 'linkingcord', nameCn: '连接绳', category: 'stone', price: 3500, sellPrice: 1750, descCn: '单机通信进化神器，可直接让隆隆石/勇吉拉/豪力/鬼斯通等完成进化！', bagKey: 'linkingcord', iconItemId: 'linkingcord' },
   { id: 'rarecandy', nameCn: '神奇糖果', category: 'medicine', price: 4800, sellPrice: 2400, descCn: '充满能量的糖果，让宝可梦立即提升 1 级。', bagKey: 'rarecandy', iconItemId: 'rarecandy' },
+  // EV Vitamins (+10 EV each, Gen 8/9 no 100-cap)
+  { id: 'hpup', nameCn: 'HP增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 HP 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'hpup', iconItemId: 'hpup' },
+  { id: 'protein', nameCn: '攻击增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 攻击 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'protein', iconItemId: 'protein' },
+  { id: 'iron', nameCn: '防御增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 防御 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'iron', iconItemId: 'iron' },
+  { id: 'calcium', nameCn: '特攻增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 特攻 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'calcium', iconItemId: 'calcium' },
+  { id: 'zinc', nameCn: '特防增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 特防 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'zinc', iconItemId: 'zinc' },
+  { id: 'carbos', nameCn: '速度增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 速度 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'carbos', iconItemId: 'carbos' },
   // Held Battle / Breeding Items
   { id: 'leftovers', nameCn: '吃剩的东西', category: 'held', price: 4800, sellPrice: 2400, descCn: '携带后每回合末回复 1/16 最大 HP。', bagKey: 'leftovers', iconItemId: 'leftovers' },
   { id: 'lifeorb', nameCn: '生命宝珠', category: 'held', price: 5200, sellPrice: 2600, descCn: '招式威力 ×1.3，但每次攻击损耗 1/10 HP。', bagKey: 'lifeorb', iconItemId: 'lifeorb' },
@@ -238,10 +246,24 @@ export const DEVON_SHOP_CATALOG: DevonShopItem[] = [
   { id: 'destinyknot', nameCn: '红线', category: 'held', price: 3000, sellPrice: 1500, descCn: '培育屋神器：亲本携带时子代必遗传 5 项个体值！', bagKey: 'destinyknot', iconItemId: 'destinyknot' },
   { id: 'everstone', nameCn: '不变之石', category: 'held', price: 2000, sellPrice: 1000, descCn: '培育屋神器：子代 100% 遗传携带亲本的性格！', bagKey: 'everstone', iconItemId: 'everstone' },
   { id: 'mirrorherb', nameCn: '模仿香草', category: 'held', price: 3200, sellPrice: 1600, descCn: '特训与剧情后天学习遗传招式时的珍贵道具。', bagKey: 'mirrorherb', iconItemId: 'mirrorherb' },
+  // EV Training Held Items
+  { id: 'machobrace', nameCn: '强制锻炼器', category: 'held', price: 3000, sellPrice: 1500, descCn: '携带后战斗中获得的所有努力值翻倍（×2）！', bagKey: 'machobrace', iconItemId: 'machobrace' },
+  { id: 'powerweight', nameCn: '力量负重', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 HP 努力值 +8！', bagKey: 'powerweight', iconItemId: 'powerweight' },
+  { id: 'powerbracer', nameCn: '力量护腕', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 攻击 努力值 +8！', bagKey: 'powerbracer', iconItemId: 'powerbracer' },
+  { id: 'powerbelt', nameCn: '力量腰带', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 防御 努力值 +8！', bagKey: 'powerbelt', iconItemId: 'powerbelt' },
+  { id: 'powerlens', nameCn: '力量镜', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 特攻 努力值 +8！', bagKey: 'powerlens', iconItemId: 'powerlens' },
+  { id: 'powerband', nameCn: '力量束带', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 特防 努力值 +8！', bagKey: 'powerband', iconItemId: 'powerband' },
+  { id: 'poweranklet', nameCn: '力量护踝', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 速度 努力值 +8！', bagKey: 'poweranklet', iconItemId: 'poweranklet' },
   // Berries
   { id: 'oranberry', nameCn: '橙橙果', category: 'berry', price: 150, sellPrice: 75, descCn: '体力减半时回复少量 HP 的经典树果。', bagKey: 'oranberry', iconItemId: 'oranberry' },
   { id: 'sitrusberry', nameCn: '文柚果', category: 'berry', price: 600, sellPrice: 300, descCn: '体力减半时立即回复 25% 最大 HP。', bagKey: 'sitrusberry', iconItemId: 'sitrusberry' },
   { id: 'lumberry', nameCn: '木子果', category: 'berry', price: 800, sellPrice: 400, descCn: '陷入任意异常或混乱时立刻治愈。', bagKey: 'lumberry', iconItemId: 'lumberry' },
+  { id: 'pomegberry', nameCn: '榴石果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 HP 努力值 -10，并提升亲密度 +5。', bagKey: 'pomegberry', iconItemId: 'pomegberry' },
+  { id: 'kelpsyberry', nameCn: '藻根果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 攻击 努力值 -10，并提升亲密度 +5。', bagKey: 'kelpsyberry', iconItemId: 'kelpsyberry' },
+  { id: 'qualotberry', nameCn: '比巴果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 防御 努力值 -10，并提升亲密度 +5。', bagKey: 'qualotberry', iconItemId: 'qualotberry' },
+  { id: 'hondewberry', nameCn: '哈密果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 特攻 努力值 -10，并提升亲密度 +5。', bagKey: 'hondewberry', iconItemId: 'hondewberry' },
+  { id: 'grepaberry', nameCn: '萄葡果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 特防 努力值 -10，并提升亲密度 +5。', bagKey: 'grepaberry', iconItemId: 'grepaberry' },
+  { id: 'tamatoberry', nameCn: '茄番果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 速度 努力值 -10，并提升亲密度 +5。', bagKey: 'tamatoberry', iconItemId: 'tamatoberry' },
   // Popular TMs
   { id: 'tm_thunderbolt', nameCn: '技能机·十万伏特', category: 'tm', price: 4000, sellPrice: 2000, descCn: '电系主力特攻（威90·10%麻痹）。', bagKey: '技能机·十万伏特', moveType: 'Electric' },
   { id: 'tm_icebeam', nameCn: '技能机·冰冻光束', category: 'tm', price: 4000, sellPrice: 2000, descCn: '冰系经典补盲特攻（威90·10%冰冻）。', bagKey: '技能机·冰冻光束', moveType: 'Ice' },
@@ -743,6 +765,17 @@ export function hatchNurseryEgg(
     hatchedAt: new Date().toISOString(),
   });
   phone.nurseryPedigree = phone.nurseryPedigree.slice(0, 40);
+
+  save.eggsHatched = (save.eggsHatched || 0) + 1;
+  const seenSet = new Set<number>(save.seenSpecies || []);
+  const caughtSet = new Set<number>(save.caughtSpecies || []);
+  if (child.speciesNum && child.speciesNum > 0) {
+    seenSet.add(child.speciesNum);
+    caughtSet.add(child.speciesNum);
+  }
+  save.seenSpecies = Array.from(seenSet);
+  save.caughtSpecies = Array.from(caughtSet);
+  applyAutoMedalUnlocks(save);
 
   return { save: store.writeSave(save), child, destination };
 }

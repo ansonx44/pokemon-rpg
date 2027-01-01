@@ -673,8 +673,13 @@ export const StoryView: React.FC = () => {
     try {
       const res = await api.useBagItem(currentSave.id, { itemId, targetUid: mon.uid });
       setCurrentSave(res.save);
-      sfx.play(res.evolution ? 'medal' : 'heal');
-      showToast(res.message);
+      const unlocked = (res as any).newlyUnlockedMedals as Array<{ nameCn: string }> | undefined;
+      sfx.play(res.evolution || (unlocked && unlocked.length > 0) ? 'medal' : 'heal');
+      showToast(
+        unlocked && unlocked.length > 0
+          ? `${res.message} 🏆 解锁成就：${unlocked.map(m => m.nameCn).join('、')}`
+          : res.message,
+      );
       const normKey = normalizeBagItemKey(itemId);
       const remaining = res.save.state.bag[itemId] ?? res.save.state.bag[normKey] ?? 0;
       if (remaining <= 0 || res.evolution) {
@@ -2884,7 +2889,8 @@ export const StoryView: React.FC = () => {
                       catMeta.cureStatus ||
                       catMeta.revive ||
                       catMeta.levelUp ||
-                      catMeta.evoStone),
+                      catMeta.evoStone ||
+                      catMeta.evStat),
                   );
                   const isEquippable = Boolean(!isTmItem && catMeta?.equippable);
                   const isPickingTarget = isTmItem && activeBagTmKey === it.id;
@@ -2939,7 +2945,15 @@ export const StoryView: React.FC = () => {
                                 )
                               }
                             >
-                              {isPickingUse ? '收起' : catMeta?.evoStone ? '✨ 进化' : '💊 使用'}
+                              {isPickingUse
+                                ? '收起'
+                                : catMeta?.evoStone
+                                  ? '✨ 进化'
+                                  : catMeta?.evStat
+                                    ? catMeta.evDelta && catMeta.evDelta > 0
+                                      ? '💪 培育'
+                                      : '🍒 喂食'
+                                    : '💊 使用'}
                             </button>
                           )}
                           {isEquippable && state.party.length > 0 && (

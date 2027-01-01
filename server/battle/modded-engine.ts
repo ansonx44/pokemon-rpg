@@ -43,6 +43,102 @@ import { store } from '../data/store';
 import { diyRegistry } from '../data/diy-registry';
 import { getEvolutionCandidates } from '../pokemon/evolution-service';
 import { formatBoostsCn, pickEnemyTacticForTurn } from './physics-judge';
+
+const EV_STAT_LABEL_CN: Record<StatKey, string> = {
+  hp: 'HP',
+  atk: '攻击',
+  def: '防御',
+  spa: '特攻',
+  spd: '特防',
+  spe: '速度',
+};
+
+const POWER_ITEM_EV_STAT: Record<string, StatKey> = {
+  powerweight: 'hp',
+  powerbracer: 'atk',
+  powerbelt: 'def',
+  powerlens: 'spa',
+  powerband: 'spd',
+  poweranklet: 'spe',
+};
+
+const ALL_STAT_KEYS: StatKey[] = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
+
+/**
+ * Derive authentic mainline-style EV yield (1–3 EVs) from defeated species' baseStats.
+ * Works uniformly across all 1,416 species/forms (including Hisuian, regional & DIY forms).
+ */
+export function computeSpeciesEvYield(baseStats?: Partial<StatsBlock> | null): Partial<StatsBlock> {
+  if (!baseStats) return { hp: 1 };
+  const entries = ALL_STAT_KEYS.map(k => ({ key: k, val: Math.max(1, Number(baseStats[k]) || 50) }));
+  const bst = entries.reduce((s, e) => s + e.val, 0);
+  const totalYield = bst >= 500 ? 3 : bst >= 400 ? 2 : 1;
+  entries.sort((a, b) => b.val - a.val);
+  const primary = entries[0];
+  const secondary = entries[1];
+  const out: Partial<StatsBlock> = {};
+  if (totalYield >= 2 && secondary && primary.val - secondary.val <= 10) {
+    out[primary.key] = totalYield - 1;
+    out[secondary.key] = 1;
+  } else {
+    out[primary.key] = totalYield;
+  }
+  return out;
+}
+
+/**
+ * Apply EV deltas while strictly enforcing mainline caps (252 per stat, 510 total).
+ */
+export function applyEvDeltaWithCap(
+  currentEvs: Partial<StatsBlock> | undefined,
+  delta: Partial<StatsBlock>,
+): { next: StatsBlock; gained: Partial<StatsBlock>; total: number } {
+  const next: StatsBlock = {
+    hp: Math.max(0, Math.min(252, Math.floor(Number(currentEvs?.hp) || 0))),
+    atk: Math.max(0, Math.min(252, Math.floor(Number(currentEvs?.atk) || 0))),
+    def: Math.max(0, Math.min(252, Math.floor(Number(currentEvs?.def) || 0))),
+    spa: Math.max(0, Math.min(252, Math.floor(Number(currentEvs?.spa) || 0))),
+    spd: Math.max(0, Math.min(252, Math.floor(Number(currentEvs?.spd) || 0))),
+    spe: Math.max(0, Math.min(252, Math.floor(Number(currentEvs?.spe) || 0))),
+  };
+  let total = ALL_STAT_KEYS.reduce((s, k) => s + next[k], 0);
+  const gained: Partial<StatsBlock> = {};
+
+  for (const k of ALL_STAT_KEYS) {
+    const rawAdd = Math.floor(Number(delta[k]) || 0);
+    if (rawAdd === 0) continue;
+    if (rawAdd > 0) {
+      const roomStat = Math.max(0, 252 - next[k]);
+      const roomTotal = Math.max(0, 510 - total);
+      const actual = Math.min(rawAdd, roomStat, roomTotal);
+      if (actual > 0) {
+        next[k] += actual;
+        total += actual;
+        gained[k] = actual;
+      }
+    } else {
+      const actualDrop = Math.min(next[k], Math.abs(rawAdd));
+      if (actualDrop > 0) {
+        next[k] -= actualDrop;
+        total -= actualDrop;
+        gained[k] = -actualDrop;
+      }
+    }
+  }
+  return { next, gained, total };
+}
+
+export function formatEvGainsCn(gained?: Partial<StatsBlock>): string {
+  if (!gained) return '';
+  const parts: string[] = [];
+  for (const k of ALL_STAT_KEYS) {
+    const v = gained[k];
+    if (v && v !== 0) {
+      parts.push(`${EV_STAT_LABEL_CN[k]}${v > 0 ? `+${v}` : v}`);
+    }
+  }
+  return parts.join('·');
+}
 import { ensureLearnedMoves, getNewlyUnlockedLevelUpMoves } from './move-pool';
 import { rollD100 } from '../dice';
 import type { AiDecisionResult, BattleAiContext, ObservedMonIntel } from './battle-ai';
@@ -4422,15 +4518,37 @@ export class ModdedPokemonBattle {
     const mult = this.config.kind === 'wild' ? 1.0 : 1.5;
     const basePool = Math.round(foe.level * 18 * mult);
 
+    // Mainline Gen 8/9 EV yield based on defeated foe's baseStats (supports Power items +8 & Macho Brace ×2)
+    const foeSpecies = store.findSpecies(foeMeta.source.speciesId);
+    const foeBaseYield = computeSpeciesEvYield(foeSpecies?.baseStats || (foe.species?.baseStats as Partial<StatsBlock> | undefined));
+
     for (const ally of this.battle.p1.pokemon) {
       const meta = this.metaBySim.get(ally);
       if (!meta || ally.fainted || ally.hp <= 0) continue;
       const src = meta.source;
-      const hasLuckyEgg = ally.item === 'luckyegg' || normalizeBagItemKey(src.itemId || '') === 'luckyegg';
+      const heldItemKey = normalizeBagItemKey(ally.item || src.itemId || '');
+      const hasLuckyEgg = heldItemKey === 'luckyegg';
       const rawGain = meta.participated ? basePool : Math.round(basePool * 0.5);
       const gain = hasLuckyEgg ? Math.round(rawGain * 1.5) : rawGain;
       const oldLv = src.level;
       src.exp = (src.exp || 0) + gain;
+
+      // Apply EV gain with Power item (+8) and Macho Brace (×2) bonuses
+      const evDelta: Partial<StatsBlock> = { ...foeBaseYield };
+      const powerStat = POWER_ITEM_EV_STAT[heldItemKey];
+      let evBonusTag = '';
+      if (powerStat) {
+        evDelta[powerStat] = (evDelta[powerStat] || 0) + 8;
+        evBonusTag = `（${BAG_ITEM_CATALOG[heldItemKey]?.nameCn || '力量道具'}+8）`;
+      } else if (heldItemKey === 'machobrace') {
+        for (const k of ALL_STAT_KEYS) {
+          if (evDelta[k]) evDelta[k] = (evDelta[k] || 0) * 2;
+        }
+        evBonusTag = '（强制锻炼器×2）';
+      }
+      const evRes = applyEvDeltaWithCap(src.evs, evDelta);
+      src.evs = evRes.next;
+      const evGainText = formatEvGainsCn(evRes.gained);
 
       let threshold = Math.round(16 * src.level + 0.6 * src.level * src.level);
       let levelsGained = 0;
@@ -4441,12 +4559,13 @@ export class ModdedPokemonBattle {
         (ally as any).level = src.level;
         threshold = Math.round(16 * src.level + 0.6 * src.level * src.level);
       }
-      if (src.level > oldLv) {
+      if (src.level > oldLv || evGainText) {
         this.recomputeModdedStats(ally, meta, this.getSideAuras(this.battle.p1), false);
+      }
+      if (src.level > oldLv) {
         const hapMult =
           normalizePokeballId(src.ballId || 'pokeball') === 'luxuryball' ||
-          ally.item === 'soothebell' ||
-          normalizeBagItemKey(src.itemId || '') === 'soothebell'
+          heldItemKey === 'soothebell'
             ? 2
             : 1;
         src.happiness = Math.min(255, (src.happiness ?? 70) + 4 * levelsGained * hapMult);
@@ -4455,6 +4574,7 @@ export class ModdedPokemonBattle {
 
       let evolvedTo: string | undefined;
       let newlyLearned: string[] = [];
+      const evSuffix = evGainText ? ` ｜ 努力值 ${evGainText}${evBonusTag}（总计 ${evRes.total}/510）` : '';
       if (src.level > oldLv) {
         const evoCands = getEvolutionCandidates(src, this.bagItems).filter(
           c => !c.heldEverstone && c.ready && (c.methodKind === 'level' || c.methodKind === 'friendship' || c.methodKind === 'move'),
@@ -4476,9 +4596,9 @@ export class ModdedPokemonBattle {
           newlyLearned.length > 0
             ? `（领悟新招式：${newlyLearned.map(m => store.getMoveCn(m)).join('、')}，已收入招式库，战后可自由换装！）`
             : '';
-        this.pushLog('exp', `${this.displayName(ally)} 获得 ${gain} EXP${hasLuckyEgg ? '（幸运蛋×1.5）' : ''}，升至 Lv.${src.level}！${evolvedTo ? `（✨ 已满足进化条件：战后可在队伍面板进化为 ${evolvedTo}！）` : ''}${learnText}`);
+        this.pushLog('exp', `${this.displayName(ally)} 获得 ${gain} EXP${hasLuckyEgg ? '（幸运蛋×1.5）' : ''}，升至 Lv.${src.level}！${evolvedTo ? `（✨ 已满足进化条件：战后可在队伍面板进化为 ${evolvedTo}！）` : ''}${learnText}${evSuffix}`);
       } else {
-        this.pushLog('exp', `${this.displayName(ally)} 获得 ${gain} EXP${hasLuckyEgg ? '（幸运蛋×1.5）' : ''}（${src.exp}/${threshold}）`);
+        this.pushLog('exp', `${this.displayName(ally)} 获得 ${gain} EXP${hasLuckyEgg ? '（幸运蛋×1.5）' : ''}（${src.exp}/${threshold}）${evSuffix}`);
       }
 
       const existing = this.pendingExpGains.find(g => g.uid === src.uid);
@@ -4489,6 +4609,14 @@ export class ModdedPokemonBattle {
         if (newlyLearned.length > 0) {
           existing.learnedMoves = Array.from(new Set([...(existing.learnedMoves || []), ...newlyLearned]));
         }
+        if (evGainText) {
+          const merged: Partial<StatsBlock> = { ...(existing.evGains || {}) };
+          for (const k of ALL_STAT_KEYS) {
+            const add = evRes.gained[k];
+            if (add) merged[k] = (merged[k] || 0) + add;
+          }
+          existing.evGains = merged;
+        }
       } else {
         this.pendingExpGains.push({
           uid: src.uid,
@@ -4498,6 +4626,7 @@ export class ModdedPokemonBattle {
           newLevel: src.level,
           evolvedTo,
           learnedMoves: newlyLearned.length > 0 ? newlyLearned : undefined,
+          evGains: evGainText ? { ...evRes.gained } : undefined,
         });
       }
     }
@@ -4708,6 +4837,9 @@ export class ModdedPokemonBattle {
       mechanicsSummaryLine,
       this.pendingExpGains.filter(g => g.newLevel > g.oldLevel).length > 0
         ? `升级成长：${this.pendingExpGains.filter(g => g.newLevel > g.oldLevel).map(g => `${g.nameCn} Lv.${g.oldLevel}→${g.newLevel}${g.evolvedTo ? `(可进化:${g.evolvedTo})` : ''}${g.learnedMoves && g.learnedMoves.length > 0 ? `(领悟新招式入库:${g.learnedMoves.map(m => store.getMoveCn(m)).join('·')})` : ''}`).join('、')}。`
+        : '',
+      this.pendingExpGains.filter(g => formatEvGainsCn(g.evGains)).length > 0
+        ? `努力值锻炼：${this.pendingExpGains.filter(g => formatEvGainsCn(g.evGains)).map(g => `${g.nameCn}(${formatEvGainsCn(g.evGains)})`).join('、')}。`
         : '',
       this.highlights.length > 0 ? `高光与演出名场面：${this.highlights.slice(0, 10).join('；')}。` : '',
       turnChronicle.length > 0 ? `逐回合交锋实况：\n${turnChronicle.map(l => `  - ${l}`).join('\n')}` : '',
@@ -5436,6 +5568,14 @@ export class ModdedPokemonBattle {
         spa: mon.storedStats.spa,
         spd: mon.storedStats.spd,
         spe: mon.storedStats.spe,
+      },
+      evs: {
+        hp: meta.source.evs?.hp ?? 0,
+        atk: meta.source.evs?.atk ?? 0,
+        def: meta.source.evs?.def ?? 0,
+        spa: meta.source.evs?.spa ?? 0,
+        spd: meta.source.evs?.spd ?? 0,
+        spe: meta.source.evs?.spe ?? 0,
       },
       boosts: { ...mon.boosts },
       isPartner: meta.source.isPartner,

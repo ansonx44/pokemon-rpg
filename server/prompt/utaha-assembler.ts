@@ -828,6 +828,7 @@ export function buildDynamicEngineDivisionContent(
     '   示例：`<state_patch>{"location":"黑金市","time":"15:20","moneyDelta":-200,"itemsDelta":{"伤药":1},"relationships":{"瓢太":{"affinityDelta":5,"note":"赛后交流"}},"questSideAdd":["黑金炭坑·寻找走失腕力"],"worldNews":"白杨镇时空祭典筹备启动"}</state_patch>`',
     '   - `questSideAdd` 每条支线独立成项（严禁用分号合并）；`worldNews` 每 2~3 回合或换地点/跨时段更新鲜活新闻；道馆徽章/缎带/冠军奖章/象征/学徽/育成章/勋章/徽记/护符/纪念章获得时均写入 `badgesAdd` 数组（可命令等级由程序自动结算）。',
     '   - 【队伍数值同步铁律】：正文中**实际已经发生并完成**了宝可梦进化、伤药使用、宝可梦中心机器治疗、过夜睡醒休整，或更改了宝可梦性格/特性/招式/昵称/携带物/状态时，必须同步写入 `partyUpdate` 或 `healParty`（进化示例：`partyUpdate:[{"target":"小磁怪","evolveTo":"三合一磁怪"}]`；回血示例：`healParty:true` 或 `healParty:[{"target":"1","hpDelta":20}]`）；⚠️若仅仅是口头提及、路过或计划稍后去宝可梦中心但尚未实际完成治疗，绝对禁止输出 `healParty` 提前回血！',
+    '7. 【对话气泡归属与动画分镜衔接】：保持台词独立成行、自然流畅的动画分镜感，无需生硬堆砌“xx说道”；但每当换人开口或宝可梦发声时，务必在紧邻的前一段收束句或后一段承接首句中明确点出说话者姓名/宝可梦名（多人连续交谈易混淆时可直接以动作句末冒号或 `角色名：“台词”` 清晰归属），避免台词前后都只用“他/她/小家伙”代指导致对话气泡无法精准匹配头像。',
   );
 
   if (needPartyAddDetailRule) {
