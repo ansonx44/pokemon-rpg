@@ -183,7 +183,7 @@ export interface StoryChapterSummary {
 }
 
 // ============================================================================
-// Optional Story Illustration System (Chatu8-style Dual Prompt Modes + NovelAI)
+// Optional Story Illustration System (Scene Director Dual Prompt Modes + NovelAI)
 // ============================================================================
 export type IllustrationPromptMode = 'main_llm' | 'separate_llm';
 export type IllustrationSeparateLlmMode = 'follow_main' | 'provider_profile' | 'custom_openai';
@@ -218,8 +218,8 @@ export interface NaiStylePreset {
   isBuiltin?: boolean;
 }
 
-/** Single message entry inside a Chatu8-compatible LLM prompt & jailbreak preset */
-export interface Chatu8PresetEntry {
+/** Single message entry inside a Scene Director LLM prompt preset */
+export interface SceneDirectorEntry {
   id: string;
   name: string;
   role: 'system' | 'user' | 'assistant';
@@ -230,41 +230,41 @@ export interface Chatu8PresetEntry {
   andTriggerWords?: string;
 }
 
-export interface Chatu8ContextPreset {
+export interface SceneDirectorPreset {
   id: string;
   name: string;
   description?: string;
   isBuiltin?: boolean;
-  entries: Chatu8PresetEntry[];
+  entries: SceneDirectorEntry[];
 }
 
-/** ToolCall synthetic function field (aligned with SillyTavern st-chatu8 tool_call_config) */
-export interface Chatu8ToolCallField {
+/** ToolCall synthetic function field for structured visual tag serialization */
+export interface SceneToolChannelField {
   name: string;
   description: string;
   required?: boolean;
   wrapTag?: string;
 }
 
-/** Synthetic Function Calling bypass config (core jailbreak channel in st-chatu8 for Gemini/Vertex/Claude) */
-export interface Chatu8ToolCallConfig {
+/** Structured Function Calling serialization channel config */
+export interface SceneToolChannelConfig {
   enabled: boolean;
   nameMode: 'dynamic' | 'fixed';
   fixedName: string;
   prefix: string;
   desc: string;
-  fields: Chatu8ToolCallField[];
+  fields: SceneToolChannelField[];
 }
 
-export interface Chatu8TailMessage {
+export interface SceneTailMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
 }
 
-/** Tail bypass message chain injected after preset entries with %TOOL_NAME% placeholder */
-export interface Chatu8TailMessagesConfig {
+/** Tail message chain injected after preset entries with %TOOL_NAME% placeholder */
+export interface SceneTailMessagesConfig {
   enabled: boolean;
-  messages: Chatu8TailMessage[];
+  messages: SceneTailMessage[];
 }
 
 /** NovelAI V4 / V4.5 / V5 per-character prompt + 5x5 grid coordinate + independent UC */
@@ -281,7 +281,7 @@ export interface StoryIllustrationConfig {
   autoGenerate: boolean; // Auto-run after each assistant story turn (only when enabled === true)
   promptMode: IllustrationPromptMode; // 'main_llm' (inline <image_prompt>) | 'separate_llm' (post-turn dedicated LLM)
   maxImagesPerTurn: number; // Custom 1..6 illustrations per floor
-  placementMode: 'inline' | 'bottom'; // 'inline': embed between story paragraphs via <regex> anchor (Chatu8 style); 'bottom': group at floor end
+  placementMode: 'inline' | 'bottom'; // 'inline': embed between story paragraphs via <regex> anchor; 'bottom': group at floor end
   // Main-LLM inline prompt instruction (editable when promptMode === 'main_llm')
   mainLlmInstruction: string;
   // Separate LLM prompt director settings (used when promptMode === 'separate_llm' or manual prompt re-roll)
@@ -291,15 +291,15 @@ export interface StoryIllustrationConfig {
   separateBaseUrl: string;
   separateApiKey: string;
   historyDepth: number; // 0..6 previous turns sent to separate LLM for outfit/scene continuity
-  mergeAdjacentRoles: boolean; // Coalesce consecutive user/system entries (like chatu8)
-  useRecommendedSize: boolean; // Apply <size>832x1216</size> recommended by Chatu8 preset
+  mergeAdjacentRoles: boolean; // Coalesce consecutive user/system entries
+  useRecommendedSize: boolean; // Apply <size>832x1216</size> recommended by Scene Director preset
   useAiCoords: boolean; // Pass <centers>A1~E5</centers> to NAI v4_prompt.use_coords
-  inheritMainPresetJailbreak: boolean; // Optionally prepend active story preset's jailbreak/framing blocks (e.g. Utaha)
-  toolCallConfig: Chatu8ToolCallConfig; // st-chatu8 synthetic ToolCall channel bypass
-  tailMessagesConfig: Chatu8TailMessagesConfig; // st-chatu8 tail bypass chain (%TOOL_NAME%)
+  inheritMainPresetJailbreak: boolean; // Optionally prepend active story preset's sandbox/framing blocks
+  toolCallConfig: SceneToolChannelConfig; // Structured ToolCall serialization channel
+  tailMessagesConfig: SceneTailMessagesConfig; // Tail guidance message chain (%TOOL_NAME%)
   promptSystemInstruction: string; // Legacy single-string fallback
   activeContextPresetId: string;
-  contextPresets: Chatu8ContextPreset[];
+  contextPresets: SceneDirectorPreset[];
   // NovelAI Image API settings
   naiApiKey: string;
   naiBaseUrl: string; // default: https://image.novelai.net (supports custom proxy)
@@ -317,7 +317,7 @@ export interface StoryIllustrationConfig {
   decrisp: boolean;
   ucPreset: 0 | 1 | 2 | 3; // 0=Heavy, 1=Light, 2=Human Focus, 3=None
   qualityToggle: boolean;
-  // Independent Style Preset Manager & Chatu8-style Prompt Replacements
+  // Independent Style Preset Manager & Character/Tag Prompt Replacements
   activeStyleId: string;
   styles: NaiStylePreset[];
   promptReplacements: string; // line-by-line `source=target`
@@ -450,6 +450,97 @@ export interface StoryPresetPack {
   blocks: PresetPromptBlock[];
 }
 
+export type TmRuleMode = 'dual_track' | 'infinite' | 'consumable';
+
+export interface SpriteFramingOverride {
+  zoom: number;    // 0.5..2.5 (1.0 = auto-trimmed default)
+  offsetX: number; // -40..40 (% of viewport)
+  offsetY: number; // -40..40 (% of viewport)
+}
+
+export interface HudLayoutPrefs {
+  activeSideTab?: 'party' | 'bag' | 'quests' | 'relations';
+  sidePanelCollapsed?: boolean;
+  nearbyRadarCollapsed?: boolean;
+  relationsSortBy?: 'affinity_desc' | 'recent' | 'rival_first' | 'name';
+}
+
+export interface PresetUserOverride {
+  defaultParams?: Partial<StoryPresetPack['defaultParams']>;
+  features?: Partial<PresetFeatures>;
+  blockEnabled?: Record<string, boolean>;
+  blockContentOverrides?: Record<string, string>;
+  updatedAt?: string;
+}
+
+export interface RivalEntry {
+  id: string;
+  name: string;
+  title?: string;
+  region?: string;
+  persona?: string;
+  starterSpeciesId?: string;
+  badgesCount: number;
+  winsAgainstPlayer: number;
+  lossesAgainstPlayer: number;
+  lastSeenLocation?: string;
+  statusNote?: string;
+  knownTeam: { speciesId: string; nameCn?: string; level?: number; isAce?: boolean }[];
+  isCustom?: boolean;
+}
+
+export interface OfficialTrainerDutyState {
+  role: 'none' | 'gym_leader' | 'elite_four' | 'champion';
+  region: string;
+  title: string;
+  specialtyType?: string;
+  homeFieldId?: DynamicFieldId;
+  gymName?: string;
+  defenseStreak: number;
+  totalDefenses: number;
+  stipendClaimedDate?: string;
+  pendingChallenger?: {
+    id: string;
+    name: string;
+    title: string;
+    badgeTier: number;
+    fullPower: boolean;
+    introNote: string;
+    speciesIds: string[];
+    avgLevel: number;
+    style?: TrainerBattleStyleId;
+  } | null;
+}
+
+export interface FloorSideEvent {
+  id: string;
+  kind:
+    | 'item_use'
+    | 'item_equip'
+    | 'item_evolve'
+    | 'poffin_cook'
+    | 'phone_module'
+    | 'phone_chat'
+    | 'bag_organize'
+    | 'trade';
+  timestamp: string;
+  summary: string;
+  detail?: string;
+  actorOrTarget?: string;
+  replayOp?: {
+    op: string;
+    payload: Record<string, any>;
+  };
+}
+
+export interface PendingSideEventRecord extends FloorSideEvent {
+  stateBefore?: TrainerStateSnapshot;
+  caughtSpeciesBefore?: number[];
+  seenSpeciesBefore?: number[];
+  evolutionsCountBefore?: number;
+  phoneThreadSnapshot?: { threadId: string; messageCountBefore: number };
+}
+
 export interface OpeningPokemonDraft {
   uid: string;
   speciesId: string;
@@ -536,6 +627,7 @@ export interface OpeningConfig {
   region: string;
   city: string;
   startLocation?: string;
+  startDate?: string;
   fieldId: DynamicFieldId;
   auraMode: AuraMode;
   auraId: string;
@@ -545,11 +637,20 @@ export interface OpeningConfig {
   selfPokemon?: OpeningPokemonDraft;
   partyMode: 'none' | 'auto' | 'manual';
   partyDrafts: OpeningPokemonDraft[];
+  rivalMode?: 'auto' | 'canon' | 'custom' | 'none';
+  selectedCanonRivals?: string[];
+  customRival?: {
+    name: string;
+    gender?: string;
+    title?: string;
+    persona: string;
+    starterSpeciesId: string;
+  };
   extraNotes?: string;
   openingPromptText: string;
 }
 
-export interface UtahaPresetConfig {
+export interface NarrativeStyleConfig {
   writingStyle: 'pokemon_anime' | 'adaptive_live' | 'custom';
   perspective: 'second' | 'third' | 'first_user';
   pokemonTrpgCore: boolean;
@@ -562,13 +663,13 @@ export interface UtahaPresetConfig {
   characterMotivation: boolean;
   antiStealAgency: boolean;
   naturalDialogue: boolean;
-  newSummary: boolean; // 10楼内发原文，10楼外自动压缩为<progress>摘要
+  newSummary: boolean;
   summaryWindowTurns: number;
-  specialStatusFemale: boolean; // 在场女性NPC专属状态栏
-  tlPatchProofread: boolean; // 尾段文字自校（自动应用补丁）
-  selfReviewPatch: boolean; // 正文自审精修（自动应用补丁）
+  specialStatusFemale: boolean;
+  tlPatchProofread: boolean;
+  selfReviewPatch: boolean;
   nsfwMode: 'off' | 'gentle' | 'full';
-  utahaPersona: boolean;
+  directorPersona: boolean;
   bgmTagEnabled: boolean;
   minWords: number;
   cotLanguage: 'zh' | 'fr' | 'es' | 'ja';
@@ -664,7 +765,12 @@ export type AuraHookType =
   | 'stab_power_boost'
   | 'entry_atk_or_spa_up'
   | 'damage_reduction_flat'
-  | 'end_turn_heal_8';
+  | 'end_turn_heal_8'
+  | 'ko_speed_or_heal'
+  | 'entry_barrier_15'
+  | 'status_punish_boost'
+  | 'terrain_weather_resonance'
+  | 'first_hit_item_snatch';
 
 export interface AuraHook {
   type: AuraHookType;
@@ -698,7 +804,19 @@ export type DynamicFieldId =
   | 'flower_meadow'
   | 'power_plant'
   | 'toxic_swamp'
-  | 'haunted_manor';
+  | 'haunted_manor'
+  | 'electric_leyline'
+  | 'verdant_sanctuary'
+  | 'misty_springs'
+  | 'psychic_observatory'
+  | 'blizzard_peak'
+  | 'sky_pillar'
+  | 'dragon_sanctum'
+  | 'magnetic_foundry'
+  | 'sakura_dojo'
+  | 'abyssal_trench'
+  | 'distortion_rift'
+  | 'grand_stadium';
 
 export interface DynamicFieldSpec {
   id: DynamicFieldId;
@@ -709,10 +827,12 @@ export interface DynamicFieldSpec {
   accentColor?: string;
   waterSurface?: boolean; // True open water / aquatic surface (auto-triggers Dive/Lure Ball)
   isCave?: boolean;       // Dark cave / indoor haunted environment (auto-triggers Dusk Ball)
+  naturalTerrain?: 'electricterrain' | 'grassyterrain' | 'mistyterrain' | 'psychicterrain';
+  naturalWeather?: 'RainDance' | 'SunnyDay' | 'Sandstorm' | 'Snow';
   typeMultipliers?: Partial<Record<string, number>>; // Authoritative move-type damage multipliers
 }
 
-export type BondCommandType = 'dodge' | 'standup' | 'endure' | 'now' | 'bond_mega';
+export type BondCommandType = 'dodge' | 'standup' | 'endure' | 'now' | 'bond_mega' | 'bond_evolve';
 
 export type BattleKind = 'wild' | 'trainer' | 'gym' | 'e4' | 'champion' | 'boss_legendary';
 
@@ -745,8 +865,11 @@ export interface BattleConfig {
   opponentTactic: string;
   opponentStyle?: TrainerBattleStyleId;
   opponentStyleLabel?: string;
+  opponentPreferredMechanic?: 'mega' | 'zmove' | 'dynamax' | 'tera' | 'none';
   opponentTrainerId?: string;
   rewardBadgeId?: string;
+  fullPower?: boolean;
+  isOfficialDutyDefense?: boolean;
   opponentTeam: PokemonInstance[];
   opponentAura?: AuraSpec | null;
   opponentBossAura?: AuraSpec | null; // 神兽/霸主独立气场，与训练家叠加
@@ -815,6 +938,10 @@ export interface ActiveMonView {
   /** 当前是否被困住无法主动换下（跨回合招式锁定、踩影、绑紧、剧毒忍法等） */
   trapped?: boolean;
   bondUsed: boolean;
+  canBondEvolve?: {
+    targetSpeciesId: string;
+    targetNameCn: string;
+  };
   shieldStacks: number; // 神兽破盾层数 (0=无盾, 1-2=护盾中)
   shieldPhasesTriggered: number;
   moves: MoveSlotView[];
@@ -1137,6 +1264,7 @@ export interface StoryMessageSwipe {
   battleTrigger?: PendingBattleTrigger;
   diceSequence?: number[];
   stateSnapshot?: TrainerStateSnapshot;
+  appliedStatePatch?: Record<string, any> | null;
 }
 
 export interface ParsedStoryMessage {
@@ -1163,6 +1291,8 @@ export interface ParsedStoryMessage {
   stateSnapshot?: TrainerStateSnapshot;
   stateSnapshotBefore?: TrainerStateSnapshot;
   lastBattleSummaryBefore?: BattleSummary | null;
+  attachedSideEvents?: FloorSideEvent[];
+  appliedStatePatch?: Record<string, any> | null;
   /** Multiple alternate regeneration branches on the same floor (Swipe support) */
   swipes?: StoryMessageSwipe[];
   activeSwipeIndex?: number;
@@ -1176,6 +1306,8 @@ export interface PendingBattleTrigger {
   fieldId?: DynamicFieldId;
   targetInWater?: boolean;
   isDarkOrCave?: boolean;
+  fullPower?: boolean;
+  isOfficialDutyDefense?: boolean;
   resolved?: boolean;
   speciesIds?: string[];
   levels?: number[];
@@ -1224,12 +1356,15 @@ export interface TrainerStateSnapshot {
     time: string;
     weather: string;
     fieldId: DynamicFieldId;
+    schedule?: string;
   };
   party: PokemonInstance[];
   box: PokemonInstance[];
   boxNames?: string[]; // Custom box tab labels (default: 宝可梦中心 / 研究所后院 / 生态保护区...)
   bag: Record<string, number>;
-  relationships: Record<string, { affinity: number; note?: string }>;
+  relationships: Record<string, { affinity: number; note?: string; updatedAtFloor?: number }>;
+  rivals?: RivalEntry[];
+  officialDuty?: OfficialTrainerDutyState;
   quests: {
     main: string;
     side: string[];
@@ -1269,6 +1404,8 @@ export interface GameSave {
   phone?: SavePhoneData; // Card Phone Suite persistent save data
   customRules?: CustomRuleEntry[]; // Cheat-engine absolute override rules injected with top priority
   storyChapters?: StoryChapterSummary[]; // Script-driven Sub-LLM Grand Chronicle chapter summaries
+  pendingSideEvents?: PendingSideEventRecord[]; // Out-of-battle item/Poffin/phone actions queued for next story turn (with 1-click undo)
+  pendingAuraChoices?: AuraSpec[]; // Roguelike 1-of-3 new aura choices unlocked by notable deeds
 }
 
 // ============================================================================
@@ -1444,6 +1581,7 @@ export type PhoneAppSlotId =
   | 'diy'
   | 'arcade'
   | 'trade'
+  | 'expansion'
   | 'family';
 
 export interface PhoneAppPluginDescriptor {
@@ -1607,6 +1745,10 @@ export interface SavePhoneData {
   pastureEntries: PastureEntry[];
   pastureLogs: PastureLogEntry[];
   recentShopNotes?: string[]; // Recent Devon deliveries synced optionally to story
+  unlockedModules?: string[]; // Generational portable device expansion modules imported into Rotom Phone
+  unlockedTmRecipes?: string[]; // Single-use TR move names unlocked for permanent Devon Shop reprint
+  dowsingVisitedLocations?: string[]; // Locations already scanned by Poketch Dowsing App
+  friendshipTouchedDate?: string; // In-world date of last Poketch Friendship daily pet bonus
 }
 
 export interface PokedexSpecies {
@@ -1766,6 +1908,10 @@ export interface SyncUiPrefs {
   themeMode: UiThemeMode;
   spriteStyle: PokemonSpriteStyle;
   spriteScale?: number;
+  spriteFramingOverrides?: Record<string, SpriteFramingOverride>;
+  hudLayoutPrefs?: HudLayoutPrefs;
+  tmRuleMode?: TmRuleMode;
+  presetUserOverrides?: Record<string, PresetUserOverride>;
   storyFontSize: number;
   bgmPlayerEnabled: boolean;
   language?: AppLanguage;
@@ -1787,7 +1933,7 @@ export interface SyncApiKeysPayload {
 
 export interface SyncPrivatePresetsPayload {
   activePresetId: string;
-  utaha: UtahaPresetConfig;
+  narrativeStyle: NarrativeStyleConfig;
   /** Illustration config with naiApiKey stripped */
   illustrationWithoutKey: Omit<StoryIllustrationConfig, 'naiApiKey'>;
   presetPacks: StoryPresetPack[];

@@ -1,11 +1,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import type { PresetBlockCategory, PresetPromptBlock, StoryPresetPack } from '../../shared/types';
-import { DATA_DIR, ROOT_DIR } from '../data/store';
+import type { PresetBlockCategory, PresetPromptBlock, PresetUserOverride, StoryPresetPack } from '../../shared/types';
+import { DATA_DIR, store } from '../data/store';
+import {
+  BUILTIN_CHRONICLE_PRESET_ID,
+  buildBuiltinChroniclePresetPack,
+  buildEngineDivisionBlock,
+} from './builtin-chronicle-preset';
+
+export { BUILTIN_CHRONICLE_PRESET_ID, buildEngineDivisionBlock };
 
 export const PRESET_PACKS_DIR = path.join(DATA_DIR, 'presets', 'packs');
-export const UTAHA_SOURCE_PRESET_PATH = path.join(DATA_DIR, 'presets', 'utaha_1029_source.json');
-const UTAHA_BUNDLED_FALLBACK_PATH = path.join(ROOT_DIR, 'data', 'presets', 'utaha_1029_source.json');
 
 function ensureDir() {
   fs.mkdirSync(PRESET_PACKS_DIR, { recursive: true });
@@ -13,7 +18,7 @@ function ensureDir() {
 
 /**
  * Surgical sanitizer for standalone RPG engine:
- * Preserves ALL SillyTavern macros ({{setvar}}, {{addvar}}, {{getvar}}, {{user}}) so our runtime macro engine evaluates them natively!
+ * Preserves ALL template macros ({{setvar}}, {{addvar}}, {{getvar}}, {{user}}) so our runtime macro engine evaluates them natively!
  * Only removes lines that explicitly instruct the AI to hand-calculate battle stats/Step A~G or output legacy MVU JSONPatch.
  */
 export function sanitizePromptForStandalone(text: string): string {
@@ -25,7 +30,7 @@ export function sanitizePromptForStandalone(text: string): string {
     .trim();
 }
 
-/** Only skip truly non-story ST meta notices, anti-scalper notes, ToolCall switches, and legacy MVU variable blocks */
+/** Skip non-story ST meta notices, anti-scalper notes, ToolCall switches, and legacy MVU variable blocks when importing external presets */
 function isStMetaOrLegacyMvuBlock(name: string, content: string): boolean {
   const n = name.toLowerCase();
   if (
@@ -47,43 +52,17 @@ function isStMetaOrLegacyMvuBlock(name: string, content: string): boolean {
 
 function classifyBlockCategory(name: string, placement: 'before_history' | 'after_history'): PresetBlockCategory {
   if (/文风|人称|叙事|西幻|轻小说|网文|古风|校园|都市|玄幻|修仙|武侠|科幻|悬疑|恐怖|末世/.test(name)) return 'style';
-  if (/nsfw|色色|性爱|亲密|情欲|直白|呻吟|淫语|男凝/i.test(name)) return 'nsfw';
-  if (/摘要|状态栏|自校|自审|点歌|BGM|选项|弹幕|平行|世界运行|好感度|时间地点|最终输出|变量输出|输出协议/.test(name)) return 'output';
-  if (/诗羽|召唤术|破甲|免责|尾部|思维链|小巧思|头部|预填充|Gemini|Claude|DeepSeek|Glm/i.test(name)) return 'persona';
-  if (/宝可梦|跑团|核心规则|独立引擎/.test(name)) return 'rules';
-  if (/指南|禁词|防|字数|转折|时间|零度|转述|沉浸|穿模|活人|动机|口语|难度|扩写|心理|创意|主提示|身份认知|创作立场|抢话|推进|结尾|措辞|表达|全知|体型/.test(name)) {
+  if (/nsfw|色色|性爱|亲密|情欲|直白|呻吟|淫语|男凝|情感风味|瑟瑟/i.test(name)) return 'nsfw';
+  if (/摘要|状态栏|自校|自审|点歌|BGM|选项|弹幕|平行|世界运行|好感度|时间地点|最终输出|变量输出|输出协议|挂件|收束锚点/.test(name)) return 'output';
+  if (/内核|沙盒|握手|破甲|免责|尾部|思维链|构思|头部|预填充|Gemini|Claude|DeepSeek|Glm/i.test(name)) return 'persona';
+  if (/宝可梦|跑团|核心规则|独立引擎|真随机|活态世界|特别篇/.test(name)) return 'rules';
+  if (/指南|禁词|防|字数|转折|时间|零度|转述|沉浸|穿模|活人|动机|口语|难度|扩写|心理|创意|主提示|身份认知|创作立场|抢话|推进|结尾|措辞|表达|全知|体型|自主权|篇幅|净化|群像/.test(name)) {
     return 'guidance';
   }
   return placement === 'after_history' ? 'output' : 'custom';
 }
 
-/**
- * Automatic BGM is now 100% handled by local scene/climax script (`autoSelectStoryFloorBgm`),
- * saving ~2,150 prompt tokens per turn and preventing invalid song hallucinations.
- */
 export const POKEMON_BGM_RULE_CONTENT = `{{setvar::bgm_rule::}}`;
-
-export function buildEngineDivisionBlock(): PresetPromptBlock {
-  return {
-    id: 'engine_core_division',
-    name: '【独立引擎核心协议】回合制战斗分工 · 内置真随机骰子 · 双层招式（按需动态挂载）',
-    category: 'engine',
-    role: 'system',
-    placement: 'before_history',
-    enabled: true,
-    description: '声明战斗数值、附近生态雷达与剧情 BGM 由本地脚本全权接管，战后铁律/气场生成/机制解锁按当前状态条件化挂载。',
-    content: [
-      '【独立前端核心职责分工（最高优先级，覆盖一切旧版酒馆战斗手算规则）】：',
-      '1. 宝可梦对战数值（六维/伤害/克制/气场/神兽护盾/捕获率/经验升级）、附近野生宝可梦生态雷达与剧情 BGM 配乐均已由本地程序脚本全权接管！严禁手算战斗伤害/HP，严禁输出旧版⚔️战斗框或 Step A~G，也无需输出 `<bgm>` 标签或 `nearbyPokemon` 字段。',
-      '2. 进入宝可梦对战时，停在双方派出宝可梦的对峙瞬间，在正文最末尾（思考区之外）输出 `<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","opponentName":"对手名","opponentTitle":"称号","fieldId":"standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street|rocky_cave|open_ocean|lake_river|scorching_desert|flower_meadow|power_plant|toxic_swamp|haunted_manor","targetInWater":false,"isDarkOrCave":false,"speciesIds":["pikachu"],"levels":[18],"reason":"开战缘由"}</battle_trigger>`（仅对手在水中/水面时 `targetInWater:true`；仅洞窟/暗处/夜晚时 `isDarkOrCave:true`）。',
-      '3. 【全世代双层招式 · 无秘传技能机】：采用全国 1~9 世代完整招式池，宝可梦永久记住已掌握招式（正式出战限 4 招）。升级招式由战斗引擎自动解锁；背包技能机使用、导师教学与后天遗传特训由剧情演绎，学会技能机时在 `<state_patch>` 同时扣 `itemsDelta`（如 `{"技能机·十万伏特":-1}`）并写 `learnMoves`（如 `[{"target":"皮卡丘","moves":["十万伏特"]}]`）。冲浪/飞翔/居合斩/碎岩/怪力/攀瀑等一律作为普通 `技能机·招式名` 处理，严禁生成秘传技能机/HM。',
-      '4. 【状态增量同步（无变化则不输出 `<state_patch>`，只填实际变更键！）】：',
-      '   示例：`<state_patch>{"location":"黑金市","time":"15:20","moneyDelta":-200,"itemsDelta":{"伤药":1},"relationships":{"瓢太":{"affinityDelta":5,"note":"道馆赛后交流"}},"questSideAdd":["黑金炭坑·协助寻找走失的腕力"],"worldNews":"祝庆电视台报道白杨镇时空祭典筹备启动"}</state_patch>`',
-      '   - `questSideAdd` 每条支线独立成项（严禁用分号合并）；`worldNews` 每 2~3 回合或换地点/跨时段更新鲜活新闻；所有道馆徽章/缎带/冠军奖章/象征/学徽/育成章/勋章/徽记/护符/纪念章获得时写入 `badgesAdd` 数组（可命令等级由程序自动按公式结算）。',
-      '   - 【队伍数值同步铁律】：正文中**实际已经发生并完成**了宝可梦进化、伤药使用、宝可梦中心机器治疗、过夜睡醒休整，或实际更改了宝可梦属性数据时，必须同步写入 `partyUpdate` 或 `healParty`（如进化写 `partyUpdate:[{"target":"小磁怪","evolveTo":"三合一磁怪"}]`，全队治疗写 `healParty:true`；⚠️仅口头提及、路过或计划稍后去宝可梦中心但尚未实际完成治疗时，绝对禁止输出 `healParty` 提前回血！）。',
-    ].join('\n'),
-  };
-}
 
 /** Convert any SillyTavern OpenAI preset JSON into a full-fidelity StoryPresetPack preserving ALL modules, order, roles, placement & macros */
 function convertStPresetToPack(
@@ -133,13 +112,11 @@ function convertStPresetToPack(
     if (!cleaned) continue;
 
     let enabled = Boolean(item.enabled);
-    // For the built-in Pokemon Utaha pack, preserve EVERY original enabled module AND additionally enable the Pokemon RPG core & anime canon blocks!
     if (opts.autoEnablePokemonAddons) {
       if (name.includes('宝可梦跑团核心规则') || name.includes('宝可梦同人增强-动画优先')) {
         enabled = true;
       }
-      // BGM selection is now 100% handled by local script (`autoSelectStoryFloorBgm`); disable LLM BGM prompt block by default
-      if (name.includes('剧情BGM自动点歌') || pid === 'a1b2c3d4-8888-4e5f-9a0b-202612040002') {
+      if (name.includes('剧情BGM自动点歌')) {
         cleaned = POKEMON_BGM_RULE_CONTENT;
         enabled = false;
       }
@@ -182,9 +159,10 @@ function convertStPresetToPack(
       minWords: 1200,
       summaryWindowTurns: 10,
       enableNewSummary: true,
-      enableSpecialStatusFemale: true,
+      enableSpecialStatusFemale: false,
       autoApplyTlPatch: true,
       enableBgmTag: false,
+      enableOptions: false,
       injectCleanWorldbook: true,
       stripLegacyBattleRules: stripBattle,
     },
@@ -192,110 +170,143 @@ function convertStPresetToPack(
   };
 }
 
-export function buildBuiltinUtahaStandalonePack(): StoryPresetPack {
-  const sourcePath = fs.existsSync(UTAHA_SOURCE_PRESET_PATH)
-    ? UTAHA_SOURCE_PRESET_PATH
-    : fs.existsSync(UTAHA_BUNDLED_FALLBACK_PATH)
-      ? UTAHA_BUNDLED_FALLBACK_PATH
-      : null;
-  if (sourcePath) {
-    try {
-      const rawJson = JSON.parse(fs.readFileSync(sourcePath, 'utf-8'));
-      const fullPack = convertStPresetToPack(rawJson, {
-        id: 'utaha_pokemon_v2',
-        name: '宝可梦Utaha 1029 完整原版（独立引擎适配版）',
-        version: '3.0.0',
-        author: 'Utaha 1029 原版完整保留 + 宏求值引擎',
-        description:
-          '100% 保留原版 宝可梦Utaha_1029.json 全部调教模块、历史前/后精确顺序、多轮破甲召唤术、文风/人称/思维链可选开关与 setvar/getvar 宏联动；仅精准剔除酒馆旧手算战斗与 MVU 冲突项，无缝接管独立回合制引擎。',
-        isBuiltin: true,
-        stripBattleMath: true,
-        autoEnablePokemonAddons: true,
-      });
-      return fullPack;
-    } catch (err) {
-      console.error('[PresetManager] Failed loading utaha_1029_source.json, falling back:', err);
-    }
-  }
-
-  // Fallback minimal pack only if source json is missing
-  return {
-    id: 'utaha_pokemon_v2',
-    name: '宝可梦独立引擎基础预设',
-    version: '3.0.0',
-    author: 'Builtin',
-    description: '未找到完整 Utaha 源预设，请点击「导入酒馆预设 JSON」导入你的原版预设。',
-    updatedAt: new Date().toISOString(),
-    isBuiltin: true,
-    defaultParams: { temperature: 1.0, topP: 1.0, maxTokens: 8192, reasoningEffort: 'low' },
-    features: {
-      perspective: 'third',
-      minWords: 1200,
-      summaryWindowTurns: 10,
-      enableNewSummary: true,
-      enableSpecialStatusFemale: true,
-      autoApplyTlPatch: true,
-      enableBgmTag: false,
-      injectCleanWorldbook: true,
-      stripLegacyBattleRules: true,
-    },
-    blocks: [buildEngineDivisionBlock()],
-  };
-}
-
-export function buildBuiltinPresetById(_id: string): StoryPresetPack {
-  return buildBuiltinUtahaStandalonePack();
+export function buildBuiltinPresetById(_id?: string): StoryPresetPack {
+  return buildBuiltinChroniclePresetPack();
 }
 
 export function ensureDefaultPresetPacks() {
   ensureDir();
 
-  const builtinPath = path.join(PRESET_PACKS_DIR, 'utaha_pokemon_v2.json');
+  // Remove any retired legacy stitched preset file from disk and migrate its top-level feature preferences
+  const retiredPath = path.join(PRESET_PACKS_DIR, 'utaha_pokemon_v2.json');
+  if (fs.existsSync(retiredPath)) {
+    try {
+      fs.unlinkSync(retiredPath);
+    } catch {
+      // ignore
+    }
+  }
+  const cfg = store.getConfig();
+  if (cfg.presetUserOverrides?.utaha_pokemon_v2 && !cfg.presetUserOverrides?.[BUILTIN_CHRONICLE_PRESET_ID]) {
+    const legacyOv = cfg.presetUserOverrides.utaha_pokemon_v2;
+    const nextMap = { ...cfg.presetUserOverrides };
+    nextMap[BUILTIN_CHRONICLE_PRESET_ID] = {
+      defaultParams: legacyOv.defaultParams,
+      features: legacyOv.features,
+      blockEnabled: {},
+      blockContentOverrides: {},
+      updatedAt: new Date().toISOString(),
+    };
+    delete nextMap.utaha_pokemon_v2;
+    store.saveConfig({
+      activePresetId: cfg.activePresetId === 'utaha_pokemon_v2' ? BUILTIN_CHRONICLE_PRESET_ID : cfg.activePresetId,
+      presetUserOverrides: nextMap,
+    });
+  } else if (cfg.activePresetId === 'utaha_pokemon_v2') {
+    store.saveConfig({ activePresetId: BUILTIN_CHRONICLE_PRESET_ID });
+  }
+
+  const builtinPath = path.join(PRESET_PACKS_DIR, `${BUILTIN_CHRONICLE_PRESET_ID}.json`);
+  const freshPack = buildBuiltinChroniclePresetPack();
   if (!fs.existsSync(builtinPath)) {
-    const pack = buildBuiltinUtahaStandalonePack();
-    fs.writeFileSync(builtinPath, JSON.stringify(pack, null, 2), 'utf-8');
+    fs.writeFileSync(builtinPath, JSON.stringify(freshPack, null, 2), 'utf-8');
   } else {
     try {
       const existing = JSON.parse(fs.readFileSync(builtinPath, 'utf-8')) as StoryPresetPack;
-      const isLegacySimplified =
-        existing.isBuiltin &&
-        (!existing.version || !existing.version.startsWith('3.')) &&
-        (existing.blocks?.length || 0) < 40;
-      if (isLegacySimplified) {
-        const fresh = buildBuiltinUtahaStandalonePack();
-        fs.writeFileSync(builtinPath, JSON.stringify(fresh, null, 2), 'utf-8');
-      } else if (existing.isBuiltin && Array.isArray(existing.blocks)) {
-        // Surgical in-place migration: upgrade generic non-Pokémon BGM block & engine division block
-        // without touching any of the user's custom toggles or preset parameters!
-        let changed = false;
-        const freshEngine = buildEngineDivisionBlock();
-        for (const blk of existing.blocks) {
-          if (
-            blk.id === 'engine_core_division' &&
-            (!blk.content.includes('纯正宝可梦 BGM 铁律') ||
-              !blk.content.includes('全世代双层招式') ||
-              !blk.content.includes('不存在也不需要「秘传技能机') ||
-              !blk.content.includes('华丽大赛缎带、各地冠军奖章'))
-          ) {
-            blk.content = freshEngine.content;
-            changed = true;
-          }
-          if (
-            (blk.id === 'st_a1b2c3d4-8888-4e5f-9a0b-202612040002' || blk.name.includes('剧情BGM自动点歌')) &&
-            /林俊杰|増田俊郎|ブルーバード/.test(blk.content)
-          ) {
-            blk.content = POKEMON_BGM_RULE_CONTENT;
-            changed = true;
-          }
-        }
-        if (changed) {
-          existing.updatedAt = new Date().toISOString();
-          fs.writeFileSync(builtinPath, JSON.stringify(existing, null, 2), 'utf-8');
-        }
+      if (existing.isBuiltin && existing.version !== freshPack.version) {
+        fs.writeFileSync(builtinPath, JSON.stringify(freshPack, null, 2), 'utf-8');
       }
     } catch {
-      // ignore parse failure on customized pack
+      fs.writeFileSync(builtinPath, JSON.stringify(freshPack, null, 2), 'utf-8');
     }
+  }
+}
+
+/** Overlay user's config.json-persisted overrides onto a preset pack and sync top-level feature switches to native blocks */
+export function applyPresetUserOverrides(pack: StoryPresetPack): StoryPresetPack {
+  const ov = store.getConfig().presetUserOverrides?.[pack.id];
+  const mergedFeatures = {
+    ...pack.features,
+    ...(ov?.features || {}),
+  };
+  const mergedParams = {
+    ...pack.defaultParams,
+    ...(ov?.defaultParams || {}),
+  };
+  const mergedBlocks = pack.blocks.map(b => {
+    let enabled =
+      ov?.blockEnabled && typeof ov.blockEnabled[b.id] === 'boolean' ? ov.blockEnabled[b.id] : b.enabled;
+    if (b.id === 'after_special_status_hud') {
+      enabled = Boolean(mergedFeatures.enableSpecialStatusFemale);
+    } else if (b.id === 'after_action_options') {
+      enabled = Boolean(mergedFeatures.enableOptions);
+    } else if (b.id === 'perspective_third' && !(ov?.blockEnabled && 'perspective_third' in ov.blockEnabled)) {
+      enabled = mergedFeatures.perspective === 'third';
+    } else if (b.id === 'perspective_second' && !(ov?.blockEnabled && 'perspective_second' in ov.blockEnabled)) {
+      enabled = mergedFeatures.perspective === 'second';
+    } else if (b.id === 'perspective_first' && !(ov?.blockEnabled && 'perspective_first' in ov.blockEnabled)) {
+      enabled = mergedFeatures.perspective === 'first_user';
+    }
+    const content =
+      b.id !== 'engine_core_division' && ov?.blockContentOverrides && typeof ov.blockContentOverrides[b.id] === 'string'
+        ? ov.blockContentOverrides[b.id]
+        : b.content;
+    return { ...b, enabled, content };
+  });
+  return {
+    ...pack,
+    defaultParams: mergedParams,
+    features: mergedFeatures,
+    blocks: mergedBlocks,
+  };
+}
+
+/** Compute diff between user-edited pack and disk base pack, persisting customizations into config.json */
+function persistBuiltinPresetOverride(basePack: StoryPresetPack, editedPack: StoryPresetPack) {
+  const baseBlockMap = new Map(basePack.blocks.map(b => [b.id, b]));
+  const blockEnabled: Record<string, boolean> = {};
+  const blockContentOverrides: Record<string, string> = {};
+  const syncedFeatures = { ...editedPack.features };
+
+  for (const b of editedPack.blocks) {
+    const baseB = baseBlockMap.get(b.id);
+    if (!baseB) continue;
+    if (b.id === 'after_special_status_hud' && Boolean(b.enabled) !== Boolean(basePack.features.enableSpecialStatusFemale)) {
+      if (Boolean(b.enabled) !== Boolean(editedPack.features.enableSpecialStatusFemale)) {
+        syncedFeatures.enableSpecialStatusFemale = Boolean(b.enabled);
+      }
+    }
+    if (b.id === 'after_action_options' && Boolean(b.enabled) !== Boolean(basePack.features.enableOptions)) {
+      if (Boolean(b.enabled) !== Boolean(editedPack.features.enableOptions)) {
+        syncedFeatures.enableOptions = Boolean(b.enabled);
+      }
+    }
+    if (Boolean(b.enabled) !== Boolean(baseB.enabled)) {
+      blockEnabled[b.id] = Boolean(b.enabled);
+    }
+    if (b.id !== 'engine_core_division' && typeof b.content === 'string' && b.content !== baseB.content) {
+      blockContentOverrides[b.id] = b.content;
+    }
+  }
+  const ov: PresetUserOverride = {
+    defaultParams: { ...editedPack.defaultParams },
+    features: syncedFeatures,
+    blockEnabled,
+    blockContentOverrides,
+    updatedAt: new Date().toISOString(),
+  };
+  const cfg = store.getConfig();
+  const nextMap = { ...(cfg.presetUserOverrides || {}), [editedPack.id]: ov };
+  store.saveConfig({ presetUserOverrides: nextMap });
+}
+
+export function clearPresetUserOverride(id: string) {
+  const safeId = (id || BUILTIN_CHRONICLE_PRESET_ID).replace(/[^a-zA-Z0-9_-]/g, '');
+  const cfg = store.getConfig();
+  if (cfg.presetUserOverrides && cfg.presetUserOverrides[safeId]) {
+    const nextMap = { ...cfg.presetUserOverrides };
+    delete nextMap[safeId];
+    store.saveConfig({ presetUserOverrides: nextMap });
   }
 }
 
@@ -306,7 +317,7 @@ export function listPresetPacks(): StoryPresetPack[] {
   for (const f of files) {
     try {
       const p = JSON.parse(fs.readFileSync(path.join(PRESET_PACKS_DIR, f), 'utf-8')) as StoryPresetPack;
-      if (p && p.id && Array.isArray(p.blocks)) packs.push(p);
+      if (p && p.id && Array.isArray(p.blocks)) packs.push(applyPresetUserOverrides(p));
     } catch {
       // ignore corrupted preset file
     }
@@ -316,34 +327,52 @@ export function listPresetPacks(): StoryPresetPack[] {
 
 export function getPresetPack(id?: string): StoryPresetPack {
   ensureDefaultPresetPacks();
-  const safeId = (id || 'utaha_pokemon_v2').replace(/[^a-zA-Z0-9_-]/g, '');
+  const requested = !id || id === 'utaha_pokemon_v2' ? BUILTIN_CHRONICLE_PRESET_ID : id;
+  const safeId = requested.replace(/[^a-zA-Z0-9_-]/g, '');
   const fp = path.join(PRESET_PACKS_DIR, `${safeId}.json`);
   if (fs.existsSync(fp)) {
     try {
-      return JSON.parse(fs.readFileSync(fp, 'utf-8')) as StoryPresetPack;
+      const rawPack = JSON.parse(fs.readFileSync(fp, 'utf-8')) as StoryPresetPack;
+      return applyPresetUserOverrides(rawPack);
     } catch {
       // fallback below
     }
   }
   const all = listPresetPacks();
-  return all[0] || buildBuiltinUtahaStandalonePack();
+  return all[0] || applyPresetUserOverrides(buildBuiltinChroniclePresetPack());
 }
 
-export function savePresetPack(pack: StoryPresetPack): StoryPresetPack {
+export function savePresetPack(pack: StoryPresetPack, opts?: { skipUserOverride?: boolean }): StoryPresetPack {
   ensureDir();
   const safeId = (pack.id || `preset_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '');
+  const fp = path.join(PRESET_PACKS_DIR, `${safeId}.json`);
   const updated: StoryPresetPack = {
     ...pack,
     id: safeId,
     updatedAt: new Date().toISOString(),
   };
-  fs.writeFileSync(path.join(PRESET_PACKS_DIR, `${safeId}.json`), JSON.stringify(updated, null, 2), 'utf-8');
-  return updated;
+
+  if (updated.isBuiltin && !opts?.skipUserOverride) {
+    let basePack: StoryPresetPack | null = null;
+    if (fs.existsSync(fp)) {
+      try {
+        basePack = JSON.parse(fs.readFileSync(fp, 'utf-8')) as StoryPresetPack;
+      } catch {
+        basePack = null;
+      }
+    }
+    if (!basePack) basePack = buildBuiltinPresetById(safeId);
+    persistBuiltinPresetOverride(basePack, updated);
+    return applyPresetUserOverrides(basePack);
+  }
+
+  fs.writeFileSync(fp, JSON.stringify(updated, null, 2), 'utf-8');
+  return applyPresetUserOverrides(updated);
 }
 
 export function deletePresetPack(id: string): boolean {
   const safeId = id.replace(/[^a-zA-Z0-9_-]/g, '');
-  if (safeId === 'utaha_pokemon_v2') return false; // keep builtin fallback
+  if (safeId === BUILTIN_CHRONICLE_PRESET_ID) return false;
   const fp = path.join(PRESET_PACKS_DIR, `${safeId}.json`);
   if (fs.existsSync(fp)) {
     fs.unlinkSync(fp);

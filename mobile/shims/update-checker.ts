@@ -44,34 +44,83 @@ export async function checkGithubUpdate(): Promise<UpdateCheckResult> {
   };
 
   try {
-    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
+    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=30`, {
       headers: { Accept: 'application/vnd.github+json' },
     });
     if (!res.ok) {
       return { ...base, error: `检查 GitHub 更新失败 (HTTP ${res.status})` };
     }
-    const rel = (await res.json()) as {
-      tag_name?: string;
-      name?: string;
-      html_url?: string;
-      published_at?: string;
-      body?: string;
-      assets?: { name: string; browser_download_url: string; size: number }[];
-    };
+    const rawList = await res.json();
+    const releases = (Array.isArray(rawList) ? rawList : [rawList]).filter(
+      (r: any) => r && !r.draft && !r.prerelease && r.tag_name,
+    );
+    if (releases.length === 0) return base;
+    releases.sort((a: any, b: any) =>
+      compareSemver(
+        String(b.tag_name || '').replace(/^v/i, ''),
+        String(a.tag_name || '').replace(/^v/i, ''),
+      ),
+    );
+    const rel = releases[0];
     const latestVer = String(rel.tag_name || APP_VERSION).replace(/^v/i, '');
+    const hasUpdate = compareSemver(latestVer, APP_VERSION) > 0;
+    const intermediate = hasUpdate
+      ? releases.filter((r: any) => {
+          const v = String(r.tag_name || '').replace(/^v/i, '');
+          return compareSemver(v, APP_VERSION) > 0 && compareSemver(v, latestVer) <= 0;
+        })
+      : [rel];
+    let notes = intermediate
+      .map((r: any) => {
+        const v = String(r.tag_name || '').replace(/^v/i, '');
+        const title = String(r.name || `v${v}`).trim();
+        const dateStr = r.published_at ? String(r.published_at).slice(0, 10) : '';
+        const body = String(r.body || '').trim();
+        if (!body) return '';
+        return intermediate.length > 1 ? `### 📦 ${title}${dateStr ? ` (${dateStr})` : ''}\n${body}` : body;
+      })
+      .filter(Boolean)
+      .join('\n\n---\n\n');
+
+    if (hasUpdate && (!notes || intermediate.length <= 1)) {
+      try {
+        const clRes = await fetch(`https://raw.githubusercontent.com/${GITHUB_REPO}/main/CHANGELOG.md`);
+        if (clRes.ok) {
+          const md = await clRes.text();
+          const sections = md.split(/(?=^##\s+\[?v?\d+\.\d+\.\d+)/m);
+          const matched: string[] = [];
+          for (const sec of sections) {
+            const m = sec.match(/^##\s+\[?v?(\d+\.\d+\.\d+)\]?/m);
+            if (m && compareSemver(m[1], APP_VERSION) > 0 && compareSemver(m[1], latestVer) <= 0) {
+              matched.push(sec.trim());
+            }
+          }
+          if (matched.length > 0) notes = matched.join('\n\n---\n\n');
+        }
+      } catch {
+        // ignore fallback fetch error
+      }
+    }
+    if (hasUpdate && intermediate.length > 1 && notes) {
+      notes = `> 💡 **当前版本 v${APP_VERSION} → 最新版 v${latestVer}（共跨越 ${intermediate.length} 个版本更新）**\n\n${notes}`;
+    }
+
     const assets = Array.isArray(rel.assets) ? rel.assets : [];
     const apkAsset =
-      assets.find(a => /PokemonRPG-.*android.*\.apk$/i.test(a.name)) ||
-      assets.find(a => /\.apk$/i.test(a.name));
+      assets.find((a: any) => /PokemonRPG-.*android.*\.apk$/i.test(a.name)) ||
+      assets.find((a: any) => /\.apk$/i.test(a.name));
 
     return {
       ...base,
       latestVersion: latestVer,
-      hasUpdate: compareSemver(latestVer, APP_VERSION) > 0,
-      releaseName: rel.name || `v${latestVer}`,
+      hasUpdate,
+      releaseName:
+        hasUpdate && intermediate.length > 1
+          ? `${rel.name || `v${latestVer}`}（跨越 ${intermediate.length} 个版本）`
+          : rel.name || `v${latestVer}`,
       releaseUrl: rel.html_url || GITHUB_RELEASES_URL,
       publishedAt: rel.published_at || '',
-      notes: rel.body || '',
+      notes: notes || rel.body || '',
       downloadUrl: apkAsset?.browser_download_url || '',
       downloadAssetName: apkAsset?.name || '',
       downloadSizeMb: apkAsset?.size ? Number((apkAsset.size / 1024 / 1024).toFixed(1)) : 0,

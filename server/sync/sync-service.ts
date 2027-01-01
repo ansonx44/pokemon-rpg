@@ -213,6 +213,10 @@ export function exportSyncBundle(rawOpts?: Partial<SyncExportOptions>): SyncBund
       themeMode: cfg.themeMode,
       spriteStyle: cfg.spriteStyle,
       spriteScale: cfg.spriteScale,
+      spriteFramingOverrides: cfg.spriteFramingOverrides,
+      hudLayoutPrefs: cfg.hudLayoutPrefs,
+      tmRuleMode: cfg.tmRuleMode,
+      presetUserOverrides: cfg.presetUserOverrides,
       storyFontSize: cfg.storyFontSize,
       bgmPlayerEnabled: cfg.bgmPlayerEnabled,
       language: cfg.language,
@@ -241,7 +245,7 @@ export function exportSyncBundle(rawOpts?: Partial<SyncExportOptions>): SyncBund
     const { naiApiKey: _dropKey, ...illNoKey } = cfg.illustration;
     bundle.privatePresets = {
       activePresetId: cfg.activePresetId,
-      utaha: cfg.utaha,
+      narrativeStyle: cfg.narrativeStyle,
       illustrationWithoutKey: illNoKey,
       presetPacks: listPresetPacks(),
     };
@@ -633,6 +637,10 @@ export function mergeSyncBundle(
       themeMode: p.themeMode,
       spriteStyle: p.spriteStyle,
       spriteScale: p.spriteScale,
+      spriteFramingOverrides: p.spriteFramingOverrides,
+      hudLayoutPrefs: p.hudLayoutPrefs,
+      tmRuleMode: p.tmRuleMode,
+      presetUserOverrides: p.presetUserOverrides,
       storyFontSize: p.storyFontSize,
       bgmPlayerEnabled: p.bgmPlayerEnabled,
       language: p.language,
@@ -676,7 +684,7 @@ export function mergeSyncBundle(
     };
     store.saveConfig({
       activePresetId: pp.activePresetId || curCfg.activePresetId,
-      utaha: { ...curCfg.utaha, ...(pp.utaha || {}) },
+      narrativeStyle: { ...curCfg.narrativeStyle, ...(pp.narrativeStyle || (pp as any).utaha || {}) },
       illustration: mergedIll,
     });
     if (Array.isArray(pp.presetPacks)) {

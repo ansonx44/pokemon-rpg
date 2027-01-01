@@ -311,6 +311,7 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
   const [careerFilter, setCareerFilter] = useState<'all' | CareerSubGroupId>(
     () => idProfile.defaultCareerSubGroup || 'all',
   );
+  const [championRegionFilter, setChampionRegionFilter] = useState<string>(() => currentRegionShort || 'all');
   const [memorialFilter, setMemorialFilter] = useState<MemorialFilterId>('all');
   const [selected, setSelected] = useState<SelectedItem>(null);
   const [polishedId, setPolishedId] = useState<string | null>(null);
@@ -328,6 +329,9 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
   const visibleHonors = useMemo(() => {
     if (activeCategory === 'gym') return [];
     let list = ALL_HONOR_MEDALS.filter(m => m.category === activeCategory);
+    if (activeCategory === 'champion' && championRegionFilter !== 'all') {
+      list = list.filter(m => m.regionTag === championRegionFilter);
+    }
     if (activeCategory === 'career' && careerFilter !== 'all') {
       list = list.filter(m => m.careerSubGroup === careerFilter);
     }
@@ -338,7 +342,7 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
       }
     }
     return list;
-  }, [activeCategory, careerFilter, memorialFilter]);
+  }, [activeCategory, championRegionFilter, careerFilter, memorialFilter]);
 
   // Group honors by subGroup preserving order
   const honorSubGroups = useMemo(() => {
@@ -484,6 +488,34 @@ export const BadgeCaseModal: React.FC<BadgeCaseModalProps> = ({
                     {st.owned}/{st.total}
                   </span>
                   {isComplete && <Star size={10} fill="currentColor" />}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {activeCategory === 'champion' && (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+            {['关都', '城都', '丰缘', '神奥', '合众', '卡洛斯', '阿罗拉', '伽勒尔', '帕底亚', '世界与殿堂', 'all'].map(reg => {
+              const matching = ALL_HONOR_MEDALS.filter(
+                m => m.category === 'champion' && (reg === 'all' || m.regionTag === reg),
+              );
+              const ownedCnt = matching.filter(m => resolved.ownedHonorIds.has(m.id)).length;
+              const isActive = championRegionFilter === reg;
+              const isHere = reg === currentRegionShort;
+              return (
+                <button
+                  key={reg}
+                  type="button"
+                  className={`btn ${isActive ? 'btn-gold' : ''}`}
+                  style={{ padding: '3px 8px', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  onClick={() => setChampionRegionFilter(reg)}
+                >
+                  {isHere && <MapPin size={10} />}
+                  <span>{reg === 'all' ? '全部地区' : reg}</span>
+                  <span style={{ opacity: 0.85, fontSize: 10 }}>
+                    {ownedCnt}/{matching.length}
+                  </span>
                 </button>
               );
             })}

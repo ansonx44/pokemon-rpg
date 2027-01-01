@@ -1628,6 +1628,23 @@ export const BattleView: React.FC = () => {
                       {b.label}
                     </button>
                   ))}
+                  {pMon?.canBondEvolve && (
+                    <button
+                      type="button"
+                      className={`btn ${selectedBond === 'bond_evolve' ? 'btn-gold' : ''}`}
+                      style={{
+                        padding: '4px 10px',
+                        fontSize: 11.5,
+                        fontWeight: 800,
+                        borderColor: 'var(--gold)',
+                      }}
+                      disabled={isPlaying}
+                      title="逆境羁绊共鸣！当前宝可梦已满足进化条件且处于危机（HP ≤ 50%），出招前当场触发临场羁绊进化！"
+                      onClick={() => setSelectedBond(prev => (prev === 'bond_evolve' ? undefined : 'bond_evolve'))}
+                    >
+                      🌟 羁绊临场进化
+                    </button>
+                  )}
                 </div>
 
                 {/* Dual-Track Anime Physics / Player Freeform Maneuver ("口糊") Bar */}

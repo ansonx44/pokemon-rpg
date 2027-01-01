@@ -1,7 +1,6 @@
 """
-Import & sanitize assets from Card 14.5 PNG and Utaha 1029 preset JSON.
-Set CARD_PNG_PATH / UTAHA_JSON_PATH environment variables before running.
-Outputs clean structured JSON files into <repo>/data/world and <repo>/data/presets.
+Import & sanitize worldbook assets from Card PNG into <repo>/data/world.
+Set CARD_PNG_PATH environment variable before running.
 """
 import base64
 import json
@@ -12,11 +11,8 @@ import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CARD_PNG = os.environ.get('CARD_PNG_PATH', os.path.join(ROOT, 'card145.png'))
-UTAHA_JSON = os.environ.get('UTAHA_JSON_PATH', os.path.join(ROOT, 'utaha_1029.json'))
 WORLD_DIR = os.path.join(ROOT, 'data', 'world')
-PRESET_DIR = os.path.join(ROOT, 'data', 'presets')
 os.makedirs(WORLD_DIR, exist_ok=True)
-os.makedirs(PRESET_DIR, exist_ok=True)
 
 
 def extract_png_card(png_path: str) -> dict:
@@ -200,77 +196,7 @@ def run():
     with open(os.path.join(WORLD_DIR, 'card_cn_slug_map.json'), 'w', encoding='utf-8') as f:
         json.dump(cn_name_map, f, ensure_ascii=False, indent=2)
 
-    print(f'[Card 14.5] Skipped ACU={skipped_acu} | Regions={len(regions)} | Locations={len(locations)} | Factions={len(factions)} | Chars={len(characters)} | Mechanics={len(mechanics)} | CN slug map={len(cn_name_map)}')
-
-    # Import Utaha_1029 preset
-    if os.path.exists(UTAHA_JSON):
-        with open(UTAHA_JSON, 'r', encoding='utf-8') as f:
-            preset = json.load(f)
-        orders = preset.get('prompt_order', [])
-        active = next((o.get('order', []) for o in orders if o.get('character_id') == 100001), orders[-1].get('order', []) if orders else [])
-        pmap = {p['identifier']: p for p in preset.get('prompts', [])}
-
-        # Curated essential modules for Pokemon RPG (keeping full raw import too)
-        ordered_prompts = []
-        for idx, item in enumerate(active):
-            pid = item.get('identifier')
-            p = pmap.get(pid, {})
-            content = p.get('content', '') or ''
-            ordered_prompts.append({
-                'index': idx,
-                'id': pid,
-                'name': p.get('name', pid),
-                'role': p.get('role', 'system'),
-                'enabled': bool(item.get('enabled', False)),
-                'marker': bool(p.get('marker', False)),
-                'injection_position': p.get('injection_position', 0),
-                'injection_depth': p.get('injection_depth', 4),
-                'content': content,
-            })
-
-        # Extract named modules we want easy one-click toggles for in UI
-        def find_content(substr: str) -> str:
-            for item in ordered_prompts:
-                if substr in item['name'] and item['content'].strip():
-                    return item['content'].strip()
-            return ''
-
-        utaha_curated = {
-            'source': os.path.basename(UTAHA_JSON),
-            'defaultParams': {
-                'temperature': preset.get('temperature', 1.0),
-                'top_p': preset.get('top_p', 1.0),
-                'max_tokens': min(int(preset.get('openai_max_tokens', 16384) or 16384), 32768),
-                'reasoning_effort': preset.get('reasoning_effort', 'low'),
-            },
-            'modules': {
-                'style_pokemon_anime': find_content('🎆文风-宝可梦'),
-                'style_adaptive_live': find_content('🎆文风-自适应叙事'),
-                'pokemon_trpg_core': find_content('🎒宝可梦跑团核心规则'),
-                'pokemon_anime_canon': find_content('🤔宝可梦同人增强-动画优先'),
-                'writing_guidance': find_content('🔴指南（可改）'),
-                'ban_words': find_content('实验禁词表'),
-                'ban_words_nsfw': find_content('禁词表NSFW配件'),
-                'anti_omniscience': find_content('⚡️防全知·暴力版'),
-                'anti_godmode': find_content('⚡️防神化'),
-                'anti_stereotype': find_content('⚡️防刻板人设'),
-                'character_motivation': find_content('⚡️人物动机'),
-                'anti_steal_agency': find_content('⚡️防抢话'),
-                'natural_dialogue': find_content('💬口语自然化'),
-                'summary_new': find_content('🏷新摘要'),
-                'special_status_female': find_content('👾特殊状态栏-女性'),
-                'tl_patch_proofread': find_content('🛠️【引擎】尾段文字自校'),
-                'self_review_patch': find_content('✨【引擎】正文自审精修'),
-                'nsfw_gentle': find_content('🔵NSFW加强（温柔）'),
-                'nsfw_guide': find_content('😍NSFW指导-黑森森'),
-                'cot_pokemon': find_content('思维链-宝可梦'),
-                'cot_default': find_content('思维链-默认'),
-                'persona_utaha_core': find_content('💾主提示下半'),
-            },
-        }
-        with open(os.path.join(PRESET_DIR, 'utaha_1029_curated.json'), 'w', encoding='utf-8') as f:
-            json.dump(utaha_curated, f, ensure_ascii=False, indent=2)
-        print(f'[Utaha 1029] Exported {len(ordered_prompts)} raw items & {sum(1 for v in utaha_curated["modules"].values() if v)}/{len(utaha_curated["modules"])} curated modules.')
+    print(f'[Card Import] Skipped ACU={skipped_acu} | Regions={len(regions)} | Locations={len(locations)} | Factions={len(factions)} | Chars={len(characters)} | Mechanics={len(mechanics)} | CN slug map={len(cn_name_map)}')
 
 
 if __name__ == '__main__':

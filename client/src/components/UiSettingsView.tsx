@@ -1,7 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Check,
   Dices,
+  Download,
+  Edit3,
   Gamepad2,
   Moon,
   Palette,
@@ -15,6 +17,7 @@ import {
   Save,
   Trash2,
   RotateCcw,
+  Upload,
   Volume2,
   VolumeX,
   Music,
@@ -23,6 +26,7 @@ import type {
   CustomUiColors,
   CustomUiConfig,
   CustomUiSavedSlot,
+  TmRuleMode,
   UiFontPreset,
   UiStyleFamily,
   UiTheme,
@@ -285,6 +289,8 @@ const MiniThemeCardPreview: React.FC<{ def: PokemonUiThemeDef; isNight: boolean 
 export const UiSettingsView: React.FC = () => {
   const {
     config,
+    currentSave,
+    updateConfig,
     setTheme,
     setThemeMode,
     setSpriteStyle,
@@ -304,7 +310,10 @@ export const UiSettingsView: React.FC = () => {
   const [previewShiny, setPreviewShiny] = useState(false);
   const [previewBack, setPreviewBack] = useState(false);
   const [slotNameInput, setSlotNameInput] = useState('');
+  const [renamingSlotId, setRenamingSlotId] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState('');
   const [sfxEnabled, setSfxEnabled] = useState(() => sfx.isEnabled());
+  const importUiInputRef = useRef<HTMLInputElement | null>(null);
 
   const ui = useMemo(
     () =>
@@ -406,6 +415,84 @@ export const UiSettingsView: React.FC = () => {
   const handleDeleteSlot = async (id: string) => {
     await saveCustomUiSlots(savedSlots.filter(s => s.id !== id));
     showToast('已删除该自定义方案');
+  };
+
+  const handleRenameSlot = async (id: string) => {
+    const trimmed = renameText.trim();
+    if (!trimmed) {
+      setRenamingSlotId(null);
+      return;
+    }
+    const next = savedSlots.map(s =>
+      s.id === id ? { ...s, name: trimmed, updatedAt: new Date().toISOString() } : s,
+    );
+    await saveCustomUiSlots(next);
+    setRenamingSlotId(null);
+    setRenameText('');
+    showToast(`✏️ 已重命名方案为「${trimmed}」`);
+  };
+
+  const handleOverwriteSlot = async (slot: CustomUiSavedSlot) => {
+    const next = savedSlots.map(s =>
+      s.id === slot.id
+        ? { ...s, config: { ...currentCustom, enabled: true }, updatedAt: new Date().toISOString() }
+        : s,
+    );
+    await saveCustomUiSlots(next);
+    showToast(`🔄 已将当前 UI 外观配置覆盖更新至「${slot.name}」`);
+  };
+
+  const handleExportUiSlots = (slotsToExport: CustomUiSavedSlot[], fileLabel: string) => {
+    const payload = {
+      type: 'pokemon_rpg_custom_ui_schemes',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      slots: slotsToExport,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${fileLabel}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`📤 已导出 UI 方案文件 ${fileLabel}.json`);
+  };
+
+  const handleImportUiSlotsFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text);
+      const rawList: any[] = Array.isArray(parsed)
+        ? parsed
+        : Array.isArray(parsed?.slots)
+          ? parsed.slots
+          : parsed?.config
+            ? [parsed]
+            : parsed?.baseTheme
+              ? [{ name: file.name.replace(/\.json$/i, ''), config: parsed }]
+              : [];
+      const imported: CustomUiSavedSlot[] = rawList
+        .filter(it => it && typeof it === 'object' && it.config && typeof it.config === 'object')
+        .map((it, idx) => ({
+          id: `ui_slot_${Date.now()}_${idx}`,
+          name: String(it.name || `导入方案 #${idx + 1}`).slice(0, 48),
+          config: { ...createDefaultCustomUi(it.config.baseTheme || config.theme), ...it.config, enabled: true },
+          updatedAt: new Date().toISOString(),
+        }));
+      if (imported.length === 0) {
+        showToast('⚠️ 未识别到有效的自定义 UI 方案 JSON 格式');
+        return;
+      }
+      await saveCustomUiSlots([...imported, ...savedSlots]);
+      await setCustomUi({ ...imported[0].config, enabled: true });
+      showToast(`📥 成功导入并应用 ${imported.length} 套自定义 UI 方案！`);
+    } catch {
+      showToast('⚠️ 导入失败：JSON 文件解析错误');
+    }
   };
 
   return (
@@ -538,7 +625,7 @@ export const UiSettingsView: React.FC = () => {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <span style={{ fontSize: 11.5, fontWeight: 800, color: 'var(--text-secondary)' }}>
-                  宝可梦图标大小（独立于 UI 主题，PC/手机实时生效）
+                  宝可梦框内显示缩放（固定头像外框，自动裁边放大精灵主体）
                 </span>
                 <span className="tag-badge" style={{ fontSize: 11, padding: '1px 7px' }}>
                   {spriteScale}%
@@ -556,6 +643,9 @@ export const UiSettingsView: React.FC = () => {
               >
                 <RotateCcw size={11} /> 恢复默认
               </button>
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              💡 引擎已自动扫描去除小型宝可梦透明留白；如需针对某只特定宝可梦单独调倍率与位置，可在「图鉴详情」或「队伍详情」点 <strong>🔍 调整显示范围</strong>。
             </div>
 
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -618,6 +708,51 @@ export const UiSettingsView: React.FC = () => {
               >
                 +
               </button>
+            </div>
+          </div>
+
+          {/* Story Prose Font Size Control (decoupled from theme) */}
+          <div className="ui-sprite-preview-box" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 11.5, fontWeight: 800, color: 'var(--text-secondary)' }}>
+                  💿 技能机与招式记录消耗规则（全局存档通用）
+                </span>
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {(
+                [
+                  { mode: 'dual_track' as TmRuleMode, label: '双轨制（推荐）', hint: '核心/秘传TM永久复用；招式记录消耗1张并解锁德文商店蓝图复刻' },
+                  { mode: 'infinite' as TmRuleMode, label: '全部无限复用', hint: '所有技能机与招式记录教学后均不消耗' },
+                  { mode: 'consumable' as TmRuleMode, label: '全部单次消耗', hint: '硬核复古模式：教学即消耗1张（仍解锁商店复刻）' },
+                ]
+              ).map(opt => {
+                const active = (config.tmRuleMode || 'dual_track') === opt.mode;
+                return (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    className={`btn ${active ? 'btn-primary' : ''}`}
+                    style={{ padding: '4px 10px', fontSize: 11.5 }}
+                    title={opt.hint}
+                    onClick={() => {
+                      sfx.play('click');
+                      void updateConfig({ tmRuleMode: opt.mode });
+                      showToast(`💿 技能机消耗规则已切换为：${opt.label}`);
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+              {config.tmRuleMode === 'infinite'
+                ? '当前：所有技能机与招式记录均可无限次给队伍宝可梦使用。'
+                : config.tmRuleMode === 'consumable'
+                  ? '当前：使用任何技能机均消耗 1 张，同时自动登记至小手机德文商店支持 ₽3,000 蓝图复刻。'
+                  : '当前（推荐）：冲浪/十万伏特/地震/守住等经典核心技能机永久复用；其余招式记录单次消耗后自动解锁小手机德文商店 ₽3,000 复刻。'}
             </div>
           </div>
 
@@ -1164,9 +1299,50 @@ export const UiSettingsView: React.FC = () => {
                 })}
               </div>
 
-              {/* Save / Load Personal Custom UI Presets */}
+              {/* Save / Load / Edit / Import / Export Personal Custom UI Presets */}
               <div style={{ borderTop: '1px solid var(--border-color)', paddingTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <strong style={{ fontSize: 13 }}>💾 3. 保存与切换个人自定义方案</strong>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: 13 }}>💾 3. 保存、编辑与导入/导出个人自定义方案</strong>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <input
+                      ref={importUiInputRef}
+                      type="file"
+                      accept=".json,application/json"
+                      style={{ display: 'none' }}
+                      onChange={handleImportUiSlotsFile}
+                    />
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '4px 9px', fontSize: 11.5 }}
+                      onClick={() => importUiInputRef.current?.click()}
+                    >
+                      <Upload size={12} /> 导入方案 JSON
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '4px 9px', fontSize: 11.5 }}
+                      onClick={() =>
+                        handleExportUiSlots(
+                          savedSlots.length > 0
+                            ? savedSlots
+                            : [
+                                {
+                                  id: `ui_slot_${Date.now()}`,
+                                  name: slotNameInput.trim() || '当前自定义UI方案',
+                                  config: { ...currentCustom, enabled: true },
+                                  updatedAt: new Date().toISOString(),
+                                },
+                              ],
+                          'pokemon-rpg-custom-ui-schemes',
+                        )
+                      }
+                    >
+                      <Download size={12} /> 导出{savedSlots.length > 1 ? '全部方案' : '当前方案'}
+                    </button>
+                  </div>
+                </div>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <input
                     className="input"
@@ -1176,47 +1352,121 @@ export const UiSettingsView: React.FC = () => {
                     onChange={e => setSlotNameInput(e.target.value)}
                   />
                   <button type="button" className="btn btn-primary" style={{ padding: '6px 12px', fontSize: 12 }} onClick={handleSaveSlot}>
-                    <Save size={13} /> 保存方案
+                    <Save size={13} /> 新建保存
                   </button>
                 </div>
 
                 {savedSlots.length === 0 ? (
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                    暂未保存个人方案。调好你喜欢的各部件与配色后，点右侧「保存方案」即可永久存档一键切换！
+                    暂未保存个人方案。调好你喜欢的各部件与配色后，点右侧「新建保存」即可永久存档一键切换，也可导入他人分享的 UI 方案 JSON！
                   </div>
                 ) : (
-                  <div className="ui-saved-slots">
-                    {savedSlots.map(slot => (
-                      <div
-                        key={slot.id}
-                        className="card"
-                        style={{
-                          padding: '6px 9px',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 6,
-                          fontSize: 12,
-                        }}
-                      >
-                        <button
-                          type="button"
-                          className="btn btn-primary"
-                          style={{ padding: '3px 8px', fontSize: 11.5 }}
-                          onClick={() => handleLoadSlot(slot)}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {savedSlots.map(slot => {
+                      const isRenaming = renamingSlotId === slot.id;
+                      const slotBase = getUiThemeDef(slot.config.baseTheme);
+                      return (
+                        <div
+                          key={slot.id}
+                          className="card"
+                          style={{
+                            padding: '7px 10px',
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            alignItems: 'center',
+                            flexWrap: 'wrap',
+                            gap: 8,
+                            fontSize: 12,
+                          }}
                         >
-                          {slot.name}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn"
-                          style={{ padding: '3px 6px', fontSize: 11 }}
-                          title="删除此方案"
-                          onClick={() => handleDeleteSlot(slot.id)}
-                        >
-                          <Trash2 size={12} />
-                        </button>
-                      </div>
-                    ))}
+                          {isRenaming ? (
+                            <div style={{ display: 'flex', gap: 6, flex: 1, minWidth: 200 }}>
+                              <input
+                                className="input"
+                                style={{ fontSize: 12, padding: '3px 8px' }}
+                                value={renameText}
+                                onChange={e => setRenameText(e.target.value)}
+                                onKeyDown={e => {
+                                  if (e.key === 'Enter') void handleRenameSlot(slot.id);
+                                  if (e.key === 'Escape') setRenamingSlotId(null);
+                                }}
+                                autoFocus
+                              />
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                style={{ padding: '3px 8px', fontSize: 11 }}
+                                onClick={() => void handleRenameSlot(slot.id)}
+                              >
+                                <Check size={12} /> 确定
+                              </button>
+                            </div>
+                          ) : (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                style={{ padding: '3px 10px', fontSize: 11.5 }}
+                                title="点击应用此方案"
+                                onClick={() => handleLoadSlot(slot)}
+                              >
+                                {slot.name}
+                              </button>
+                              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                                基底：{slotBase.nameCn}
+                              </span>
+                            </div>
+                          )}
+
+                          <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '3px 7px', fontSize: 11 }}
+                              title="重命名方案"
+                              onClick={() => {
+                                setRenamingSlotId(slot.id);
+                                setRenameText(slot.name);
+                              }}
+                            >
+                              <Edit3 size={12} /> 改名
+                            </button>
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '3px 7px', fontSize: 11 }}
+                              title="用当前正在编辑的外观配置覆盖更新此槽位"
+                              onClick={() => void handleOverwriteSlot(slot)}
+                            >
+                              <Save size={12} /> 更新配置
+                            </button>
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '3px 7px', fontSize: 11 }}
+                              title="单独导出此方案为 .json 文件"
+                              onClick={() =>
+                                handleExportUiSlots(
+                                  [slot],
+                                  `ui-scheme-${slot.name.replace(/[\\/:*?"<>|\s]+/g, '_')}`,
+                                )
+                              }
+                            >
+                              <Download size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '3px 6px', fontSize: 11 }}
+                              title="删除此方案"
+                              onClick={() => handleDeleteSlot(slot.id)}
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>

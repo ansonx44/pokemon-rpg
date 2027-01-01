@@ -572,13 +572,89 @@ export function precomputeFloorDialogueSegments(
   return result;
 }
 
+const croppedHeadCache = new Map<string, string>();
+const headCropBlockedHosts = new Set<string>();
+
+function tryAutoCropHeadFromImage(img: HTMLImageElement, cacheKey: string): string | null {
+  try {
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (!w || !h) return null;
+    const ratio = h / w;
+    // Tall full-body anime illustrations (e.g. 500x1200 or 832x1216): focus tightly on upper head & face!
+    let zoom = 1.0;
+    let focusY = 0.25;
+    if (ratio >= 2.0) {
+      zoom = 1.65;
+      focusY = 0.11;
+    } else if (ratio >= 1.55) {
+      zoom = 1.6;
+      focusY = 0.14;
+    } else if (ratio >= 1.2) {
+      zoom = 1.42;
+      focusY = 0.18;
+    } else {
+      return null;
+    }
+    const baseSide = Math.min(w, h);
+    const cropSide = Math.max(40, baseSide / zoom);
+    const sx = Math.max(0, Math.min(w - cropSide, w * 0.5 - cropSide / 2));
+    const sy = Math.max(0, Math.min(h - cropSide, h * focusY - cropSide * 0.42));
+    const target = 160;
+    const canvas = document.createElement('canvas');
+    canvas.width = target;
+    canvas.height = target;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, sx, sy, cropSide, cropSide, 0, 0, target, target);
+    const out = canvas.toDataURL('image/webp', 0.88);
+    croppedHeadCache.set(cacheKey, out);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 export const SpeakerAvatarBadge: React.FC<{
   avatar: ResolvedSpeakerAvatar;
   isPixelSprite?: boolean;
   size?: number;
   onClick?: () => void;
 }> = ({ avatar, isPixelSprite, size, onClick }) => {
+  const allUrls = React.useMemo(
+    () => [avatar.imageUrl, ...(avatar.fallbackUrls || [])].filter((u): u is string => Boolean(u)),
+    [avatar.imageUrl, avatar.fallbackUrls],
+  );
+  const [urlIdx, setUrlIdx] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
+  const activeUrl = allUrls[urlIdx] || '';
+
+  const activeHost = React.useMemo(() => {
+    try {
+      if (!activeUrl || activeUrl.startsWith('data:') || activeUrl.startsWith('/')) return '';
+      return new URL(activeUrl).host;
+    } catch {
+      return '';
+    }
+  }, [activeUrl]);
+
+  const [useCors, setUseCors] = useState<boolean>(() => !activeHost || !headCropBlockedHosts.has(activeHost));
+  const [croppedDataUrl, setCroppedDataUrl] = useState<string | null>(() =>
+    activeUrl ? croppedHeadCache.get(activeUrl) || null : null,
+  );
+
+  React.useEffect(() => {
+    setUrlIdx(0);
+    setImgFailed(false);
+  }, [avatar.imageUrl, avatar.name]);
+
+  React.useEffect(() => {
+    setUseCors(!activeHost || !headCropBlockedHosts.has(activeHost));
+    setCroppedDataUrl(activeUrl ? croppedHeadCache.get(activeUrl) || null : null);
+  }, [activeUrl, activeHost]);
+
   const clickableCls = onClick ? 'is-clickable' : '';
   const sizeStyle: React.CSSProperties | undefined = size
     ? { width: size, height: size, borderColor: avatar.accentColor }
@@ -608,19 +684,55 @@ export const SpeakerAvatarBadge: React.FC<{
     );
   }
 
-  if ((avatar.kind === 'trainer_sprite' || avatar.kind === 'custom_image') && avatar.imageUrl && !imgFailed) {
+  if ((avatar.kind === 'trainer_sprite' || avatar.kind === 'custom_image') && activeUrl && !imgFailed) {
+    const isShowdownFallback = activeUrl.includes('pokemonshowdown.com');
+    const isUncroppedTall = Boolean(avatar.isTallPortrait && !isShowdownFallback && !croppedDataUrl);
     return (
       <div
-        className={`story-dialogue-avatar ${avatar.kind === 'trainer_sprite' ? 'is-trainer-sprite' : 'is-custom-img'} ${clickableCls}`}
-        style={sizeStyle}
+        className={`story-dialogue-avatar ${isShowdownFallback || avatar.kind === 'trainer_sprite' ? 'is-trainer-sprite' : 'is-custom-img'} ${clickableCls}`}
+        style={{ ...sizeStyle, overflow: 'hidden' }}
         title={titleText}
         onClick={onClick}
       >
         <img
-          src={avatar.imageUrl}
+          src={croppedDataUrl || activeUrl}
           alt={avatar.name}
+          crossOrigin={avatar.isTallPortrait && !croppedDataUrl && useCors && !activeUrl.startsWith('data:') ? 'anonymous' : undefined}
           loading="lazy"
-          onError={() => setImgFailed(true)}
+          style={
+            isUncroppedTall
+              ? {
+                  width: '100%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  objectPosition: '50% 8%',
+                  transform: 'scale(1.65)',
+                  transformOrigin: '50% 10%',
+                }
+              : {
+                  width: '100%',
+                  height: '100%',
+                  objectFit: isShowdownFallback ? 'contain' : 'cover',
+                }
+          }
+          onLoad={e => {
+            if (avatar.isTallPortrait && !isShowdownFallback && !croppedDataUrl) {
+              const cropped = tryAutoCropHeadFromImage(e.currentTarget, activeUrl);
+              if (cropped) setCroppedDataUrl(cropped);
+            }
+          }}
+          onError={() => {
+            if (useCors && activeHost && !activeUrl.startsWith('data:') && !croppedDataUrl) {
+              headCropBlockedHosts.add(activeHost);
+              setUseCors(false);
+              return;
+            }
+            if (urlIdx + 1 < allUrls.length) {
+              setUrlIdx(u => u + 1);
+            } else {
+              setImgFailed(true);
+            }
+          }}
         />
         {onClick && <span className="story-avatar-edit-dot">✎</span>}
       </div>

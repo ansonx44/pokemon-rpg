@@ -371,7 +371,7 @@ body {
 .battle-log-panel,
 .dmg-report-card,
 .modal-panel,
-.utaha-widget,
+.story-hud-widget,
 .bgm-mini-pill,
 .bgm-panel,
 .pc-party-slot,
@@ -1756,8 +1756,8 @@ body {
   padding: 20px;
 }
 
-/* ==================== UTAHA 1029 BEAUTIFIED WIDGETS (MODERN + PIXEL DUAL THEME) ==================== */
-.utaha-widget {
+/* ==================== STORY HUD WIDGETS (MODERN + PIXEL DUAL THEME) ==================== */
+.story-hud-widget {
   margin-top: 12px;
   border-radius: var(--radius-md);
   overflow: hidden;
@@ -1765,24 +1765,24 @@ body {
   background: var(--bg-panel);
 }
 
-[data-retro="1"] .utaha-widget {
+[data-retro="1"] .story-hud-widget {
   background: var(--bg-card);
   border: var(--border-width) solid var(--border-strong);
   box-shadow: 4px 4px 0 var(--shadow-color);
 }
 
 /* 1. Female NPC Special Status Card */
-.utaha-status-card {
+.story-hud-status-card {
   border-color: rgba(244, 114, 182, 0.55);
   box-shadow: 0 0 18px rgba(244, 114, 182, 0.12);
 }
 
-[data-retro="1"] .utaha-status-card {
+[data-retro="1"] .story-hud-status-card {
   border-color: var(--border-strong);
   box-shadow: 4px 4px 0 var(--shadow-color);
 }
 
-.utaha-status-header {
+.story-hud-status-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1795,27 +1795,27 @@ body {
   border-bottom: 1px solid rgba(244, 114, 182, 0.3);
 }
 
-[data-retro="1"] .utaha-status-header {
+[data-retro="1"] .story-hud-status-header {
   background: var(--accent);
   color: var(--accent-text);
   border-bottom: 3px solid var(--border-strong);
 }
 
-.utaha-heart-icon {
+.story-hud-heart-icon {
   color: #f472b6;
 }
-[data-retro="1"] .utaha-heart-icon {
+[data-retro="1"] .story-hud-heart-icon {
   color: #ffe4e8;
 }
 
-.utaha-count-pill {
+.story-hud-count-pill {
   font-size: 11px;
   padding: 1px 8px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.12);
   color: var(--text-primary);
 }
-[data-retro="1"] .utaha-count-pill {
+[data-retro="1"] .story-hud-count-pill {
   border-radius: var(--radius-sm);
   background: var(--bg-card);
   color: var(--text-primary);
@@ -1823,7 +1823,7 @@ body {
   font-weight: 800;
 }
 
-.utaha-mini-toggle {
+.story-hud-mini-toggle {
   border: none;
   background: transparent;
   color: inherit;
@@ -1835,20 +1835,20 @@ body {
   cursor: pointer;
 }
 
-.utaha-status-body {
+.story-hud-status-body {
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.utaha-char-tabs {
+.story-hud-char-tabs {
   display: flex;
   gap: 6px;
   flex-wrap: wrap;
 }
 
-.utaha-char-tab {
+.story-hud-char-tab {
   padding: 4px 11px;
   font-size: 12px;
   font-weight: 800;
@@ -1858,40 +1858,40 @@ body {
   color: var(--text-secondary);
   cursor: pointer;
 }
-.utaha-char-tab.active {
+.story-hud-char-tab.active {
   background: linear-gradient(90deg, #ec4899, #8b5cf6);
   color: #fff;
   border-color: transparent;
 }
-[data-retro="1"] .utaha-char-tab {
+[data-retro="1"] .story-hud-char-tab {
   border-radius: var(--radius-sm);
   border: 2px solid var(--border-strong);
   background: var(--bg-subtle);
   color: var(--text-primary);
 }
-[data-retro="1"] .utaha-char-tab.active {
+[data-retro="1"] .story-hud-char-tab.active {
   background: var(--accent);
   color: var(--accent-text);
 }
 
-.utaha-char-subtitle {
+.story-hud-char-subtitle {
   font-size: 12.5px;
   font-weight: 800;
   color: var(--accent);
 }
 
-.utaha-field-grid {
+.story-hud-field-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 7px;
 }
 @media (max-width: 720px) {
-  .utaha-field-grid {
+  .story-hud-field-grid {
     grid-template-columns: 1fr;
   }
 }
 
-.utaha-field-item {
+.story-hud-field-item {
   padding: 7px 9px;
   border-radius: var(--radius-sm);
   background: rgba(255, 255, 255, 0.05);
@@ -1899,23 +1899,23 @@ body {
   font-size: 12px;
   line-height: 1.55;
 }
-.utaha-field-item.wide {
+.story-hud-field-item.wide {
   grid-column: 1 / -1;
 }
-.utaha-field-item.thought-highlight {
+.story-hud-field-item.thought-highlight {
   background: rgba(244, 114, 182, 0.11);
   border-color: rgba(244, 114, 182, 0.4);
 }
-[data-retro="1"] .utaha-field-item {
+[data-retro="1"] .story-hud-field-item {
   background: var(--bg-panel);
   border: 2px solid var(--border-color);
 }
-[data-retro="1"] .utaha-field-item.thought-highlight {
+[data-retro="1"] .story-hud-field-item.thought-highlight {
   background: var(--user-bubble-bg);
   border-color: var(--accent);
 }
 
-.utaha-field-label {
+.story-hud-field-label {
   font-size: 11px;
   font-weight: 800;
   color: var(--accent);
@@ -1924,21 +1924,21 @@ body {
   align-items: center;
   gap: 4px;
 }
-[data-retro="1"] .utaha-field-label {
+[data-retro="1"] .story-hud-field-label {
   color: var(--accent);
 }
 
-.utaha-field-val {
+.story-hud-field-val {
   color: var(--text-primary);
   word-break: break-word;
 }
 
-.utaha-intimate-section {
+.story-hud-intimate-section {
   padding-top: 6px;
   border-top: 1px dashed var(--border-color);
 }
 
-.utaha-intimate-toggle {
+.story-hud-intimate-toggle {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1951,21 +1951,21 @@ body {
   color: var(--text-secondary);
   cursor: pointer;
 }
-[data-retro="1"] .utaha-intimate-toggle {
+[data-retro="1"] .story-hud-intimate-toggle {
   border: 2px dashed var(--border-strong);
   background: var(--bg-subtle);
   color: var(--text-primary);
 }
 
 /* 2. Event & Progress Drawer */
-.utaha-event-wrap {
+.story-hud-event-wrap {
   border-color: rgba(139, 92, 246, 0.45);
 }
-[data-retro="1"] .utaha-event-wrap {
+[data-retro="1"] .story-hud-event-wrap {
   border-color: var(--border-strong);
 }
 
-.utaha-event-trigger {
+.story-hud-event-trigger {
   width: 100%;
   display: flex;
   justify-content: space-between;
@@ -1978,35 +1978,35 @@ body {
   font-weight: 800;
   cursor: pointer;
 }
-[data-retro="1"] .utaha-event-trigger {
+[data-retro="1"] .story-hud-event-trigger {
   background: var(--topbar-bg);
   color: var(--topbar-text);
 }
 
-.utaha-event-drawer {
+.story-hud-event-drawer {
   padding: 10px 12px;
   display: flex;
   flex-direction: column;
   gap: 8px;
 }
 
-.utaha-event-box {
+.story-hud-event-box {
   border-radius: var(--radius-sm);
   overflow: hidden;
   border: 1px solid var(--border-color);
 }
-.utaha-event-box.quest {
+.story-hud-event-box.quest {
   border-color: rgba(244, 114, 182, 0.45);
 }
-.utaha-event-box.log {
+.story-hud-event-box.log {
   border-color: rgba(99, 102, 241, 0.45);
 }
-[data-retro="1"] .utaha-event-box {
+[data-retro="1"] .story-hud-event-box {
   border: 2px solid var(--border-strong);
   background: var(--bg-card);
 }
 
-.utaha-event-box-title {
+.story-hud-event-box-title {
   padding: 4px 10px;
   font-size: 11.5px;
   font-weight: 800;
@@ -2015,21 +2015,21 @@ body {
   gap: 5px;
   background: rgba(139, 92, 246, 0.16);
 }
-.utaha-event-box.quest .utaha-event-box-title {
+.story-hud-event-box.quest .story-hud-event-box-title {
   background: rgba(244, 114, 182, 0.2);
 }
-[data-retro="1"] .utaha-event-box.quest .utaha-event-box-title {
+[data-retro="1"] .story-hud-event-box.quest .story-hud-event-box-title {
   background: var(--tag-bg);
   color: var(--accent);
   border-bottom: 2px solid var(--border-strong);
 }
-[data-retro="1"] .utaha-event-box.log .utaha-event-box-title {
+[data-retro="1"] .story-hud-event-box.log .story-hud-event-box-title {
   background: var(--user-bubble-bg);
   color: var(--text-primary);
   border-bottom: 2px solid var(--border-strong);
 }
 
-.utaha-event-box-body {
+.story-hud-event-box-body {
   padding: 8px 10px;
   font-size: 12px;
   line-height: 1.6;
@@ -2038,11 +2038,11 @@ body {
 }
 
 /* 3. Proofread & Self-Review Pill */
-.utaha-proofread-wrap {
+.story-hud-proofread-wrap {
   margin-top: 8px;
 }
 
-.utaha-proofread-btn {
+.story-hud-proofread-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -2055,14 +2055,14 @@ body {
   color: var(--text-secondary);
   cursor: pointer;
 }
-[data-retro="1"] .utaha-proofread-btn {
+[data-retro="1"] .story-hud-proofread-btn {
   border-radius: var(--radius-sm);
   border: 2px solid var(--border-strong);
   background: var(--tag-bg);
   color: var(--tag-text);
 }
 
-.utaha-proofread-body {
+.story-hud-proofread-body {
   margin-top: 6px;
   padding: 8px 10px;
   font-size: 11.5px;
@@ -2072,7 +2072,7 @@ body {
   background: var(--bg-panel);
   color: var(--text-secondary);
 }
-[data-retro="1"] .utaha-proofread-body {
+[data-retro="1"] .story-hud-proofread-body {
   background: var(--bg-card);
   border: 2px solid var(--border-strong);
 }
@@ -5435,10 +5435,10 @@ body {
 }
 
 /* ==================== PRESET ACTION OPTIONS (<options>) ==================== */
-.utaha-options-card {
+.story-hud-options-card {
   border-color: var(--border-strong);
 }
-.utaha-options-header {
+.story-hud-options-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -5449,18 +5449,18 @@ body {
   cursor: pointer;
   user-select: none;
 }
-.utaha-options-list {
+.story-hud-options-list {
   padding: 9px 11px;
   display: flex;
   flex-direction: column;
   gap: 7px;
 }
-.utaha-option-row {
+.story-hud-option-row {
   display: flex;
   align-items: stretch;
   gap: 6px;
 }
-.utaha-option-main {
+.story-hud-option-main {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -5478,16 +5478,16 @@ body {
   cursor: pointer;
   transition: border-color 0.14s ease, background 0.14s ease, transform 0.08s ease;
 }
-.utaha-option-main:hover:not(:disabled) {
+.story-hud-option-main:hover:not(:disabled) {
   border-color: var(--accent);
   background: var(--bg-card-hover);
   transform: translateY(-1px);
 }
-.utaha-option-main:disabled {
+.story-hud-option-main:disabled {
   opacity: 0.55;
   cursor: not-allowed;
 }
-.utaha-option-badge {
+.story-hud-option-badge {
   flex-shrink: 0;
   padding: 2px 7px;
   border-radius: var(--radius-sm);
@@ -5496,12 +5496,12 @@ body {
   font-weight: 800;
   white-space: nowrap;
 }
-.utaha-option-text {
+.story-hud-option-text {
   flex: 1;
   min-width: 0;
   word-break: break-word;
 }
-.utaha-option-hint {
+.story-hud-option-hint {
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
@@ -5509,7 +5509,7 @@ body {
   font-size: 10.5px;
   color: var(--text-muted);
 }
-.utaha-option-send {
+.story-hud-option-send {
   flex-shrink: 0;
   padding: 0 11px;
   font-size: 11.5px;
@@ -5538,7 +5538,7 @@ body {
   flex-shrink: 0;
 }
 
-/* ==================== CHATU8-STYLE STORY ILLUSTRATION GALLERY ==================== */
+/* ==================== SCENE DIRECTOR STORY ILLUSTRATION GALLERY ==================== */
 .story-ill-gallery {
   margin-top: 12px;
   display: flex;
@@ -6434,38 +6434,27 @@ body {
   font-size: 11px;
 }
 
-/* Dusk / Time Visual Dial Pill */
+/* Dusk / Time Visual Dial Pill — Aligned with Handheld Theme Frame & Borders */
 .dusk-dial-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  font-size: 11.5px;
-  font-weight: 700;
-  border: 1px solid var(--border-color);
-  background: var(--bg-subtle);
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 800;
+  border: var(--border-width, 1.5px) solid var(--border-color);
+  background: var(--bg-panel-solid);
   color: var(--text-primary);
+  box-shadow: var(--shadow-btn, none);
 }
 
-.dusk-dial-pill.phase-dawn {
-  background: linear-gradient(90deg, rgba(251, 146, 60, 0.16), rgba(244, 114, 182, 0.12));
-  border-color: rgba(251, 146, 60, 0.45);
-}
-
-.dusk-dial-pill.phase-day {
-  background: linear-gradient(90deg, rgba(56, 189, 248, 0.14), rgba(250, 204, 21, 0.12));
-  border-color: rgba(56, 189, 248, 0.42);
-}
-
-.dusk-dial-pill.phase-dusk {
-  background: linear-gradient(90deg, rgba(249, 115, 22, 0.2), rgba(168, 85, 247, 0.16));
-  border-color: rgba(249, 115, 22, 0.48);
-}
-
+.dusk-dial-pill.phase-dawn,
+.dusk-dial-pill.phase-day,
+.dusk-dial-pill.phase-dusk,
 .dusk-dial-pill.phase-night {
-  background: linear-gradient(90deg, rgba(30, 41, 59, 0.28), rgba(99, 102, 241, 0.2));
-  border-color: rgba(99, 102, 241, 0.45);
+  background: var(--bg-panel-solid);
+  border-color: var(--border-color);
 }
 
 .dusk-dial-orb {

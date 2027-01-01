@@ -77,7 +77,7 @@ import { api } from '../api';
 import { useAppStore } from '../store';
 import { useStoryStreamStore } from '../storyStreamStore';
 import { PokemonSprite } from './PokemonSprite';
-import { UtahaEventProgressCard, UtahaOptionsCard, UtahaProofreadCard, UtahaSpecialStatusCard } from './UtahaWidgets';
+import { StoryEventProgressCard, StoryOptionsCard, StoryProofreadCard, StorySpecialStatusCard } from './StoryHudWidgets';
 import {
   SpeakerAvatarBadge,
   StoryProseBlockView,
@@ -109,9 +109,12 @@ import { BoxModal } from './BoxModal';
 import { PhoneModal } from './PhoneModal';
 import { BadgeCaseModal, BadgeIcon, HonorMedalIcon } from './BadgeCaseModal';
 import { ItemIcon, ensureItemMeta, getItemCategoryCn } from './ItemIcon';
+import { ALL_POKEDEX_ITEMS_META, PHONE_EXPANSION_MODULES } from '@shared/items-extra-meta';
 import { RegionMapViewer } from './RegionMapViewer';
 import { StoryIllustrationCard } from './StoryIllustrationCard';
 import { IllustrationGalleryModal } from './IllustrationGalleryModal';
+import { PoffinCookingModal } from './PoffinCookingModal';
+import { SpriteFramingModal } from './SpriteFramingModal';
 import { sfx } from '../utils/sfx';
 
 function normalizeAnchorForMatch(text: string): string {
@@ -121,7 +124,7 @@ function normalizeAnchorForMatch(text: string): string {
 }
 
 /**
- * Chatu8-compatible inline illustration placement engine:
+ * Inline illustration placement engine:
  * Maps each illustration's `<regex>` anchorText onto the best matching prose paragraph
  * (exact substring -> normalized substring -> clause/window fuzzy score -> balanced fallback distribution).
  */
@@ -208,7 +211,7 @@ function mapIllustrationsToParagraphs(
     let targetIdx = findBestPara(item.anchorText);
     if (targetIdx < 0) {
       if (items.length > 1) {
-        // Distribute evenly across prose paragraphs like Chatu8 when anchor is missing
+        // Distribute evenly across prose paragraphs when anchor is missing
         targetIdx = Math.min(
           paragraphs.length - 1,
           Math.max(0, Math.floor(((idx + 1) * paragraphs.length) / (items.length + 1))),
@@ -295,7 +298,7 @@ const StoryStreamingBubble = memo<{
         </div>
       )}
       <div className="msg-prose" style={{ whiteSpace: 'pre-wrap' }}>
-        {streamText || '正在连接模型并编排 Utaha 1029 剧情镜头……'}
+        {streamText || '正在连接叙事模型并编排星辰编年史剧情镜头……'}
       </div>
     </div>
   );
@@ -305,6 +308,7 @@ export const StoryView: React.FC = () => {
   const {
     currentSave,
     config,
+    updateConfig,
     personas,
     activePersonaId,
     refreshPersonas,
@@ -399,7 +403,21 @@ export const StoryView: React.FC = () => {
   const [editingMsgDraft, setEditingMsgDraft] = useState('');
   const [savingEditMsg, setSavingEditMsg] = useState(false);
   const [confirmKey, setConfirmKey] = useState<string | null>(null);
-  const [hudSubTab, setHudSubTab] = useState<'party' | 'bag' | 'quests' | 'npc'>('party');
+  const mapHudTabFromConfig = (raw?: string): 'party' | 'bag' | 'quests' | 'npc' => {
+    if (raw === 'bag' || raw === 'quests') return raw;
+    if (raw === 'relations' || raw === 'npc') return 'npc';
+    return 'party';
+  };
+  const [hudSubTab, setHudSubTabState] = useState<'party' | 'bag' | 'quests' | 'npc'>(() =>
+    mapHudTabFromConfig(config.hudLayoutPrefs?.activeSideTab),
+  );
+  const [sidePanelCollapsed, setSidePanelCollapsedState] = useState<boolean>(() =>
+    Boolean(config.hudLayoutPrefs?.sidePanelCollapsed),
+  );
+  const [relationsSortBy, setRelationsSortByState] = useState<'affinity_desc' | 'rival_first' | 'name'>(() => {
+    const s = config.hudLayoutPrefs?.relationsSortBy;
+    return s === 'rival_first' || s === 'name' ? s : 'affinity_desc';
+  });
   const [mobileHudOpen, setMobileHudOpen] = useState(false);
   const [expandedBlocks, setExpandedBlocks] = useState<Record<string, boolean>>({});
   const [personaModalOpen, setPersonaModalOpen] = useState(false);
@@ -415,8 +433,49 @@ export const StoryView: React.FC = () => {
   const [auraEditStats, setAuraEditStats] = useState<BattleStatKey[]>([]);
   const [boxModalOpen, setBoxModalOpen] = useState(false);
   const [phoneModalOpen, setPhoneModalOpen] = useState(false);
+  const [phoneTargetContact, setPhoneTargetContact] = useState<string | undefined>(undefined);
+  const [poffinModalOpen, setPoffinModalOpen] = useState(false);
+  const [framingTargetMon, setFramingTargetMon] = useState<PokemonInstance | null>(null);
+  const [bottleCapStat, setBottleCapStat] = useState<StatKey>('atk');
+  const [addingRivalOpen, setAddingRivalOpen] = useState(false);
+  const [newRivalName, setNewRivalName] = useState('');
+  const [newRivalTitle, setNewRivalTitle] = useState('宿命劲敌');
+  const [newRivalStarter, setNewRivalStarter] = useState('路卡利欧');
+  const [dutyBusy, setDutyBusy] = useState(false);
   const [radarScanning, setRadarScanning] = useState(false);
-  const [radarOpen, setRadarOpen] = useState(true);
+  const [radarOpen, setRadarOpenState] = useState<boolean>(() => !config.hudLayoutPrefs?.nearbyRadarCollapsed);
+
+  const persistHudPrefs = (patch: Partial<NonNullable<typeof config.hudLayoutPrefs>>) => {
+    const cur = config.hudLayoutPrefs || {};
+    void updateConfig({ hudLayoutPrefs: { ...cur, ...patch } });
+  };
+  const setHudSubTab = (tab: 'party' | 'bag' | 'quests' | 'npc') => {
+    setHudSubTabState(tab);
+    if (sidePanelCollapsed) {
+      setSidePanelCollapsedState(false);
+      persistHudPrefs({ activeSideTab: tab === 'npc' ? 'relations' : tab, sidePanelCollapsed: false });
+    } else {
+      persistHudPrefs({ activeSideTab: tab === 'npc' ? 'relations' : tab });
+    }
+  };
+  const toggleSidePanelCollapsed = () => {
+    setSidePanelCollapsedState(prev => {
+      const next = !prev;
+      persistHudPrefs({ sidePanelCollapsed: next });
+      return next;
+    });
+  };
+  const setRadarOpen = (updater: boolean | ((prev: boolean) => boolean)) => {
+    setRadarOpenState(prev => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      persistHudPrefs({ nearbyRadarCollapsed: !next });
+      return next;
+    });
+  };
+  const setRelationsSortBy = (next: 'affinity_desc' | 'rival_first' | 'name') => {
+    setRelationsSortByState(next);
+    persistHudPrefs({ relationsSortBy: next });
+  };
   const [battleReportExpanded, setBattleReportExpanded] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [badgeModalOpen, setBadgeModalOpen] = useState(false);
@@ -667,11 +726,15 @@ export const StoryView: React.FC = () => {
     }
   };
 
-  const handleUseBagItemOnMon = async (itemId: string, mon: PokemonInstance) => {
+  const handleUseBagItemOnMon = async (itemId: string, mon?: PokemonInstance, statKey?: StatKey) => {
     if (!currentSave || bagActionBusy || isInActiveBattle) return;
     setBagActionBusy(true);
     try {
-      const res = await api.useBagItem(currentSave.id, { itemId, targetUid: mon.uid });
+      const res = await api.useBagItem(currentSave.id, {
+        itemId,
+        ...(mon ? { targetUid: mon.uid } : {}),
+        ...(statKey ? { statKey } : {}),
+      } as any);
       setCurrentSave(res.save);
       const unlocked = (res as any).newlyUnlockedMedals as Array<{ nameCn: string }> | undefined;
       sfx.play(res.evolution || (unlocked && unlocked.length > 0) ? 'medal' : 'heal');
@@ -682,8 +745,9 @@ export const StoryView: React.FC = () => {
       );
       const normKey = normalizeBagItemKey(itemId);
       const remaining = res.save.state.bag[itemId] ?? res.save.state.bag[normKey] ?? 0;
-      if (remaining <= 0 || res.evolution) {
+      if (remaining <= 0 || res.evolution || !mon) {
         setActiveBagAction(null);
+        setActiveBagTmKey(null);
       }
     } catch (err: any) {
       showToast(err?.message || String(err));
@@ -1022,9 +1086,9 @@ export const StoryView: React.FC = () => {
     }
   };
 
-  const handleDeleteMessage = async (msgId: string) => {
+  const handleDeleteMessage = async (msgId: string, truncateFrom = false) => {
     if (!currentSave || streaming) return;
-    const key = `del_${msgId}`;
+    const key = truncateFrom ? `trunc_${msgId}` : `del_${msgId}`;
     if (confirmKey !== key) {
       armConfirm(key);
       return;
@@ -1032,9 +1096,9 @@ export const StoryView: React.FC = () => {
     setConfirmKey(null);
     if (editingMsgId === msgId) cancelEditMessage();
     try {
-      const res = await api.deleteStoryMessage(currentSave.id, msgId);
+      const res = await api.deleteStoryMessage(currentSave.id, msgId, truncateFrom);
       setCurrentSave(res.save);
-      showToast('已删除该楼消息');
+      showToast(truncateFrom ? '⏪ 已回滚至该楼层之前，后续楼层与状态变更均已还原！' : '已删除该楼消息并同步校准存档状态');
     } catch (err: any) {
       showToast(`删除该楼失败：${err?.message || err}`);
     }
@@ -1056,8 +1120,10 @@ export const StoryView: React.FC = () => {
   const renderMessage = (m: ParsedStoryMessage, idx: number) => {
     const isLatest = idx === currentSave.messages.length - 1;
     const delConfirming = confirmKey === `del_${m.id}`;
+    const truncConfirming = confirmKey === `trunc_${m.id}`;
     const regenConfirming = confirmKey === `regen_${m.id}`;
     const isEditingThis = editingMsgId === m.id;
+    const sideEventsKey = `${m.id}_side_events`;
 
     if (m.role === 'user') {
       return (
@@ -1087,12 +1153,23 @@ export const StoryView: React.FC = () => {
                   <RotateCcw size={11} /> 重新生成
                 </button>
               )}
+              {!isLatest && (
+                <button
+                  type="button"
+                  className={`btn floor-action-btn ${truncConfirming ? 'btn-gold' : ''}`}
+                  disabled={streaming}
+                  title="移除此层及之后所有楼层，并将好感度、宝可梦与背包状态精确回滚至此层之前"
+                  onClick={() => handleDeleteMessage(m.id, true)}
+                >
+                  <RotateCcw size={11} /> {truncConfirming ? '确认回滚至此？' : '回滚至此层前'}
+                </button>
+              )}
               <button
                 type="button"
                 className={`btn floor-action-btn ${delConfirming ? 'btn-danger' : ''}`}
                 disabled={streaming}
-                title="删除这一楼"
-                onClick={() => handleDeleteMessage(m.id)}
+                title="删除这一楼并回退本楼变量变更"
+                onClick={() => handleDeleteMessage(m.id, false)}
               >
                 <Trash2 size={11} /> {delConfirming ? '确认删除？' : '删除该楼'}
               </button>
@@ -1133,6 +1210,29 @@ export const StoryView: React.FC = () => {
             </div>
           ) : (
             <div style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>{m.prose || m.rawText}</div>
+          )}
+          {Array.isArray(m.attachedSideEvents) && m.attachedSideEvents.length > 0 && (
+            <div style={{ marginTop: 8, paddingTop: 6, borderTop: '1px dashed var(--border-color)' }}>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '2px 8px', fontSize: 11 }}
+                onClick={() => toggleBlock(sideEventsKey)}
+              >
+                📎 本层附带场外与通讯记录 ({m.attachedSideEvents.length} 项){' '}
+                {expandedBlocks[sideEventsKey] ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
+              </button>
+              {expandedBlocks[sideEventsKey] && (
+                <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                  {m.attachedSideEvents.map(ev => (
+                    <div key={ev.id} style={{ padding: '4px 8px', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-sm)' }}>
+                      • {ev.summary}
+                      {ev.detail ? <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 2 }}>{ev.detail}</div> : null}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
         </div>
       );
@@ -1214,7 +1314,7 @@ export const StoryView: React.FC = () => {
                 type="button"
                 className="btn floor-action-btn"
                 disabled={streaming || Boolean(illLoadingByMsg[m.id])}
-                title="使用 NovelAI 为本楼层生成/补画一张剧情插图（Chatu8 模式）"
+                title="使用 NovelAI 为本楼层生成/补画剧情插图"
                 onClick={() =>
                   void runIllustrationForMessage(currentSave.id, m.id, {
                     mode: m.illustrations?.some(i => i.scenePrompt && !i.imageUrl) ? 'auto' : 'reroll_prompt_and_image',
@@ -1242,12 +1342,23 @@ export const StoryView: React.FC = () => {
             >
               <RotateCcw size={11} /> {regenConfirming ? '确认回退重生成？' : '重新生成'}
             </button>
+            {!isLatest && (
+              <button
+                type="button"
+                className={`btn floor-action-btn ${truncConfirming ? 'btn-gold' : ''}`}
+                disabled={streaming}
+                title="移除此层及之后所有楼层，并将好感度、宝可梦与背包状态精确回滚至此层之前"
+                onClick={() => handleDeleteMessage(m.id, true)}
+              >
+                <RotateCcw size={11} /> {truncConfirming ? '确认回滚至此？' : '回滚至此层前'}
+              </button>
+            )}
             <button
               type="button"
               className={`btn floor-action-btn ${delConfirming ? 'btn-danger' : ''}`}
               disabled={streaming}
-              title="删除这一楼"
-              onClick={() => handleDeleteMessage(m.id)}
+              title="删除这一楼并回退本楼变量变更"
+              onClick={() => handleDeleteMessage(m.id, false)}
             >
               <Trash2 size={11} /> {delConfirming ? '确认删除？' : '删除该楼'}
             </button>
@@ -1426,16 +1537,16 @@ export const StoryView: React.FC = () => {
           </div>
         )}
 
-        {/* Theme-integrated Utaha 1029 Beautified Widgets */}
-        {m.specialStatus && <UtahaSpecialStatusCard content={m.specialStatus} />}
+        {/* Theme-integrated Story HUD Widgets */}
+        {m.specialStatus && <StorySpecialStatusCard content={m.specialStatus} />}
         {(m.currentEvent || m.progressSummary) && (
-          <UtahaEventProgressCard currentEvent={m.currentEvent} progressSummary={m.progressSummary} />
+          <StoryEventProgressCard currentEvent={m.currentEvent} progressSummary={m.progressSummary} />
         )}
         {(m.proofreadReport || (m.appliedPatches && m.appliedPatches.length > 0)) && (
-          <UtahaProofreadCard report={m.proofreadReport} appliedPatches={m.appliedPatches} />
+          <StoryProofreadCard report={m.proofreadReport} appliedPatches={m.appliedPatches} />
         )}
         {m.actionOptions && m.actionOptions.length > 0 && (
-          <UtahaOptionsCard
+          <StoryOptionsCard
             options={m.actionOptions}
             defaultOpen={isLatest}
             disabled={streaming}
@@ -1682,15 +1793,6 @@ export const StoryView: React.FC = () => {
             <button
               type="button"
               className="btn"
-              style={{ padding: '4px 9px', fontSize: 12 }}
-              title="查看全部世界书条目及当前存档本回合实际触发的设定"
-              onClick={() => setTab('worldbook')}
-            >
-              <BookMarked size={12} color="var(--gold)" /> 世界书
-            </button>
-            <button
-              type="button"
-              className="btn"
               style={{
                 padding: '4px 9px',
                 fontSize: 12,
@@ -1736,10 +1838,10 @@ export const StoryView: React.FC = () => {
             )}
             <span
               className={`dusk-dial-pill phase-${sceneMeta.timePhase}`}
-              title={`当前旅途时间与气象：${formattedDateTime} · ${state.environment.weather}`}
+              title={`当前历法日期与气象：${formattedDateTime || '4月1日'} · ${state.environment.weather}${state.environment.schedule ? ` · ${state.environment.schedule}` : ''}`}
             >
               <span className="dusk-dial-orb">{sceneMeta.dialIcon}</span>
-              <span>{formattedDateTime || '旅途第 1 天'}</span>
+              <span>📅 {formattedDateTime || '4月1日'}</span>
               <span className="dusk-dial-sep">·</span>
               <span>{sceneMeta.weatherIcon} {state.environment.weather}</span>
             </span>
@@ -2143,6 +2245,134 @@ export const StoryView: React.FC = () => {
           )}
         </div>
 
+        {/* Pending Deed-Unlocked 1-of-3 Aura Awakening Banner */}
+        {Array.isArray(currentSave.pendingAuraChoices) && currentSave.pendingAuraChoices.length > 0 && (
+          <div
+            style={{
+              margin: '6px 14px 0',
+              padding: '10px 12px',
+              borderRadius: 'var(--radius-sm)',
+              border: '1.5px solid var(--gold)',
+              background: 'color-mix(in srgb, var(--gold) 10%, var(--bg-panel-solid))',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: 12.5, color: 'var(--gold)' }}>
+                ✨ 旅途高光事迹共鸣 · 觉醒新气场（三选一收录至个人气场库）
+              </strong>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '2px 8px', fontSize: 11 }}
+                onClick={async () => {
+                  try {
+                    const res = await api.pickPendingAuraChoice(currentSave.id, { dismiss: true });
+                    setCurrentSave(res.save);
+                    showToast(res.message);
+                  } catch (err: any) {
+                    showToast(err?.message || String(err));
+                  }
+                }}
+              >
+                暂不领悟
+              </button>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(195px, 1fr))', gap: 7 }}>
+              {currentSave.pendingAuraChoices.map(ch => (
+                <button
+                  key={ch.id}
+                  type="button"
+                  className="card"
+                  style={{ padding: '8px 10px', textAlign: 'left', cursor: 'pointer', display: 'flex', flexDirection: 'column', gap: 4 }}
+                  onClick={async () => {
+                    try {
+                      const res = await api.pickPendingAuraChoice(currentSave.id, { choiceId: ch.id });
+                      setCurrentSave(res.save);
+                      sfx.play('medal');
+                      showToast(res.message);
+                    } catch (err: any) {
+                      showToast(err?.message || String(err));
+                    }
+                  }}
+                >
+                  <div style={{ fontWeight: 800, fontSize: 12.5 }}>
+                    <span className="tag-badge" style={{ marginRight: 5, fontSize: 10, color: 'var(--gold)' }}>{ch.rank}级</span>
+                    {ch.title}
+                  </div>
+                  <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.45 }}>{ch.description}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Undoable Out-of-Story Side Events & Phone Sync Queue Bar */}
+        {Array.isArray(currentSave.pendingSideEvents) && currentSave.pendingSideEvents.length > 0 && (
+          <div
+            style={{
+              margin: '6px 14px 0',
+              padding: '8px 12px',
+              borderRadius: 'var(--radius-sm)',
+              border: '1px solid var(--border-color)',
+              background: 'var(--bg-panel-solid)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 5,
+              fontSize: 11.5,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <strong style={{ color: 'var(--accent)' }}>
+                📎 待随下一幕行动同步给剧情 AI 的已执行记录（{currentSave.pendingSideEvents.length} 项）
+              </strong>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '2px 8px', fontSize: 11 }}
+                disabled={streaming}
+                title="撤回最近一次道具使用、宝芬料理、进化或通讯记录，完整恢复操作前状态"
+                onClick={async () => {
+                  try {
+                    const res = await api.undoPendingSideEvent(currentSave.id);
+                    setCurrentSave(res.save);
+                    showToast(res.message);
+                  } catch (err: any) {
+                    showToast(err?.message || String(err));
+                  }
+                }}
+              >
+                ↩️ 撤回最近一项
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+              {currentSave.pendingSideEvents.map(ev => (
+                <span key={ev.id} className="tag-badge" style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <span>{ev.summary}</span>
+                  <button
+                    type="button"
+                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--danger)', padding: 0, fontSize: 11, fontWeight: 800 }}
+                    title="单独撤回此项操作"
+                    onClick={async () => {
+                      try {
+                        const res = await api.undoPendingSideEvent(currentSave.id, ev.id);
+                        setCurrentSave(res.save);
+                        showToast(res.message);
+                      } catch (err: any) {
+                        showToast(err?.message || String(err));
+                      }
+                    }}
+                  >
+                    ↩
+                  </button>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="story-composer">
           <textarea
             ref={composerRef}
@@ -2460,8 +2690,307 @@ export const StoryView: React.FC = () => {
           })()}
         </div>
 
-        {/* HUD Sub-tabs */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 4 }}>
+        {/* Official Gym Leader / Elite Four / Champion Title-Defense Console */}
+        {(() => {
+          const duty = state.officialDuty;
+          const hasChampOrE4Medal = state.trainer.badges.some(b => /^(champ_|e4_|conf_[a-z]+_winner)/.test(b));
+          if ((!duty || duty.role === 'none') && !hasChampOrE4Medal) return null;
+          return (
+            <div className="card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 7, borderLeft: '3px solid var(--gold)' }}>
+              {!duty || duty.role === 'none' ? (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                  <span style={{ fontSize: 11.5, fontWeight: 700 }}>🏛️ 已具备联盟荣誉资格，可就任官方守擂职务！</span>
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    style={{ padding: '3px 9px', fontSize: 11 }}
+                    disabled={dutyBusy}
+                    onClick={async () => {
+                      setDutyBusy(true);
+                      try {
+                        const res = await api.manageOfficialDuty(currentSave.id, { action: 'promote' });
+                        setCurrentSave(res.save);
+                        showToast(res.message);
+                      } catch (err: any) {
+                        showToast(err?.message || String(err));
+                      } finally {
+                        setDutyBusy(false);
+                      }
+                    }}
+                  >
+                    👑 就任守擂官
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                    <strong style={{ fontSize: 12.5, color: 'var(--gold)' }}>
+                      🏛️ {duty.title}（守擂连胜 {duty.defenseStreak} · 累计 {duty.totalDefenses} 场）
+                    </strong>
+                    <div style={{ display: 'flex', gap: 5 }}>
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '2px 7px', fontSize: 10.5 }}
+                        disabled={dutyBusy || duty.stipendClaimedDate === state.environment.date}
+                        onClick={async () => {
+                          setDutyBusy(true);
+                          try {
+                            const res = await api.manageOfficialDuty(currentSave.id, { action: 'claim_stipend' });
+                            setCurrentSave(res.save);
+                            showToast(res.message);
+                          } catch (err: any) {
+                            showToast(err?.message || String(err));
+                          } finally {
+                            setDutyBusy(false);
+                          }
+                        }}
+                      >
+                        {duty.stipendClaimedDate === state.environment.date ? '今日津贴已领' : '💰 领联盟津贴'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        style={{ padding: '2px 7px', fontSize: 10.5 }}
+                        disabled={dutyBusy || isInActiveBattle}
+                        onClick={async () => {
+                          setDutyBusy(true);
+                          try {
+                            const res = await api.manageOfficialDuty(currentSave.id, { action: 'generate_challenger' });
+                            setCurrentSave(res.save);
+                            showToast(res.message);
+                          } catch (err: any) {
+                            showToast(err?.message || String(err));
+                          } finally {
+                            setDutyBusy(false);
+                          }
+                        }}
+                      >
+                        🔔 接待挑战者
+                      </button>
+                    </div>
+                  </div>
+                  {duty.pendingChallenger && (
+                    <div style={{ padding: '7px 9px', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-sm)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                      <div style={{ fontSize: 11.5, minWidth: 0 }}>
+                        <strong>{duty.pendingChallenger.title}·{duty.pendingChallenger.name}</strong>（均等 Lv.{duty.pendingChallenger.avgLevel}）
+                        <div style={{ fontSize: 10.5, color: 'var(--text-secondary)' }}>{duty.pendingChallenger.introNote}</div>
+                      </div>
+                      <button
+                        type="button"
+                        className="btn btn-danger"
+                        style={{ padding: '4px 9px', fontSize: 11, flexShrink: 0 }}
+                        disabled={isInActiveBattle}
+                        onClick={() => {
+                          const ch = duty.pendingChallenger!;
+                          sfx.play('battle_start');
+                          void startQuickBattle({
+                            kind: duty.role === 'champion' ? 'champion' : duty.role === 'elite_four' ? 'elite' : 'gym',
+                            opponentName: ch.name,
+                            opponentTitle: ch.title,
+                            speciesIds: ch.speciesIds,
+                            levels: ch.speciesIds.map(() => ch.avgLevel),
+                            fieldId: duty.homeFieldId || state.environment.fieldId,
+                            fullPower: ch.fullPower,
+                            isOfficialDutyDefense: true,
+                            reason: `作为${duty.title}接受登门挑战者【${ch.title}·${ch.name}】的官方守擂战`,
+                          });
+                        }}
+                      >
+                        ⚔️ 迎战守擂
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Permanent Top Rotom Phone Entry (Outside 4 Collapsible Sub-tabs!) */}
+        {(() => {
+          const phone = currentSave.phone;
+          const eggCount = phone?.nurseryEggs?.length || 0;
+          const readyEggs = (phone?.nurseryEggs || []).filter(e => e.stepsRemaining <= 0).length;
+          const linkedCount =
+            (phone?.forumThreads || []).filter(t => t.injectedToStory).length +
+            (phone?.chatThreads || []).filter(c => c.syncToStory && c.messages.length > 0).length;
+          const phoneBtnLabel = idProfile.isWildPokemon
+            ? '🐾 荒野见闻终端（论坛目击 / 伙伴 / 后院 / 云仓）'
+            : idProfile.isOrgMember && idProfile.orgMeta
+              ? `${idProfile.orgMeta.emblem} ${idProfile.orgMeta.name}加密终端（暗网 / 通讯 / 补给 / 培育 / 云仓）`
+              : '洛托姆小手机（论坛 / 通讯 / 商店 / 培育 / 交换 / 扩展舱）';
+          return (
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ width: '100%', fontSize: 12, padding: '7px 10px', justifyContent: 'center', flexWrap: 'wrap', gap: 5 }}
+              title="打开洛托姆小手机（论坛 / 训练家通讯录 / 德文商店与招式复刻 / 培育屋 / 后院 / 云仓 HOME / 通讯交换 / 世代扩展舱）"
+              onClick={() => {
+                setPhoneTargetContact(undefined);
+                setPhoneModalOpen(true);
+              }}
+            >
+              <Smartphone size={13} /> {phoneBtnLabel}
+              {readyEggs > 0 ? (
+                <span className="tag-badge" style={{ fontSize: 10, padding: '0 5px', background: 'var(--gold)', color: '#111' }}>
+                  🥚可孵{readyEggs}
+                </span>
+              ) : eggCount > 0 || linkedCount > 0 ? (
+                <span className="tag-badge" style={{ fontSize: 10, padding: '0 5px', background: 'rgba(255,255,255,0.22)', color: '#fff' }}>
+                  {eggCount > 0 ? `🥚${eggCount}` : ''}{eggCount > 0 && linkedCount > 0 ? '·' : ''}{linkedCount > 0 ? `📌${linkedCount}` : ''}
+                </span>
+              ) : null}
+            </button>
+          );
+        })()}
+
+        {/* Permanent Nearby Wild Pokémon Radar (Outside 4 Collapsible Sub-tabs!) */}
+        {(() => {
+          const nearbyList = state.nearbyPokemon || [];
+          const hasShiny = nearbyList.some(p => p.shiny);
+          const handleScanNearby = async () => {
+            if (radarScanning || !currentSave) return;
+            setRadarScanning(true);
+            sfx.play('click');
+            try {
+              const res = await api.scanNearbyPokemon(currentSave.id);
+              setCurrentSave(res.save);
+              const foundShiny = (res.nearbyPokemon || []).some((p: any) => p.shiny);
+              if (foundShiny) {
+                sfx.play('medal');
+                showToast('✨ 宝可雷达发出金色蜂鸣！附近探测到稀有闪光宝可梦！');
+              } else {
+                showToast(`📡 探测完成：在「${state.environment.location}」周边发现 ${res.nearbyPokemon.length} 种野生宝可梦`);
+              }
+            } catch (err: any) {
+              showToast(`雷达扫描失败：${err?.message || err}`);
+            } finally {
+              setRadarScanning(false);
+            }
+          };
+
+          return (
+            <div className={`card nearby-radar-card ${hasShiny ? 'has-shiny' : ''}`}>
+              <div className="nearby-radar-head">
+                <button
+                  type="button"
+                  className="nearby-radar-toggle"
+                  onClick={() => setRadarOpen(v => !v)}
+                >
+                  <span>📡 附近宝可梦</span>
+                  <span className="tag-badge" style={{ fontSize: 10, padding: '0 6px' }}>
+                    {nearbyList.length} 种{hasShiny ? ' · ✨闪光' : ''}
+                  </span>
+                  {radarOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '2px 7px', fontSize: 11 }}
+                  disabled={radarScanning}
+                  title="按当前地点生态与队伍等级本地扫描刷新（0 Token）"
+                  onClick={() => void handleScanNearby()}
+                >
+                  <RotateCcw size={11} /> {radarScanning ? '扫描中' : '扫描'}
+                </button>
+              </div>
+
+              {radarOpen && (
+                <div className="nearby-radar-body">
+                  {nearbyList.length === 0 ? (
+                    <div className="nearby-radar-empty">
+                      <div>推进剧情时自动更新附近野生生态，也可点右上角「扫描」立刻探测当前区域！</div>
+                    </div>
+                  ) : (
+                    nearbyList.map(mon => {
+                      const targetLv = mon.level || Math.max(5, Math.round(
+                        state.party.length > 0
+                          ? state.party.reduce((s, p) => s + (p.level || 5), 0) / state.party.length
+                          : 10,
+                      ));
+                      return (
+                        <div
+                          key={mon.id}
+                          className={`nearby-mon-row ${mon.shiny ? 'is-shiny' : ''}`}
+                        >
+                          <PokemonSprite
+                            speciesId={mon.speciesId}
+                            num={mon.speciesNum}
+                            shiny={mon.shiny}
+                            pixel={isPixel}
+                            size={42}
+                          />
+                          <div className="nearby-mon-info">
+                            <div className="nearby-mon-title">
+                              <span>
+                                {mon.shiny ? '✨ ' : ''}
+                                {mon.nameCn}
+                              </span>
+                              {mon.count > 1 && (
+                                <span className="nearby-count-chip">×{mon.count}</span>
+                              )}
+                              {mon.level && (
+                                <span className="nearby-lv-chip">Lv.{mon.level}</span>
+                              )}
+                            </div>
+                            <div className="nearby-mon-sub">
+                              <span className={mon.shiny ? 'story-hl-gold' : ''}>{mon.status || '普通'}</span>
+                              {mon.note && <span> · {mon.note}</span>}
+                            </div>
+                          </div>
+                          <div className="nearby-mon-actions">
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '2px 6px', fontSize: 10.5 }}
+                              title="填入剧情输入框靠近观察或接触"
+                              onClick={() => {
+                                const desc = `我注意到附近的${mon.shiny ? '闪光' : ''}${mon.nameCn}${mon.count > 1 ? `群（约${mon.count}只）` : ''}，放轻脚步靠过去观察并试着接触。`;
+                                setInput(desc);
+                                setMobileHudOpen(false);
+                                sfx.play('click');
+                                window.setTimeout(() => composerRef.current?.focus(), 40);
+                              }}
+                            >
+                              遭遇
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-danger"
+                              style={{ padding: '2px 6px', fontSize: 10.5 }}
+                              title="直接进入回合制野生对战与收服"
+                              onClick={() => {
+                                setMobileHudOpen(false);
+                                sfx.play('battle_start');
+                                void startQuickBattle({
+                                  presetBattle: 'wild',
+                                  kind: 'wild',
+                                  shiny: mon.shiny,
+                                  opponentName: `野生${mon.shiny ? '闪光' : ''}${mon.nameCn}`,
+                                  opponentTitle: state.environment.location,
+                                  speciesIds: [mon.speciesId],
+                                  levels: [targetLv],
+                                  fieldId: state.environment.fieldId,
+                                  reason: `在${state.environment.location}通过附近宝可梦雷达遭遇了${mon.shiny ? '稀有闪光' : '野生'}${mon.nameCn}`,
+                                });
+                              }}
+                            >
+                              开战
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Collapsible 4 HUD Sub-tabs (Party / Bag / Quests / Relations — Persisted across restarts & turns!) */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr) auto', gap: 4 }}>
           {[
             ['party', idProfile.partyTabLabel],
             ['bag', idProfile.bagTabLabel],
@@ -2470,16 +2999,25 @@ export const StoryView: React.FC = () => {
           ].map(([key, label]) => (
             <button
               key={key}
-              className={`btn ${hudSubTab === key ? 'btn-primary' : ''}`}
+              className={`btn ${!sidePanelCollapsed && hudSubTab === key ? 'btn-primary' : ''}`}
               style={{ padding: '6px 4px', fontSize: 12 }}
               onClick={() => setHudSubTab(key as any)}
             >
               {label}
             </button>
           ))}
+          <button
+            type="button"
+            className="btn"
+            style={{ padding: '6px 8px', fontSize: 11.5 }}
+            title={sidePanelCollapsed ? '展开下方状态子面板' : '收起下方状态子面板（状态永久记忆）'}
+            onClick={toggleSidePanelCollapsed}
+          >
+            {sidePanelCollapsed ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
+          </button>
         </div>
 
-        {hudSubTab === 'party' && (
+        {!sidePanelCollapsed && hudSubTab === 'party' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {state.party.length >= 2 && (
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, padding: '0 2px', fontSize: 11.5 }}>
@@ -2654,208 +3192,69 @@ export const StoryView: React.FC = () => {
                 {config.cheatMode ? '+ 图鉴配队' : '📘 图鉴招式'}
               </button>
             </div>
-            {(() => {
-              const phone = currentSave.phone;
-              const eggCount = phone?.nurseryEggs?.length || 0;
-              const readyEggs = (phone?.nurseryEggs || []).filter(e => e.stepsRemaining <= 0).length;
-              const linkedCount =
-                (phone?.forumThreads || []).filter(t => t.injectedToStory).length +
-                (phone?.chatThreads || []).filter(c => c.syncToStory && c.messages.length > 0).length;
-              const phoneBtnLabel = idProfile.isWildPokemon
-                ? '🐾 荒野见闻终端（论坛目击 / 伙伴 / 后院 / 云仓）'
-                : idProfile.isOrgMember && idProfile.orgMeta
-                  ? `${idProfile.orgMeta.emblem} ${idProfile.orgMeta.name}加密终端（暗网 / 通讯 / 补给 / 培育 / 云仓）`
-                  : '洛托姆小手机（论坛 / 通讯 / 商店 / 培育 / 后院 / 云仓）';
-              return (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  style={{ width: '100%', fontSize: 12, padding: '7px 10px', justifyContent: 'center', flexWrap: 'wrap', gap: 5 }}
-                  title="打开洛托姆小手机（宝可梦论坛 / 训练家通讯录 / 得文商店 / 培育中心 / 后院 / 云仓 HOME / 扩展预留）"
-                  onClick={() => setPhoneModalOpen(true)}
-                >
-                  <Smartphone size={13} /> {phoneBtnLabel}
-                  {readyEggs > 0 ? (
-                    <span className="tag-badge" style={{ fontSize: 10, padding: '0 5px', background: 'var(--gold)', color: '#111' }}>
-                      🥚可孵{readyEggs}
-                    </span>
-                  ) : eggCount > 0 || linkedCount > 0 ? (
-                    <span className="tag-badge" style={{ fontSize: 10, padding: '0 5px', background: 'rgba(255,255,255,0.22)', color: '#fff' }}>
-                      {eggCount > 0 ? `🥚${eggCount}` : ''}{eggCount > 0 && linkedCount > 0 ? '·' : ''}{linkedCount > 0 ? `📌${linkedCount}` : ''}
-                    </span>
-                  ) : null}
-                </button>
-              );
-            })()}
-
-            {/* Card Nearby Wild Pokémon Radar */}
-            {(() => {
-              const nearbyList = state.nearbyPokemon || [];
-              const hasShiny = nearbyList.some(p => p.shiny);
-              const handleScanNearby = async () => {
-                if (radarScanning || !currentSave) return;
-                setRadarScanning(true);
-                sfx.play('click');
-                try {
-                  const res = await api.scanNearbyPokemon(currentSave.id);
-                  setCurrentSave(res.save);
-                  const foundShiny = (res.nearbyPokemon || []).some((p: any) => p.shiny);
-                  if (foundShiny) {
-                    sfx.play('medal');
-                    showToast('✨ 宝可雷达发出金色蜂鸣！附近探测到稀有闪光宝可梦！');
-                  } else {
-                    showToast(`📡 探测完成：在「${state.environment.location}」周边发现 ${res.nearbyPokemon.length} 种野生宝可梦`);
-                  }
-                } catch (err: any) {
-                  showToast(`雷达扫描失败：${err?.message || err}`);
-                } finally {
-                  setRadarScanning(false);
-                }
-              };
-
-              return (
-                <div className={`card nearby-radar-card ${hasShiny ? 'has-shiny' : ''}`}>
-                  <div className="nearby-radar-head">
-                    <button
-                      type="button"
-                      className="nearby-radar-toggle"
-                      onClick={() => setRadarOpen(v => !v)}
-                    >
-                      <span>📡 附近宝可梦</span>
-                      <span className="tag-badge" style={{ fontSize: 10, padding: '0 6px' }}>
-                        {nearbyList.length} 种{hasShiny ? ' · ✨闪光' : ''}
-                      </span>
-                      {radarOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn"
-                      style={{ padding: '2px 7px', fontSize: 11 }}
-                      disabled={radarScanning}
-                      title="按当前地点生态与队伍等级本地扫描刷新（0 Token）"
-                      onClick={() => void handleScanNearby()}
-                    >
-                      <RotateCcw size={11} /> {radarScanning ? '扫描中' : '扫描'}
-                    </button>
-                  </div>
-
-                  {radarOpen && (
-                    <div className="nearby-radar-body">
-                      {nearbyList.length === 0 ? (
-                        <div className="nearby-radar-empty">
-                          <div>推进剧情时 AI 会自动更新附近野生生态，也可以点击右上角「扫描」立刻探测当前区域！</div>
-                        </div>
-                      ) : (
-                        nearbyList.map(mon => {
-                          const targetLv = mon.level || Math.max(5, Math.round(
-                            state.party.length > 0
-                              ? state.party.reduce((s, p) => s + (p.level || 5), 0) / state.party.length
-                              : 10,
-                          ));
-                          return (
-                            <div
-                              key={mon.id}
-                              className={`nearby-mon-row ${mon.shiny ? 'is-shiny' : ''}`}
-                            >
-                              <PokemonSprite
-                                speciesId={mon.speciesId}
-                                num={mon.speciesNum}
-                                shiny={mon.shiny}
-                                pixel={isPixel}
-                                size={42}
-                                zoom={isPixel ? 1.45 : 1.08}
-                              />
-                              <div className="nearby-mon-info">
-                                <div className="nearby-mon-title">
-                                  <span>
-                                    {mon.shiny ? '✨ ' : ''}
-                                    {mon.nameCn}
-                                  </span>
-                                  {mon.count > 1 && (
-                                    <span className="nearby-count-chip">×{mon.count}</span>
-                                  )}
-                                  {mon.level && (
-                                    <span className="nearby-lv-chip">Lv.{mon.level}</span>
-                                  )}
-                                </div>
-                                <div className="nearby-mon-sub">
-                                  <span className={mon.shiny ? 'story-hl-gold' : ''}>{mon.status || '普通'}</span>
-                                  {mon.note && <span> · {mon.note}</span>}
-                                </div>
-                              </div>
-                              <div className="nearby-mon-actions">
-                                <button
-                                  type="button"
-                                  className="btn"
-                                  style={{ padding: '2px 6px', fontSize: 10.5 }}
-                                  title="填入剧情输入框靠近观察或接触"
-                                  onClick={() => {
-                                    const desc = `我注意到附近的${mon.shiny ? '闪光' : ''}${mon.nameCn}${mon.count > 1 ? `群（约${mon.count}只）` : ''}，放轻脚步靠过去观察并试着接触。`;
-                                    setInput(desc);
-                                    setMobileHudOpen(false);
-                                    sfx.play('click');
-                                    window.setTimeout(() => composerRef.current?.focus(), 40);
-                                  }}
-                                >
-                                  遭遇
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn btn-danger"
-                                  style={{ padding: '2px 6px', fontSize: 10.5 }}
-                                  title="直接进入回合制野生对战与收服"
-                                  onClick={() => {
-                                    setMobileHudOpen(false);
-                                    sfx.play('battle_start');
-                                    void startQuickBattle({
-                                      presetBattle: 'wild',
-                                      kind: 'wild',
-                                      shiny: mon.shiny,
-                                      opponentName: `野生${mon.shiny ? '闪光' : ''}${mon.nameCn}`,
-                                      opponentTitle: state.environment.location,
-                                      speciesIds: [mon.speciesId],
-                                      levels: [targetLv],
-                                      fieldId: state.environment.fieldId,
-                                      reason: `在${state.environment.location}通过附近宝可梦雷达遭遇了${mon.shiny ? '稀有闪光' : '野生'}${mon.nameCn}`,
-                                    });
-                                  }}
-                                >
-                                  开战
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
           </div>
         )}
 
-        {hudSubTab === 'bag' && (() => {
+        {!sidePanelCollapsed && hudSubTab === 'bag' && (() => {
           void itemMetaReady;
+          const moduleByItemCn = new Map(Object.values(PHONE_EXPANSION_MODULES).map(m => [m.itemNameCn, m]));
+          const moduleByItemId = new Map(Object.values(PHONE_EXPANSION_MODULES).map(m => [m.itemId, m]));
           const allBagEntries = Object.entries(state.bag)
             .filter(([, count]) => count > 0)
             .map(([id, count]) => {
-              const nameCn = BAG_ITEM_CATALOG[id]?.nameCn || id;
-              const cat = getItemCategoryCn(nameCn, id);
-              return { id, nameCn, count, cat, desc: BAG_ITEM_CATALOG[id]?.desc || '' };
+              const norm = normalizeBagItemKey(id);
+              const exMeta = ALL_POKEDEX_ITEMS_META[norm];
+              const nameCn = BAG_ITEM_CATALOG[norm]?.nameCn || BAG_ITEM_CATALOG[id]?.nameCn || exMeta?.nameCn || id;
+              const rawCat = exMeta?.cat || getItemCategoryCn(nameCn, norm);
+              const isMod = moduleByItemId.has(norm) || moduleByItemCn.has(nameCn);
+              const cat = isMod ? '重要物品' : rawCat;
+              const desc = BAG_ITEM_CATALOG[norm]?.desc || BAG_ITEM_CATALOG[id]?.desc || exMeta?.descCn || '';
+              return { id, norm, nameCn, count, cat, desc, exMeta, modSpec: moduleByItemId.get(norm) || moduleByItemCn.get(nameCn) };
             });
-          const catOrder = ['全部', '精灵球', '回复', '招式学习器', '树果', '道具', '战斗道具', '重要物品'];
+          const catOrder = ['全部', '精灵球', '回复', '育成与特训', '树果', '战斗道具', '进化与石板', '招式学习器', '道具', '重要物品'];
           const presentCats = ['全部', ...catOrder.slice(1).filter(c => allBagEntries.some(e => e.cat === c))];
-          const filteredBag = bagCategoryFilter === '全部'
+          const filteredBag = bagCategoryFilter === '全部' || !presentCats.includes(bagCategoryFilter)
             ? allBagEntries
             : allBagEntries.filter(e => e.cat === bagCategoryFilter);
           return (
             <div className="card" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
-              <div style={{ fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                  <Backpack size={14} /> 随身道具与机制装置
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <Backpack size={14} /> 随身道具 ({allBagEntries.length} 种)
                 </span>
-                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{allBagEntries.length} 种</span>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  <button
+                    type="button"
+                    className="btn btn-gold"
+                    style={{ padding: '2px 7px', fontSize: 10.5 }}
+                    disabled={isInActiveBattle}
+                    title="选用 2~5 颗树果熬煮宝芬，提升个体值（大成功突破 31 上限）与亲密度"
+                    onClick={() => setPoffinModalOpen(true)}
+                  >
+                    🍲 宝芬料理
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '2px 7px', fontSize: 10.5 }}
+                    disabled={bagActionBusy || isInActiveBattle}
+                    title="使用本地词典 + 子模型智能标准化背包道具命名、补齐缺失图标并归档已完成遗物任务"
+                    onClick={async () => {
+                      setBagActionBusy(true);
+                      try {
+                        const res = await api.organizeSaveBag(currentSave.id, true);
+                        setCurrentSave(res.save);
+                        showToast(res.message);
+                      } catch (err: any) {
+                        showToast(err?.message || String(err));
+                      } finally {
+                        setBagActionBusy(false);
+                      }
+                    }}
+                  >
+                    🧹 整理背包
+                  </button>
+                </div>
               </div>
               {presentCats.length > 2 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
@@ -2878,21 +3277,47 @@ export const StoryView: React.FC = () => {
                 </div>
               ) : (
                 filteredBag.map(it => {
-                  const normId = normalizeBagItemKey(it.id);
+                  const normId = it.norm;
                   const catMeta = BAG_ITEM_CATALOG[normId];
-                  const isTmItem = it.cat === '招式学习器';
+                  const isTmItem = it.cat === '招式学习器' || /^(?:技能机|招式学习器|招式记录)/.test(it.nameCn);
+                  const isPhoneModule = Boolean(it.modSpec);
+                  const isModuleUnlocked = Boolean(
+                    it.modSpec && (currentSave.phone?.unlockedModules || []).includes(it.modSpec.moduleId),
+                  );
+                  const isDirectFieldTool =
+                    normId === 'honey' ||
+                    it.nameCn === '甜甜蜜' ||
+                    normId === 'explorerkit' ||
+                    it.nameCn === '探险套装' ||
+                    it.nameCn === '探险组合';
+                  const isBottleCap = normId === 'bottlecap' || it.nameCn === '银色王冠';
+                  const isSpecialTrainingConsumable =
+                    isBottleCap ||
+                    normId === 'goldbottlecap' ||
+                    it.nameCn === '金色王冠' ||
+                    normId === 'abilitycapsule' ||
+                    it.nameCn === '特性胶囊' ||
+                    normId === 'abilitypatch' ||
+                    it.nameCn === '特性膏药' ||
+                    normId.endsWith('mint') ||
+                    it.nameCn.endsWith('薄荷');
                   const isUsableOutBattle = Boolean(
                     !isTmItem &&
-                    catMeta &&
-                    (catMeta.healHp ||
-                      catMeta.healPercent ||
-                      catMeta.cureStatus ||
-                      catMeta.revive ||
-                      catMeta.levelUp ||
-                      catMeta.evoStone ||
-                      catMeta.evStat),
+                    !isPhoneModule &&
+                    !isDirectFieldTool &&
+                    (isSpecialTrainingConsumable ||
+                      (catMeta &&
+                        (catMeta.healHp ||
+                          catMeta.healPercent ||
+                          catMeta.cureStatus ||
+                          catMeta.revive ||
+                          catMeta.levelUp ||
+                          catMeta.evoStone ||
+                          catMeta.evStat))),
                   );
-                  const isEquippable = Boolean(!isTmItem && catMeta?.equippable);
+                  const isEquippable = Boolean(
+                    !isTmItem && !isPhoneModule && (catMeta?.equippable || it.exMeta?.eq === 1),
+                  );
                   const isPickingTarget = isTmItem && activeBagTmKey === it.id;
                   const isPickingUse = activeBagAction?.itemId === it.id && activeBagAction.mode === 'use';
                   const isPickingEquip = activeBagAction?.itemId === it.id && activeBagAction.mode === 'equip';
@@ -2930,6 +3355,28 @@ export const StoryView: React.FC = () => {
                           </div>
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+                          {isPhoneModule && (
+                            <button
+                              type="button"
+                              className={`btn ${isModuleUnlocked ? '' : 'btn-primary'}`}
+                              style={{ padding: '2px 7px', fontSize: 10.5 }}
+                              disabled={isInActiveBattle || bagActionBusy || isModuleUnlocked}
+                              onClick={() => void handleUseBagItemOnMon(it.id)}
+                            >
+                              {isModuleUnlocked ? '✓ 已导入手机' : '📲 导入小手机'}
+                            </button>
+                          )}
+                          {isDirectFieldTool && (
+                            <button
+                              type="button"
+                              className="btn btn-gold"
+                              style={{ padding: '2px 7px', fontSize: 10.5 }}
+                              disabled={isInActiveBattle || bagActionBusy}
+                              onClick={() => void handleUseBagItemOnMon(it.id)}
+                            >
+                              ✨ 使用
+                            </button>
+                          )}
                           {isUsableOutBattle && state.party.length > 0 && (
                             <button
                               type="button"
@@ -2949,11 +3396,13 @@ export const StoryView: React.FC = () => {
                                 ? '收起'
                                 : catMeta?.evoStone
                                   ? '✨ 进化'
-                                  : catMeta?.evStat
-                                    ? catMeta.evDelta && catMeta.evDelta > 0
-                                      ? '💪 培育'
-                                      : '🍒 喂食'
-                                    : '💊 使用'}
+                                  : isSpecialTrainingConsumable
+                                    ? '👑 特训'
+                                    : catMeta?.evStat
+                                      ? catMeta.evDelta && catMeta.evDelta > 0
+                                        ? '💪 培育'
+                                        : '🍒 喂食'
+                                      : '💊 使用'}
                             </button>
                           )}
                           {isEquippable && state.party.length > 0 && (
@@ -2980,10 +3429,10 @@ export const StoryView: React.FC = () => {
                               className={`btn ${isPickingTarget ? 'btn-primary' : ''}`}
                               style={{ padding: '2px 7px', fontSize: 10.5 }}
                               disabled={isInActiveBattle || streaming}
-                              title="交给剧情 AI 演绎技能机教学过程并通过变量结算消耗与学招"
+                              title="按双轨制直接给队伍宝可梦教学（可随时撤回并同步下一幕剧情），或填入剧情框"
                               onClick={() => setActiveBagTmKey(prev => (prev === it.id ? null : it.id))}
                             >
-                              {isPickingTarget ? '收起' : '📖 剧情使用'}
+                              {isPickingTarget ? '收起' : '💿 教学'}
                             </button>
                           )}
                           <strong>× {it.count}</strong>
@@ -3002,9 +3451,25 @@ export const StoryView: React.FC = () => {
                             gap: 5,
                           }}
                         >
+                          {isPickingUse && isBottleCap && (
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap', marginBottom: 2 }}>
+                              <span style={{ fontSize: 10.5, fontWeight: 700 }}>选择要极限特训至 31 的个体项：</span>
+                              {STAT_META.map(st => (
+                                <button
+                                  key={st.key}
+                                  type="button"
+                                  className={`btn ${bottleCapStat === st.key ? 'btn-gold' : ''}`}
+                                  style={{ padding: '1px 6px', fontSize: 10 }}
+                                  onClick={() => setBottleCapStat(st.key)}
+                                >
+                                  {st.short}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                           <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', fontWeight: 700 }}>
                             {isPickingUse
-                              ? `选择要使用【${it.nameCn}】的同行宝可梦：`
+                              ? `选择要使用【${it.nameCn}】的同行宝可梦（支持一键撤回）：`
                               : `选择要携带【${it.nameCn}】的同行宝可梦（原携带物将自动退回背包）：`}
                           </div>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
@@ -3020,7 +3485,7 @@ export const StoryView: React.FC = () => {
                                   disabled={bagActionBusy}
                                   style={{ padding: '3px 7px', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
                                   onClick={() => {
-                                    if (isPickingUse) void handleUseBagItemOnMon(it.id, mon);
+                                    if (isPickingUse) void handleUseBagItemOnMon(it.id, mon, isBottleCap ? bottleCapStat : undefined);
                                     else void handleEquipItemOnMon(mon.uid, it.id, false);
                                   }}
                                 >
@@ -3028,7 +3493,9 @@ export const StoryView: React.FC = () => {
                                   <span>{mon.nickname || mon.nameCn}</span>
                                   <span style={{ fontSize: 10, opacity: 0.78 }}>
                                     {isPickingUse
-                                      ? `HP ${curHp}/${maxHp}${stBadge ? ` · ${stBadge}` : ''}`
+                                      ? isBottleCap
+                                        ? `(${STAT_META.find(s => s.key === bottleCapStat)?.short}:${mon.ivs?.[bottleCapStat] ?? 20})`
+                                        : `HP ${curHp}/${maxHp}${stBadge ? ` · ${stBadge}` : ''}`
                                       : mon.itemCn
                                         ? `(携:${mon.itemCn})`
                                         : '(未携带)'}
@@ -3053,20 +3520,21 @@ export const StoryView: React.FC = () => {
                           }}
                         >
                           <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', fontWeight: 700 }}>
-                            选择让哪只宝可梦在剧情中学习（发送后由 LLM 结算消耗与招式变量）：
+                            点击伙伴直接学会招式（遵循双轨制消耗并记入本层同步记录，支持撤回）：
                           </div>
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
                             {state.party.map(mon => (
                               <button
                                 key={mon.uid}
                                 type="button"
-                                className="btn"
+                                className="btn btn-primary"
+                                disabled={bagActionBusy}
                                 style={{ padding: '3px 7px', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                                onClick={() => queueTmUseInStory(it.id, extractTmMoveLabel(it.nameCn), mon)}
+                                onClick={() => void handleUseBagItemOnMon(it.id, mon)}
                               >
                                 <PokemonSprite speciesId={mon.speciesId} num={mon.speciesNum} shiny={mon.shiny} pixel={isPixel} size={22} />
                                 <span>{mon.nickname || mon.nameCn}</span>
-                                <span style={{ fontSize: 10, opacity: 0.7 }}>Lv.{mon.level}</span>
+                                <span style={{ fontSize: 10, opacity: 0.85 }}>Lv.{mon.level}</span>
                               </button>
                             ))}
                             <button
@@ -3075,7 +3543,7 @@ export const StoryView: React.FC = () => {
                               style={{ padding: '3px 7px', fontSize: 11 }}
                               onClick={() => queueTmUseInStory(it.id, extractTmMoveLabel(it.nameCn), null)}
                             >
-                              剧情中决定给谁
+                              📖 填入剧情框由 AI 演绎
                             </button>
                           </div>
                         </div>
@@ -3088,7 +3556,7 @@ export const StoryView: React.FC = () => {
           );
         })()}
 
-        {hudSubTab === 'quests' && (() => {
+        {!sidePanelCollapsed && hudSubTab === 'quests' && (() => {
           const splitDisplayItems = (raw: string | string[] | undefined): string[] => {
             if (!raw) return [];
             const arr = Array.isArray(raw) ? raw : [raw];
@@ -3107,6 +3575,15 @@ export const StoryView: React.FC = () => {
           const nearbyItems = splitDisplayItems(state.worldEvents.nearby);
           const newsItems = splitDisplayItems(state.worldEvents.regionNews);
           const areaItems = splitDisplayItems(state.worldEvents.areaEvents);
+          const handleArchiveQuest = async (kind: 'side' | 'legend', questText: string, mode: 'complete' | 'dismiss') => {
+            try {
+              const res = await api.completeSaveQuest(currentSave.id, { kind, questText, mode });
+              setCurrentSave(res.save);
+              showToast(res.message);
+            } catch (err: any) {
+              showToast(err?.message || String(err));
+            }
+          };
           return (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 9, fontSize: 12.5 }}>
               <div className="card" style={{ padding: 11 }}>
@@ -3116,13 +3593,45 @@ export const StoryView: React.FC = () => {
                 <div style={{ lineHeight: 1.55 }}>{state.quests.main || '暂无'}</div>
               </div>
               <div className="card" style={{ padding: 11 }}>
-                <div style={{ fontWeight: 800, color: 'var(--accent)', marginBottom: 6 }}>支线委托</div>
+                <div style={{ fontWeight: 800, color: 'var(--accent)', marginBottom: 6 }}>支线委托（完成后可手动归档）</div>
                 {sideItems.length === 0 ? (
-                  <div style={{ color: 'var(--text-muted)' }}>暂无</div>
+                  <div style={{ color: 'var(--text-muted)' }}>暂无进行中支线</div>
                 ) : (
                   sideItems.map((q, i) => (
-                    <div key={i} style={{ marginBottom: i === sideItems.length - 1 ? 0 : 6, lineHeight: 1.55 }}>
-                      • {q}
+                    <div
+                      key={i}
+                      style={{
+                        marginBottom: i === sideItems.length - 1 ? 0 : 7,
+                        paddingBottom: i === sideItems.length - 1 ? 0 : 6,
+                        borderBottom: i === sideItems.length - 1 ? 'none' : '1px dashed var(--border-color)',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'flex-start',
+                        gap: 8,
+                        lineHeight: 1.5,
+                      }}
+                    >
+                      <span style={{ flex: 1 }}>• {q}</span>
+                      <span style={{ display: 'inline-flex', gap: 4, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ padding: '1px 6px', fontSize: 10 }}
+                          title="标记此支线已完成并归档移除（发送前可撤回）"
+                          onClick={() => void handleArchiveQuest('side', q, 'complete')}
+                        >
+                          ✓ 完成
+                        </button>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ padding: '1px 5px', fontSize: 10 }}
+                          title="清理过期或失效委托"
+                          onClick={() => void handleArchiveQuest('side', q, 'dismiss')}
+                        >
+                          ✕
+                        </button>
+                      </span>
                     </div>
                   ))
                 )}
@@ -3132,8 +3641,27 @@ export const StoryView: React.FC = () => {
                 {legendItems.length > 0 && (
                   <div>
                     {legendItems.map((q, i) => (
-                      <div key={i} style={{ marginBottom: i === legendItems.length - 1 ? 0 : 5, lineHeight: 1.55 }}>
-                        ✦ {q}
+                      <div
+                        key={i}
+                        style={{
+                          marginBottom: i === legendItems.length - 1 ? 0 : 6,
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'flex-start',
+                          gap: 8,
+                          lineHeight: 1.55,
+                        }}
+                      >
+                        <span style={{ flex: 1 }}>✦ {q}</span>
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ padding: '1px 6px', fontSize: 10, flexShrink: 0 }}
+                          title="归档已结束的传说线索"
+                          onClick={() => void handleArchiveQuest('legend', q, 'complete')}
+                        >
+                          ✓ 归档
+                        </button>
                       </div>
                     ))}
                   </div>
@@ -3179,42 +3707,171 @@ export const StoryView: React.FC = () => {
           );
         })()}
 
-        {hudSubTab === 'npc' && (
-          <div className="card" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-              <div style={{ fontWeight: 800 }}>人际与好感度</div>
-              <button
-                type="button"
-                className="btn"
-                style={{ padding: '2px 7px', fontSize: 11 }}
-                title="给任意 NPC 或角色上传自定义对话头像"
-                onClick={() => openAvatarUploadModal('')}
-              >
-                🖼️ 上传NPC头像
-              </button>
-            </div>
-            {Object.entries(state.relationships).map(([npc, info]) => {
-              const npcAv = resolveSpeakerAvatar(npc, speakerRegistry);
-              return (
-                <div key={npc} className="npc-contact-row">
-                  <SpeakerAvatarBadge
-                    avatar={npcAv}
-                    isPixelSprite={isPixel}
-                    size={36}
-                    onClick={() => openAvatarUploadModal(npc)}
-                  />
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                      <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{npc}</strong>
-                      <span style={{ color: 'var(--danger)', flexShrink: 0 }}>♥ {info.affinity}</span>
-                    </div>
-                    {info.note && <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 1 }}>{info.note}</div>}
+        {!sidePanelCollapsed && hudSubTab === 'npc' && (() => {
+          const rivalsList = state.rivals || [];
+          const rivalByName = new Map(rivalsList.map(r => [r.name, r]));
+          const allRelNames = new Set<string>([
+            ...Object.keys(state.relationships),
+            ...rivalsList.map(r => r.name),
+          ]);
+          const sortedRelEntries = Array.from(allRelNames)
+            .map(npc => ({
+              npc,
+              info: state.relationships[npc] || { affinity: 50, note: rivalByName.get(npc)?.persona || '宿命劲敌' },
+              rival: rivalByName.get(npc),
+            }))
+            .sort((a, b) => {
+              if (relationsSortBy === 'rival_first') {
+                const ar = a.rival ? 1 : 0;
+                const br = b.rival ? 1 : 0;
+                if (ar !== br) return br - ar;
+                return (b.info.affinity || 0) - (a.info.affinity || 0);
+              }
+              if (relationsSortBy === 'name') {
+                return a.npc.localeCompare(b.npc, 'zh-CN');
+              }
+              return (b.info.affinity || 0) - (a.info.affinity || 0);
+            });
+
+          return (
+            <div className="card" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 8, fontSize: 12.5 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <div style={{ fontWeight: 800 }}>人际与宿敌 ({sortedRelEntries.length})</div>
+                <div style={{ display: 'flex', gap: 4, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <select
+                    className="select"
+                    style={{ width: 102, padding: '2px 5px', fontSize: 10.5 }}
+                    value={relationsSortBy}
+                    onChange={e => setRelationsSortBy(e.target.value as any)}
+                  >
+                    <option value="affinity_desc">♥ 好感排序</option>
+                    <option value="rival_first">🔥 劲敌优先</option>
+                    <option value="name">🔤 姓名排序</option>
+                  </select>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '2px 6px', fontSize: 10.5 }}
+                    onClick={() => setAddingRivalOpen(v => !v)}
+                  >
+                    🔥 劲敌
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '2px 7px', fontSize: 10.5 }}
+                    title="给任意 NPC 或角色上传自定义对话头像"
+                    onClick={() => openAvatarUploadModal('')}
+                  >
+                    🖼️ 头像
+                  </button>
+                </div>
+              </div>
+
+              {addingRivalOpen && (
+                <div style={{ padding: 8, background: 'var(--bg-subtle)', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border-color)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ fontSize: 11, fontWeight: 800 }}>🔥 登记/更新宿命劲敌（动态成长对战阵容）</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 5 }}>
+                    <input className="input" style={{ fontSize: 11.5, padding: '3px 7px' }} placeholder="劲敌姓名（如 阿驯/小光）" value={newRivalName} onChange={e => setNewRivalName(e.target.value)} />
+                    <input className="input" style={{ fontSize: 11.5, padding: '3px 7px' }} placeholder="王牌/搭档物种（如 帝王拿波）" value={newRivalStarter} onChange={e => setNewRivalStarter(e.target.value)} />
+                  </div>
+                  <div style={{ display: 'flex', gap: 5 }}>
+                    <input className="input" style={{ fontSize: 11.5, padding: '3px 7px', flex: 1 }} placeholder="头衔备注（如 宿命劲敌）" value={newRivalTitle} onChange={e => setNewRivalTitle(e.target.value)} />
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ padding: '3px 10px', fontSize: 11 }}
+                      disabled={!newRivalName.trim()}
+                      onClick={async () => {
+                        try {
+                          const res = await api.manageSaveRival(currentSave.id, {
+                            action: 'upsert',
+                            rival: {
+                              name: newRivalName.trim(),
+                              title: newRivalTitle.trim() || '宿命劲敌',
+                              starterSpeciesId: newRivalStarter.trim() || 'lucario',
+                            },
+                          });
+                          setCurrentSave(res.save);
+                          setNewRivalName('');
+                          setAddingRivalOpen(false);
+                          showToast(`🔥 已将「${newRivalName.trim()}」登记为宿命劲敌！`);
+                        } catch (err: any) {
+                          showToast(err?.message || String(err));
+                        }
+                      }}
+                    >
+                      保存
+                    </button>
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
+              )}
+
+              {sortedRelEntries.map(({ npc, info, rival }) => {
+                const npcAv = resolveSpeakerAvatar(npc, speakerRegistry);
+                return (
+                  <div key={npc} className="npc-contact-row">
+                    <SpeakerAvatarBadge
+                      avatar={npcAv}
+                      isPixelSprite={isPixel}
+                      size={38}
+                      onClick={() => openAvatarUploadModal(npc)}
+                    />
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, minWidth: 0 }}>
+                          <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{npc}</strong>
+                          {rival && (
+                            <span className="tag-badge" style={{ fontSize: 9.5, padding: '0 5px', color: 'var(--gold)' }}>
+                              🔥 劲敌 {rival.lossesAgainstPlayer}胜/{rival.winsAgainstPlayer}负
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                          <span style={{ color: 'var(--danger)', fontWeight: 700 }}>♥ {info.affinity}</span>
+                          {rival && (
+                            <button
+                              type="button"
+                              className="btn"
+                              style={{ padding: '1px 6px', fontSize: 10 }}
+                              disabled={isInActiveBattle}
+                              title="发起劲敌切磋（按当前徽章进度动态生成劲敌成长队伍）"
+                              onClick={() => {
+                                sfx.play('battle_start');
+                                void startQuickBattle({
+                                  kind: 'rival',
+                                  opponentName: npc,
+                                  opponentTitle: rival.title || '宿命劲敌',
+                                  fieldId: state.environment.fieldId,
+                                  reason: `与宿命劲敌【${npc}】展开旅途切磋对决`,
+                                });
+                              }}
+                            >
+                              ⚔️ 切磋
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            style={{ padding: '1px 7px', fontSize: 10.5 }}
+                            title={`打开洛托姆小手机与【${npc}】远程私信通讯（通讯记录将自动挂载到下一幕剧情）`}
+                            onClick={() => {
+                              setPhoneTargetContact(npc);
+                              setPhoneModalOpen(true);
+                            }}
+                          >
+                            💬 通讯
+                          </button>
+                        </div>
+                      </div>
+                      {info.note && <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>{info.note}</div>}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          );
+        })()}
       </aside>
       </>
         );
@@ -3508,9 +4165,33 @@ export const StoryView: React.FC = () => {
           save={currentSave}
           isPixel={isPixel}
           inBattle={isInActiveBattle}
-          onClose={() => setPhoneModalOpen(false)}
+          initialContactName={phoneTargetContact}
+          onClose={() => {
+            setPhoneModalOpen(false);
+            setPhoneTargetContact(undefined);
+          }}
           onSaveUpdated={updated => setCurrentSave(updated)}
           showToast={showToast}
+        />
+      )}
+
+      {poffinModalOpen && (
+        <PoffinCookingModal
+          save={currentSave}
+          isPixel={isPixel}
+          onClose={() => setPoffinModalOpen(false)}
+          onSaveUpdated={updated => setCurrentSave(updated)}
+          showToast={showToast}
+        />
+      )}
+
+      {framingTargetMon && (
+        <SpriteFramingModal
+          speciesId={framingTargetMon.speciesId}
+          speciesNum={framingTargetMon.speciesNum}
+          nameCn={framingTargetMon.nickname || framingTargetMon.nameCn}
+          shiny={framingTargetMon.shiny}
+          onClose={() => setFramingTargetMon(null)}
         />
       )}
 
@@ -3638,6 +4319,15 @@ export const StoryView: React.FC = () => {
                     <HardDrive size={12} /> 存入盒子
                   </button>
                 )}
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '4px 9px', fontSize: 11.5 }}
+                  title="单独调整这只宝可梦在固定头像框内的放大倍率与居中位置"
+                  onClick={() => setFramingTargetMon(detailModalMon)}
+                >
+                  🔍 头像范围
+                </button>
                 <button
                   type="button"
                   className="btn"
@@ -3917,6 +4607,59 @@ export const StoryView: React.FC = () => {
                           )}
                         </div>
                       ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Partner 6-Stat Growth Focus Picker */}
+                {detailModalData.summary.isPartner && (
+                  <div className="card" style={{ padding: 11, display: 'flex', flexDirection: 'column', gap: 6, borderColor: 'var(--gold)' }}>
+                    <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--gold)' }}>
+                      ★ 搭档六维种族补正偏向（点击勾选 1~3 项重点培育方向，随命令等级自动分配补正点数）
+                    </div>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {STAT_META.map(st => {
+                        const curFocus: StatKey[] = detailModalMon.partnerFocus || ['atk', 'spa', 'spe'];
+                        const active = curFocus.includes(st.key);
+                        return (
+                          <button
+                            key={st.key}
+                            type="button"
+                            className={`btn ${active ? 'btn-gold' : ''}`}
+                            style={{ padding: '3px 9px', fontSize: 11.5 }}
+                            disabled={detailModalBusy}
+                            onClick={async () => {
+                              const nextFocus = active
+                                ? curFocus.length > 1
+                                  ? curFocus.filter(k => k !== st.key)
+                                  : curFocus
+                                : [...curFocus, st.key].slice(-3);
+                              setDetailModalBusy(true);
+                              try {
+                                const res = await api.setPokemonPartnerFocus(currentSave.id, detailModalMon.uid, nextFocus);
+                                setCurrentSave(res.save);
+                                const updatedMon = [...res.save.state.party, ...res.save.state.box].find(p => p.uid === detailModalMon.uid);
+                                if (updatedMon) {
+                                  setDetailModalMon(updatedMon);
+                                  const fresh = await api.getPokemonMoves(currentSave.id, detailModalMon.uid);
+                                  setDetailModalData({
+                                    ...fresh,
+                                    inBattle: fresh.inBattle || isInActiveBattle,
+                                    activeIds: Array.from(new Set(fresh.activeMoves.map(m => m.id))).slice(0, 4),
+                                  });
+                                }
+                                showToast('★ 已更新搭档六维培育偏向！');
+                              } catch (err: any) {
+                                showToast(err?.message || String(err));
+                              } finally {
+                                setDetailModalBusy(false);
+                              }
+                            }}
+                          >
+                            {active ? '★ ' : ''}{st.label}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 )}

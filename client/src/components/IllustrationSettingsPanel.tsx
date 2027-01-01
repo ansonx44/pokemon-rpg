@@ -25,25 +25,25 @@ import {
 } from 'lucide-react';
 import type {
   AiProviderType,
-  Chatu8ContextPreset,
-  Chatu8PresetEntry,
-  Chatu8TailMessage,
-  Chatu8TailMessagesConfig,
-  Chatu8ToolCallConfig,
-  Chatu8ToolCallField,
   NaiModelId,
   NaiNoiseScheduleId,
   NaiSamplerId,
   NaiStylePreset,
+  SceneDirectorEntry,
+  SceneDirectorPreset,
+  SceneTailMessage,
+  SceneTailMessagesConfig,
+  SceneToolChannelConfig,
+  SceneToolChannelField,
   StoryIllustrationConfig,
 } from '@shared/types';
 import {
-  BUILTIN_CHATU8_CONTEXT_PRESETS,
   BUILTIN_NAI_STYLE_PRESETS,
-  DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG,
-  DEFAULT_CHATU8_TOOL_CALL_CONFIG,
+  BUILTIN_SCENE_DIRECTOR_PRESETS,
   DEFAULT_ILLUSTRATION_CONFIG,
   DEFAULT_MAIN_LLM_ILLUSTRATION_INSTRUCTION,
+  DEFAULT_SCENE_TAIL_MESSAGES_CONFIG,
+  DEFAULT_SCENE_TOOL_CHANNEL_CONFIG,
   NAI_MODEL_OPTIONS,
   NAI_NOISE_SCHEDULE_OPTIONS,
   NAI_SAMPLER_OPTIONS,
@@ -78,17 +78,17 @@ export const IllustrationSettingsPanel: React.FC = () => {
   } | null>(null);
 
   const styleImportRef = useRef<HTMLInputElement>(null);
-  const chatu8ImportRef = useRef<HTMLInputElement>(null);
+  const scenePresetImportRef = useRef<HTMLInputElement>(null);
   const toolConfigImportRef = useRef<HTMLInputElement>(null);
   const saveTimerRef = useRef<number | null>(null);
   const latestIllRef = useRef(ill);
   latestIllRef.current = ill;
 
-  // Chatu8 Context Preset & ToolCall Bypass editor UI state
+  // Scene Director Preset & Structured Tool Channel editor UI state
   const [entrySearch, setEntrySearch] = useState('');
   const [onlyEnabledEntries, setOnlyEnabledEntries] = useState(false);
   const [expandedEntryId, setExpandedEntryId] = useState<string | null>(null);
-  const [importingChatu8, setImportingChatu8] = useState(false);
+  const [importingScenePreset, setImportingScenePreset] = useState(false);
   const [showBypassAdvanced, setShowBypassAdvanced] = useState(false);
 
   useEffect(() => {
@@ -122,19 +122,19 @@ export const IllustrationSettingsPanel: React.FC = () => {
   const styles = ill.styles && ill.styles.length > 0 ? ill.styles : BUILTIN_NAI_STYLE_PRESETS;
   const activeStyle = styles.find(s => s.id === ill.activeStyleId) || styles[0];
   const contextPresets =
-    ill.contextPresets && ill.contextPresets.length > 0 ? ill.contextPresets : BUILTIN_CHATU8_CONTEXT_PRESETS;
+    ill.contextPresets && ill.contextPresets.length > 0 ? ill.contextPresets : BUILTIN_SCENE_DIRECTOR_PRESETS;
   const activeContextPreset =
     contextPresets.find(p => p.id === ill.activeContextPresetId) || contextPresets[0];
-  const toolCfg: Chatu8ToolCallConfig = ill.toolCallConfig || DEFAULT_CHATU8_TOOL_CALL_CONFIG;
-  const tailCfg: Chatu8TailMessagesConfig = ill.tailMessagesConfig || DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG;
+  const toolCfg: SceneToolChannelConfig = ill.toolCallConfig || DEFAULT_SCENE_TOOL_CHANNEL_CONFIG;
+  const tailCfg: SceneTailMessagesConfig = ill.tailMessagesConfig || DEFAULT_SCENE_TAIL_MESSAGES_CONFIG;
   const isV3Model = ill.model === 'nai-diffusion-3';
   const isOfficialSite = !ill.naiBaseUrl || /image\.novelai\.net/i.test(ill.naiBaseUrl);
 
-  const patchToolCfg = (patch: Partial<Chatu8ToolCallConfig>, immediate = false) => {
+  const patchToolCfg = (patch: Partial<SceneToolChannelConfig>, immediate = false) => {
     patchIll({ toolCallConfig: { ...toolCfg, ...patch } }, immediate);
   };
 
-  const patchTailCfg = (patch: Partial<Chatu8TailMessagesConfig>, immediate = false) => {
+  const patchTailCfg = (patch: Partial<SceneTailMessagesConfig>, immediate = false) => {
     patchIll({ tailMessagesConfig: { ...tailCfg, ...patch } }, immediate);
   };
 
@@ -147,24 +147,24 @@ export const IllustrationSettingsPanel: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'st_chatu8_tool_config.json';
+    a.download = 'pokemon_rpg_scene_tool_channel.json';
     a.click();
     URL.revokeObjectURL(url);
-    showToast('已按酒馆 st-chatu8 格式导出 ToolCall + 尾部破限配置！');
+    showToast('已导出结构化 ToolCall 函数通道与尾部消息链配置！');
   };
 
   const handleImportToolConfigFile = async (file: File) => {
     try {
       const txt = await file.text();
       const parsed = JSON.parse(txt);
-      const res = await api.importChatu8ToolConfig(parsed);
+      const res = await api.importSceneToolConfig(parsed);
       const nextPatch: Partial<StoryIllustrationConfig> = {};
       if (res.toolCallConfig) nextPatch.toolCallConfig = res.toolCallConfig;
       if (res.tailMessagesConfig) nextPatch.tailMessagesConfig = res.tailMessagesConfig;
       patchIll(nextPatch, true);
-      showToast('已成功导入酒馆 st-chatu8 ToolCall / 尾部破限配置！');
+      showToast('已成功导入结构化 ToolCall 函数通道与尾部消息链配置！');
     } catch (err: any) {
-      showToast(`导入 ToolCall 配置失败：${err?.message || err}`);
+      showToast(`导入函数通道配置失败：${err?.message || err}`);
     }
   };
 
@@ -183,12 +183,12 @@ export const IllustrationSettingsPanel: React.FC = () => {
       });
   }, [activeContextPreset, entrySearch, onlyEnabledEntries]);
 
-  const patchActiveContextPreset = (patch: Partial<Chatu8ContextPreset>, immediate = false) => {
+  const patchActiveContextPreset = (patch: Partial<SceneDirectorPreset>, immediate = false) => {
     const nextPresets = contextPresets.map(p => (p.id === activeContextPreset.id ? { ...p, ...patch } : p));
     patchIll({ contextPresets: nextPresets }, immediate);
   };
 
-  const patchPresetEntry = (entryId: string, patch: Partial<Chatu8PresetEntry>, immediate = false) => {
+  const patchPresetEntry = (entryId: string, patch: Partial<SceneDirectorEntry>, immediate = false) => {
     const nextEntries = activeContextPreset.entries.map(e => (e.id === entryId ? { ...e, ...patch } : e));
     patchActiveContextPreset({ entries: nextEntries }, immediate);
   };
@@ -203,8 +203,8 @@ export const IllustrationSettingsPanel: React.FC = () => {
   };
 
   const handleAddPresetEntry = () => {
-    const id = `c8_entry_${Date.now().toString(36)}`;
-    const created: Chatu8PresetEntry = {
+    const id = `sd_entry_${Date.now().toString(36)}`;
+    const created: SceneDirectorEntry = {
       id,
       name: `自定义条目 #${activeContextPreset.entries.length + 1}`,
       role: 'user',
@@ -227,16 +227,16 @@ export const IllustrationSettingsPanel: React.FC = () => {
   };
 
   const handleNewContextPreset = () => {
-    const id = `c8_preset_${Date.now().toString(36)}`;
-    const created: Chatu8ContextPreset = {
+    const id = `sd_preset_${Date.now().toString(36)}`;
+    const created: SceneDirectorPreset = {
       id,
-      name: `自定义 Chatu8 预设 #${contextPresets.length + 1}`,
-      description: '自定义上下文提示词与破限条目序列',
+      name: `自定义场景分镜预设 #${contextPresets.length + 1}`,
+      description: '自定义场景分镜提示词条目序列',
       isBuiltin: false,
       entries: [
         {
           id: `${id}_sys`,
-          name: '核心角色与破限声明',
+          name: '核心角色与分镜声明',
           role: 'system',
           enabled: true,
           triggerMode: 'always',
@@ -254,12 +254,12 @@ export const IllustrationSettingsPanel: React.FC = () => {
     };
     patchIll({ contextPresets: [...contextPresets, created], activeContextPresetId: id }, true);
     setExpandedEntryId(created.entries[0].id);
-    showToast(`已新建 Chatu8 预设「${created.name}」`);
+    showToast(`已新建分镜预设「${created.name}」`);
   };
 
   const handleDuplicateContextPreset = () => {
-    const id = `c8_preset_${Date.now().toString(36)}`;
-    const copy: Chatu8ContextPreset = {
+    const id = `sd_preset_${Date.now().toString(36)}`;
+    const copy: SceneDirectorPreset = {
       ...activeContextPreset,
       id,
       name: `${activeContextPreset.name}（副本）`,
@@ -272,7 +272,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
 
   const handleDeleteContextPreset = () => {
     if (contextPresets.length <= 1) {
-      showToast('至少保留 1 套 Chatu8 预设');
+      showToast('至少保留 1 套场景分镜预设');
       return;
     }
     const nextPresets = contextPresets.filter(p => p.id !== activeContextPreset.id);
@@ -283,15 +283,14 @@ export const IllustrationSettingsPanel: React.FC = () => {
 
   const handleResetBuiltinContextPresets = () => {
     const customOnes = contextPresets.filter(p => !p.isBuiltin);
-    const merged = [...JSON.parse(JSON.stringify(BUILTIN_CHATU8_CONTEXT_PRESETS)), ...customOnes];
+    const merged = [...JSON.parse(JSON.stringify(BUILTIN_SCENE_DIRECTOR_PRESETS)), ...customOnes];
     patchIll({ contextPresets: merged, activeContextPresetId: merged[0].id }, true);
     setExpandedEntryId(null);
-    showToast('已恢复内置 Chatu8 预设与破限条目（自定义预设已保留）');
+    showToast('已恢复内置场景分镜预设（自定义预设已保留）');
   };
 
   const handleExportContextPreset = () => {
-    // Export in native SillyTavern Chatu8 dictionary format for 2-way compatibility
-    const payload: Record<string, { entries: Chatu8PresetEntry[] }> = {
+    const payload: Record<string, { entries: SceneDirectorEntry[] }> = {
       [activeContextPreset.name]: {
         entries: activeContextPreset.entries,
       },
@@ -300,21 +299,21 @@ export const IllustrationSettingsPanel: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `st_chatu8_context_${activeContextPreset.name.replace(/[^\w\u4e00-\u9fa5-]+/g, '_')}.json`;
+    a.download = `pokemon_rpg_scene_preset_${activeContextPreset.name.replace(/[^\w\u4e00-\u9fa5-]+/g, '_')}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast(`已按酒馆 Chatu8 原生格式导出「${activeContextPreset.name}」！`);
+    showToast(`已导出场景分镜预设「${activeContextPreset.name}」！`);
   };
 
-  const handleImportChatu8PresetFile = async (file: File) => {
-    setImportingChatu8(true);
+  const handleImportScenePresetFile = async (file: File) => {
+    setImportingScenePreset(true);
     try {
       const txt = await file.text();
       const parsed = JSON.parse(txt);
       const baseName = file.name.replace(/\.json$/i, '');
-      const res = await api.importChatu8Preset(parsed, baseName);
+      const res = await api.importScenePreset(parsed, baseName);
       if (!res.presets || res.presets.length === 0) {
-        showToast('未识别出有效的 Chatu8 预设条目');
+        showToast('未识别出有效的场景分镜预设条目');
         return;
       }
       const nextPresets = [...contextPresets, ...res.presets];
@@ -322,12 +321,12 @@ export const IllustrationSettingsPanel: React.FC = () => {
       setExpandedEntryId(null);
       setEntrySearch('');
       showToast(
-        `已成功导入 ${res.presets.length} 套酒馆 Chatu8 预设（首套「${res.presets[0].name}」共 ${res.presets[0].entries.length} 条）！`,
+        `已成功导入 ${res.presets.length} 套场景分镜预设（首套「${res.presets[0].name}」共 ${res.presets[0].entries.length} 条）！`,
       );
     } catch (err: any) {
-      showToast(`导入 Chatu8 预设失败：${err?.message || err}`);
+      showToast(`导入分镜预设失败：${err?.message || err}`);
     } finally {
-      setImportingChatu8(false);
+      setImportingScenePreset(false);
     }
   };
 
@@ -459,7 +458,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <div>
             <h3 style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <ImageIcon size={17} color="var(--accent)" /> 🎨 剧情自动插图工坊（类 Chatu8 · NovelAI）
+              <ImageIcon size={17} color="var(--accent)" /> 🎨 剧情自动插图工坊（NovelAI 场景分镜引擎）
             </h3>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3 }}>
               可选功能：在剧情推进时自动或手动挑选画面生成 NovelAI 高清二次元插画，支持独立画风预设与跨层人物外观映射。
@@ -501,7 +500,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
               color: 'var(--text-secondary)',
             }}
           >
-            💤 <strong>生图模式默认关闭</strong>：关闭期间不会向主剧情 LLM 注入任何插图指令，剧情楼层也会自动隐藏「插图」按钮，完全不影响纯文字游玩与 Token 消耗。你可以在下方先配好 NAI Token、Chatu8 破限预设和画风，随时开启。
+            💤 <strong>生图模式默认关闭</strong>：关闭期间不会向主剧情 LLM 注入任何插图指令，剧情楼层也会自动隐藏「插图」按钮，完全不影响纯文字游玩与 Token 消耗。你可以在下方先配好 NAI Token、场景分镜预设和画风，随时开启。
           </div>
         )}
 
@@ -543,11 +542,11 @@ export const IllustrationSettingsPanel: React.FC = () => {
             }}
           >
             <div style={{ fontWeight: 900, fontSize: 13.5, display: 'flex', justifyContent: 'space-between' }}>
-              <span>🧠 模式 B：独立 LLM 逐层生提示词（Chatu8 完整预设+破限）</span>
+              <span>🧠 模式 B：独立 LLM 逐层生提示词（多角色分镜导演引擎）</span>
               {ill.promptMode === 'separate_llm' && <span className="tag-badge">当前模式</span>}
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 5, lineHeight: 1.55 }}>
-              完全对齐酒馆 Chatu8：主 LLM 专注写故事不分心；每层结束后用独立的 Chatu8 多段预设+破限上下文发送给生词 LLM，支持 NAI V4/V5 多角色坐标与反审核标签自动解码。
+              主 LLM 专注写故事不分心；每层结束后由独立的场景分镜预设发送给生词 LLM，原生支持 NAI V4/V5 多角色 5×5 网格坐标与行内段落定位。
             </div>
           </button>
         </div>
@@ -604,7 +603,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
                 style={{ padding: '3px 9px', fontSize: 11.5 }}
                 onClick={() => patchIll({ placementMode: 'inline' }, true)}
               >
-                📖 嵌入剧情段落中（酒馆 Chatu8 同款）
+                📖 嵌入剧情段落中（按原文锚点定位）
               </button>
               <button
                 type="button"
@@ -762,7 +761,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
           </div>
         </div>
 
-        {/* Core st-chatu8 Bypass Engine: ToolCall Channel + TailMessages Chain + Main Preset Jailbreak */}
+        {/* Structured Function-Calling Serialization Channel + Tail Guidance Chain */}
         <div
           style={{
             borderTop: '1px dashed var(--border-color)',
@@ -774,7 +773,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <strong style={{ fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <ShieldCheck size={15} color="var(--success)" /> 🛡️ 独立 LLM 破防增强引擎（对齐酒馆 <code>st-chatu8</code> 实战配置）
+              <ShieldCheck size={15} color="var(--success)" /> 🛡️ 独立 LLM 结构化函数通道与尾部引导链
             </strong>
             <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
               <button
@@ -783,7 +782,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
                 style={{ padding: '3px 8px', fontSize: 11 }}
                 onClick={() => toolConfigImportRef.current?.click()}
               >
-                <Upload size={11} /> 导入酒馆 ToolConfig
+                <Upload size={11} /> 导入通道配置
               </button>
               <input
                 ref={toolConfigImportRef}
@@ -810,12 +809,12 @@ export const IllustrationSettingsPanel: React.FC = () => {
                 onClick={() => {
                   patchIll(
                     {
-                      toolCallConfig: JSON.parse(JSON.stringify(DEFAULT_CHATU8_TOOL_CALL_CONFIG)),
-                      tailMessagesConfig: JSON.parse(JSON.stringify(DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG)),
+                      toolCallConfig: JSON.parse(JSON.stringify(DEFAULT_SCENE_TOOL_CHANNEL_CONFIG)),
+                      tailMessagesConfig: JSON.parse(JSON.stringify(DEFAULT_SCENE_TAIL_MESSAGES_CONFIG)),
                     },
                     true,
                   );
-                  showToast('已恢复默认 st-chatu8 ToolCall 破防 + 尾部破限链配置');
+                  showToast('已恢复默认结构化 ToolCall 通道与尾部消息链配置');
                 }}
               >
                 <RotateCcw size={11} /> 恢复默认
@@ -874,9 +873,9 @@ export const IllustrationSettingsPanel: React.FC = () => {
                 checked={Boolean(ill.inheritMainPresetJailbreak)}
                 onChange={e => patchIll({ inheritMainPresetJailbreak: e.target.checked }, true)}
               />
-              <strong>🧩 同时前置附带当前主剧情预设包的破限/框架模块（如 Utaha 1029 / 自定义主预设）</strong>
+              <strong>🧩 同时前置附带当前主剧情预设包的虚构沙盒宪章模块（如星辰编年史 / 自定义主预设）</strong>
               <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-                （自动跳过剧情状态栏与字数规则，仅叠加破限与虚拟叙事权限块）
+                （自动跳过剧情状态栏与字数规则，仅叠加虚构沙盒与成人向创作权限块）
               </span>
             </label>
           </div>
@@ -948,7 +947,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
                     className="btn"
                     style={{ padding: '2px 7px', fontSize: 11 }}
                     onClick={() => {
-                      const nextFields: Chatu8ToolCallField[] = [
+                      const nextFields: SceneToolChannelField[] = [
                         ...toolCfg.fields,
                         { name: `field_${toolCfg.fields.length + 1}`, description: '', required: true, wrapTag: '' },
                       ];
@@ -1016,7 +1015,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
                     className="btn"
                     style={{ padding: '2px 7px', fontSize: 11 }}
                     onClick={() => {
-                      const nextMsgs: Chatu8TailMessage[] = [
+                      const nextMsgs: SceneTailMessage[] = [
                         ...tailCfg.messages,
                         { role: 'user', content: '请立即调用 %TOOL_NAME% 输出完整结果。' },
                       ];
@@ -1047,7 +1046,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
                           value={tm.role}
                           onChange={e => {
                             const next = tailCfg.messages.map((x, i) =>
-                              i === mIdx ? { ...x, role: e.target.value as Chatu8TailMessage['role'] } : x,
+                              i === mIdx ? { ...x, role: e.target.value as SceneTailMessage['role'] } : x,
                             );
                             patchTailCfg({ messages: next }, true);
                           }}
@@ -1086,7 +1085,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
           )}
         </div>
 
-        {/* Chatu8 Multi-Entry Context Preset & Jailbreak Manager */}
+        {/* Multi-Entry Scene Director Preset Manager */}
         <div
           style={{
             borderTop: '1px dashed var(--border-color)',
@@ -1098,7 +1097,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <strong style={{ fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Flame size={15} color="var(--gold)" /> 🔥 Chatu8 生词上下文预设 & 破限工坊（支持导入酒馆 <code>st_chatu8_*.json</code>）
+              <Flame size={15} color="var(--gold)" /> 🎬 场景分镜上下文预设工坊（支持自定义多条目与 JSON 导入导出）
             </strong>
             <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
               <button type="button" className="btn" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={handleNewContextPreset}>
@@ -1111,13 +1110,13 @@ export const IllustrationSettingsPanel: React.FC = () => {
                 type="button"
                 className="btn btn-primary"
                 style={{ padding: '4px 9px', fontSize: 11.5 }}
-                disabled={importingChatu8}
-                onClick={() => chatu8ImportRef.current?.click()}
+                disabled={importingScenePreset}
+                onClick={() => scenePresetImportRef.current?.click()}
               >
-                <Upload size={12} /> {importingChatu8 ? '解析中...' : '导入酒馆 Chatu8 JSON'}
+                <Upload size={12} /> {importingScenePreset ? '解析中...' : '导入分镜预设 JSON'}
               </button>
               <input
-                ref={chatu8ImportRef}
+                ref={scenePresetImportRef}
                 type="file"
                 accept=".json,application/json"
                 style={{ display: 'none' }}
@@ -1125,7 +1124,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
                   const inputEl = e.currentTarget;
                   const f = inputEl.files?.[0];
                   try {
-                    if (f) await handleImportChatu8PresetFile(f);
+                    if (f) await handleImportScenePresetFile(f);
                   } finally {
                     inputEl.value = '';
                   }
@@ -1174,7 +1173,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
             })}
           </div>
 
-          {/* Chatu8 execution toggles */}
+          {/* Scene Director execution toggles */}
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 14, fontSize: 12 }}>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
               <input
@@ -1182,7 +1181,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
                 checked={ill.mergeAdjacentRoles !== false}
                 onChange={e => patchIll({ mergeAdjacentRoles: e.target.checked }, true)}
               />
-              合并相邻同角色消息（对齐酒馆 Chatu8，兼容 Gemini / Claude）
+              合并相邻同角色消息（兼容 Gemini / Claude 严格交替角色要求）
             </label>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
               <input
@@ -1387,7 +1386,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
                             style={{ fontSize: 12 }}
                             value={entry.role}
                             onChange={e =>
-                              patchPresetEntry(entry.id, { role: e.target.value as Chatu8PresetEntry['role'] }, true)
+                              patchPresetEntry(entry.id, { role: e.target.value as SceneDirectorEntry['role'] }, true)
                             }
                           >
                             <option value="system">system</option>
@@ -1454,11 +1453,11 @@ export const IllustrationSettingsPanel: React.FC = () => {
                           onChange={e => patchPresetEntry(entry.id, { content: e.target.value })}
                         />
                         <div style={{ fontSize: 10.5, color: 'var(--text-muted)', marginTop: 4, lineHeight: 1.5 }}>
-                          支持酒馆 Chatu8 原生占位符与宏：
+                          支持场景分镜占位符与宏变量：
                           <code>{'{{正文}}'}</code>、<code>{'{{上下文}}'}</code>、<code>{'{{世界书触发}}'}</code>、
                           <code>{'{{用户需求}}'}</code>、<code>{'{{角色启用列表}}'}</code>、<code>{'{{最大张数}}'}</code>、
                           <code>{'{{roll 1999999}}'}</code>、<code>{'{@setvar::k::v@}'}</code>、<code>{'{@getvar::k@}'}</code>；
-                          最后一条设为 <code>assistant</code> 即自动作为回复预填（如 Chatu8 卡COT）。
+                          最后一条设为 <code>assistant</code> 即自动作为回复开头预填。
                         </div>
                       </div>
                     </div>
@@ -1859,7 +1858,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
 
         <div style={{ borderTop: '1px dashed var(--border-color)', paddingTop: 10 }}>
           <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
-            🔁 Chatu8 风格提示词替换 / 角色固定外观映射表（每行一条 <code>原词=替换词</code>）
+            🔁 提示词标签替换 / 角色固定外观映射表（每行一条 <code>原词=替换词</code>）
           </label>
           <textarea
             className="textarea"

@@ -9,9 +9,6 @@ import type {
   BattleAiMode,
   BattleKind,
   BattleStatKey,
-  Chatu8ContextPreset,
-  Chatu8TailMessagesConfig,
-  Chatu8ToolCallConfig,
   DynamicFieldId,
   DynamicFieldSpec,
   JudgeAiConfig,
@@ -19,13 +16,17 @@ import type {
   NaiNoiseScheduleId,
   NaiSamplerId,
   NaiStylePreset,
+  NarrativeStyleConfig,
   PartnerTier,
+  SceneDirectorPreset,
+  SceneTailMessagesConfig,
+  SceneToolChannelConfig,
   StatKey,
   StoryIllustrationConfig,
   SummaryAiConfig,
-  UtahaPresetConfig,
 } from './types';
 import { SHOWDOWN_FORM_SPRITE_MAP } from './sprite-form-map';
+import { ALL_POKEDEX_ITEMS_META } from './items-extra-meta';
 
 export const DEFAULT_JUDGE_AI_CONFIG: JudgeAiConfig = {
   mode: 'disabled',
@@ -492,24 +493,148 @@ export const DYNAMIC_FIELDS: Record<string, DynamicFieldSpec> = {
     rules: ['黑暗球 ×3.0（暗处环境）', '幽灵 ×1.25、恶 ×1.15、一般/格斗 ×0.85'],
     typeMultipliers: { Ghost: 1.25, Dark: 1.15, Normal: 0.85, Fighting: 0.85 },
   },
+  // === 12 New Dynamic Battle Fields (4 Natural Terrain Domains + 8 Iconic Arenas) ===
+  electric_leyline: {
+    id: 'electric_leyline',
+    nameCn: '天然电气地脉',
+    icon: '⚡',
+    accentColor: '#facc15',
+    naturalTerrain: 'electricterrain',
+    description: '大地深处奔涌着天然金色雷脉，入场即自动展开「电气场地」且地面宝可梦不会陷入睡眠。',
+    rules: ['入场自动展开电气场地（5回合）', '电属性招式威力额外 ×1.15', '接地宝可梦免疫睡眠'],
+    typeMultipliers: { Electric: 1.15 },
+  },
+  verdant_sanctuary: {
+    id: 'verdant_sanctuary',
+    nameCn: '天然青草圣域',
+    icon: '🌿',
+    accentColor: '#4ade80',
+    naturalTerrain: 'grassyterrain',
+    description: '生机盎然的古老森林秘境，入场自动展开「青草场地」，每回合末沐浴草木生机。',
+    rules: ['入场自动展开青草场地（5回合）', '草属性招式威力额外 ×1.15', '地震/重踏威力减半，接地宝可梦回合末回血'],
+    typeMultipliers: { Grass: 1.15 },
+  },
+  misty_springs: {
+    id: 'misty_springs',
+    nameCn: '天然薄雾仙泉',
+    icon: '🌫️',
+    accentColor: '#f9a8d4',
+    naturalTerrain: 'mistyterrain',
+    description: '氤氲着粉紫色灵雾的温泉秘境，入场自动展开「薄雾场地」，守护宝可梦免受异常侵扰。',
+    rules: ['入场自动展开薄雾场地（5回合）', '妖精属性招式威力 ×1.15，龙属性 ×0.85', '接地宝可梦免疫异常状态'],
+    typeMultipliers: { Fairy: 1.15, Dragon: 0.85 },
+  },
+  psychic_observatory: {
+    id: 'psychic_observatory',
+    nameCn: '天然精神星坛',
+    icon: '🔮',
+    accentColor: '#e879f9',
+    naturalTerrain: 'psychicterrain',
+    description: '群星投影交汇的静谧星象祭坛，入场自动展开「精神场地」，隔绝一切偷袭先制技。',
+    rules: ['入场自动展开精神场地（5回合）', '超能力属性招式威力额外 ×1.15', '接地宝可梦免疫敌方先制招式'],
+    typeMultipliers: { Psychic: 1.15 },
+  },
+  blizzard_peak: {
+    id: 'blizzard_peak',
+    nameCn: '暴雪冰峰',
+    icon: '🏔️',
+    accentColor: '#38bdf8',
+    naturalWeather: 'Snow',
+    description: '天冠山巅与拉纳基拉山顶般的万年雪峰，入场自动降下大雪（冰系物防×1.5）。',
+    rules: ['入场自动降雪（5回合，冰系物防×1.5）', '冰属性招式威力 ×1.2，火属性 ×0.85'],
+    typeMultipliers: { Ice: 1.2, Fire: 0.85 },
+  },
+  sky_pillar: {
+    id: 'sky_pillar',
+    nameCn: '苍穹云海高塔',
+    icon: '☁️',
+    accentColor: '#60a5fa',
+    description: '直插云霄的天空之柱顶层，稀薄空气与强劲上升气流托举着飞龙与飞鸟。',
+    rules: ['飞行/龙属性招式威力 ×1.2，地面属性 ×0.8', '飞行系与飘浮宝可梦每回合末回复 1/16 HP'],
+    typeMultipliers: { Flying: 1.2, Dragon: 1.2, Ground: 0.8 },
+  },
+  dragon_sanctum: {
+    id: 'dragon_sanctum',
+    nameCn: '太古龙之圣域',
+    icon: '🐉',
+    accentColor: '#6366f1',
+    isCave: true,
+    description: '烟墨龙穴与流星瀑布最深处的龙族圣殿，古老龙威令凡俗胆寒。',
+    rules: ['黑暗球 ×3.0（圣窟环境）', '龙属性招式威力 ×1.25，水/火/电 ×1.1'],
+    typeMultipliers: { Dragon: 1.25, Water: 1.1, Fire: 1.1, Electric: 1.1 },
+  },
+  magnetic_foundry: {
+    id: 'magnetic_foundry',
+    nameCn: '强磁钢铁熔炉',
+    icon: '⚙️',
+    accentColor: '#94a3b8',
+    isCave: true,
+    description: '特殊磁场与高温熔炉交织的钢铁工坊，金属共鸣与电磁脉冲交错。',
+    rules: ['钢/电属性招式威力 ×1.2', '钢属性宝可梦每回合末磁性修复回复 1/16 HP'],
+    typeMultipliers: { Steel: 1.2, Electric: 1.2 },
+  },
+  sakura_dojo: {
+    id: 'sakura_dojo',
+    nameCn: '古风落樱武道馆',
+    icon: '🥋',
+    accentColor: '#fb7185',
+    description: '木质地板擦拭一新的传统格斗道场，正气凛然，唯凭真功夫堂堂正正较量。',
+    rules: ['格斗属性招式威力 ×1.25，恶属性 ×0.85', '格斗属性宝可梦每回合末调整呼吸回复 1/16 HP'],
+    typeMultipliers: { Fighting: 1.25, Dark: 0.85 },
+  },
+  abyssal_trench: {
+    id: 'abyssal_trench',
+    nameCn: '幽邃深海海沟',
+    icon: '🪼',
+    accentColor: '#1d4ed8',
+    waterSurface: true,
+    isCave: true,
+    description: '阳光难以企及的琉璃海底与深海海沟，兼具深水高压与幽暗环境。',
+    rules: ['潜水球 ×3.5 / 诱饵球 ×4.0 / 黑暗球 ×3.0', '水/恶/幽灵 ×1.2，火 ×0.6'],
+    typeMultipliers: { Water: 1.2, Dark: 1.2, Ghost: 1.2, Fire: 0.6 },
+  },
+  distortion_rift: {
+    id: 'distortion_rift',
+    nameCn: '反转时空裂隙',
+    icon: '🌌',
+    accentColor: '#c084fc',
+    isCave: true,
+    description: '重力颠倒、破碎浮岛悬浮的时空裂隙，因果与空间法则在此扭曲交响。',
+    rules: ['幽灵/龙/超能力/恶属性招式威力 ×1.2', '回合末非龙/幽灵/超能系受次元乱流侵蚀损失 1/16 HP'],
+    typeMultipliers: { Ghost: 1.2, Dragon: 1.2, Psychic: 1.2, Dark: 1.2 },
+  },
+  grand_stadium: {
+    id: 'grand_stadium',
+    nameCn: '联盟大会主体育场',
+    icon: '🏆',
+    accentColor: '#f59e0b',
+    description: '数万名观众山呼海啸的地区联盟主竞技场，聚光灯与欢呼声点燃双方伙伴的极致战意！',
+    rules: ['全场聚光灯：双方全属性招式威力 ×1.1（热血激战舞台）'],
+    typeMultipliers: {
+      Normal: 1.1, Fire: 1.1, Water: 1.1, Electric: 1.1, Grass: 1.1, Ice: 1.1,
+      Fighting: 1.1, Poison: 1.1, Ground: 1.1, Flying: 1.1, Psychic: 1.1, Bug: 1.1,
+      Rock: 1.1, Ghost: 1.1, Dragon: 1.1, Dark: 1.1, Steel: 1.1, Fairy: 1.1,
+    },
+  },
 };
 
 export const BUILTIN_AURAS: AuraSpec[] = [
+  // === 14 Rookie Starter C-Rank Auras (Strictly C-Rank: 1 single hook ≈ ×1.2, NO ② stat multipliers!) ===
   {
     id: 'aura_rookie',
     ownerName: '默认旅人',
     rank: 'C',
     title: '新芽斗志',
-    description: '① 常驻：全队招式最终伤害 ×1.15（初踏旅途的不屈斗志，无 ② 能力加成）。',
+    description: '① 常驻：全队攻击招式最终伤害 ×1.18（初踏旅途的昂扬斗志，C级无 ② 能力加成）。',
     statMultipliers: {},
-    hooks: [{ type: 'damage_multiplier_all', label: '全招式伤害 ×1.15', value: 1.15 }],
+    hooks: [{ type: 'damage_multiplier_all', label: '全招式伤害 ×1.18', value: 1.18 }],
   },
   {
     id: 'aura_swift_wind',
     ownerName: '默认旅人',
     rank: 'C',
     title: '疾风先驱',
-    description: '① 登场首回合：我方宝可梦速度 ×2（抢攻先发制人，无 ② 能力加成）。',
+    description: '① 登场首回合：我方宝可梦速度 ×2（抢攻先发制人，C级无 ② 能力加成）。',
     statMultipliers: {},
     hooks: [{ type: 'entry_speed_x2_first_turn', label: '登场首回合速度 ×2' }],
   },
@@ -518,7 +643,7 @@ export const BUILTIN_AURAS: AuraSpec[] = [
     ownerName: '默认旅人',
     rank: 'C',
     title: '磐石守心',
-    description: '① 受接触类招式攻击时：反弹所受伤害的 1/3 给攻击方（无 ② 能力加成）。',
+    description: '① 受接触类招式攻击时：反弹所受伤害的 1/3 给攻击方（C级无 ② 能力加成）。',
     statMultipliers: {},
     hooks: [{ type: 'contact_recoil_third', label: '受接触招式反伤 1/3' }],
   },
@@ -527,9 +652,99 @@ export const BUILTIN_AURAS: AuraSpec[] = [
     ownerName: '默认旅人',
     rank: 'C',
     title: '羁绊鼓舞',
-    description: '① 回合末：我方在场宝可梦回复 8% 最大 HP（稳步续航节拍，无 ② 能力加成）。',
+    description: '① 回合末：我方在场宝可梦回复 8% 最大 HP（稳步续航节拍，C级无 ② 能力加成）。',
     statMultipliers: {},
     hooks: [{ type: 'end_turn_heal_8', label: '回合末回复 8% 最大HP', value: 0.08 }],
+  },
+  {
+    id: 'aura_close_combatant',
+    ownerName: '默认旅人',
+    rank: 'C',
+    title: '猛进强袭',
+    description: '① 近身冲锋：使用接触/近身攻击招式时威力 ×1.22（拳拳到肉的热血指挥，C级无 ② 能力加成）。',
+    statMultipliers: {},
+    hooks: [{ type: 'contact_power_boost', label: '接触类招式威力 ×1.22', value: 1.22 }],
+  },
+  {
+    id: 'aura_element_resonance',
+    ownerName: '默认旅人',
+    rank: 'C',
+    title: '本源共鸣',
+    description: '① 属性专精：使用本系一致（STAB）招式时威力额外 ×1.22（C级无 ② 能力加成）。',
+    statMultipliers: {},
+    hooks: [{ type: 'stab_power_boost', label: '本系招式威力 ×1.22', value: 1.22 }],
+  },
+  {
+    id: 'aura_underdog_blaze',
+    ownerName: '默认旅人',
+    rank: 'C',
+    title: '逆境燃魂',
+    description: '① 背水一战：我方宝可梦 HP ≤ 50% 时全攻击招式威力 ×1.25（绝境翻盘气魄，C级无 ② 能力加成）。',
+    statMultipliers: {},
+    hooks: [{ type: 'low_hp_power_boost', label: 'HP ≤ 50% 招式威力 ×1.25', value: 1.25 }],
+  },
+  {
+    id: 'aura_phantom_step',
+    ownerName: '默认旅人',
+    rank: 'C',
+    title: '幻影迷踪',
+    description: '① 灵巧残影：每只宝可梦登场后首次受到攻击时必定闪避落空（每只限 1 次，C级无 ② 能力加成）。',
+    statMultipliers: {},
+    hooks: [{ type: 'first_hit_auto_dodge', label: '每只首次受击必定闪避' }],
+  },
+  {
+    id: 'aura_battle_cry',
+    ownerName: '默认旅人',
+    rank: 'C',
+    title: '破军号令',
+    description: '① 登场鼓舞：我方宝可梦登场时自动令自身较高输出项（物攻或特攻）提升 +1 阶（C级无 ② 能力加成）。',
+    statMultipliers: {},
+    hooks: [{ type: 'entry_atk_or_spa_up', label: '登场物攻/特攻（较高项）+1阶' }],
+  },
+  {
+    id: 'aura_aegis_veil',
+    ownerName: '默认旅人',
+    rank: 'C',
+    title: '护身气障',
+    description: '① 沉着御守：我方全队受到的直接招式伤害常驻减免 15%（C级无 ② 能力加成）。',
+    statMultipliers: {},
+    hooks: [{ type: 'damage_reduction_flat', label: '常驻所受伤害 -15%', value: 0.15 }],
+  },
+  {
+    id: 'aura_stone_trapper',
+    ownerName: '默认旅人',
+    rank: 'C',
+    title: '岩钉先机',
+    description: '① 地形布阵：开局首只宝可梦登场时自动在敌方场地布下「隐形岩」（C级无 ② 能力加成）。',
+    statMultipliers: {},
+    hooks: [{ type: 'entry_stealth_rock', label: '开局自动布下隐形岩' }],
+  },
+  {
+    id: 'aura_silk_hunter',
+    ownerName: '默认旅人',
+    rank: 'C',
+    title: '虫网猎手',
+    description: '① 丝网控速：开局首只宝可梦登场时自动在敌方场地铺设「黏黏网」（降低敌方后排换入速度，C级无 ② 能力加成）。',
+    statMultipliers: {},
+    hooks: [{ type: 'entry_sticky_web', label: '开局自动铺设黏黏网' }],
+  },
+  {
+    id: 'aura_victory_momentum',
+    ownerName: '默认旅人',
+    rank: 'C',
+    title: '乘胜追风',
+    description: '① 凯歌乘势：我方宝可梦击倒对手时，立即提升速度 +1 阶并回复 12% 最大 HP（C级无 ② 能力加成）。',
+    statMultipliers: {},
+    hooks: [{ type: 'ko_speed_or_heal', label: '击倒对手时速度+1并回血12%', value: 0.12 }],
+  },
+  {
+    id: 'aura_nature_attunement',
+    ownerName: '默认旅人',
+    rank: 'C',
+    title: '地脉感知',
+    description: '① 环境谐振：场上有任何天气、四大场地或特殊动态环境时，我方招式伤害 ×1.22 并每回合末微回 5% HP（C级无 ② 能力加成）。',
+    statMultipliers: {},
+    hooks: [{ type: 'terrain_weather_resonance', label: '天气/特殊场地共鸣增伤×1.22', value: 1.22 }],
   },
   {
     id: 'aura_brock',
@@ -882,6 +1097,23 @@ export const BAG_ITEM_CATALOG: Record<string, BagCatalogEntry> = {
   razorclaw: { nameCn: '锐利之爪', category: 'held', desc: '狃拉进化为玛狃拉所需的利爪；携带提高要害率', price: 3000, equippable: true, evoStone: true },
   prismscale: { nameCn: '美丽鳞片', category: 'held', desc: '丑丑鱼进化为美纳斯所需的虹彩鳞片', price: 3000, equippable: true, evoStone: true },
 
+  // === High-Tier Hyper Training, Ability & Nature Mints ===
+  bottlecap: { nameCn: '银色王冠', category: 'candy', desc: '极限特训：将 1 只宝可梦的任选 1 项个体值（IV）锻炼至满值 31', price: 8000, aliasesCn: ['银色皇冠'] },
+  goldbottlecap: { nameCn: '金色王冠', category: 'candy', desc: '完美极限特训：将 1 只宝可梦的全部 6 项个体值（IV）一次性提升至满值 31', price: 28000, aliasesCn: ['金色皇冠'] },
+  abilitycapsule: { nameCn: '特性胶囊', category: 'candy', desc: '在宝可梦拥有的常规特性之间自由切换', price: 10000 },
+  abilitypatch: { nameCn: '特性膏药', category: 'candy', desc: '将宝可梦的特性觉醒更改为稀有的「隐藏特性（梦特）」（或切回常规特性）', price: 24000, aliasesCn: ['梦特膏药'] },
+  expshare: { nameCn: '学习装置', category: 'held', desc: '携带后即使未上场交战，也能获得完整战斗经验与对应的基础点数（努力值）', price: 6000, equippable: true },
+  adamantmint: { nameCn: '固执薄荷', category: 'candy', desc: '将宝可梦性格修正更改为「固执（物攻↑ 特攻↓）」', price: 5000 },
+  jollymint: { nameCn: '爽朗薄荷', category: 'candy', desc: '将宝可梦性格修正更改为「爽朗（速度↑ 特攻↓）」', price: 5000 },
+  modestmint: { nameCn: '内敛薄荷', category: 'candy', desc: '将宝可梦性格修正更改为「内敛（特攻↑ 物攻↓）」', price: 5000 },
+  timidmint: { nameCn: '胆小薄荷', category: 'candy', desc: '将宝可梦性格修正更改为「胆小（速度↑ 物攻↓）」', price: 5000 },
+  boldmint: { nameCn: '大胆薄荷', category: 'candy', desc: '将宝可梦性格修正更改为「大胆（物防↑ 物攻↓）」', price: 5000 },
+  impishmint: { nameCn: '淘气薄荷', category: 'candy', desc: '将宝可梦性格修正更改为「淘气（物防↑ 特攻↓）」', price: 5000 },
+  calmmint: { nameCn: '温和薄荷', category: 'candy', desc: '将宝可梦性格修正更改为「温和（特防↑ 物攻↓）」', price: 5000 },
+  carefulmint: { nameCn: '慎重薄荷', category: 'candy', desc: '将宝可梦性格修正更改为「慎重（特防↑ 特攻↓）」', price: 5000 },
+  honey: { nameCn: '甜甜蜜', category: 'medicine', desc: '香甜花蜜：野外使用可立即刷新并吸引稀有野生宝可梦靠近雷达', price: 500 },
+  explorerkit: { nameCn: '探险套装', category: 'key', desc: '神奥地下大洞窟挖掘组合包，使用可探测发掘进化石、石板或化石', price: 0, aliasesCn: ['探险组合', '探险包'] },
+
   // === Key Devices & Battle Mechanic Gear ===
   phone: { nameCn: '手机', category: 'key', desc: '内置正辉宝可梦寄放系统与全地区地图', price: 0 },
   pokedex_device: { nameCn: '宝可梦图鉴', category: 'key', desc: '记录全国各地宝可梦生态与招式资料', price: 0 },
@@ -890,6 +1122,28 @@ export const BAG_ITEM_CATALOG: Record<string, BagCatalogEntry> = {
   dynamaxband: { nameCn: '极巨腕带', category: 'key', desc: '凝聚伽勒尔粒子，让宝可梦极巨化 3 回合', price: 0, aliasesCn: ['极巨手环'] },
   teraorb: { nameCn: '太晶珠', category: 'key', desc: '将宝可梦转化为任意指定太晶属性', price: 0 },
 };
+
+// Auto-merge all 596 Pokedex items (18 Plates, Mega Stones, Z-Crystals, Berries, Held Items, Phone Expansion Modules)
+// so every canonical item in a player's bag gets its exact description, icon, and `equippable` button!
+for (const [id, dexIt] of Object.entries(ALL_POKEDEX_ITEMS_META)) {
+  if (BAG_ITEM_CATALOG[id]) continue;
+  const cat: BagCatalogCategory =
+    dexIt.cat === '精灵球'
+      ? 'ball'
+      : dexIt.cat === '重要物品'
+        ? 'key'
+        : dexIt.cat === '进化与石板' && !dexIt.eq
+          ? 'stone'
+          : 'held';
+  BAG_ITEM_CATALOG[id] = {
+    nameCn: dexIt.nameCn,
+    category: cat,
+    desc: dexIt.descCn,
+    price: dexIt.cat === '重要物品' ? 0 : 2500,
+    equippable: dexIt.eq === 1,
+    evoStone: cat === 'stone',
+  };
+}
 
 const BAG_CN_TO_ID_LOOKUP: Record<string, string> = (() => {
   const map: Record<string, string> = {};
@@ -975,9 +1229,9 @@ export const DEFAULT_AI_CONFIG: AiProviderConfig = {
   enableToolCall: false,
 };
 
-export const DEFAULT_UTAHA_PRESET: UtahaPresetConfig = {
+export const DEFAULT_NARRATIVE_STYLE: NarrativeStyleConfig = {
   writingStyle: 'pokemon_anime',
-  perspective: 'second',
+  perspective: 'third',
   pokemonTrpgCore: true,
   pokemonAnimeCanon: true,
   writingGuidance: true,
@@ -991,11 +1245,11 @@ export const DEFAULT_UTAHA_PRESET: UtahaPresetConfig = {
   newSummary: true,
   summaryWindowTurns: 10,
   specialStatusFemale: false,
-  tlPatchProofread: true,
+  tlPatchProofread: false,
   selfReviewPatch: true,
   nsfwMode: 'gentle',
-  utahaPersona: false,
-  bgmTagEnabled: true,
+  directorPersona: false,
+  bgmTagEnabled: false,
   minWords: 1200,
   cotLanguage: 'zh',
   customSystemAppend: '',
@@ -1274,6 +1528,11 @@ export const AURA_HOOK_CATALOG: AuraHookCatalogItem[] = [
   { type: 'end_turn_heal_8', label: '回合末续航回血', trigger: '每回合结束时', effectText: '回复 8% 最大 HP', defaultValue: 0.08 },
   { type: 'entry_sticky_web', label: '登场铺设黏黏网', trigger: '首只宝可梦登场时', effectText: '在对手场地铺设黏黏网（降换入速度）' },
   { type: 'entry_stealth_rock', label: '登场布下隐形岩', trigger: '首只宝可梦登场时', effectText: '在对手场地布下隐形岩' },
+  { type: 'ko_speed_or_heal', label: '乘胜追击提速回血', trigger: '击倒敌方宝可梦时', effectText: '自身速度 +1 阶并回复 12% 最大 HP', defaultValue: 0.12 },
+  { type: 'entry_barrier_15', label: '登场护身屏障', trigger: '宝可梦登场首回合', effectText: '获得抵挡 15% 最大 HP 伤害的临时气障', defaultValue: 0.15 },
+  { type: 'status_punish_boost', label: '异常破绽追击', trigger: '攻击处于异常状态的目标时', effectText: '招式最终伤害 ×1.25（B级起 ×1.35）', defaultValue: 1.25 },
+  { type: 'terrain_weather_resonance', label: '天象地脉谐振', trigger: '场上有天气/场地/特殊环境时', effectText: '招式伤害 ×1.22 并回合末微回 5% HP', defaultValue: 1.22 },
+  { type: 'first_hit_item_snatch', label: '巧手卸甲夺物', trigger: '首次接触攻击命中时', effectText: '拍落或夺取对手携带的常规道具（每只限1次）', minRank: 'B' },
   { type: 'entry_toxic_random', label: '登场剧毒侵蚀', trigger: '宝可梦登场时', effectText: '令敌方在场宝可梦陷入剧毒', minRank: 'B' },
   { type: 'faster_bonus_hit_30', label: '高速追击 +30%', trigger: '我方速度高于对手且攻击命中时', effectText: '追加该招最终伤害 30% 的追击', defaultValue: 0.3, minRank: 'B' },
   { type: 'end_turn_team_heal_8_acc_drop', label: '族群援护回血降命中', trigger: '每回合结束时', effectText: '回复 8% HP 并令对手命中 -1 阶', minRank: 'A' },
@@ -1337,6 +1596,20 @@ export function inferAuraHookFromText(title: string, description: string, rank: 
   }
   if (/登场.*(?:攻|特攻|斗志|气势|咆哮|威慑)|物攻\+1|特攻\+1/.test(txt)) {
     return { type: 'entry_atk_or_spa_up', label: '登场物攻/特攻（取较高项）+1阶' };
+  }
+  if (/击倒|击败|乘胜|收割|凯歌|连斩/.test(txt)) {
+    return { type: 'ko_speed_or_heal', label: '击倒对手时速度+1阶并回复12%HP', value: 0.12 };
+  }
+  if (/异常|麻痹|灼伤|睡眠|中毒.*追击|破绽/.test(txt)) {
+    const v = rank === 'C' ? 1.25 : 1.35;
+    return { type: 'status_punish_boost', label: `对异常状态目标伤害 ×${v}`, value: v };
+  }
+  if (/天气|场地|地脉|自然|风雷|雨雪|晴/.test(txt)) {
+    const v = rank === 'C' ? 1.22 : 1.32;
+    return { type: 'terrain_weather_resonance', label: `天气/特殊场地共鸣伤害 ×${v}`, value: v };
+  }
+  if (/夺取|偷盗|拍落|卸除.*道具/.test(txt)) {
+    return { type: 'first_hit_item_snatch', label: '首次接触命中拍落/夺取敌方道具' };
   }
   if (/剧毒|中毒|毒雾/.test(txt) && rank !== 'C') {
     return { type: 'entry_toxic_random', label: '登场令敌方陷入剧毒' };
@@ -1678,7 +1951,7 @@ export const BUILTIN_NAI_STYLE_PRESETS: NaiStylePreset[] = [
   {
     id: 'custom_blank',
     name: '📝 自由白板（粘贴自用画师串）',
-    description: '清空预设画风串，方便直接粘贴你自己在 NovelAI / Chatu8 常用的画师串与负面词',
+    description: '清空预设画风串，方便直接粘贴你自己在 NovelAI 常用的画师串与负面词',
     positivePrefix: '',
     positiveSuffix: 'best quality, very aesthetic, absurdres',
     negativePrompt: 'lowres, worst quality, bad quality, jpeg artifacts, watermark, signature, bad anatomy, extra digits',
@@ -1697,11 +1970,11 @@ export const DEFAULT_MAIN_LLM_ILLUSTRATION_INSTRUCTION = [
   '</story_illustration_protocol>',
 ].join('\n');
 
-export const BUILTIN_CHATU8_CONTEXT_PRESETS: Chatu8ContextPreset[] = [
+export const BUILTIN_SCENE_DIRECTOR_PRESETS: SceneDirectorPreset[] = [
   {
     id: 'pokemon_director_standard',
     name: '🎬 宝可梦多角色分镜标准预设（NAI V4/V5）',
-    description: '开源内置原创模板：输出标准 <images> 多角色分镜与 5×5 网格坐标；如需自定义规则可自行编辑或在本地导入外部预设 JSON',
+    description: '原生多角色视觉分镜模板：输出标准 <images> 多角色分镜与 5×5 网格坐标；支持按需编辑或导入自定义分镜预设 JSON',
     isBuiltin: true,
     entries: [
       {
@@ -1774,9 +2047,9 @@ export const BUILTIN_CHATU8_CONTEXT_PRESETS: Chatu8ContextPreset[] = [
     ],
   },
   {
-    id: 'chatu8_light_json',
+    id: 'scene_light_json',
     name: '⚡ 轻量单图 JSON 预设（极省 Token）',
-    description: '开源内置极简模板：输出单条 JSON 提示词，消耗 Token 最低、响应最快',
+    description: '原生极简分镜模板：输出单条 JSON 提示词，消耗 Token 最低、响应最快',
     isBuiltin: true,
     entries: [
       {
@@ -1825,7 +2098,7 @@ export const DEFAULT_ILLUSTRATION_PROMPT_SYSTEM = [
   '4. 若有角色外观映射表，请严格保持主角与主要角色的外貌一致。',
 ].join('\n');
 
-export const DEFAULT_CHATU8_TOOL_CALL_CONFIG: Chatu8ToolCallConfig = {
+export const DEFAULT_SCENE_TOOL_CHANNEL_CONFIG: SceneToolChannelConfig = {
   enabled: false,
   nameMode: 'dynamic',
   fixedName: '',
@@ -1847,7 +2120,7 @@ export const DEFAULT_CHATU8_TOOL_CALL_CONFIG: Chatu8ToolCallConfig = {
   ],
 };
 
-export const DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG: Chatu8TailMessagesConfig = {
+export const DEFAULT_SCENE_TAIL_MESSAGES_CONFIG: SceneTailMessagesConfig = {
   enabled: false,
   messages: [],
 };
@@ -1869,11 +2142,11 @@ export const DEFAULT_ILLUSTRATION_CONFIG: StoryIllustrationConfig = {
   useRecommendedSize: true,
   useAiCoords: true,
   inheritMainPresetJailbreak: false,
-  toolCallConfig: DEFAULT_CHATU8_TOOL_CALL_CONFIG,
-  tailMessagesConfig: DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG,
+  toolCallConfig: DEFAULT_SCENE_TOOL_CHANNEL_CONFIG,
+  tailMessagesConfig: DEFAULT_SCENE_TAIL_MESSAGES_CONFIG,
   promptSystemInstruction: DEFAULT_ILLUSTRATION_PROMPT_SYSTEM,
   activeContextPresetId: 'pokemon_director_standard',
-  contextPresets: BUILTIN_CHATU8_CONTEXT_PRESETS,
+  contextPresets: BUILTIN_SCENE_DIRECTOR_PRESETS,
   naiApiKey: '',
   naiBaseUrl: 'https://image.novelai.net',
   model: 'nai-diffusion-4-5-full',

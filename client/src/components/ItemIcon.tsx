@@ -1,6 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { Package } from 'lucide-react';
 import { api } from '../api';
+import {
+  ALL_POKEDEX_ITEMS_META,
+  CN_TO_POKEDEX_ITEM_ID,
+  PHONE_MODULE_BY_ITEM_CN,
+} from '../../../shared/items-extra-meta';
 
 const CDN_BASE = 'https://cdn.jsdelivr.net/gh/xianjiu0926/Pokemon@main/';
 const RAW_BASE = 'https://raw.githubusercontent.com/xianjiu0926/Pokemon/main/';
@@ -388,9 +393,23 @@ export function ensureItemMeta(): Promise<ItemMetaData> {
 export function getItemCategoryCn(nameCn: string, itemId?: string): string {
   const n = (nameCn || '').trim();
   if (/技能机|招式学习器|招式记录|^TM|^TR/i.test(n)) return '招式学习器';
-  if (SPECIAL_ITEM_UI_PATH[n]) return '重要物品';
-  if (itemId) {
-    const id = itemId.toLowerCase();
+  if (SPECIAL_ITEM_UI_PATH[n] || PHONE_MODULE_BY_ITEM_CN[n]) return '重要物品';
+  const resolvedId =
+    (itemId && /^[a-z0-9_-]+$/i.test(itemId.trim()) ? itemId.trim().toLowerCase().replace(/[^a-z0-9]/g, '') : '') ||
+    CN_TO_POKEDEX_ITEM_ID[n] ||
+    CORE_CN_TO_SLUG[n] ||
+    '';
+  const dexMeta = resolvedId ? ALL_POKEDEX_ITEMS_META[resolvedId] : undefined;
+  if (dexMeta) {
+    if (dexMeta.cat === '精灵球') return '精灵球';
+    if (dexMeta.cat === '树果') return '树果';
+    if (dexMeta.cat === '重要物品') return '重要物品';
+    if (dexMeta.cat === '战斗道具') return '战斗道具';
+    if (dexMeta.cat === '育成与特训') return '育成与特训';
+    if (dexMeta.cat === '进化与石板') return '进化与石板';
+  }
+  if (resolvedId) {
+    const id = resolvedId;
     if (id.endsWith('ball') && id !== 'lightball' && id !== 'ironball' && id !== 'airballoon') return '精灵球';
     if (
       id.includes('potion') ||
@@ -408,35 +427,63 @@ export function getItemCategoryCn(nameCn: string, itemId?: string): string {
       return '回复';
     }
     if (id.endsWith('berry')) return '树果';
-    if ((id.endsWith('stone') && id !== 'everstone' && id !== 'hardstone') || id === 'linkingcord' || id === 'blackaugurite' || id === 'peatblock') return '道具';
     if (
-      id === 'leftovers' ||
-      id === 'lifeorb' ||
-      id === 'focussash' ||
-      id.startsWith('choice') ||
-      id === 'assaultvest' ||
-      id === 'heavydutyboots' ||
-      id === 'rockyhelmet' ||
-      id === 'eviolite' ||
-      id === 'weaknesspolicy' ||
-      id === 'airballoon' ||
-      id === 'flameorb' ||
-      id === 'toxicorb' ||
-      id === 'expertbelt' ||
-      id === 'lightclay' ||
-      id.endsWith('herb')
+      (id.endsWith('stone') && id !== 'everstone' && id !== 'hardstone') ||
+      id === 'linkingcord' ||
+      id === 'blackaugurite' ||
+      id === 'peatblock' ||
+      id.endsWith('plate')
     ) {
-      return '战斗道具';
+      return '进化与石板';
     }
-    if (id.includes('megaring') || id.includes('zring') || id.includes('dynamax') || id.includes('teraorb')) return '重要物品';
+    if (
+      id === 'bottlecap' ||
+      id === 'goldbottlecap' ||
+      id === 'abilitycapsule' ||
+      id === 'abilitypatch' ||
+      id.endsWith('mint') ||
+      id === 'expshare' ||
+      id === 'hpup' ||
+      id === 'protein' ||
+      id === 'iron' ||
+      id === 'calcium' ||
+      id === 'zinc' ||
+      id === 'carbos'
+    ) {
+      return '育成与特训';
+    }
+    if (id.includes('megaring') || id.includes('zring') || id.includes('dynamax') || id.includes('teraorb')) {
+      return '重要物品';
+    }
   }
   if (cachedMeta?.categories?.[n]) return cachedMeta.categories[n];
-  if (n.endsWith('球') && n !== '气球' && n !== '电气球' && n !== '黑色铁球') return '精灵球';
+  if (n.endsWith('球') && n !== '气球' && n !== '电气球' && n !== '黑色铁球' && n !== '胆怯球') return '精灵球';
   if (n.endsWith('果')) return '树果';
-  if (/伤药|药|活力|牛奶|汽水|之水|神奇糖果/.test(n)) return '回复';
-  if (/手环|手镯|腕带|太晶珠|钥石|手机|图鉴|徽章|钥匙/.test(n)) return '重要物品';
+  if (/伤药|药|活力|牛奶|汽水|之水|神奇糖果/.test(n) && !/膏药/.test(n)) return '回复';
+  if (/增强剂|之羽|王冠|皇冠|薄荷|胶囊|膏药|学习装置|狗圈|护腕|腰带|镜|束带|脚踝|锻炼器/.test(n)) return '育成与特训';
+  if (/之石|石板|化石|连接绳|黑奇石|泥炭块|茶壶|之铠/.test(n)) return '进化与石板';
+  if (/手环|手镯|腕带|太晶珠|钥石|手机|图鉴|徽章|钥匙|探险|模块|应用|广播卡|回访卡/.test(n)) return '重要物品';
   return '道具';
 }
+
+function buildPhoneModuleSvgDataUri(accent = '#3b82f6', badge = 'APP'): string {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect x="4" y="3" width="24" height="26" rx="5" fill="#1e293b" stroke="${accent}" stroke-width="2"/><rect x="7" y="6" width="18" height="13" rx="2" fill="${accent}" fill-opacity="0.24"/><text x="16" y="15.5" text-anchor="middle" font-family="monospace" font-weight="bold" font-size="7.5" fill="#f8fafc">${badge}</text><circle cx="11" cy="24" r="1.6" fill="${accent}"/><rect x="15" y="22.8" width="9" height="2.4" rx="1.2" fill="#94a3b8"/></svg>`;
+  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
+}
+
+const PHONE_MODULE_ICONS: Record<string, string> = {
+  pokegearradio: buildPhoneModuleSvgDataUri('#f59e0b', 'FM'),
+  pokegearphone: buildPhoneModuleSvgDataUri('#10b981', 'TEL'),
+  pokenavdexnav: buildPhoneModuleSvgDataUri('#ef4444', 'NAV'),
+  pokenavcondition: buildPhoneModuleSvgDataUri('#ec4899', 'RIB'),
+  poketchfriendship: buildPhoneModuleSvgDataUri('#f43f5e', 'LUV'),
+  poketchdowsing: buildPhoneModuleSvgDataUri('#14b8a6', 'RAD'),
+  poketchdaycare: buildPhoneModuleSvgDataUri('#eab308', 'EGG'),
+  poketchtypechart: buildPhoneModuleSvgDataUri('#6366f1', 'TYP'),
+  unovaxtransceiver: buildPhoneModuleSvgDataUri('#06b6d4', 'CAM'),
+  kalosholocaster: buildPhoneModuleSvgDataUri('#8b5cf6', '3D'),
+  raidenergybeacon: buildPhoneModuleSvgDataUri('#d946ef', 'MAX'),
+};
 
 function buildItemCandidateUrls(itemId?: string, nameCn?: string, meta?: ItemMetaData | null): string[] {
   const n = (nameCn || '').trim();
@@ -464,8 +511,8 @@ function buildItemCandidateUrls(itemId?: string, nameCn?: string, meta?: ItemMet
     return urls;
   }
 
-  // 2. TM / TR Discs colored by Move Type (e.g. 技能机·铁尾 -> tm-steel.png; no HM items)
-  const tmMatch = n.match(/(?:技能机|招式学习器|招式记录|TM|TR)\s*[·・:：\-_\s]+(.+)$/i);
+  // 2. TM / TR Discs colored by Move Type (e.g. 技能机·铁尾 / 永久技能机·冲浪 -> tm-water.png)
+  const tmMatch = n.match(/(?:永久技能机|技能机|招式学习器|招式记录碟?|TM|TR)\s*[·・:：\-_\s]+(.+)$/i);
   if (tmMatch || /^tm\d+/i.test(itemId || '')) {
     const moveName = tmMatch ? tmMatch[1].trim() : '';
     const moveType = (moveName && meta?.moveTypeByCn?.[moveName]) || 'normal';
@@ -477,23 +524,34 @@ function buildItemCandidateUrls(itemId?: string, nameCn?: string, meta?: ItemMet
     return urls;
   }
 
-  // 3. Resolve canonical slug from explicit itemId or Chinese name mapping
+  // 3. Resolve canonical ASCII slug (FIX: never let non-ASCII Chinese itemId bypass CN lookup!)
+  const explicitAsciiId =
+    itemId && /^[a-z0-9_-]+$/i.test(itemId.trim()) ? itemId.trim() : '';
+  const cnLookupTarget = n || (itemId || '').trim();
   const rawSlug =
-    (itemId || '').trim() ||
-    CORE_CN_TO_SLUG[n] ||
-    meta?.cnToSlug?.[n] ||
+    explicitAsciiId ||
+    CN_TO_POKEDEX_ITEM_ID[cnLookupTarget] ||
+    CORE_CN_TO_SLUG[cnLookupTarget] ||
+    meta?.cnToSlug?.[cnLookupTarget] ||
     '';
 
   const cleanSlug = rawSlug.toLowerCase().replace(/[^a-z0-9]/g, '');
   if (!cleanSlug) return urls;
+
+  if (PHONE_MODULE_ICONS[cleanSlug]) {
+    urls.push(PHONE_MODULE_ICONS[cleanSlug]);
+    return urls;
+  }
 
   if (CUSTOM_LOCAL_ITEM_ICONS[cleanSlug]) {
     urls.push(CUSTOM_LOCAL_ITEM_ICONS[cleanSlug]);
     return urls;
   }
 
+  const dexMeta = ALL_POKEDEX_ITEMS_META[cleanSlug];
   const kebabSlug =
     CORE_KEBAB_OVERRIDES[cleanSlug] ||
+    dexMeta?.kebab ||
     rawSlug
       .toLowerCase()
       .replace(/é/g, 'e')

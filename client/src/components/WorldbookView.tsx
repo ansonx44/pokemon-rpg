@@ -22,6 +22,127 @@ import { useAppStore } from '../store';
 
 type FilterMode = 'all' | 'injected' | 'constant' | 'keyword' | 'stripped' | 'custom';
 
+interface DlcCategorySpec {
+  id: string;
+  label: string;
+  prefix: string;
+  recommendedOrder: number;
+  orderRange: string;
+  defaultConstant: boolean;
+  sampleKeys: string;
+  template: string;
+}
+
+const DLC_TEMPLATE_CATEGORIES: DlcCategorySpec[] = [
+  {
+    id: 'character',
+    label: '👤 角色',
+    prefix: '【DLC角色】',
+    recommendedOrder: 150,
+    orderRange: '140 ~ 175',
+    defaultConstant: false,
+    sampleKeys: '角色名, 称号或昵称',
+    template: `【角色档案】
+- 姓名：
+- 身份 / 所属地区：
+- 外貌与穿搭特征：
+- 性格底色与说话习惯：
+- 代表宝可梦阵容（含王牌与擅长战术）：
+- 气场 / 羁绊机制（可选）：
+- 与主角互动契机 / 情感态度：`,
+  },
+  {
+    id: 'pokemon',
+    label: '🐾 宝可梦',
+    prefix: '【DLC宝可梦】',
+    recommendedOrder: 185,
+    orderRange: '180 ~ 195',
+    defaultConstant: false,
+    sampleKeys: '物种名, 地区形态名',
+    template: `【原创 / 扩展宝可梦图鉴】
+- 名称与分类：
+- 属性：
+- 种族值定位与常见特性：
+- 栖息地与生态习性：
+- 招牌招式与进化条件：
+- 外观与叫声描写要点：`,
+  },
+  {
+    id: 'ability',
+    label: '🧬 特性',
+    prefix: '【DLC特性】',
+    recommendedOrder: 198,
+    orderRange: '196 ~ 205',
+    defaultConstant: false,
+    sampleKeys: '特性名称, 代表持有者',
+    template: `【自定义特性规则】
+- 特性名称：
+- 持有宝可梦：
+- 触发时机：
+- 战场与叙事表现效果：
+- 弱点或反制方式：`,
+  },
+  {
+    id: 'move',
+    label: '⚔️ 技能',
+    prefix: '【DLC技能】',
+    recommendedOrder: 210,
+    orderRange: '206 ~ 215',
+    defaultConstant: false,
+    sampleKeys: '招式名称',
+    template: `【自定义招式设定】
+- 招式名称：
+- 属性 / 分类（物理·特殊·变化）：
+- 参考威力 / 命中 / PP：
+- 招式视觉演出与环境交互效果：
+- 可习得宝可梦或领悟条件：`,
+  },
+  {
+    id: 'region',
+    label: '🗺️ 地区',
+    prefix: '【DLC地区】',
+    recommendedOrder: 75,
+    orderRange: '60 ~ 95',
+    defaultConstant: false,
+    sampleKeys: '地区名, 核心城市名, 道路/秘境名',
+    template: `【扩展地区 / 秘境风物志】
+- 地区 / 地标名称：
+- 地理气候与人文风貌：
+- 主要城镇、道馆或试炼设施：
+- 常见栖息野生宝可梦与稀有刷新点：
+- 潜藏传说或当地支线传闻：`,
+  },
+  {
+    id: 'faction',
+    label: '🏴 组织',
+    prefix: '【DLC组织】',
+    recommendedOrder: 110,
+    orderRange: '100 ~ 125',
+    defaultConstant: false,
+    sampleKeys: '组织名, 首领名, 干部名',
+    template: `【扩展组织 / 势力档案】
+- 组织名称与标志：
+- 核心理念与真实目的：
+- 活动地区与据点：
+- 首领、核心干部及主力宝可梦配置：
+- 对联盟及普通训练家的行事风格：`,
+  },
+  {
+    id: 'mechanic',
+    label: '⚙️ 机制',
+    prefix: '【DLC机制】',
+    recommendedOrder: 35,
+    orderRange: '20 ~ 45',
+    defaultConstant: true,
+    sampleKeys: '机制名称',
+    template: `【扩展世界法则 / 特殊机制】
+- 机制名称：
+- 适用范围与开启条件：
+- 核心运作规则（叙事与判定基准）：
+- 限制条件与代价：`,
+  },
+];
+
 export const WorldbookView: React.FC = () => {
   const { currentSave, showToast } = useAppStore();
   const [data, setData] = useState<WorldbookInspectResponse | null>(null);
@@ -43,13 +164,16 @@ export const WorldbookView: React.FC = () => {
   const [editKeys, setEditKeys] = useState('');
   const [editContent, setEditContent] = useState('');
   const [editConstant, setEditConstant] = useState(false);
+  const [editOrder, setEditOrder] = useState<number>(150);
 
   // Create custom entry modal state
   const [createOpen, setCreateOpen] = useState(false);
+  const [newDlcCatId, setNewDlcCatId] = useState<string>('character');
   const [newComment, setNewComment] = useState('');
   const [newKeys, setNewKeys] = useState('');
   const [newContent, setNewContent] = useState('');
   const [newConstant, setNewConstant] = useState(false);
+  const [newOrder, setNewOrder] = useState<number>(150);
 
   const loadWorldbook = useCallback(
     async (probe = appliedProbe) => {
@@ -114,7 +238,29 @@ export const WorldbookView: React.FC = () => {
     setEditKeys(entry.keys.join(', '));
     setEditContent(entry.rawContent);
     setEditConstant(entry.triggerMode === 'constant');
+    setEditOrder(entry.order ?? 150);
     setEditing(true);
+  };
+
+  const openCreateWithDlcTemplate = (catId: string) => {
+    const spec = DLC_TEMPLATE_CATEGORIES.find(c => c.id === catId) || DLC_TEMPLATE_CATEGORIES[0];
+    setNewDlcCatId(spec.id);
+    setNewComment(`${spec.prefix} `);
+    setNewKeys(spec.sampleKeys);
+    setNewConstant(spec.defaultConstant);
+    setNewOrder(spec.recommendedOrder);
+    setNewContent(spec.template);
+    setCreateOpen(true);
+  };
+
+  const handleToggleAllCustomDlc = async (nextEnabled: boolean) => {
+    try {
+      const next = await api.toggleAllCustomWorldbookEntries(nextEnabled, currentSave?.id, appliedProbe);
+      setData(next);
+      showToast(nextEnabled ? '🧩 已一键启用全部自定义 DLC 扩展条目！' : '⏸️ 已暂停全部自定义 DLC 扩展条目');
+    } catch (err: any) {
+      showToast(`切换失败：${err?.message || err}`);
+    }
   };
 
   const handleToggleEnabled = async (entry: WorldbookInspectEntry) => {
@@ -143,6 +289,7 @@ export const WorldbookView: React.FC = () => {
         keys: keysArr,
         content: editContent,
         constant: editConstant,
+        order: editOrder,
         saveId: currentSave?.id,
         probe: appliedProbe,
       });
@@ -181,6 +328,7 @@ export const WorldbookView: React.FC = () => {
         content: newContent,
         constant: newConstant,
         enabled: true,
+        order: newOrder,
         saveId: currentSave?.id,
         probe: appliedProbe,
       });
@@ -241,8 +389,8 @@ export const WorldbookView: React.FC = () => {
           </div>
 
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-primary" style={{ padding: '6px 11px', fontSize: 12 }} onClick={() => setCreateOpen(true)}>
-              <Plus size={14} /> 新建条目
+            <button type="button" className="btn btn-primary" style={{ padding: '6px 11px', fontSize: 12 }} onClick={() => openCreateWithDlcTemplate('character')}>
+              <Plus size={14} /> 新建 DLC 条目
             </button>
             <button type="button" className="btn" style={{ padding: '6px 10px', fontSize: 12 }} onClick={() => loadWorldbook(appliedProbe)}>
               <RefreshCw size={13} /> 刷新
@@ -258,6 +406,73 @@ export const WorldbookView: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {/* Prominent Custom DLC Master Control & 7-Category Template Bar */}
+        {(() => {
+          const customEntries = (data?.entries || []).filter(e => e.isCustom);
+          const enabledCustomCount = customEntries.filter(e => e.effectiveEnabled).length;
+          const allCustomOn = customEntries.length > 0 && enabledCustomCount === customEntries.length;
+          return (
+            <div
+              className="card"
+              style={{
+                padding: '10px 12px',
+                marginTop: 10,
+                borderLeft: '4px solid var(--accent)',
+                background: 'color-mix(in srgb, var(--accent) 7%, var(--bg-card))',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: 13.5 }}>🧩 自定义 DLC 扩展总控台</strong>
+                  <span className="tag-badge" style={{ fontSize: 11, color: enabledCustomCount > 0 ? 'var(--success)' : 'var(--text-muted)' }}>
+                    已启用 {enabledCustomCount} / {customEntries.length} 项自定义 DLC
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                  {customEntries.length > 0 && (
+                    <button
+                      type="button"
+                      className={`btn ${allCustomOn ? 'btn-gold' : 'btn-primary'}`}
+                      style={{ padding: '5px 12px', fontSize: 12, fontWeight: 800 }}
+                      onClick={() => void handleToggleAllCustomDlc(!allCustomOn)}
+                    >
+                      {allCustomOn ? '🟢 自定义 DLC 总开关：运行中（点此一键暂停）' : '⚪ 自定义 DLC 总开关：一键全部启用'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`btn ${filterMode === 'custom' ? 'btn-primary' : ''}`}
+                    style={{ padding: '5px 10px', fontSize: 11.5 }}
+                    onClick={() => setFilterMode(filterMode === 'custom' ? 'all' : 'custom')}
+                  >
+                    {filterMode === 'custom' ? '显示全部世界书' : `仅看我的 DLC (${customEntries.length})`}
+                  </button>
+                </div>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', fontWeight: 700 }}>
+                  ➕ 按标准模板与推荐插入位新建：
+                </span>
+                {DLC_TEMPLATE_CATEGORIES.map(cat => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    className="btn"
+                    style={{ padding: '3px 9px', fontSize: 11.5 }}
+                    title={`推荐排序 Order：${cat.orderRange}（默认填入 ${cat.recommendedOrder}）`}
+                    onClick={() => openCreateWithDlcTemplate(cat.id)}
+                  >
+                    {cat.label} <span style={{ fontSize: 10, opacity: 0.7 }}>Order {cat.recommendedOrder}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Always-visible search bar + mobile collapsible filter/probe tools */}
         <div className="wb-search-group">
@@ -657,20 +872,65 @@ export const WorldbookView: React.FC = () => {
             onSubmit={handleCreateCustom}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <strong style={{ fontSize: 15 }}>✨ 新增自定义世界书条目</strong>
+              <strong style={{ fontSize: 15 }}>🧩 新增自定义 DLC / 世界书条目</strong>
               <button type="button" className="btn" style={{ padding: '4px 9px', fontSize: 12 }} onClick={() => setCreateOpen(false)}>
                 取消
               </button>
             </div>
             <div>
-              <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>条目标题 *</label>
-              <input
-                className="input"
-                value={newComment}
-                onChange={e => setNewComment(e.target.value)}
-                placeholder="例如：[自定义] 专属道馆设定 / 原创劲敌档案"
-                required
-              />
+              <label style={{ fontSize: 11.5, fontWeight: 700, display: 'block', marginBottom: 5 }}>
+                选择 DLC 分类模板（自动填入标准前缀与推荐插入位 Order）
+              </label>
+              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                {DLC_TEMPLATE_CATEGORIES.map(cat => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    className={`btn ${newDlcCatId === cat.id ? 'btn-primary' : ''}`}
+                    style={{ padding: '3px 8px', fontSize: 11.5 }}
+                    onClick={() => {
+                      setNewDlcCatId(cat.id);
+                      setNewComment(prev => {
+                        const stripped = prev.replace(/^【DLC[^】]+】\s*/, '');
+                        return `${cat.prefix} ${stripped}`;
+                      });
+                      setNewOrder(cat.recommendedOrder);
+                      setNewConstant(cat.defaultConstant);
+                      if (!newContent.trim() || DLC_TEMPLATE_CATEGORIES.some(c => c.template.trim() === newContent.trim())) {
+                        setNewContent(cat.template);
+                      }
+                      if (!newKeys.trim() || DLC_TEMPLATE_CATEGORIES.some(c => c.sampleKeys === newKeys.trim())) {
+                        setNewKeys(cat.sampleKeys);
+                      }
+                    }}
+                  >
+                    {cat.label} ({cat.orderRange})
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 140px', gap: 10 }}>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>条目标题 *</label>
+                <input
+                  className="input"
+                  value={newComment}
+                  onChange={e => setNewComment(e.target.value)}
+                  placeholder="例如：【DLC角色】天宫心 / 【DLC地区】星海群岛"
+                  required
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>插入位 Order</label>
+                <input
+                  className="input"
+                  type="number"
+                  min={1}
+                  max={999}
+                  value={newOrder}
+                  onChange={e => setNewOrder(Number(e.target.value) || 150)}
+                />
+              </div>
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 10, alignItems: 'end' }}>
               <div>

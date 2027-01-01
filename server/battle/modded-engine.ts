@@ -544,6 +544,16 @@ export class ModdedPokemonBattle {
     this.pushLog('system', titleText);
     this.pushLog('field', `【场地】${this.field.nameCn}：${this.field.rules.join('；')}`);
 
+    // Auto-activate natural terrain / weather for the 12 new dynamic fields
+    try {
+      if (this.field.naturalTerrain) {
+        this.battle.field.setTerrain(this.field.naturalTerrain);
+      }
+      if (this.field.naturalWeather) {
+        this.battle.field.setWeather(this.field.naturalWeather);
+      }
+    } catch {}
+
     // Emit & apply entry auras for all starting actives
     this.emitAuraIntro('我方', [config.playerAura]);
     this.emitAuraIntro('敌方', [config.opponentAura, config.opponentBossAura]);
@@ -1127,6 +1137,69 @@ export class ModdedPokemonBattle {
       }
       meta.bondUsed = true;
       this.triggerMechanic(this.battle.p1, mon, 'mega', undefined, true);
+      return;
+    }
+
+    if (cmd === 'bond_evolve') {
+      const evoCand = getEvolutionCandidates(meta.source, this.bagItems).find(
+        c => !c.heldEverstone && c.ready && (c.methodKind === 'level' || c.methodKind === 'friendship' || c.methodKind === 'move'),
+      );
+      if (!evoCand) {
+        this.pushLog('bond', `${this.displayName(mon)} 当前尚未满足临场进化条件！`);
+        return;
+      }
+      const nextSp = store.findSpecies(evoCand.targetSpeciesId);
+      const nextDexSp = this.battle.dex.species.get(evoCand.targetSpeciesId);
+      if (!nextSp || !nextDexSp.exists) return;
+
+      meta.bondUsed = true;
+      const oldName = this.displayName(mon);
+      const src = meta.source;
+      if (!src.nickname || src.nickname === src.nameCn) {
+        src.nickname = undefined;
+      }
+      src.speciesId = nextSp.id;
+      src.speciesNum = nextSp.num;
+      src.nameCn = nextSp.nameCn;
+      if (nextSp.abilities?.[0]) {
+        src.abilityId = nextSp.abilities[0].toLowerCase().replace(/[^a-z0-9]/g, '');
+        src.abilityCn = store.getAbilityCn(src.abilityId);
+      }
+      // Unlock evolution-stage moves into permanent learnedMoves pool
+      const unlocked = getNewlyUnlockedLevelUpMoves(nextSp.id, Math.max(0, src.level - 1), src.level);
+      if (unlocked.length > 0) {
+        const pool = new Set(ensureLearnedMoves(src));
+        for (const mv of unlocked) pool.add(mv);
+        src.learnedMoves = Array.from(pool);
+      }
+      // Mutate live Showdown SimPokemon species & types, recompute stats, and surge +35% HP!
+      try {
+        (mon as any).species = nextDexSp;
+        (mon as any).baseSpecies = nextDexSp;
+        (mon as any).types = [...nextDexSp.types];
+        (mon as any).baseTypes = [...nextDexSp.types];
+        mon.setType(nextDexSp.types as any);
+      } catch {}
+      this.recomputeModdedStats(mon, meta, this.getSideAuras(this.battle.p1), false);
+      const surgeHeal = Math.max(1, Math.round(mon.maxhp * 0.35));
+      mon.hp = Math.min(mon.maxhp, mon.hp + surgeHeal);
+      mon.cureStatus();
+      this.battle.boost({ atk: 1, spa: 1, spe: 1 }, mon, mon);
+      this.syncTrackedHpFromBattle();
+
+      const newName = this.displayName(mon);
+      this.pushLog(
+        'bond',
+        `【🌟 危急羁绊 · 临场进化！】绝境之中耀眼的进化白光冲天而起！${oldName} 回应训练家的呼唤，当场进化成了 ${newName}（回复 ${surgeHeal} HP 并全攻速+1）！`,
+      );
+      this.pushStep({
+        kind: 'bond',
+        actorSide: 'player',
+        switchedMon: this.toActiveMonView(mon, this.battle.p1.pokemon.indexOf(mon), this.battle.p2.active[0]),
+        bannerText: `🌟 羁绊临场进化！${oldName} ➔ ${newName}！`,
+        subText: `白光绽放突破极限！回复 ${surgeHeal} HP、解除异常且物攻/特攻/速度 +1！`,
+      });
+      this.highlights.push(`${oldName} 在危急关头羁绊临场进化为 ${newName}`);
       return;
     }
 
@@ -2383,6 +2456,50 @@ export class ModdedPokemonBattle {
           const heal = Math.max(1, Math.round(own.maxhp * (hook.value || 0.08)));
           own.hp = Math.min(own.maxhp, own.hp + heal);
           this.pushLog('aura', `气场「${aura.title}」续航生效！${this.displayName(own)} 回复了 ${heal} 点 HP！`);
+        } else if (hook.type === 'entry_barrier_15' && ownDamaged > 0 && ownMeta?.firstTurnOnField) {
+          const refund = Math.min(ownDamaged, Math.max(1, Math.round(own.maxhp * (hook.value || 0.15))));
+          const targetHp = Math.min(own.maxhp, own.hp + refund);
+          if (targetHp > 0 && own.hp <= 0) this.restoreUndeadMon(own, ownSide, targetHp);
+          else if (!own.fainted) own.hp = targetHp;
+          this.pushLog('aura', `气场「${aura.title}」登场护身屏障抵消了 ${refund} 点伤害！`);
+        } else if (hook.type === 'ko_speed_or_heal' && foe && (foe.fainted || foe.hp <= 0) && foePreHp > 0 && !own.fainted) {
+          this.battle.boost({ spe: 1 }, own, own);
+          const heal = Math.max(1, Math.round(own.maxhp * (hook.value || 0.12)));
+          own.hp = Math.min(own.maxhp, own.hp + heal);
+          this.pushLog('aura', `气场「${aura.title}」乘胜凯歌！击倒对手后 ${this.displayName(own)} 速度 +1 阶并回复 ${heal} 点 HP！`);
+        } else if (hook.type === 'status_punish_boost' && foeDamaged > 0 && foe && !foe.fainted && Boolean(foe.status)) {
+          const mult = Math.max(1.1, hook.value || 1.25);
+          const extra = Math.max(1, Math.round(foeDamaged * (mult - 1)));
+          foe.hp = Math.max(0, foe.hp - extra);
+          this.pushLog('aura', `气场「${aura.title}」锁定异常破绽，追加 ${extra} 点追击伤害！`);
+          if (foe.hp <= 0) this.markFainted(foe);
+        } else if (hook.type === 'terrain_weather_resonance') {
+          const hasEnv = Boolean(this.battle.field.weather || this.battle.field.terrain || this.field.id !== 'standard');
+          if (hasEnv) {
+            if (foeDamaged > 0 && foe && !foe.fainted) {
+              const mult = Math.max(1.1, hook.value || 1.22);
+              const extra = Math.max(1, Math.round(foeDamaged * (mult - 1)));
+              foe.hp = Math.max(0, foe.hp - extra);
+              this.pushLog('aura', `气场「${aura.title}」天象地脉谐振，追加 ${extra} 点共鸣伤害！`);
+              if (foe.hp <= 0) this.markFainted(foe);
+            }
+            if (!own.fainted && own.hp < own.maxhp) {
+              const heal = Math.max(1, Math.round(own.maxhp * 0.05));
+              own.hp = Math.min(own.maxhp, own.hp + heal);
+            }
+          }
+        } else if (
+          hook.type === 'first_hit_item_snatch' &&
+          foeDamaged > 0 &&
+          foe &&
+          !foe.fainted &&
+          foe.item &&
+          !foe.item.endsWith('ite') &&
+          !foe.item.endsWith('iumz')
+        ) {
+          const dropped = store.getItemCn(foe.item) || foe.item;
+          foe.item = '' as any;
+          this.pushLog('aura', `气场「${aura.title}」巧手卸甲！拍落了 ${this.displayName(foe)} 携带的【${dropped}】！`);
         } else if (hook.type === 'damage_reduction_flat' && ownDamaged > 0) {
           const pct = Math.min(0.35, Math.max(0.05, hook.value || 0.15));
           const refund = Math.max(1, Math.round(ownDamaged * pct));
@@ -2586,6 +2703,27 @@ export class ModdedPokemonBattle {
       const dmg = Math.max(1, Math.round(mon.maxhp / 16));
       mon.hp = Math.max(0, mon.hp - dmg);
       this.pushLog('field', `【烈风峡谷】狂风卷起轻盈的 ${this.displayName(mon)}，造成 ${dmg} 点碰撞伤害！`);
+      if (mon.hp <= 0) this.markFainted(mon);
+      syncMonHp();
+    } else if (this.field.id === 'sky_pillar' && (mon.types.includes('Flying') || mon.ability === 'levitate') && mon.hp < mon.maxhp) {
+      const heal = Math.max(1, Math.round(mon.maxhp / 16));
+      mon.hp = Math.min(mon.maxhp, mon.hp + heal);
+      syncMonHp();
+      this.pushLog('field', `【苍穹云海高塔】高空气流托举，${this.displayName(mon)} 回复了 ${heal} 点 HP！`);
+    } else if (this.field.id === 'magnetic_foundry' && mon.types.includes('Steel') && mon.hp < mon.maxhp) {
+      const heal = Math.max(1, Math.round(mon.maxhp / 16));
+      mon.hp = Math.min(mon.maxhp, mon.hp + heal);
+      syncMonHp();
+      this.pushLog('field', `【强磁钢铁熔炉】磁力共鸣修复，${this.displayName(mon)} 回复了 ${heal} 点 HP！`);
+    } else if (this.field.id === 'sakura_dojo' && mon.types.includes('Fighting') && mon.hp < mon.maxhp) {
+      const heal = Math.max(1, Math.round(mon.maxhp / 16));
+      mon.hp = Math.min(mon.maxhp, mon.hp + heal);
+      syncMonHp();
+      this.pushLog('field', `【古风落樱武道馆】武道吐纳调息，${this.displayName(mon)} 回复了 ${heal} 点 HP！`);
+    } else if (this.field.id === 'distortion_rift' && !mon.types.some(t => ['Dragon', 'Ghost', 'Psychic'].includes(t))) {
+      const dmg = Math.max(1, Math.round(mon.maxhp / 16));
+      mon.hp = Math.max(0, mon.hp - dmg);
+      this.pushLog('field', `【反转时空裂隙】次元乱流冲刷，${this.displayName(mon)} 损失了 ${dmg} 点 HP！`);
       if (mon.hp <= 0) this.markFainted(mon);
       syncMonHp();
     }
@@ -3598,6 +3736,7 @@ export class ModdedPokemonBattle {
       field: this.field,
       difficulty: this.config.aiDifficulty,
       opponentStyle: this.config.opponentStyle,
+      opponentPreferredMechanic: this.config.opponentPreferredMechanic,
       playerAuras: this.getSideAuras(this.battle.p1),
       opponentAuras: this.getSideAuras(this.battle.p2),
       opponentMechanicsUsed: this.opponentMechanicsUsed,
@@ -4533,22 +4672,33 @@ export class ModdedPokemonBattle {
       const oldLv = src.level;
       src.exp = (src.exp || 0) + gain;
 
-      // Apply EV gain with Power item (+8) and Macho Brace (×2) bonuses
-      const evDelta: Partial<StatsBlock> = { ...foeBaseYield };
-      const powerStat = POWER_ITEM_EV_STAT[heldItemKey];
+      // Mainline EV Rule: ONLY Pokémon that actually participated (`meta.participated`) OR hold Exp. Share (`expshare`)
+      // earn EVs from the defeated foe (preventing bench stat pollution)!
+      const earnsEvs = Boolean(meta.participated || heldItemKey === 'expshare');
+      let evRes: { next: StatsBlock; gained: Partial<StatsBlock>; total: number } = {
+        next: src.evs || { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+        gained: {},
+        total: ALL_STAT_KEYS.reduce((s, k) => s + (src.evs?.[k] || 0), 0),
+      };
       let evBonusTag = '';
-      if (powerStat) {
-        evDelta[powerStat] = (evDelta[powerStat] || 0) + 8;
-        evBonusTag = `（${BAG_ITEM_CATALOG[heldItemKey]?.nameCn || '力量道具'}+8）`;
-      } else if (heldItemKey === 'machobrace') {
-        for (const k of ALL_STAT_KEYS) {
-          if (evDelta[k]) evDelta[k] = (evDelta[k] || 0) * 2;
+      if (earnsEvs) {
+        const evDelta: Partial<StatsBlock> = { ...foeBaseYield };
+        const powerStat = POWER_ITEM_EV_STAT[heldItemKey];
+        if (powerStat) {
+          evDelta[powerStat] = (evDelta[powerStat] || 0) + 8;
+          evBonusTag = `（${BAG_ITEM_CATALOG[heldItemKey]?.nameCn || '力量道具'}+8）`;
+        } else if (heldItemKey === 'machobrace') {
+          for (const k of ALL_STAT_KEYS) {
+            if (evDelta[k]) evDelta[k] = (evDelta[k] || 0) * 2;
+          }
+          evBonusTag = '（强制锻炼器×2）';
+        } else if (!meta.participated && heldItemKey === 'expshare') {
+          evBonusTag = '（学习装置同步）';
         }
-        evBonusTag = '（强制锻炼器×2）';
+        evRes = applyEvDeltaWithCap(src.evs, evDelta);
+        src.evs = evRes.next;
       }
-      const evRes = applyEvDeltaWithCap(src.evs, evDelta);
-      src.evs = evRes.next;
-      const evGainText = formatEvGainsCn(evRes.gained);
+      const evGainText = earnsEvs ? formatEvGainsCn(evRes.gained) : '';
 
       let threshold = Math.round(16 * src.level + 0.6 * src.level * src.level);
       let levelsGained = 0;
@@ -4826,11 +4976,31 @@ export class ModdedPokemonBattle {
         : this.caughtPokemon
           ? `收服：Lv.${this.caughtPokemon.level} ${this.caughtPokemon.shiny ? '闪光' : ''}${this.caughtPokemon.nameCn}（使用：${this.caughtPokemon.ballCn || this.caughtPokemon.ballId}，已自动同步入队/盒子）。`
           : '';
+    const unlockedMechs = getUnlockedMechanicsFromBag(this.bagItems);
+    const unseenMechHints: string[] = [];
+    if (usedMechanics.opponent.some(s => /Mega|超级进化/i.test(s)) && !unlockedMechs.mega) {
+      unseenMechHints.push('Mega手镯/钥石');
+    }
+    if (usedMechanics.opponent.some(s => /Z招式/i.test(s)) && !unlockedMechs.zmove) {
+      unseenMechHints.push('Z强力手环');
+    }
+    if (usedMechanics.opponent.some(s => /极巨/i.test(s)) && !unlockedMechs.dynamax) {
+      unseenMechHints.push('极巨腕带');
+    }
+    if (usedMechanics.opponent.some(s => /太晶/i.test(s)) && !unlockedMechs.tera) {
+      unseenMechHints.push('太晶珠');
+    }
+    const mechanicUnlockGuidanceLine =
+      unseenMechHints.length > 0
+        ? `【机制见闻指引】：对手在本战展现了玩家尚未持有的【${unseenMechHints.join(' / ')}】机制力量；战后交流时可让馆主/对手自然指点该机制装置在本地区或跨地区的获取线索（严禁直接白送进背包）。`
+        : '';
+
     const formatLabel = this.effectiveFormat === 'doubles' ? '2v2 双打' : '单打';
     const briefLines = [
       `[真实引擎战报] 对手：${this.config.opponentTitle ? this.config.opponentTitle + ' ' : ''}${this.config.opponentName}（${this.config.kind} · ${formatLabel}${this.config.opponentStyleLabel ? ` · ${this.config.opponentStyleLabel}` : ''}，场地：${this.field.nameCn}）`,
       `结果：${outcomeLabel}，历时 ${Math.max(1, this.battle.turn)} 回合${prizeMoney > 0 ? `，奖金 ₽${prizeMoney}` : ''}。`,
       rewardHint,
+      mechanicUnlockGuidanceLine,
       caughtSummaryLine,
       `对手阵容实况：${opponentRoster.map(s => `${s.shiny ? '✨闪光' : ''}${s.nameCn}(Lv.${s.level} ${s.caught ? '已收服' : s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`}${!s.caught && !s.fainted && s.status ? `·${s.status}` : ''})`).join('、')}。`,
       `我方阵容实况：${playerSurvivors.map(s => `${s.nameCn}(Lv.${s.level} ${s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`}${!s.fainted && s.status ? `·${s.status}` : ''})`).join('、')}。`,
@@ -5594,6 +5764,25 @@ export class ModdedPokemonBattle {
       exp: meta.source.exp || 0,
       nextLevelExp: meta.source.nextLevelExp || Math.round(16 * mon.level + 0.6 * mon.level * mon.level),
       bondUsed: meta.bondUsed,
+      canBondEvolve: (() => {
+        if (
+          mon.side?.id !== 'p1' ||
+          meta.bondUsed ||
+          mon.fainted ||
+          mon.hp <= 0 ||
+          mon.hp > Math.ceil(mon.maxhp * 0.35) ||
+          ((meta.source.happiness ?? 70) < 100 && !meta.source.isPartner)
+        ) {
+          return undefined;
+        }
+        const cand = getEvolutionCandidates(meta.source, this.bagItems).find(
+          c =>
+            !c.heldEverstone &&
+            c.ready &&
+            (c.methodKind === 'level' || c.methodKind === 'friendship' || c.methodKind === 'move'),
+        );
+        return cand ? { targetSpeciesId: cand.targetSpeciesId, targetNameCn: cand.targetNameCn } : undefined;
+      })(),
       shieldStacks: meta.shieldStacks,
       shieldPhasesTriggered: meta.shieldPhasesTriggered,
       moves,

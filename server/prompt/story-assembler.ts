@@ -4,11 +4,14 @@ import type {
   AuraSpec,
   BattleStatKey,
   BattleSummary,
+  BossKind,
+  FloorSideEvent,
   GameSave,
   NearbyPokemonEntry,
   ParsedStoryMessage,
   PendingBattleTrigger,
   PokemonInstance,
+  StatsBlock,
   StoryActionOption,
   StoryPresetPack,
   TrainerStateSnapshot,
@@ -47,7 +50,7 @@ import { collectAssistantTurnRecords, resolveLastCoveredAssistantTurn } from './
 import { autoEvolvePartyFromStoryIfMatched, evolvePokemonInstance } from '../pokemon/evolution-service';
 import type { ChatMessage } from '../ai/providers';
 import { estimatePromptTokens } from '../ai/diagnostics';
-import { normalizeEnvironmentFields } from '../../shared/prose-polish';
+import { advanceCalendarDate, normalizeEnvironmentFields, toCalendarMonthDay } from '../../shared/prose-polish';
 import { sanitizePromptForStandalone } from './preset-manager';
 import { StMacroContext } from './macro-eval';
 import { buildPhoneStoryContextBlock } from '../phone/phone-service';
@@ -89,7 +92,9 @@ export function evaluateWorldbookEjs(
   }
 
   // Build read-only getvar('stat_data.xxx', { defaults }) bridge mapped from standalone GameSave
+  const explicitSchedule = String(state?.environment?.schedule || '').trim();
   const rawScheduleBlob = [
+    explicitSchedule,
     state?.quests?.main || '',
     ...(state?.quests?.legend || []),
     state?.worldEvents?.regionNews || '',
@@ -97,11 +102,13 @@ export function evaluateWorldbookEjs(
   ]
     .filter(Boolean)
     .join('｜');
-  const scheduleSignals = /大会|登记|选手村|开幕|预选|抽签|十六强|16强|八强|8强|四强|半决赛|准决赛|决赛|宣战|降临|反攻|追击|决战|巡回|落幕/.test(
-    rawScheduleBlob,
-  )
-    ? rawScheduleBlob
-    : '';
+  const scheduleSignals =
+    explicitSchedule ||
+    (/大会|登记|选手村|开幕|预选|抽签|十六强|16强|八强|8强|四强|半决赛|准决赛|决赛|宣战|降临|反攻|追击|决战|巡回|落幕/.test(
+      rawScheduleBlob,
+    )
+      ? rawScheduleBlob
+      : '');
   const legendText = (state?.quests?.legend || []).join('；');
   const commandLv = state?.trainer?.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
   const dateText =
@@ -803,8 +810,8 @@ export function buildDynamicEngineDivisionContent(
 
   const lines: string[] = [
     '【独立前端核心职责分工（最高优先级，覆盖一切旧版酒馆战斗手算规则）】：',
-    '1. 宝可梦对战数值（六维/伤害/克制/气场/神兽护盾/捕获率/经验升级）、附近野生宝可梦生态雷达与剧情 BGM 配乐均已由本地程序脚本全权接管！严禁手算战斗伤害/HP，严禁输出旧版⚔️战斗判定框或 Step A~G，也无需输出 `<bgm>` 标签或 `nearbyPokemon` 字段。',
-    '2. 进入宝可梦对战（野外遭遇/训练家/馆主/天王/冠军/反派/神兽挑战）时，停在双方派出宝可梦的对峙瞬间，在正文最末尾（思考区之外）输出 `<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","opponentName":"对手名","opponentTitle":"称号","fieldId":"standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street|rocky_cave|open_ocean|lake_river|scorching_desert|flower_meadow|power_plant|toxic_swamp|haunted_manor","targetInWater":false,"isDarkOrCave":false,"speciesIds":["pikachu"],"levels":[18],"reason":"开战缘由"}</battle_trigger>`（仅对手在水中/水面时 `targetInWater:true`；仅洞窟/暗处/夜晚时 `isDarkOrCave:true`）。',
+    '1. 宝可梦对战数值（六维/伤害/克制/气场/神兽护盾/捕获率/经验升级/努力值）、附近野生宝可梦生态雷达与剧情 BGM 配乐均已由本地程序脚本全权接管！严禁手算战斗伤害/HP，严禁输出旧版⚔️战斗判定框或 Step A~G，也无需输出 `<bgm>` 标签或 `nearbyPokemon` 字段。',
+    '2. 进入宝可梦对战（野外遭遇/训练家/馆主/天王/冠军/反派/神兽挑战）时，停在双方派出宝可梦的对峙瞬间，在正文最末尾（思考区之外）输出 `<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","opponentName":"对手名","opponentTitle":"称号","fieldId":"standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street|rocky_cave|open_ocean|lake_river|scorching_desert|flower_meadow|power_plant|toxic_swamp|haunted_manor|electric_leyline|verdant_sanctuary|misty_springs|psychic_observatory|blizzard_peak|sky_pillar|dragon_sanctum|magnetic_foundry|sakura_dojo|abyssal_trench|distortion_rift|grand_stadium","fullPower":false,"targetInWater":false,"isDarkOrCave":false,"speciesIds":["pikachu"],"levels":[18],"reason":"开战缘由"}</battle_trigger>`（常规道馆考核设 `"fullPower":false`；馆主全力再战/大会/危机决战设 `"fullPower":true`；仅对手在水中/水面时 `targetInWater:true`；仅洞窟/暗处/夜晚时 `isDarkOrCave:true`）。',
   ];
 
   if (needPostBattleRule) {
@@ -814,7 +821,7 @@ export function buildDynamicEngineDivisionContent(
   }
 
   lines.push(
-    '4. 【全世代双层招式 · 无秘传机】：采用全国 1~9 世代完整招式池，宝可梦永久记住已掌握招式（正式出战限 4 招）。升级招式由战斗引擎自动解锁；背包技能机使用、导师教学与后天遗传特训由剧情演绎，学会技能机时在 `<state_patch>` 同时扣 `itemsDelta`（如 `{"技能机·十万伏特":-1}`）并写 `learnMoves`（如 `[{"target":"皮卡丘","moves":["十万伏特"]}]`）。冲浪/飞翔/居合斩/碎岩/怪力/攀瀑等一律作为普通 `技能机·招式名` 处理，严禁生成秘传技能机/HM。',
+    '4. 【全世代双层招式 · 双轨技能机 · 严守真实背包库存】：采用全国 1~9 世代完整招式池，宝可梦永久记住已掌握招式（正式出战限 4 招），不存在任何秘传机/HM。严禁在剧情中使用玩家 `<current_game_state>` 背包中并不存在的道具！剧情中新获得/消耗任何道具（进化石/石板/探险套装/伤药/树果/技能机等）必须同步写入 `itemsDelta`。',
   );
 
   if (needMechanicUnlockRule) {
@@ -825,9 +832,10 @@ export function buildDynamicEngineDivisionContent(
 
   lines.push(
     '6. 【极简状态增量同步（无变化则不输出 `<state_patch>`，只填实际变更键！）】：',
-    '   示例：`<state_patch>{"location":"黑金市","time":"15:20","moneyDelta":-200,"itemsDelta":{"伤药":1},"relationships":{"瓢太":{"affinityDelta":5,"note":"赛后交流"}},"questSideAdd":["黑金炭坑·寻找走失腕力"],"worldNews":"白杨镇时空祭典筹备启动"}</state_patch>`',
-    '   - `questSideAdd` 每条支线独立成项（严禁用分号合并）；`worldNews` 每 2~3 回合或换地点/跨时段更新鲜活新闻；道馆徽章/缎带/冠军奖章/象征/学徽/育成章/勋章/徽记/护符/纪念章获得时均写入 `badgesAdd` 数组（可命令等级由程序自动结算）。',
-    '   - 【队伍数值同步铁律】：正文中**实际已经发生并完成**了宝可梦进化、伤药使用、宝可梦中心机器治疗、过夜睡醒休整，或更改了宝可梦性格/特性/招式/昵称/携带物/状态时，必须同步写入 `partyUpdate` 或 `healParty`（进化示例：`partyUpdate:[{"target":"小磁怪","evolveTo":"三合一磁怪"}]`；回血示例：`healParty:true` 或 `healParty:[{"target":"1","hpDelta":20}]`）；⚠️若仅仅是口头提及、路过或计划稍后去宝可梦中心但尚未实际完成治疗，绝对禁止输出 `healParty` 提前回血！',
+    '   示例：`<state_patch>{"location":"百代市","date":"4月3日","time":"15:20","schedule":"铃兰大会·剩85天","moneyDelta":-200,"itemsDelta":{"伤药":1},"relationships":{"菜种":{"affinityDelta":5,"note":"森林徽章战后交流"}},"questSideAdd":["百代森林·调查草系迁徙"],"questSideRemove":["黑金炭坑深处"],"worldNews":"祝庆电视台报道时空祭典筹备启动"}</state_patch>`',
+    '   - 日期一律使用真实月日日历（如 `"4月3日"`，严禁用“旅途第N天”）；`questSideAdd` 每条支线独立成项，**已完成/已过期/同一地点的旧阶段委托务必用 `questSideRemove`（支持关键词模糊匹配，如 `["黑金炭坑"]`）及时销账移除**；大会/主线倒计时写入 `schedule`。',
+    '   - 【事迹感悟 · 新气场三选一 `<aura_choices>`】：当玩家完成重大事迹（击败道馆馆主/地方大赛夺冠/解决城镇或反派大事件/突破四天王）时，可在文末输出 `<aura_choices>[{"rank":"B","title":"气场名A","description":"①触发效果 ②单项能力×1.2","hookType":"ko_speed_or_heal","hookValue":0.12,"statBoost":{"spe":1.2}}, ...共3个不同流派候选]</aura_choices>` 供玩家在界面三选一领悟（C级=1效果无能力加成；B级=1效果+1项×1.2；A级=2效果+1~2项×1.2；S级=3效果+全能力×1.2）。',
+    '   - 【队伍与特训数值同步铁律】：正文中**实际已经发生并完成**了进化、特训（含经验/个体突破31/努力值锻炼/同族试炼晋升霸主 `bossKind:"totem"`）、伤药使用、宝可梦中心机器治疗、过夜睡醒休整时，必须同步写入 `partyUpdate`（支持 `evolveTo`、`level`、`expDelta`、`evsDelta:{"atk":24,"spe":12}`、`ivsDelta:{"atk":2}`、`bossKind:"totem"`）或 `healParty`；⚠️仅口头提及或路过宝可梦中心尚未实际完成治疗时，绝对禁止输出 `healParty` 提前回血！',
     '7. 【对话气泡归属与动画分镜衔接】：保持台词独立成行、自然流畅的动画分镜感，无需生硬堆砌“xx说道”；但每当换人开口或宝可梦发声时，务必在紧邻的前一段收束句或后一段承接首句中明确点出说话者姓名/宝可梦名（多人连续交谈易混淆时可直接以动作句末冒号或 `角色名：“台词”` 清晰归属），避免台词前后都只用“他/她/小家伙”代指导致对话气泡无法精准匹配头像。',
   );
 
@@ -898,7 +906,14 @@ function formatTrainerStateForPrompt(
   );
   const bagLines = Object.entries(state.bag || {})
     .filter(([, c]) => c > 0)
-    .map(([k, c]) => `${k}×${c}`);
+    .map(([k, c]) => {
+      const catMeta = BAG_ITEM_CATALOG[k];
+      return catMeta ? `${catMeta.nameCn}×${c}` : `${k}×${c}`;
+    });
+  const rivalLines = (state.rivals || []).map(
+    r =>
+      `${r.name}(${r.title || '劲敌'}·${r.badgesCount || 0}徽章·战绩:${r.winsAgainstPlayer}负/${r.lossesAgainstPlayer}胜${r.lastSeenLocation ? `·近况:${r.lastSeenLocation}` : ''}${r.statusNote ? `:${r.statusNote}` : ''})`,
+  );
 
   const boundPersona = store.resolvePersonaForSave(save);
   const personaText = (boundPersona?.description || state.trainer.persona || '').trim();
@@ -946,11 +961,12 @@ function formatTrainerStateForPrompt(
     `训练家：${state.trainer.name} | 身份：${state.trainer.identity || '训练家'} | 出身：${state.trainer.origin || ''} | 活力：${state.trainer.vitality}/${state.trainer.maxVitality} | 金钱：₽${state.trainer.money} | 声望：${state.trainer.reputation} (${state.trainer.reputationTitle})`,
     `可命令等级：${cmdLv}/100`,
     `气场：${auraDesc} | 认可/徽章：${state.trainer.badges.join('、') || '无'} | 服装：${state.trainer.outfit || '旅行常服'}`,
-    `当前位置：${state.environment.region} · ${state.environment.location} | 日期时间：${state.environment.date} ${state.environment.time} | 天气：${state.environment.weather}`,
+    `当前位置：${state.environment.region} · ${state.environment.location} | 日期时间：${toCalendarMonthDay(state.environment.date)} ${state.environment.time} | 天气：${state.environment.weather}${state.environment.schedule ? ` | 赛程：${state.environment.schedule}` : ''}`,
     `同行队伍：\n${partyLines.join('\n')}`,
     boxSummaryLine,
-    `背包：${bagLines.join('、') || '空'}`,
+    `当前真实背包库存（严禁使用未列出的道具）：${bagLines.join('、') || '空'}`,
     `人际关系：${relLines.join('；') || '暂无'}`,
+    rivalLines.length > 0 ? `宿命劲敌档案：${rivalLines.join('；')}` : '',
     `任务：主线[${state.quests.main || '暂无'}] | 支线[${state.quests.side.join('；') || '暂无'}] | 传说[${state.quests.legend.join('；') || '暂无'}]`,
     `世界事件：附近[${state.worldEvents?.nearby || '平静'}] | 地区新闻[${state.worldEvents?.regionNews || '无'}] | 区域动态[${state.worldEvents?.areaEvents || '无'}]`,
     nearbyMonLine,
@@ -1034,6 +1050,7 @@ export function buildStoryPromptMessages(
   pack: StoryPresetPack,
   lastBattle?: BattleSummary | null,
   turnDiceSequence?: number[],
+  currentTurnSideEvents?: FloorSideEvent[],
 ): ChatMessage[] {
   store.load();
   const userName = save.state.trainer.name || '训练家';
@@ -1164,10 +1181,22 @@ export function buildStoryPromptMessages(
     }
   }
 
-  // 4. Current user turn
-  messages.push({ role: 'user', content: userInput });
+  // 4. Current user turn (with optional single-floor sealed side-events attached ONLY to this immediate turn!)
+  const sideEvents = Array.isArray(currentTurnSideEvents) ? currentTurnSideEvents : [];
+  const sideEventsPrefix =
+    sideEvents.length > 0
+      ? [
+          '<this_turn_completed_side_events>',
+          '【本层行动前玩家已在界面实际执行完毕的场外操作与通讯记录（仅本层有效，道具扣除/属性变更/进化/通讯均已在系统后台结算完毕！）】：',
+          ...sideEvents.map((ev, idx) => `${idx + 1}. [${ev.kind}] ${ev.summary}${ev.detail ? `（${ev.detail}）` : ''}`),
+          '⚠️ 叙事铁律：以上事项属于**已经发生并结算完毕的既定事实**（非待执行请求）！请在本层正文中自然顺畅地承接上述结果或伙伴反应，**绝对禁止在 `<state_patch>` 的 `itemsDelta` 中再次重复扣除上述已消耗的道具，也严禁推翻或遗漏已完成的进化/料理/通讯约定**！',
+          '</this_turn_completed_side_events>',
+          '',
+        ].join('\n')
+      : '';
+  messages.push({ role: 'user', content: `${sideEventsPrefix}${userInput}` });
 
-  // 5. Evaluate all enabled after_history blocks in exact SillyTavern post-history order (CoT / Status Format / Utaha Salon / Flash Tail!)
+  // 5. Evaluate all enabled after_history blocks in exact post-history order (Director CoT / HUD Tags / Output Protocol)
   pushEvaluatedBlocks(messages, afterBlocks, macro, feat.stripLegacyBattleRules, dynamicOverrides);
 
   // 5b. High-priority post-history battle canon lock so AI strictly matches actual battle engine facts
@@ -1181,7 +1210,7 @@ export function buildStoryPromptMessages(
     }
   }
 
-  // 6. Optional Chatu8-style Main-LLM Inline Illustration Prompt Instruction (only when enabled + main_llm mode)
+  // 6. Optional Main-LLM Inline Illustration Prompt Instruction (only when enabled + main_llm mode)
   const illCfg = store.getConfig().illustration;
   if (illCfg?.enabled && illCfg.promptMode === 'main_llm') {
     const illInstr = buildMainLlmIllustrationInstruction(illCfg);
@@ -1207,7 +1236,7 @@ export function buildStoryPromptMessages(
 
   // 8. High-attention post-history <battle_trigger> anchor so lightweight models (Hydrogen/Flash/DeepSeek) never forget to hand off battles
   const battleAnchor =
-    '【开战交接锚点】：若本回合进入宝可梦对战（野外遭遇/训练家/道馆/天王/冠军/反派/神兽挑战），请停在双方派出宝可梦的对峙瞬间，严禁自行文字打完，务必在正文最末尾（思考区之外）输出 `<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","opponentName":"对手名","opponentTitle":"称号","fieldId":"standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street|rocky_cave|open_ocean|lake_river|scorching_desert|flower_meadow|power_plant|toxic_swamp|haunted_manor","targetInWater":false,"isDarkOrCave":false,"speciesIds":["pikachu"],"levels":[15],"reason":"开战缘由"}</battle_trigger>`（仅在对手真正在水中/水面/冲浪/垂钓时设 `targetInWater:true`；仅在洞窟/室内暗处/夜晚时设 `isDarkOrCave:true`）。';
+    '【开战交接锚点】：若本回合进入宝可梦对战（野外遭遇/训练家/道馆/天王/冠军/反派/神兽挑战），请停在双方派出宝可梦的对峙瞬间，严禁自行文字打完，务必在正文最末尾（思考区之外）输出 `<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","opponentName":"对手名","opponentTitle":"称号","fieldId":"standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street|rocky_cave|open_ocean|lake_river|scorching_desert|flower_meadow|power_plant|toxic_swamp|haunted_manor|electric_leyline|verdant_sanctuary|misty_springs|psychic_observatory|blizzard_peak|sky_pillar|dragon_sanctum|magnetic_foundry|sakura_dojo|abyssal_trench|distortion_rift|grand_stadium","fullPower":false,"targetInWater":false,"isDarkOrCave":false,"speciesIds":["pikachu"],"levels":[15],"reason":"开战缘由"}</battle_trigger>`（常规道馆考核设 `"fullPower":false`，馆主全力再战/大会/危机战设 `"fullPower":true`；仅在对手真正在水中/水面时设 `targetInWater:true`；仅在洞窟/室内暗处/夜晚时设 `isDarkOrCave:true`）。';
   const finalTail = messages[messages.length - 1];
   if (finalTail && finalTail.role === 'system') {
     finalTail.content = `${finalTail.content}\n\n${battleAnchor}`;
@@ -1456,10 +1485,10 @@ export function previewSystemPrompt(save: GameSave | null, pack: StoryPresetPack
 }
 
 const KNOWN_STRUCT_BOUNDARY =
-  '(?:<\\/?(?:recorder_output|recorder_thinking|recorder_body|recorder_after_format|recorder_done|gametxt|tp|summary|special_status|current_event|progress|tl_patch|state_patch|battle_trigger|battleTrigger|battle_start|trigger_battle|combat_trigger|bgm|utaha_whisper|lore_search|utaha_drafting~?|UpdateVariable|think|thinking|action_options|options|choices)\\b|【(?:在场女性NPC专属状态栏|文字自校|正文自审|勘误补丁)】|$)';
+  '(?:<\\/?(?:recorder_output|recorder_thinking|recorder_body|recorder_after_format|recorder_done|gametxt|tp|summary|special_status|current_event|progress|tl_patch|state_patch|battle_trigger|battleTrigger|battle_start|trigger_battle|combat_trigger|bgm|chronicle_whisper|lore_search|director_notes|UpdateVariable|think|thinking|action_options|options|choices)\\b|【(?:在场女性NPC专属状态栏|文字自校|正文自审|勘误补丁)】|$)';
 
 /**
- * Parse Utaha 1029 <options> / generic <action_options> / <choices> blocks into clean clickable options.
+ * Parse <action_options> / <options> / <choices> blocks into clean clickable options.
  * Handles formats such as:
  *   >选项一：[整活行动]
  *   >选项二：主动推进主线……
@@ -1980,9 +2009,22 @@ export interface StatePatchPayload {
   commandLevelDelta?: number;
   itemsDelta?: Record<string, number>;
   relationships?: Record<string, { affinityDelta?: number; affinity?: number; note?: string }>;
+  schedule?: string;
   questMain?: string;
+  questSide?: string | string[];
   questSideAdd?: string | string[];
+  questSideRemove?: string | string[];
+  questLegend?: string | string[];
   questLegendAdd?: string | string[];
+  questLegendRemove?: string | string[];
+  rivalsUpdate?: {
+    name: string;
+    title?: string;
+    badgesCount?: number;
+    lastSeenLocation?: string;
+    statusNote?: string;
+    teamSpecies?: string[];
+  }[];
   worldNearby?: string;
   worldNews?: string;
   worldArea?: string;
@@ -2054,6 +2096,10 @@ export interface StatePatchPayload {
     ballId?: string;
     teraType?: string;
     isPartner?: boolean;
+    bossKind?: BossKind;
+    expDelta?: number;
+    evsDelta?: Partial<StatsBlock>;
+    ivsDelta?: Partial<StatsBlock>;
     boxMove?: 'to_box' | 'to_party';
     remove?: boolean;
   }[];
@@ -2174,10 +2220,11 @@ export function parseAiStoryOutput(
 ): {
   parsed: Omit<ParsedStoryMessage, 'id' | 'role' | 'timestamp'>;
   statePatch?: StatePatchPayload;
+  auraChoices?: AuraSpec[];
 } {
   let working = rawText || '';
 
-  // 1. Safely extract inline drafting/thinking tags (<utaha_drafting~>, <recorder_thinking>, <think>, <thinking>)
+  // 1. Safely extract inline drafting/thinking tags (<director_notes>, <think>, <thinking>)
   //    ONLY if they don't accidentally swallow the whole story prose!
   const inlineThinkingParts: string[] = [];
   const tryExtractThinking = (tagName: string) => {
@@ -2185,19 +2232,17 @@ export function parseAiStoryOutput(
     if (res.content) {
       const strippedRest = res.rest
         .replace(/<\/?(?:recorder_output|recorder_body|recorder_after_format|gametxt|recorder_done\s*\/?)>/gi, '')
-        .replace(/<(?:state_patch|current_event|progress|summary|tp|special_status|tl_patch|battle_trigger|bgm|utaha_whisper|lore_search|UpdateVariable)>[\s\S]*?(?:<\/(?:state_patch|current_event|progress|summary|tp|special_status|tl_patch|battle_trigger|bgm|utaha_whisper|lore_search|UpdateVariable)>|$)/gi, '')
+        .replace(/<(?:state_patch|current_event|progress|summary|tp|special_status|tl_patch|battle_trigger|bgm|chronicle_whisper|lore_search|UpdateVariable)>[\s\S]*?(?:<\/(?:state_patch|current_event|progress|summary|tp|special_status|tl_patch|battle_trigger|bgm|chronicle_whisper|lore_search|UpdateVariable)>|$)/gi, '')
         .trim();
       if (strippedRest.length >= 20) {
         inlineThinkingParts.push(res.content);
         working = res.rest;
       } else {
-        // Model forgot to close thinking tag before prose; strip wrapper tag so prose isn't lost!
         const esc = tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
         working = working.replace(new RegExp(`<\\/?${esc}\\s*>`, 'gi'), '');
       }
     } else {
       const esc = tagName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      // If unclosed <recorder_thinking> followed by <recorder_body> or <gametxt>, salvage it cleanly
       const unclosedBeforeBody = new RegExp(`<${esc}(?:\\s[^>]*)?>([\\s\\S]*?)(?=<(?:recorder_body|gametxt|tp)\\b)`, 'gi');
       working = working.replace(unclosedBeforeBody, (_, inner: string) => {
         if (inner.trim()) inlineThinkingParts.push(inner.trim());
@@ -2207,13 +2252,13 @@ export function parseAiStoryOutput(
     }
   };
 
-  tryExtractThinking('utaha_drafting~');
+  tryExtractThinking('director_notes');
   tryExtractThinking('recorder_thinking');
   tryExtractThinking('think');
   tryExtractThinking('thinking');
 
   // 2. Extract structured tags with full fault-tolerance for unclosed/truncated tags!
-  const whisperRes = extractTagTolerant(working, 'utaha_whisper');
+  const whisperRes = extractTagTolerant(working, 'chronicle_whisper');
   working = whisperRes.rest;
   const loreRes = extractTagTolerant(working, 'lore_search');
   working = loreRes.rest;
@@ -2244,7 +2289,9 @@ export function parseAiStoryOutput(
   working = battleTrigExtract.rest;
   const statePatchRes = extractTagTolerant(working, 'state_patch');
   working = statePatchRes.rest;
-  // Strip legacy MVU <UpdateVariable> and extract Utaha <options> / <action_options> / <choices> for clickable UI buttons!
+  const auraChoicesRes = extractTagTolerant(working, 'aura_choices');
+  working = auraChoicesRes.rest;
+  // Strip legacy MVU <UpdateVariable> and extract <action_options> / <options> / <choices> for clickable UI buttons!
   const updateVarRes = extractTagTolerant(working, 'UpdateVariable');
   working = updateVarRes.rest;
   const optionsRes = extractTagTolerant(working, 'options');
@@ -2256,13 +2303,13 @@ export function parseAiStoryOutput(
   const rawOptionsBlock = [optionsRes.content, actionOptRes.content, choicesRes.content].filter(Boolean).join('\n');
   const actionOptions = parseStoryOptionsBlock(rawOptionsBlock);
 
-  // Extract optional Chatu8-style inline <image_prompt caption="...">...</image_prompt> blocks from Main LLM
+  // Extract optional inline <image_prompt caption="...">...</image_prompt> blocks from Main LLM
   const imgPromptRes = extractMainLlmImagePrompts(working);
   working = imgPromptRes.rest;
 
   // 2b. Fallback extraction for bare 【在场女性NPC专属状态栏】 or bare `[角色名] ... 👤 当前行动:` blocks without <special_status> wrapper
   let specialStatus = specialRes.content;
-  const bareSpecialRe = /(?:^|\n)[ \t]*【在场女性NPC专属状态栏】[\s\S]*?(?=\n[ \t]*(?:【文字自校】|【正文自审】|<\/?(?:utaha_drafting|recorder_)|<(?:state_patch|current_event|progress|summary|tl_patch|battle_trigger))|$)/i;
+  const bareSpecialRe = /(?:^|\n)[ \t]*【在场女性NPC专属状态栏】[\s\S]*?(?=\n[ \t]*(?:【文字自校】|【正文自审】|<\/?(?:director_notes|recorder_)|<(?:state_patch|current_event|progress|summary|tl_patch|battle_trigger))|$)/i;
   const bareSpecialMatch = working.match(bareSpecialRe);
   if (bareSpecialMatch) {
     const cleanedSpecial = bareSpecialMatch[0].trim();
@@ -2289,11 +2336,10 @@ export function parseAiStoryOutput(
     working = working.replace(bareProofMatch[0], '');
   }
 
-  // 2d. Unwrap Reverie container tags (<recorder_output>, <recorder_body>, <gametxt>, <recorder_after_format>, <recorder_done/>)
-  //     and remove leftover Utaha/ST boilerplate or truncated trailing half-tags from prose
+  // 2d. Unwrap container tags and remove leftover XML boilerplate or truncated trailing half-tags from prose
   working = working
-    .replace(/<\/?(?:recorder_output|recorder_body|recorder_after_format|gametxt|recorder_done|content|utaha_drafting~?)(?:\s[^>]*)?\/?>/gi, '')
-    .replace(/<(?:disclaimer|guifan|danmu|htmlcontent|UtahaEdit|done|appendix)>[\s\S]*?(?:<\/(?:disclaimer|guifan|danmu|htmlcontent|UtahaEdit|done|appendix)>|$)/gi, '')
+    .replace(/<\/?(?:recorder_output|recorder_body|recorder_after_format|gametxt|recorder_done|content|director_notes)(?:\s[^>]*)?\/?>/gi, '')
+    .replace(/<(?:disclaimer|guifan|danmu|htmlcontent|done|appendix)>[\s\S]*?(?:<\/(?:disclaimer|guifan|danmu|htmlcontent|done|appendix)>|$)/gi, '')
     .replace(/<done>|```start|```end/gi, '')
     // Strip dangling truncated XML tag fragment at the very end if stream got cut mid-tag (e.g. "</special_stat" or "<state_pat")
     .replace(/<\/?[a-zA-Z_][a-zA-Z0-9_~-]{0,30}\s*$/g, '')
@@ -2325,6 +2371,30 @@ export function parseAiStoryOutput(
   const statePatch = tryParseEmbeddedJson<StatePatchPayload>(
     statePatchRes.content || extractTagTolerant(rawText || '', 'state_patch').content,
   );
+  const rawAuraChoices = tryParseEmbeddedJson<any[]>(
+    auraChoicesRes.content || extractTagTolerant(rawText || '', 'aura_choices').content,
+  );
+  const auraChoices: AuraSpec[] | undefined =
+    Array.isArray(rawAuraChoices) && rawAuraChoices.length > 0
+      ? rawAuraChoices
+          .filter(c => c && typeof c.title === 'string' && c.title.trim())
+          .slice(0, 3)
+          .map((c, idx) =>
+            normalizeAuraSpec({
+              id: `aura_choice_${Date.now()}_${idx}`,
+              ownerName: '旅途感悟',
+              rank: c.rank === 'S' || c.rank === 'A' || c.rank === 'B' || c.rank === 'C' ? c.rank : 'B',
+              title: String(c.title).trim(),
+              description: String(c.description || '').trim(),
+              statMultipliers: c.statBoost || c.statMultipliers || {},
+              hooks: c.hookType
+                ? [{ type: c.hookType, label: String(c.title).trim(), value: typeof c.hookValue === 'number' ? c.hookValue : undefined }]
+                : Array.isArray(c.hooks)
+                  ? c.hooks
+                  : [],
+            }),
+          )
+      : undefined;
 
   const combinedDrafting =
     [externalThought.trim(), ...inlineThinkingParts].filter(Boolean).join('\n\n---\n\n') || undefined;
@@ -2349,16 +2419,17 @@ export function parseAiStoryOutput(
       battleTrigger,
     },
     statePatch,
+    auraChoices: auraChoices && auraChoices.length > 0 ? auraChoices : undefined,
   };
 }
 
-/** Auto-repair any saved historical AI message that leaked raw Utaha/Reverie/state tags (including unclosed tags) into prose */
+/** Auto-repair any saved historical AI message that leaked raw structured/state tags (including unclosed tags) into prose */
 export function repairSaveMessagesIfNeeded(save: GameSave): { save: GameSave; changed: boolean } {
   let changed = false;
   const nextMessages = save.messages.map(m => {
     if (m.role !== 'assistant' || !m.rawText) return m;
     const hasLeak =
-      /<\/?(?:state_patch|current_event|progress|summary|tp|special_status|tl_patch|battle_trigger|battleTrigger|battle_start|trigger_battle|combat_trigger|options|action_options|choices|image_prompt|images|recorder_output|recorder_thinking|recorder_body|recorder_after_format|gametxt|recorder_done|utaha_drafting~?)\b/i.test(
+      /<\/?(?:state_patch|current_event|progress|summary|tp|special_status|tl_patch|battle_trigger|battleTrigger|battle_start|trigger_battle|combat_trigger|options|action_options|choices|image_prompt|images|recorder_output|recorder_thinking|recorder_body|recorder_after_format|gametxt|recorder_done|director_notes)\b/i.test(
         m.prose,
       ) ||
       /【在场女性NPC专属状态栏】|【文字自校】|\[[^\[\]\/\n]{1,24}\][^\n]*👤\s*当前行动[:：]/i.test(m.prose);
@@ -2385,12 +2456,25 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
   if (!patch) return state;
   const next: TrainerStateSnapshot = JSON.parse(JSON.stringify(state));
 
+  const prevTimeMatch = String(state.environment.time || '').match(/^(\d{1,2}):/);
   if (patch.region) next.environment.region = patch.region;
   if (patch.location) next.environment.location = patch.location;
   if (patch.date) next.environment.date = patch.date;
   if (patch.time) next.environment.time = patch.time;
   if (patch.weather) next.environment.weather = patch.weather;
+  if (typeof patch.schedule === 'string') {
+    next.environment.schedule = patch.schedule.trim() || undefined;
+  }
   next.environment = normalizeEnvironmentFields(next.environment);
+  // Auto-advance calendar date by +1 day when time crosses midnight (e.g. 22:30 -> 08:00) without explicit patch.date!
+  const nextTimeMatch = String(next.environment.time || '').match(/^(\d{1,2}):/);
+  if (!patch.date && prevTimeMatch && nextTimeMatch) {
+    const prevHr = parseInt(prevTimeMatch[1], 10);
+    const nextHr = parseInt(nextTimeMatch[1], 10);
+    if (prevHr >= 19 && nextHr <= 10) {
+      next.environment.date = advanceCalendarDate(next.environment.date, 1);
+    }
+  }
   if (typeof patch.moneyDelta === 'number') {
     next.trainer.money = Math.max(0, next.trainer.money + Math.round(patch.moneyDelta));
   }
@@ -2494,22 +2578,123 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
       .filter(Boolean)
       .join('\n');
 
+  const extractQuestLandmarkKey = (q: string): string => {
+    const m = q.match(/^([^·•:：\-—]{2,14})\s*[·•:：\-—]/);
+    return m ? m[1].trim() : '';
+  };
+  const matchesQuestRemoveQuery = (questItem: string, rmQuery: string): boolean => {
+    const qClean = questItem.replace(/[\s·•『』「」"']/g, '').toLowerCase();
+    const rClean = rmQuery.replace(/[\s·•『』「」"']/g, '').toLowerCase();
+    if (!rClean) return false;
+    return qClean.includes(rClean) || rClean.includes(qClean);
+  };
+
   if (patch.questMain) next.quests.main = patch.questMain;
+  if (patch.questSide !== undefined) {
+    next.quests.side = splitCleanItems(patch.questSide).slice(-8);
+  }
+  if (patch.questSideRemove) {
+    const rms = splitCleanItems(patch.questSideRemove);
+    next.quests.side = splitCleanItems(next.quests.side).filter(
+      q => !rms.some(rm => matchesQuestRemoveQuery(q, rm)),
+    );
+  }
   if (patch.questSideAdd) {
     const existing = splitCleanItems(next.quests.side);
     const additions = splitCleanItems(patch.questSideAdd);
     for (const item of additions) {
-      if (!existing.includes(item)) existing.push(item);
+      if (existing.includes(item)) continue;
+      // Auto-replace stale progress step at the exact same landmark prefix (e.g. "黑金炭坑深处 · ...")
+      const lm = extractQuestLandmarkKey(item);
+      if (lm) {
+        const sameLandmarkIdx = existing.findIndex(e => extractQuestLandmarkKey(e) === lm);
+        if (sameLandmarkIdx >= 0) {
+          existing[sameLandmarkIdx] = item;
+          continue;
+        }
+      }
+      existing.push(item);
     }
-    next.quests.side = existing.slice(-6);
+    next.quests.side = existing.slice(-8);
+  }
+  if (patch.questLegend !== undefined) {
+    next.quests.legend = splitCleanItems(patch.questLegend).slice(-8);
+  }
+  if (patch.questLegendRemove) {
+    const rms = splitCleanItems(patch.questLegendRemove);
+    next.quests.legend = splitCleanItems(next.quests.legend).filter(
+      q => !rms.some(rm => matchesQuestRemoveQuery(q, rm)),
+    );
   }
   if (patch.questLegendAdd) {
     const existing = splitCleanItems(next.quests.legend);
     const additions = splitCleanItems(patch.questLegendAdd);
     for (const item of additions) {
-      if (!existing.includes(item)) existing.push(item);
+      if (existing.includes(item)) continue;
+      const lm = extractQuestLandmarkKey(item);
+      if (lm) {
+        const sameLandmarkIdx = existing.findIndex(e => extractQuestLandmarkKey(e) === lm);
+        if (sameLandmarkIdx >= 0) {
+          existing[sameLandmarkIdx] = item;
+          continue;
+        }
+      }
+      existing.push(item);
     }
-    next.quests.legend = existing.slice(-6);
+    next.quests.legend = existing.slice(-8);
+  }
+
+  // Auto-retire fetch quests whose target relic/item is ALREADY inside `next.bag` (e.g. "取得传说遗物『大地石板』")
+  const ownedItemNames = new Set(
+    Object.entries(next.bag || {})
+      .filter(([, cnt]) => cnt > 0)
+      .map(([k]) => BAG_ITEM_CATALOG[k]?.nameCn || k),
+  );
+  if (ownedItemNames.size > 0) {
+    const isCompletedRelicQuest = (q: string): boolean => {
+      if (!/(?:取得|获取|夺取|寻回|收集|拿到)/.test(q)) return false;
+      const quoted = q.match(/[『「《]([^』」》]{2,12})[』」》]/);
+      if (quoted && ownedItemNames.has(quoted[1].trim())) return true;
+      return false;
+    };
+    next.quests.side = next.quests.side.filter(q => !isCompletedRelicQuest(q));
+    next.quests.legend = next.quests.legend.filter(q => !isCompletedRelicQuest(q));
+  }
+
+  // Sync Rival status updates if emitted
+  if (Array.isArray(patch.rivalsUpdate) && patch.rivalsUpdate.length > 0) {
+    const rivals = Array.isArray(next.rivals) ? [...next.rivals] : [];
+    for (const ru of patch.rivalsUpdate) {
+      if (!ru?.name?.trim()) continue;
+      const rName = ru.name.trim();
+      let entry = rivals.find(r => r.name === rName);
+      if (!entry) {
+        entry = {
+          id: `rival_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          name: rName,
+          title: ru.title || '宿命劲敌',
+          badgesCount: 0,
+          winsAgainstPlayer: 0,
+          lossesAgainstPlayer: 0,
+          knownTeam: [],
+        };
+        rivals.push(entry);
+      }
+      if (ru.title) entry.title = ru.title;
+      if (typeof ru.badgesCount === 'number') entry.badgesCount = Math.max(0, Math.min(16, Math.round(ru.badgesCount)));
+      if (ru.lastSeenLocation) entry.lastSeenLocation = ru.lastSeenLocation;
+      if (ru.statusNote) entry.statusNote = ru.statusNote;
+      if (Array.isArray(ru.teamSpecies) && ru.teamSpecies.length > 0) {
+        store.load();
+        entry.knownTeam = ru.teamSpecies
+          .map((s, idx, arr) => {
+            const sp = store.findSpecies(s);
+            return sp ? { speciesId: sp.id, nameCn: sp.nameCn, isAce: idx === arr.length - 1 } : null;
+          })
+          .filter((x): x is NonNullable<typeof x> => Boolean(x));
+      }
+    }
+    next.rivals = rivals;
   }
   if (patch.worldNearby) next.worldEvents.nearby = normalizeMultilineEvent(patch.worldNearby);
   if (patch.worldNews) next.worldEvents.regionNews = normalizeMultilineEvent(patch.worldNews);
@@ -2765,6 +2950,54 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
       if (typeof upd.isPartner === 'boolean') {
         mon.isPartner = upd.isPartner;
         if (upd.isPartner) mon.partnerTier = getPartnerTierByCommandLevel(cmdLvNow);
+      }
+      if (upd.bossKind === 'none' || upd.bossKind === 'alpha' || upd.bossKind === 'totem' || upd.bossKind === 'legendary') {
+        if (mon.bossKind !== upd.bossKind) {
+          mon.bossKind = upd.bossKind;
+          needRecalcHp = true;
+        }
+      }
+      if (typeof upd.expDelta === 'number' && Number.isFinite(upd.expDelta) && upd.expDelta > 0) {
+        mon.exp = (mon.exp || 0) + Math.round(upd.expDelta);
+        let threshold = Math.round(16 * mon.level + 0.6 * mon.level * mon.level);
+        while (mon.exp >= threshold && mon.level < 100) {
+          mon.exp -= threshold;
+          mon.level++;
+          needRecalcHp = true;
+          threshold = Math.round(16 * mon.level + 0.6 * mon.level * mon.level);
+        }
+        mon.nextLevelExp = threshold;
+      }
+      if (upd.ivsDelta && typeof upd.ivsDelta === 'object') {
+        mon.ivs = mon.ivs || { hp: 20, atk: 20, def: 20, spa: 20, spd: 20, spe: 20 };
+        for (const k of ['hp', 'atk', 'def', 'spa', 'spd', 'spe'] as const) {
+          const d = Number(upd.ivsDelta[k]);
+          if (Number.isFinite(d) && d !== 0) {
+            // Card training rule allows IVs to break past 31!
+            mon.ivs[k] = Math.max(0, Math.min(63, Math.round((mon.ivs[k] || 0) + d)));
+            needRecalcHp = true;
+          }
+        }
+      }
+      if (upd.evsDelta && typeof upd.evsDelta === 'object') {
+        mon.evs = mon.evs || { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+        const statKeys = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'] as const;
+        let totalEv = statKeys.reduce((s, k) => s + Math.max(0, mon.evs[k] || 0), 0);
+        for (const k of statKeys) {
+          const d = Math.round(Number(upd.evsDelta[k]) || 0);
+          if (!d) continue;
+          if (d > 0) {
+            const room = Math.max(0, Math.min(252 - (mon.evs[k] || 0), 510 - totalEv));
+            const add = Math.min(d, room);
+            mon.evs[k] = (mon.evs[k] || 0) + add;
+            totalEv += add;
+          } else {
+            const sub = Math.min(Math.abs(d), mon.evs[k] || 0);
+            mon.evs[k] = (mon.evs[k] || 0) - sub;
+            totalEv -= sub;
+          }
+          needRecalcHp = true;
+        }
       }
 
       if (needRecalcHp) {
@@ -3147,4 +3380,41 @@ export function refreshNearbyPokemonForFloor(
   if (proseHits.length === 0) return baseList;
   const filteredBase = baseList.filter(item => !seenIds.has(item.speciesId));
   return [...proseHits, ...filteredBase].slice(0, 6);
+}
+
+/**
+ * 0-Token Prose Key/Relic Item Reconciliation:
+ * When the Story LLM explicitly writes that the player received/picked up a canonical bracketed item
+ * (e.g. "将『探险套装』递给阿航" / "收下了『满金广播卡』") but forgot `itemsDelta` in `<state_patch>`,
+ * safely credit 1 copy into `state.bag` so narrative acquisitions never vanish!
+ */
+export function reconcileProseGrantedItemsIfMissed(
+  state: TrainerStateSnapshot,
+  prose: string,
+  patch?: StatePatchPayload,
+): string[] {
+  if (!prose || prose.length < 10) return [];
+  const patchedKeys = new Set(
+    Object.keys(patch?.itemsDelta || {}).map(k => normalizeBagItemKey(k)),
+  );
+  const acquireVerbRe =
+    /(?:递给|交给|塞进|收进|收入|放进|放入|拾起|捡起|获得|拿到|接过|收下|赠予|送给|打造出|锻造出)/;
+  const bracketRe = /[『「【]([^』」】\n]{2,14})[』」】]/g;
+  const addedNames: string[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = bracketRe.exec(prose)) !== null) {
+    const rawItemName = m[1].trim();
+    const normKey = normalizeBagItemKey(rawItemName);
+    const cat = BAG_ITEM_CATALOG[normKey];
+    if (!cat) continue;
+    // Only auto-reconcile distinct non-generic items (key devices, stones, plates, modules, high-tier items) that player doesn't already own
+    if (cat.category === 'ball' || cat.category === 'medicine' || cat.category === 'status') continue;
+    if (patchedKeys.has(normKey) || (state.bag[normKey] || 0) > 0) continue;
+    const win = prose.slice(Math.max(0, m.index - 24), Math.min(prose.length, m.index + m[0].length + 24));
+    if (!acquireVerbRe.test(win) || /(?:尚未|还没|未能|没有|失去|交出)/.test(win)) continue;
+    state.bag[normKey] = (state.bag[normKey] || 0) + 1;
+    patchedKeys.add(normKey);
+    addedNames.push(cat.nameCn);
+  }
+  return addedNames;
 }

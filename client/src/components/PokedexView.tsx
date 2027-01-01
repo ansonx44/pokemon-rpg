@@ -20,6 +20,7 @@ import type { PokedexSpecies } from '@shared/types';
 import { api } from '../api';
 import { useAppStore } from '../store';
 import { PokemonSprite } from './PokemonSprite';
+import { SpriteFramingModal } from './SpriteFramingModal';
 import {
   AbilitiesEncyclopediaTab,
   ItemsEncyclopediaTab,
@@ -85,6 +86,7 @@ export const PokedexView: React.FC = () => {
   const [moveFilterTab, setMoveFilterTab] = useState<'all' | 'levelup' | 'tm' | 'tutor' | 'egg' | 'event'>('all');
   const [moveSearch, setMoveSearch] = useState('');
   const [inspectedMove, setInspectedMove] = useState<any | null>(null);
+  const [framingModalOpen, setFramingModalOpen] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   // Cheat Add-to-party form state
@@ -630,6 +632,18 @@ export const PokedexView: React.FC = () => {
                 >
                   <Volume2 size={13} /> {playingCry ? '播放叫声中…' : '🔊 播放叫声'}
                 </button>
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '3px 10px', fontSize: 11, width: '100%' }}
+                  title="单独微调该宝可梦在固定头像框内的放大倍率与居中偏移"
+                  onClick={e => {
+                    e.stopPropagation();
+                    setFramingModalOpen(true);
+                  }}
+                >
+                  🔍 调整显示范围
+                </button>
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -1093,6 +1107,15 @@ export const PokedexView: React.FC = () => {
             })()}
           </div>
         </div>
+      )}
+      {framingModalOpen && selected && (
+        <SpriteFramingModal
+          speciesId={selected.id}
+          speciesNum={selected.num}
+          nameCn={selected.nameCn}
+          shiny={detailShiny}
+          onClose={() => setFramingModalOpen(false)}
+        />
       )}
     </div>
   );

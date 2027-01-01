@@ -262,6 +262,59 @@ export function polishStoryProse(rawProse: string, opts?: ProsePolishOptions): P
 
 const DAY_PREFIX_RE = /(?:旅途\s*)?第\s*[0-9一二三四五六七八九十百两]+\s*天|Day\s*\d+|\d{1,2}\s*月\s*\d{1,2}\s*日/giu;
 
+const MONTH_DAYS = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+
+function parseChineseInt(raw: string): number {
+  const s = raw.trim();
+  if (/^\d+$/.test(s)) return parseInt(s, 10);
+  const map: Record<string, number> = { 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10 };
+  if (map[s]) return map[s];
+  if (s.startsWith('十') && s.length === 2 && map[s[1]]) return 10 + map[s[1]];
+  if (s.endsWith('十') && s.length === 2 && map[s[0]]) return map[s[0]] * 10;
+  if (s.length === 3 && s[1] === '十' && map[s[0]] && map[s[2]]) return map[s[0]] * 10 + map[s[2]];
+  return 1;
+}
+
+/** Advance a calendar `M月D日` date by `daysDelta` days (non-leap standard year, starting default 4月1日) */
+export function advanceCalendarDate(baseDate: string, daysDelta: number): string {
+  const norm = toCalendarMonthDay(baseDate || '4月1日');
+  const m = norm.match(/^(\d{1,2})月(\d{1,2})日$/);
+  let month = m ? Math.max(1, Math.min(12, parseInt(m[1], 10))) : 4;
+  let day = m ? Math.max(1, parseInt(m[2], 10)) : 1;
+  let rem = Math.max(0, Math.round(daysDelta));
+  while (rem > 0) {
+    const maxD = MONTH_DAYS[month - 1] || 30;
+    if (day + rem <= maxD) {
+      day += rem;
+      rem = 0;
+    } else {
+      rem -= maxD - day + 1;
+      day = 1;
+      month = month >= 12 ? 1 : month + 1;
+    }
+  }
+  return `${month}月${day}日`;
+}
+
+/** Convert legacy `旅途第 N 天` / `第 N 天` / `Day N` into real calendar dates (`4月1日` = Day 1) */
+export function toCalendarMonthDay(rawDate?: string): string {
+  const s = String(rawDate || '').trim();
+  if (!s) return '4月1日';
+  const calMatch = s.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*日/);
+  if (calMatch) {
+    const m = Math.max(1, Math.min(12, parseInt(calMatch[1], 10)));
+    const maxD = MONTH_DAYS[m - 1] || 31;
+    const d = Math.max(1, Math.min(maxD, parseInt(calMatch[2], 10)));
+    return `${m}月${d}日`;
+  }
+  const dayMatch = s.match(/(?:旅途\s*)?第\s*([0-9一二三四五六七八九十百两]+)\s*天/u) || s.match(/Day\s*(\d+)/i);
+  if (dayMatch) {
+    const dayNum = Math.max(1, parseChineseInt(dayMatch[1]));
+    return advanceCalendarDate('4月1日', dayNum - 1);
+  }
+  return s;
+}
+
 /**
  * Normalizes environment date/time and region/location fields so redundant prefixes
  * like "旅途第 1 天 旅途第 2 天 12:15" or "神奥地区 · 神奥地区 · 百代市" never occur.
@@ -315,6 +368,11 @@ export function normalizeEnvironmentFields<
       .slice(date.length)
       .replace(/^[\s·•\-—,/，、]+/, '')
       .trim();
+  }
+
+  // 5. Upgrade legacy "旅途第 N 天" / "Day N" into authentic calendar dates ("4月N日")
+  if (date) {
+    date = toCalendarMonthDay(date);
   }
 
   return {

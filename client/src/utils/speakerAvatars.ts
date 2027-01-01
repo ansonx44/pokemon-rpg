@@ -1,4 +1,5 @@
 import type { DiyCharacterEntry, GameSave, PokemonInstance, UserPersonaProfile } from '@shared/types';
+import { NPC_PORTRAIT_ALIASES, NPC_PORTRAIT_FILES, resolveCanonNpcPortraitUrls } from '@shared/npc-portraits-map';
 import { SPECIES_CN_TO_BASIC } from '@shared/species-types-map';
 
 export interface ResolvedSpeakerAvatar {
@@ -12,6 +13,9 @@ export interface ResolvedSpeakerAvatar {
   shiny?: boolean;
   // For kind === 'trainer_sprite' | 'custom_image'
   imageUrl?: string;
+  fallbackUrls?: string[];
+  /** True when imageUrl is a full/half-body anime character illustration that should auto-crop onto the head */
+  isTallPortrait?: boolean;
   /** Whether this avatar came from user's uploaded custom_avatars library */
   isUserUploaded?: boolean;
   // Fallback initials
@@ -524,19 +528,55 @@ export function buildSpeakerRegistry(
     byName.set(clean, avatar);
   };
 
-  // 1. Official Pokémon NPCs (baseline)
+  // 1a. All 462 High-Res Anime Character Portraits across all regions (auto-cropped to head/bust!)
+  for (const canonicalName of Object.keys(NPC_PORTRAIT_FILES)) {
+    const urls = resolveCanonNpcPortraitUrls(canonicalName);
+    if (!urls) continue;
+    register(canonicalName, {
+      kind: 'custom_image',
+      name: canonicalName,
+      roleTag: '登场人物',
+      accentColor: hashColor(canonicalName),
+      imageUrl: urls[0],
+      fallbackUrls: urls.slice(1),
+      isTallPortrait: true,
+      monogram: pickMonogram(canonicalName),
+    });
+  }
+  for (const [alias, canonical] of Object.entries(NPC_PORTRAIT_ALIASES)) {
+    const targetAv = byName.get(canonical);
+    if (targetAv) {
+      register(alias, { ...targetAv, name: alias });
+    }
+  }
+
+  // 1b. Official Pokémon NPC metadata (enriches roleTag & accentColor; keeps high-res anime portrait first and Showdown sprite as offline fallback!)
   for (const npc of OFFICIAL_NPC_LIST) {
     const primaryName = npc.aliases[0];
-    const avatar: ResolvedSpeakerAvatar = {
-      kind: 'trainer_sprite',
-      name: primaryName,
-      roleTag: npc.title,
-      accentColor: npc.color || hashColor(primaryName),
-      imageUrl: `${SHOWDOWN_TRAINER_BASE}/${npc.slug}.png`,
-      monogram: pickMonogram(primaryName),
-    };
+    const showdownUrl = `${SHOWDOWN_TRAINER_BASE}/${npc.slug}.png`;
+    const portraitUrls =
+      npc.aliases.map(a => resolveCanonNpcPortraitUrls(a)).find((u): u is [string, string] => Boolean(u)) || null;
+    const avatar: ResolvedSpeakerAvatar = portraitUrls
+      ? {
+          kind: 'custom_image',
+          name: primaryName,
+          roleTag: npc.title,
+          accentColor: npc.color || hashColor(primaryName),
+          imageUrl: portraitUrls[0],
+          fallbackUrls: [...portraitUrls.slice(1), showdownUrl],
+          isTallPortrait: true,
+          monogram: pickMonogram(primaryName),
+        }
+      : {
+          kind: 'trainer_sprite',
+          name: primaryName,
+          roleTag: npc.title,
+          accentColor: npc.color || hashColor(primaryName),
+          imageUrl: showdownUrl,
+          monogram: pickMonogram(primaryName),
+        };
     for (const alias of npc.aliases) {
-      register(alias, { ...avatar, name: alias });
+      register(alias, { ...avatar, name: alias }, true);
     }
   }
 
@@ -644,13 +684,27 @@ export function buildSpeakerRegistry(
           roleTag: existing.roleTag ? `${existing.roleTag} · ${affTag}` : affTag,
         });
       } else {
-        register(clean, {
-          kind: 'monogram',
-          name: clean,
-          roleTag: rel?.note?.trim() ? rel.note.trim().slice(0, 14) : affTag,
-          accentColor: hashColor(clean),
-          monogram: pickMonogram(clean),
-        });
+        const dynUrls = resolveCanonNpcPortraitUrls(clean);
+        if (dynUrls) {
+          register(clean, {
+            kind: 'custom_image',
+            name: clean,
+            roleTag: rel?.note?.trim() ? rel.note.trim().slice(0, 14) : affTag,
+            accentColor: hashColor(clean),
+            imageUrl: dynUrls[0],
+            fallbackUrls: dynUrls.slice(1),
+            isTallPortrait: true,
+            monogram: pickMonogram(clean),
+          });
+        } else {
+          register(clean, {
+            kind: 'monogram',
+            name: clean,
+            roleTag: rel?.note?.trim() ? rel.note.trim().slice(0, 14) : affTag,
+            accentColor: hashColor(clean),
+            monogram: pickMonogram(clean),
+          });
+        }
       }
     }
 

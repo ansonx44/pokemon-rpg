@@ -97,8 +97,8 @@ function parseSpecialStatusText(raw: string): ParsedCharacterStatus[] {
   });
 }
 
-/** Theme-integrated Female NPC Special Status Card (inspired by Utaha 1029 multi-tab status HUD) */
-export const UtahaSpecialStatusCard: React.FC<{ content: string }> = ({ content }) => {
+/** Theme-integrated Female NPC Special Status Card */
+export const StorySpecialStatusCard: React.FC<{ content: string }> = ({ content }) => {
   const chars = useMemo(() => parseSpecialStatusText(content), [content]);
   const [open, setOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
@@ -108,14 +108,14 @@ export const UtahaSpecialStatusCard: React.FC<{ content: string }> = ({ content 
   const cur = chars[Math.min(activeIdx, chars.length - 1)];
 
   return (
-    <div className="utaha-widget utaha-status-card">
-      <div className="utaha-status-header" onClick={() => setOpen(v => !v)}>
+    <div className="story-hud-widget story-hud-status-card">
+      <div className="story-hud-status-header" onClick={() => setOpen(v => !v)}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
-          <Heart size={14} className="utaha-heart-icon" />
+          <Heart size={14} className="story-hud-heart-icon" />
           <strong>在场角色专属状态栏</strong>
-          <span className="utaha-count-pill">{chars.map(c => c.name).join(' · ')}</span>
+          <span className="story-hud-count-pill">{chars.map(c => c.name).join(' · ')}</span>
         </div>
-        <button type="button" className="utaha-mini-toggle">
+        <button type="button" className="story-hud-mini-toggle">
           {open ? (
             <>收起 <ChevronUp size={13} /></>
           ) : (
@@ -125,14 +125,14 @@ export const UtahaSpecialStatusCard: React.FC<{ content: string }> = ({ content 
       </div>
 
       {open && (
-        <div className="utaha-status-body">
+        <div className="story-hud-status-body">
           {chars.length > 1 && (
-            <div className="utaha-char-tabs">
+            <div className="story-hud-char-tabs">
               {chars.map((c, idx) => (
                 <button
                   key={c.name + idx}
                   type="button"
-                  className={`utaha-char-tab ${idx === activeIdx ? 'active' : ''}`}
+                  className={`story-hud-char-tab ${idx === activeIdx ? 'active' : ''}`}
                   onClick={() => setActiveIdx(idx)}
                 >
                   {c.name}
@@ -142,48 +142,48 @@ export const UtahaSpecialStatusCard: React.FC<{ content: string }> = ({ content 
           )}
 
           {cur.headerNote && (
-            <div className="utaha-char-subtitle">{cur.headerNote}</div>
+            <div className="story-hud-char-subtitle">{cur.headerNote}</div>
           )}
 
           {cur.rawFallback ? (
             <div style={{ whiteSpace: 'pre-wrap', fontSize: 12.5, lineHeight: 1.7 }}>{cur.rawFallback}</div>
           ) : (
             <>
-              <div className="utaha-field-grid">
+              <div className="story-hud-field-grid">
                 {cur.publicFields.map((f, idx) => {
                   const isWide = f.label.includes('内心想法') || f.label.includes('当前服装') || f.value.length > 42;
                   return (
                     <div
                       key={f.label + idx}
-                      className={`utaha-field-item ${isWide ? 'wide' : ''} ${f.label.includes('内心想法') ? 'thought-highlight' : ''}`}
+                      className={`story-hud-field-item ${isWide ? 'wide' : ''} ${f.label.includes('内心想法') ? 'thought-highlight' : ''}`}
                     >
-                      <div className="utaha-field-label">
+                      <div className="story-hud-field-label">
                         <span>{f.icon}</span> {f.label}
                       </div>
-                      <div className="utaha-field-val">{f.value}</div>
+                      <div className="story-hud-field-val">{f.value}</div>
                     </div>
                   );
                 })}
               </div>
 
               {cur.intimateFields.length > 0 && (
-                <div className="utaha-intimate-section">
+                <div className="story-hud-intimate-section">
                   <button
                     type="button"
-                    className="utaha-intimate-toggle"
+                    className="story-hud-intimate-toggle"
                     onClick={() => setShowIntimate(v => !v)}
                   >
                     {showIntimate ? <EyeOff size={12} /> : <Eye size={12} />}
                     {showIntimate ? '收起私密状态详情' : `展开私密状态详情 (${cur.intimateFields.length} 项)`}
                   </button>
                   {showIntimate && (
-                    <div className="utaha-field-grid" style={{ marginTop: 8 }}>
+                    <div className="story-hud-field-grid" style={{ marginTop: 8 }}>
                       {cur.intimateFields.map((f, idx) => (
-                        <div key={f.label + idx} className={`utaha-field-item ${f.value.length > 36 ? 'wide' : ''}`}>
-                          <div className="utaha-field-label">
+                        <div key={f.label + idx} className={`story-hud-field-item ${f.value.length > 36 ? 'wide' : ''}`}>
+                          <div className="story-hud-field-label">
                             <span>{f.icon}</span> {f.label}
                           </div>
-                          <div className="utaha-field-val">{f.value}</div>
+                          <div className="story-hud-field-val">{f.value}</div>
                         </div>
                       ))}
                     </div>
@@ -198,8 +198,8 @@ export const UtahaSpecialStatusCard: React.FC<{ content: string }> = ({ content 
   );
 };
 
-/** Theme-integrated Event & Progress Log Card (inspired by Utaha 1029 Event/Progress drawer) */
-export const UtahaEventProgressCard: React.FC<{ currentEvent?: string; progressSummary?: string }> = ({
+/** Theme-integrated Event & Progress Log Card */
+export const StoryEventProgressCard: React.FC<{ currentEvent?: string; progressSummary?: string }> = ({
   currentEvent,
   progressSummary,
 }) => {
@@ -207,8 +207,8 @@ export const UtahaEventProgressCard: React.FC<{ currentEvent?: string; progressS
   if (!currentEvent && !progressSummary) return null;
 
   return (
-    <div className="utaha-widget utaha-event-wrap">
-      <button type="button" className="utaha-event-trigger" onClick={() => setOpen(v => !v)}>
+    <div className="story-hud-widget story-hud-event-wrap">
+      <button type="button" className="story-hud-event-trigger" onClick={() => setOpen(v => !v)}>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
           <Star size={13} />
           <span>事件指引 &amp; 场记存档 Log</span>
@@ -217,21 +217,21 @@ export const UtahaEventProgressCard: React.FC<{ currentEvent?: string; progressS
       </button>
 
       {open && (
-        <div className="utaha-event-drawer">
+        <div className="story-hud-event-drawer">
           {currentEvent && (
-            <div className="utaha-event-box quest">
-              <div className="utaha-event-box-title">
+            <div className="story-hud-event-box quest">
+              <div className="story-hud-event-box-title">
                 <Sparkles size={12} /> 当前任务指引
               </div>
-              <div className="utaha-event-box-body">{currentEvent}</div>
+              <div className="story-hud-event-box-body">{currentEvent}</div>
             </div>
           )}
           {progressSummary && (
-            <div className="utaha-event-box log">
-              <div className="utaha-event-box-title">
+            <div className="story-hud-event-box log">
+              <div className="story-hud-event-box-title">
                 <BookOpen size={12} /> 场记存档 Log
               </div>
-              <div className="utaha-event-box-body">{progressSummary}</div>
+              <div className="story-hud-event-box-body">{progressSummary}</div>
             </div>
           )}
         </div>
@@ -241,7 +241,7 @@ export const UtahaEventProgressCard: React.FC<{ currentEvent?: string; progressS
 };
 
 /** Theme-integrated Proofread / Self-Review collapsible pill */
-export const UtahaProofreadCard: React.FC<{
+export const StoryProofreadCard: React.FC<{
   report?: string;
   appliedPatches?: { old: string; next: string }[];
 }> = ({ report, appliedPatches }) => {
@@ -250,14 +250,14 @@ export const UtahaProofreadCard: React.FC<{
   const count = appliedPatches?.length || 0;
 
   return (
-    <div className="utaha-proofread-wrap">
-      <button type="button" className="utaha-proofread-btn" onClick={() => setOpen(v => !v)}>
+    <div className="story-hud-proofread-wrap">
+      <button type="button" className="story-hud-proofread-btn" onClick={() => setOpen(v => !v)}>
         <CheckCircle2 size={12} />
         <span>尾段文字自校 · {count > 0 ? `已静默精修 ${count} 处` : '复核通过'}</span>
         {open ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
       </button>
       {open && (
-        <div className="utaha-proofread-body">
+        <div className="story-hud-proofread-body">
           {appliedPatches && appliedPatches.length > 0 && (
             <div style={{ marginBottom: 6 }}>
               {appliedPatches.map((p, i) => (
@@ -278,7 +278,7 @@ export const UtahaProofreadCard: React.FC<{
 const OPTION_ACCENTS = ['#f59e0b', '#38bdf8', '#f472b6', '#a78bfa', '#34d399', '#fb7185'];
 
 /** Preset <options> / <action_options> / <choices> interactive quick-action bar */
-export const UtahaOptionsCard: React.FC<{
+export const StoryOptionsCard: React.FC<{
   options: StoryActionOption[];
   defaultOpen?: boolean;
   disabled?: boolean;
@@ -289,12 +289,12 @@ export const UtahaOptionsCard: React.FC<{
   if (!options || options.length === 0) return null;
 
   return (
-    <div className="utaha-widget utaha-options-card">
-      <div className="utaha-options-header" onClick={() => setOpen(v => !v)}>
+    <div className="story-hud-widget story-hud-options-card">
+      <div className="story-hud-options-header" onClick={() => setOpen(v => !v)}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
           <Compass size={14} color="var(--accent)" />
           <span style={{ fontWeight: 900, fontSize: 12.5 }}>⏩ 预设行动选项</span>
-          <span className="utaha-count-pill">{options.length} 条 · 点击填入或一键发送</span>
+          <span className="story-hud-count-pill">{options.length} 条 · 点击填入或一键发送</span>
         </div>
         <button type="button" className="btn" style={{ padding: '2px 7px', fontSize: 11 }}>
           {open ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
@@ -302,29 +302,29 @@ export const UtahaOptionsCard: React.FC<{
       </div>
 
       {open && (
-        <div className="utaha-options-list">
+        <div className="story-hud-options-list">
           {options.map((opt, idx) => {
             const dotColor = OPTION_ACCENTS[idx % OPTION_ACCENTS.length];
             return (
-              <div key={`${opt.index}_${idx}`} className="utaha-option-row">
+              <div key={`${opt.index}_${idx}`} className="story-hud-option-row">
                 <button
                   type="button"
-                  className="utaha-option-main"
+                  className="story-hud-option-main"
                   disabled={disabled}
                   title="点击填入下方输入框（可先修改再发送）"
                   onClick={() => onFill(opt.text)}
                 >
-                  <span className="utaha-option-badge" style={{ borderColor: dotColor, color: dotColor }}>
+                  <span className="story-hud-option-badge" style={{ borderColor: dotColor, color: dotColor }}>
                     {opt.label}
                   </span>
-                  <span className="utaha-option-text">{opt.text}</span>
-                  <span className="utaha-option-hint">
+                  <span className="story-hud-option-text">{opt.text}</span>
+                  <span className="story-hud-option-hint">
                     <CornerDownLeft size={11} /> 填入
                   </span>
                 </button>
                 <button
                   type="button"
-                  className="btn btn-primary utaha-option-send"
+                  className="btn btn-primary story-hud-option-send"
                   disabled={disabled}
                   title="直接发送这条选项推进剧情"
                   onClick={() => onSend(opt.text)}

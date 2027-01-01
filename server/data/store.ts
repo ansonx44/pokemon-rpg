@@ -10,20 +10,24 @@ import type {
   CustomUiConfig,
   CustomUiSavedSlot,
   GameSave,
+  HudLayoutPrefs,
   JudgeAiConfig,
   MemoryRecallMode,
+  NarrativeStyleConfig,
   PokedexAbility,
   PokedexItem,
   PokedexMove,
   PokedexSpecies,
   PokemonSpriteStyle,
+  PresetUserOverride,
+  SpriteFramingOverride,
   StoryIllustrationConfig,
   StoryReadingPrefs,
   SummaryAiConfig,
+  TmRuleMode,
   UiTheme,
   UiThemeMode,
   UserPersonaProfile,
-  UtahaPresetConfig,
 } from '../../shared/types';
 import {
   normalizeSpriteScale,
@@ -32,16 +36,16 @@ import {
 } from '../../shared/ui-themes';
 import { diyRegistry } from './diy-registry';
 import {
-  BUILTIN_CHATU8_CONTEXT_PRESETS,
   BUILTIN_NAI_STYLE_PRESETS,
+  BUILTIN_SCENE_DIRECTOR_PRESETS,
   DEFAULT_AI_CONFIG,
   DEFAULT_AI_PROFILES,
-  DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG,
-  DEFAULT_CHATU8_TOOL_CALL_CONFIG,
   DEFAULT_ILLUSTRATION_CONFIG,
   DEFAULT_JUDGE_AI_CONFIG,
+  DEFAULT_NARRATIVE_STYLE,
+  DEFAULT_SCENE_TAIL_MESSAGES_CONFIG,
+  DEFAULT_SCENE_TOOL_CHANNEL_CONFIG,
   DEFAULT_SUMMARY_AI_CONFIG,
-  DEFAULT_UTAHA_PRESET,
   isAiProviderConfigured,
 } from '../../shared/constants';
 
@@ -129,6 +133,10 @@ export interface AppConfig {
   themeMode: UiThemeMode;
   spriteStyle: PokemonSpriteStyle;
   spriteScale: number;
+  spriteFramingOverrides?: Record<string, SpriteFramingOverride>;
+  hudLayoutPrefs?: HudLayoutPrefs;
+  tmRuleMode?: TmRuleMode;
+  presetUserOverrides?: Record<string, PresetUserOverride>;
   storyFontSize: number;
   bgmPlayerEnabled: boolean;
   language: AppLanguage;
@@ -148,13 +156,7 @@ export interface AppConfig {
   illustration: StoryIllustrationConfig;
   defaultUserPersona: string;
   activePresetId: string;
-  utaha: UtahaPresetConfig;
-}
-
-export interface UtahaCuratedFile {
-  source: string;
-  defaultParams: Record<string, unknown>;
-  modules: Record<string, string>;
+  narrativeStyle: NarrativeStyleConfig;
 }
 
 function readJson<T>(filePath: string, fallback: T): T {
@@ -192,7 +194,6 @@ class DataStore {
   factions: WorldFaction[] = [];
   worldbookEntries: WorldbookEntry[] = [];
   cardDescription = '';
-  utahaCurated: UtahaCuratedFile = { source: '', defaultParams: {}, modules: {} };
 
   loaded = false;
 
@@ -200,7 +201,6 @@ class DataStore {
     if (this.loaded) return;
     const pokeDir = path.join(DATA_DIR, 'pokedex');
     const worldDir = path.join(DATA_DIR, 'world');
-    const presetDir = path.join(DATA_DIR, 'presets');
 
     this.speciesList = readJson<PokedexSpecies[]>(path.join(pokeDir, 'species.json'), []);
     for (const sp of this.speciesList) {
@@ -262,11 +262,6 @@ class DataStore {
     );
     this.cardDescription = wb.description;
     this.worldbookEntries = wb.entries;
-
-    this.utahaCurated = readJson<UtahaCuratedFile>(
-      path.join(presetDir, 'utaha_1029_curated.json'),
-      { source: '', defaultParams: {}, modules: {} },
-    );
 
     this.loaded = true;
     console.log(
@@ -475,24 +470,32 @@ class DataStore {
         : BUILTIN_NAI_STYLE_PRESETS.map(s => ({ ...s }));
     const mergedContextPresets =
       Array.isArray(rawIll.contextPresets) && rawIll.contextPresets.length > 0
-        ? rawIll.contextPresets
-        : BUILTIN_CHATU8_CONTEXT_PRESETS.map(p => ({ ...p, entries: p.entries.map(e => ({ ...e })) }));
+        ? rawIll.contextPresets.map(p =>
+            p.id === 'chatu8_light_json'
+              ? { ...BUILTIN_SCENE_DIRECTOR_PRESETS[1] }
+              : p.id === 'pokemon_director_standard' && p.isBuiltin
+                ? { ...BUILTIN_SCENE_DIRECTOR_PRESETS[0] }
+                : p,
+          )
+        : BUILTIN_SCENE_DIRECTOR_PRESETS.map(p => ({ ...p, entries: p.entries.map(e => ({ ...e })) }));
     const mergedToolCallConfig = {
-      ...DEFAULT_CHATU8_TOOL_CALL_CONFIG,
+      ...DEFAULT_SCENE_TOOL_CHANNEL_CONFIG,
       ...(rawIll.toolCallConfig || {}),
       fields:
         Array.isArray(rawIll.toolCallConfig?.fields) && rawIll.toolCallConfig.fields.length > 0
           ? rawIll.toolCallConfig.fields
-          : DEFAULT_CHATU8_TOOL_CALL_CONFIG.fields.map(f => ({ ...f })),
+          : DEFAULT_SCENE_TOOL_CHANNEL_CONFIG.fields.map(f => ({ ...f })),
     };
     const mergedTailMessagesConfig = {
-      ...DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG,
+      ...DEFAULT_SCENE_TAIL_MESSAGES_CONFIG,
       ...(rawIll.tailMessagesConfig || {}),
       messages:
         Array.isArray(rawIll.tailMessagesConfig?.messages) && rawIll.tailMessagesConfig.messages.length > 0
           ? rawIll.tailMessagesConfig.messages
-          : DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG.messages.map(m => ({ ...m })),
+          : DEFAULT_SCENE_TAIL_MESSAGES_CONFIG.messages.map(m => ({ ...m })),
     };
+    const normalizedContextId =
+      rawIll.activeContextPresetId === 'chatu8_light_json' ? 'scene_light_json' : rawIll.activeContextPresetId;
     const illustration: StoryIllustrationConfig = {
       ...DEFAULT_ILLUSTRATION_CONFIG,
       ...rawIll,
@@ -505,8 +508,8 @@ class DataStore {
           : mergedStyles[0]?.id || DEFAULT_ILLUSTRATION_CONFIG.activeStyleId,
       contextPresets: mergedContextPresets,
       activeContextPresetId:
-        rawIll.activeContextPresetId && mergedContextPresets.some(p => p.id === rawIll.activeContextPresetId)
-          ? rawIll.activeContextPresetId
+        normalizedContextId && mergedContextPresets.some(p => p.id === normalizedContextId)
+          ? normalizedContextId
           : mergedContextPresets[0]?.id || DEFAULT_ILLUSTRATION_CONFIG.activeContextPresetId,
     };
     return {
@@ -514,6 +517,27 @@ class DataStore {
       themeMode: appearance.themeMode,
       spriteStyle: appearance.spriteStyle,
       spriteScale: normalizeSpriteScale(raw.spriteScale),
+      spriteFramingOverrides:
+        raw.spriteFramingOverrides && typeof raw.spriteFramingOverrides === 'object'
+          ? raw.spriteFramingOverrides
+          : {},
+      hudLayoutPrefs:
+        raw.hudLayoutPrefs && typeof raw.hudLayoutPrefs === 'object'
+          ? raw.hudLayoutPrefs
+          : {
+              activeSideTab: 'party',
+              sidePanelCollapsed: false,
+              nearbyRadarCollapsed: false,
+              relationsSortBy: 'affinity_desc',
+            },
+      tmRuleMode:
+        raw.tmRuleMode === 'infinite' || raw.tmRuleMode === 'consumable' || raw.tmRuleMode === 'dual_track'
+          ? raw.tmRuleMode
+          : 'dual_track',
+      presetUserOverrides:
+        raw.presetUserOverrides && typeof raw.presetUserOverrides === 'object'
+          ? raw.presetUserOverrides
+          : {},
       storyFontSize: normalizeStoryFontSize(raw.storyFontSize),
       bgmPlayerEnabled: raw.bgmPlayerEnabled !== false,
       language: raw.language === 'zh-TW' ? 'zh-TW' : 'zh-CN',
@@ -548,8 +572,11 @@ class DataStore {
       },
       illustration,
       defaultUserPersona: raw.defaultUserPersona || '',
-      activePresetId: raw.activePresetId || 'utaha_pokemon_v2',
-      utaha: { ...DEFAULT_UTAHA_PRESET, ...(raw.utaha || {}) },
+      activePresetId:
+        !raw.activePresetId || raw.activePresetId === 'utaha_pokemon_v2'
+          ? 'pokemon_chronicle_v1'
+          : raw.activePresetId,
+      narrativeStyle: { ...DEFAULT_NARRATIVE_STYLE, ...(raw.narrativeStyle || (raw as Record<string, any>).utaha || {}) },
     };
   }
 
@@ -631,6 +658,21 @@ class DataStore {
       themeMode: appearance.themeMode,
       spriteStyle: appearance.spriteStyle,
       spriteScale: normalizeSpriteScale(next.spriteScale ?? cur.spriteScale),
+      spriteFramingOverrides:
+        next.spriteFramingOverrides !== undefined
+          ? next.spriteFramingOverrides
+          : cur.spriteFramingOverrides || {},
+      hudLayoutPrefs: next.hudLayoutPrefs
+        ? { ...(cur.hudLayoutPrefs || {}), ...next.hudLayoutPrefs }
+        : cur.hudLayoutPrefs || {},
+      tmRuleMode:
+        next.tmRuleMode === 'infinite' || next.tmRuleMode === 'consumable' || next.tmRuleMode === 'dual_track'
+          ? next.tmRuleMode
+          : cur.tmRuleMode || 'dual_track',
+      presetUserOverrides:
+        next.presetUserOverrides !== undefined
+          ? next.presetUserOverrides
+          : cur.presetUserOverrides || {},
       storyFontSize: normalizeStoryFontSize(next.storyFontSize ?? cur.storyFontSize),
       bgmPlayerEnabled: next.bgmPlayerEnabled !== undefined ? Boolean(next.bgmPlayerEnabled) : cur.bgmPlayerEnabled,
       language:
@@ -669,8 +711,11 @@ class DataStore {
       },
       illustration: nextIllRaw,
       defaultUserPersona: next.defaultUserPersona ?? cur.defaultUserPersona,
-      activePresetId: next.activePresetId || cur.activePresetId || 'utaha_pokemon_v2',
-      utaha: { ...cur.utaha, ...(next.utaha || {}) },
+      activePresetId:
+        next.activePresetId === 'utaha_pokemon_v2'
+          ? 'pokemon_chronicle_v1'
+          : next.activePresetId || cur.activePresetId || 'pokemon_chronicle_v1',
+      narrativeStyle: { ...cur.narrativeStyle, ...(next.narrativeStyle || {}) },
     };
     fs.writeFileSync(CONFIG_PATH, JSON.stringify(merged, null, 2), 'utf-8');
     return merged;

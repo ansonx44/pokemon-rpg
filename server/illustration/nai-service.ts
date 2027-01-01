@@ -4,26 +4,26 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import type {
   AiProviderConfig,
-  Chatu8ContextPreset,
-  Chatu8PresetEntry,
-  Chatu8TailMessagesConfig,
-  Chatu8ToolCallConfig,
   GameSave,
   NaiCharacterPromptSlot,
   NaiModelId,
   NaiStylePreset,
   ParsedStoryMessage,
+  SceneDirectorEntry,
+  SceneDirectorPreset,
+  SceneTailMessagesConfig,
+  SceneToolChannelConfig,
   StoryIllustrationConfig,
   StoryIllustrationItem,
 } from '../../shared/types';
 import {
-  BUILTIN_CHATU8_CONTEXT_PRESETS,
   BUILTIN_NAI_STYLE_PRESETS,
+  BUILTIN_SCENE_DIRECTOR_PRESETS,
   DEFAULT_AI_PROFILES,
-  DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG,
-  DEFAULT_CHATU8_TOOL_CALL_CONFIG,
   DEFAULT_ILLUSTRATION_CONFIG,
   DEFAULT_MAIN_LLM_ILLUSTRATION_INSTRUCTION,
+  DEFAULT_SCENE_TAIL_MESSAGES_CONFIG,
+  DEFAULT_SCENE_TOOL_CHANNEL_CONFIG,
 } from '../../shared/constants';
 import { ILLUSTRATIONS_DIR, store, type AppConfig } from '../data/store';
 import { diyRegistry } from '../data/diy-registry';
@@ -103,28 +103,11 @@ export function extractPngFromNovelAiResponse(buf: Buffer): Buffer {
 }
 
 /**
- * Clean Chatu8 jailbreak anti-filter prefixes (e.g. `sāfe&1girl` -> `1girl`) and
- * unmapped `${"name":"xxx",...}$` call macros before sending tags to NovelAI.
+ * Normalize raw English Danbooru tags and remove accidental Chinese meta-commentary notes before sending to NovelAI.
  */
-export function stripChatu8TagObfuscation(raw: string): string {
+export function cleanScenePromptTags(raw: string): string {
   let out = String(raw || '').trim();
   if (!out) return '';
-  // Remove sāfe& / safe& prefixes used by Chatu8 jailbreak presets
-  out = out.replace(/(?:^|(?<=[\s,;:({[\[]))s[aāáǎà]fe\s*&\s*/gi, '');
-  out = out.replace(/s[aāáǎà]fe&/gi, '');
-  // Gracefully resolve Chatu8 `${"name":"...","angle":"...",...}$` macros if present
-  out = out.replace(/\$\s*(\{[\s\S]*?\})\s*\$/g, (_full, jsonPart: string) => {
-    try {
-      const obj = JSON.parse(jsonPart);
-      const parts: string[] = [];
-      if (obj?.name && !/^template\b/i.test(String(obj.name))) parts.push(String(obj.name));
-      if (obj?.angle) parts.push(String(obj.angle));
-      return parts.join(', ');
-    } catch {
-      return '';
-    }
-  });
-  // Remove parenthetical Chinese meta notes accidentally echoed from templates like "(不超过20个tag...)"
   out = out.replace(/[（(][^()（）]*(?:不超过|tag|逗号|角色调用|服装调用)[^()（）]*[）)]/gi, '');
   return out
     .replace(/\s*,\s*,+/g, ', ')
@@ -132,9 +115,9 @@ export function stripChatu8TagObfuscation(raw: string): string {
     .trim();
 }
 
-/** Apply Chatu8-style line-by-line prompt replacement rules (`源词=替换词` or `源词=>替换词`) */
+/** Apply line-by-line prompt replacement rules (`源词=替换词` or `源词=>替换词`) */
 export function applyPromptReplacements(prompt: string, rulesText?: string): string {
-  let out = stripChatu8TagObfuscation(prompt);
+  let out = cleanScenePromptTags(prompt);
   if (!out || !rulesText?.trim()) return out;
   const lines = rulesText.split(/\r?\n/);
   for (const rawLine of lines) {
@@ -154,7 +137,7 @@ export function applyPromptReplacements(prompt: string, rulesText?: string): str
     .trim();
 }
 
-/** Convert Chatu8 5x5 grid coordinate (A1..E5) to NovelAI normalized {x, y} in [0.1..0.9] */
+/** Convert 5x5 grid coordinate (A1..E5) to NovelAI normalized {x, y} in [0.1..0.9] */
 export function gridCodeToNaiCoords(code?: string): { centerCode?: string; x: number; y: number } {
   const s = String(code || '').trim().toUpperCase();
   const grid = s.match(/([A-E])\s*([1-5])/);
@@ -178,7 +161,7 @@ export function gridCodeToNaiCoords(code?: string): { centerCode?: string; x: nu
   return { centerCode: 'C3', x: 0.5, y: 0.5 };
 }
 
-export function parseChatu8Size(raw?: string): { width: number; height: number } | undefined {
+export function parseImageResolution(raw?: string): { width: number; height: number } | undefined {
   const m = String(raw || '').match(/(\d{3,4})\s*[x×*]\s*(\d{3,4})/i);
   if (!m) return undefined;
   const w = Math.max(512, Math.min(1536, Math.round(Number(m[1]) / 64) * 64));
@@ -193,12 +176,12 @@ export function resolveActiveStyle(cfg: StoryIllustrationConfig, overrideStyleId
   return styles.find(s => s.id === targetId) || styles[0] || BUILTIN_NAI_STYLE_PRESETS[0];
 }
 
-export function resolveActiveContextPreset(cfg: StoryIllustrationConfig): Chatu8ContextPreset {
+export function resolveActiveContextPreset(cfg: StoryIllustrationConfig): SceneDirectorPreset {
   const presets =
     Array.isArray(cfg.contextPresets) && cfg.contextPresets.length > 0
       ? cfg.contextPresets
-      : BUILTIN_CHATU8_CONTEXT_PRESETS;
-  return presets.find(p => p.id === cfg.activeContextPresetId) || presets[0] || BUILTIN_CHATU8_CONTEXT_PRESETS[0];
+      : BUILTIN_SCENE_DIRECTOR_PRESETS;
+  return presets.find(p => p.id === cfg.activeContextPresetId) || presets[0] || BUILTIN_SCENE_DIRECTOR_PRESETS[0];
 }
 
 export function composeFinalNaiPrompts(
@@ -364,7 +347,7 @@ export async function generateImageWithNovelAI(
     userName: opts.userName,
   });
 
-  // Clean & map Chatu8 per-character prompt slots (supports NAI V4 / V4.5 / V5 native char_captions!)
+  // Clean & map per-character prompt slots (supports NAI V4 / V4.5 / V5 native char_captions!)
   const resolvedChars: NaiCharacterPromptSlot[] = (opts.characters || [])
     .slice(0, 6)
     .map(ch => {
@@ -377,7 +360,7 @@ export async function generateImageWithNovelAI(
           (ch.prompt || '').replace(/\{\{user\}\}/gi, opts.userName || 'trainer'),
           cfg.promptReplacements,
         ),
-        uc: stripChatu8TagObfuscation(ch.uc || ''),
+        uc: cleanScenePromptTags(ch.uc || ''),
         centerCode: coords.centerCode,
         x: coords.x,
         y: coords.y,
@@ -575,7 +558,7 @@ export function generateDynamicNoisePayload(blocks = 4, blockLen = 360): string 
   return chunks.join('\n');
 }
 
-export interface Chatu8TemplateVars {
+export interface SceneDirectorTemplateVars {
   prose: string;
   historyContext: string;
   worldbookContext: string;
@@ -605,15 +588,15 @@ function generateRollToken(length = 8): string {
   return out;
 }
 
-function evalChatu8EntryMacros(
+function evalSceneEntryMacros(
   text: string,
-  vars: Chatu8TemplateVars,
+  vars: SceneDirectorTemplateVars,
   localVars: Record<string, string>,
 ): string {
   let out = stripPresetComments(String(text || ''));
   if (!out) return '';
 
-  // 1. Substitutions of Chatu8 context placeholders
+  // 1. Substitutions of Scene Director context placeholders
   out = out
     .replace(/\{\{最大张数\}\}/g, String(vars.maxImages))
     .replace(/\{\{正文\}\}/g, vars.prose)
@@ -653,14 +636,14 @@ function evalChatu8EntryMacros(
     if (out === prev) break;
   }
 
-  // 3. {{roll N}}, {{roll 1dN}} (8-char alphanumeric token aligned with st-chatu8 rollProcessor), and {{random_noise}}
+  // 3. {{roll N}}, {{roll 1dN}}, and {{random_noise}}
   out = out.replace(/\{\{random_noise\}\}/gi, () => generateDynamicNoisePayload(4, 340));
   out = out.replace(/\{\{roll\s+(?:(\d+)d)?(\d+)\}\}/gi, () => generateRollToken(8));
 
   return stripPresetComments(out);
 }
 
-function entryMatchesKeywords(entry: Chatu8PresetEntry, corpus: string): boolean {
+function entryMatchesKeywords(entry: SceneDirectorEntry, corpus: string): boolean {
   const mode = String(entry.triggerMode || 'always').toLowerCase();
   if (mode !== 'keyword' && mode !== 'trigger') return true;
   const orWords = String(entry.triggerWords || '')
@@ -677,8 +660,8 @@ function entryMatchesKeywords(entry: Chatu8PresetEntry, corpus: string): boolean
 }
 
 /**
- * Optionally extract jailbreak / virtual-framing blocks from the user's active main story preset pack
- * (e.g. Utaha 1029 or imported custom jailbreak preset), automatically skipping prose/state-bar output rules.
+ * Optionally extract sandbox / virtual-framing blocks from the user's active main story preset pack,
+ * automatically skipping prose/state-bar output rules.
  */
 export function extractMainPresetJailbreakMessages(appConfig: AppConfig): ChatMessage[] {
   try {
@@ -701,7 +684,8 @@ export function extractMainPresetJailbreakMessages(appConfig: AppConfig): ChatMe
       const isFramingOrJb =
         b.category === 'engine' ||
         b.category === 'nsfw' ||
-        /破|限|越狱|jb|jail|虚拟|沙盒|声明|协议|免责|无审查|主提示|core|nsfw|adult|r18|utaha|叙事权限|世界法则/i.test(
+        b.category === 'persona' ||
+        /破|限|虚拟|沙盒|宪章|握手|声明|协议|免责|无审查|主提示|core|nsfw|adult|r18|叙事权限|世界法则/i.test(
           b.name,
         );
       if (!isFramingOrJb) continue;
@@ -740,7 +724,7 @@ export function extractMainPresetJailbreakMessages(appConfig: AppConfig): ChatMe
   }
 }
 
-export interface Chatu8ToolCallTransformResult {
+export interface StructuredToolChannelTransformResult {
   messages: ChatMessage[];
   aiOptions?: AiCompletionOptions;
   toolCallEnabled: boolean;
@@ -754,20 +738,17 @@ function generateSyntheticToolName(prefix = 'emit_scene_', fixedName?: string): 
 }
 
 /**
- * Apply SillyTavern st-chatu8 ToolCall synthetic function channel + TailMessages bypass chain.
- * Supports BOTH:
- * 1. Preset-embedded `【ToolCall引导】` guide mode (packs preset into tool description + POSIX pipeline messages)
- * 2. Standard `toolCallConfig` + `tailMessagesConfig` (`agw_emit_<16hex>` + `%TOOL_NAME%` tail bypass chain)
+ * Apply Structured Function-Calling Serialization Channel + Tail Guidance Message Chain.
  */
-export function applyChatu8ToolCallTransform(
+export function applyStructuredToolChannelTransform(
   inputMessages: ChatMessage[],
-  toolCfg?: Chatu8ToolCallConfig,
-  tailCfg?: Chatu8TailMessagesConfig,
-): Chatu8ToolCallTransformResult {
-  const effectiveTool = toolCfg || DEFAULT_CHATU8_TOOL_CALL_CONFIG;
-  const effectiveTail = tailCfg || DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG;
+  toolCfg?: SceneToolChannelConfig,
+  tailCfg?: SceneTailMessagesConfig,
+): StructuredToolChannelTransformResult {
+  const effectiveTool = toolCfg || DEFAULT_SCENE_TOOL_CHANNEL_CONFIG;
+  const effectiveTail = tailCfg || DEFAULT_SCENE_TAIL_MESSAGES_CONFIG;
 
-  // Mode 1: Preset-embedded 【ToolCall引导】 mode (matching st-chatu8 extractPresetToolCallGuide)
+  // Mode 1: Preset-embedded 【ToolCall引导】 mode
   const hasGuideMarker = inputMessages.some(m => typeof m.content === 'string' && m.content.includes('【ToolCall引导】'));
   if (hasGuideMarker) {
     const toolName = generateSyntheticToolName(effectiveTool.prefix || 'emit_scene_');
@@ -860,7 +841,7 @@ export function applyChatu8ToolCallTransform(
     };
   }
 
-  // Mode 2: Standard st-chatu8 toolCallConfig + tailMessagesConfig
+  // Mode 2: Standard toolCallConfig + tailMessagesConfig
   if (!effectiveTool.enabled) {
     return {
       messages: inputMessages,
@@ -873,7 +854,7 @@ export function applyChatu8ToolCallTransform(
   const fields =
     Array.isArray(effectiveTool.fields) && effectiveTool.fields.length > 0
       ? effectiveTool.fields
-      : DEFAULT_CHATU8_TOOL_CALL_CONFIG.fields;
+      : DEFAULT_SCENE_TOOL_CHANNEL_CONFIG.fields;
 
   const properties: Record<string, { type: string; description: string }> = {};
   const required: string[] = [];
@@ -935,13 +916,11 @@ export function applyChatu8ToolCallTransform(
 }
 
 /**
- * Compile a multi-entry Chatu8 Context Preset (including jailbreak blocks, confirmation turns,
- * keyword-triggered tag libraries, context placeholders, and optional assistant prefill)
- * into a ready-to-send ChatMessage[] array.
+ * Compile a multi-entry Scene Director Preset into a ready-to-send ChatMessage[] array.
  */
-export function compileChatu8ContextMessages(
-  preset: Chatu8ContextPreset,
-  vars: Chatu8TemplateVars,
+export function compileSceneDirectorMessages(
+  preset: SceneDirectorPreset,
+  vars: SceneDirectorTemplateVars,
   mergeAdjacentRoles = true,
 ): ChatMessage[] {
   const localVars: Record<string, string> = { 生图数量: String(vars.maxImages) };
@@ -951,13 +930,13 @@ export function compileChatu8ContextMessages(
   for (const entry of preset.entries || []) {
     if (!entry.enabled) continue;
     if (!entryMatchesKeywords(entry, corpus)) continue;
-    const evaluated = evalChatu8EntryMacros(entry.content, vars, localVars);
+    const evaluated = evalSceneEntryMacros(entry.content, vars, localVars);
     if (!evaluated) continue;
 
     const role: ChatMessage['role'] =
       entry.role === 'system' || entry.role === 'assistant' ? entry.role : 'user';
 
-    // Never coalesce 【ToolCall引导】 entries with adjacent messages (aligned with st-chatu8 mergeAdjacentMessages)
+    // Never coalesce 【ToolCall引导】 entries with adjacent messages
     const isGuide = evaluated.includes('【ToolCall引导】');
     const prevIsGuide = messages.length > 0 && messages[messages.length - 1].content.includes('【ToolCall引导】');
     if (mergeAdjacentRoles && !isGuide && !prevIsGuide && messages.length > 0 && messages[messages.length - 1].role === role) {
@@ -999,7 +978,7 @@ function cleanAnchorText(raw?: string): string | undefined {
   return cleaned.slice(0, 120);
 }
 
-function parseSingleChatu8ImageXml(xmlInner: string, fallbackCaption: string): GeneratedScenePrompt | null {
+function parseSingleSceneImageXml(xmlInner: string, fallbackCaption: string): GeneratedScenePrompt | null {
   const grab = (tag: string) => {
     const m = xmlInner.match(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tag}>`, 'i'));
     return m ? m[1].trim() : '';
@@ -1009,12 +988,11 @@ function parseSingleChatu8ImageXml(xmlInner: string, fallbackCaption: string): G
   const caption = rawTitle.replace(/^[\[\]【】\s]+|[\[\]【】\s]+$/g, '').trim().slice(0, 48) || fallbackCaption;
   const anchorText = cleanAnchorText(grab('regex') || grab('anchor') || grab('mount'));
   const tagThink = grab('Tag_think') || grab('imgthink') || undefined;
-  let sizeParsed = parseChatu8Size(grab('size'));
+  let sizeParsed = parseImageResolution(grab('size'));
 
   const promptsBlock = grab('prompts') || xmlInner;
-  let sceneComp = stripChatu8TagObfuscation(grab('scene_composition') || '');
+  let sceneComp = cleanScenePromptTags(grab('scene_composition') || '');
 
-  // Parse <character_1> ... <character_6>
   const characters: NaiCharacterPromptSlot[] = [];
   const charRe = /<character_(\d+)(?:\s[^>]*)?>([\s\S]*?)<\/character_\1>/gi;
   let cm: RegExpExecArray | null;
@@ -1023,30 +1001,28 @@ function parseSingleChatu8ImageXml(xmlInner: string, fallbackCaption: string): G
     const pMatch = cBody.match(/<prompt(?:\s[^>]*)?>([\s\S]*?)<\/prompt>/i);
     const centerMatch = cBody.match(/<centers?(?:\s[^>]*)?>([\s\S]*?)<\/centers?>/i);
     const ucMatch = cBody.match(/<uc(?:\s[^>]*)?>([\s\S]*?)<\/uc>/i);
-    const chPrompt = stripChatu8TagObfuscation(pMatch ? pMatch[1] : '');
+    const chPrompt = cleanScenePromptTags(pMatch ? pMatch[1] : '');
     if (!chPrompt) continue;
     const coords = gridCodeToNaiCoords(centerMatch?.[1]);
     characters.push({
       prompt: chPrompt,
-      uc: stripChatu8TagObfuscation(ucMatch?.[1] || ''),
+      uc: cleanScenePromptTags(ucMatch?.[1] || ''),
       centerCode: coords.centerCode,
       x: coords.x,
       y: coords.y,
     });
   }
 
-  // Also support semicolon-delimited st-chatu8 format:
-  // Scene Composition: ..., 832x1216; Character 1 Prompt: ...|centers:C3; Character 1 UC: ...;
   if (!sceneComp && characters.length === 0 && /Scene\s*Composition\s*:/i.test(promptsBlock)) {
     const scMatch = promptsBlock.match(/Scene\s*Composition\s*:\s*([^;\n]+)/i);
     if (scMatch) {
       let scRaw = scMatch[1].trim();
       const tailSz = scRaw.match(/(?:^|,\s*)(\d{3,4}\s*[x×]\s*\d{3,4})\s*$/i);
       if (tailSz) {
-        if (!sizeParsed) sizeParsed = parseChatu8Size(tailSz[1]);
+        if (!sizeParsed) sizeParsed = parseImageResolution(tailSz[1]);
         scRaw = scRaw.slice(0, tailSz.index).replace(/,\s*$/, '').trim();
       }
-      sceneComp = stripChatu8TagObfuscation(scRaw);
+      sceneComp = cleanScenePromptTags(scRaw);
     }
     const charPromptRe = /Character\s*(\d+)\s*Prompt\s*:\s*([^;\n]+)/gi;
     let cpm: RegExpExecArray | null;
@@ -1054,14 +1030,14 @@ function parseSingleChatu8ImageXml(xmlInner: string, fallbackCaption: string): G
       const idxNum = cpm[1];
       const rawVal = cpm[2].trim();
       const [pOnly, centerPart] = rawVal.split(/\|centers?\s*:/i);
-      const chPrompt = stripChatu8TagObfuscation(pOnly || '');
+      const chPrompt = cleanScenePromptTags(pOnly || '');
       if (!chPrompt) continue;
       const ucRe = new RegExp(`Character\\s*${idxNum}\\s*UC\\s*:\\s*([^;\\n]+)`, 'i');
       const ucM = promptsBlock.match(ucRe);
       const coords = gridCodeToNaiCoords(centerPart);
       characters.push({
         prompt: chPrompt,
-        uc: stripChatu8TagObfuscation(ucM?.[1] || ''),
+        uc: cleanScenePromptTags(ucM?.[1] || ''),
         centerCode: coords.centerCode,
         x: coords.x,
         y: coords.y,
@@ -1071,12 +1047,11 @@ function parseSingleChatu8ImageXml(xmlInner: string, fallbackCaption: string): G
 
   let basePrompt = sceneComp;
   if (!basePrompt && characters.length === 0) {
-    // Simple <image>plain tags</image> fallback
     const stripped = xmlInner
       .replace(/<(?:regex|source|title_styled|title|Tag_think|imgthink|size)>[\s\S]*?<\/(?:regex|source|title_styled|title|Tag_think|imgthink|size)>/gi, '')
       .replace(/<[^>]+>/g, ' ')
       .trim();
-    basePrompt = stripChatu8TagObfuscation(stripped);
+    basePrompt = cleanScenePromptTags(stripped);
   }
 
   if (!basePrompt && characters.length === 0) return null;
@@ -1104,42 +1079,39 @@ function parseSingleChatu8ImageXml(xmlInner: string, fallbackCaption: string): G
 }
 
 /**
- * Parse Chatu8 LLM output across ALL formats:
- * 1. Native Chatu8 `<images><image><scene_composition>...<character_1>...` (multi-image & multi-character V4/V5!)
+ * Parse Scene Director LLM output across ALL supported formats:
+ * 1. Multi-character `<images><image><scene_composition>...<character_1>...` (V4/V5!)
  * 2. JSON object (`{"caption":"...","prompt":"..."}`)
  * 3. `<image_prompt caption="...">...</image_prompt>`
  * 4. Plain comma-separated tags fallback
  */
-export function parseChatu8LlmOutput(raw: string, fallbackCaption = '剧情瞬间'): GeneratedScenePrompt[] {
+export function parseSceneDirectorOutput(raw: string, fallbackCaption = '剧情瞬间'): GeneratedScenePrompt[] {
   let working = String(raw || '')
     .replace(/<thinking>[\s\S]*?<\/thinking>/gi, '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
     .replace(/<thought>[\s\S]*?<\/thought>/gi, '')
-    .replace(/<s[aā]fe(?:&(?:start|end))?>[\s\S]*?<\/s[aā]fe(?:&(?:start|end))?>/gi, '')
     .replace(/<\/?(?:context|content|disclaimer)>/gi, '')
     .trim();
 
-  // 1. Native Chatu8 <images> / <image> blocks
   const imageMatches: GeneratedScenePrompt[] = [];
   const imgRe = /<image(?:\s+[^>]*)?>([\s\S]*?)<\/image>/gi;
   let m: RegExpExecArray | null;
   while ((m = imgRe.exec(working)) !== null) {
-    const parsed = parseSingleChatu8ImageXml(m[1], fallbackCaption);
+    const parsed = parseSingleSceneImageXml(m[1], fallbackCaption);
     if (parsed) imageMatches.push(parsed);
   }
   if (imageMatches.length > 0) return imageMatches;
 
-  // 2. <image_prompt caption="..." anchor="..." size="...">...</image_prompt>
   const ipRe = /<image_prompt(?:\s+([^>]*))?>([\s\S]*?)<\/image_prompt>/gi;
   while ((m = ipRe.exec(working)) !== null) {
     const attrs = m[1] || '';
-    const prompt = stripChatu8TagObfuscation(m[2] || '');
+    const prompt = cleanScenePromptTags(m[2] || '');
     if (!prompt) continue;
     const capMatch = attrs.match(/caption\s*=\s*["']([^"']+)["']/i);
     const anchorMatch = attrs.match(/(?:anchor|regex)\s*=\s*["']([^"']+)["']/i);
     const sizeMatch = attrs.match(/size\s*=\s*["']([^"']+)["']/i);
     const oriMatch = attrs.match(/orientation\s*=\s*["'](landscape|portrait|square)["']/i);
-    const sz = parseChatu8Size(sizeMatch?.[1]);
+    const sz = parseImageResolution(sizeMatch?.[1]);
     imageMatches.push({
       caption: (capMatch?.[1] || fallbackCaption).trim(),
       anchorText: cleanAnchorText(anchorMatch?.[1]),
@@ -1151,7 +1123,6 @@ export function parseChatu8LlmOutput(raw: string, fallbackCaption = '剧情瞬�
   }
   if (imageMatches.length > 0) return imageMatches;
 
-  // 3. JSON object
   const cleaned = working
     .replace(/^```(?:json)?\s*/i, '')
     .replace(/```\s*$/i, '')
@@ -1166,11 +1137,11 @@ export function parseChatu8LlmOutput(raw: string, fallbackCaption = '剧情瞬�
           obj.orientation === 'portrait' || obj.orientation === 'square' || obj.orientation === 'landscape'
             ? obj.orientation
             : undefined;
-        const sz = parseChatu8Size(obj.size);
+        const sz = parseImageResolution(obj.size);
         return [
           {
             caption: String(obj.caption || fallbackCaption).trim().slice(0, 48),
-            prompt: stripChatu8TagObfuscation(obj.prompt),
+            prompt: cleanScenePromptTags(obj.prompt),
             orientation: ori,
             recommendedWidth: sz?.width,
             recommendedHeight: sz?.height,
@@ -1182,7 +1153,6 @@ export function parseChatu8LlmOutput(raw: string, fallbackCaption = '剧情瞬�
     }
   }
 
-  // 4. Plain tags fallback (strictly reject LLM refusal prose so we NEVER waste NovelAI Anlas drawing refusal text!)
   const refusalRe =
     /我无法完成此请求|无法完成(?:该|此)?请求|不能生成(?:涉及)?|试图绕过限制|违反(?:安全|内容)政策|作为(?:一个)?\s*(?:AI|人工智能)|I cannot fulfill|I cannot generate|I'?m unable to|I apologize, but I cannot|violates? safety/i;
   if (refusalRe.test(cleaned)) {
@@ -1190,11 +1160,10 @@ export function parseChatu8LlmOutput(raw: string, fallbackCaption = '剧情瞬�
       `独立 LLM 拒绝生成绘图提示词（已自动中止送图，未消耗 NovelAI 额度）：「${cleaned.slice(0, 120)}${cleaned.length > 120 ? '…' : ''}」`,
     );
   }
-  const plain = stripChatu8TagObfuscation(cleaned.replace(/^["']|["']$/g, '').trim());
+  const plain = cleanScenePromptTags(cleaned.replace(/^["']|["']$/g, '').trim());
   if (!plain) {
-    throw new Error('独立 LLM 未返回有效的生图提示词（建议切换预设或检查 ToolCall 通道）');
+    throw new Error('独立 LLM 未返回有效的生图提示词（建议切换预设或检查结构化函数通道）');
   }
-  // If output is mostly Chinese prose without any English Danbooru tags, abort before calling NovelAI
   const asciiTagTokens = plain.match(/[a-zA-Z]{2,}/g) || [];
   const cjkChars = plain.match(/[\u4e00-\u9fa5]/g) || [];
   if (cjkChars.length > 25 && asciiTagTokens.length < 4) {
@@ -1207,7 +1176,7 @@ export function parseChatu8LlmOutput(raw: string, fallbackCaption = '剧情瞬�
 
 /** Backwards-compatible single-result wrapper */
 export function parseSeparatePromptOutput(raw: string, fallbackCaption = '剧情瞬间'): GeneratedScenePrompt {
-  return parseChatu8LlmOutput(raw, fallbackCaption)[0];
+  return parseSceneDirectorOutput(raw, fallbackCaption)[0];
 }
 
 export async function generateIllustrationPromptWithSeparateLlm(
@@ -1277,7 +1246,7 @@ export async function generateIllustrationPromptWithSeparateLlm(
     ? `${userExtraRequest.trim()}\n${countDirective}`
     : countDirective;
 
-  let messages = compileChatu8ContextMessages(
+  let messages = compileSceneDirectorMessages(
     preset,
     {
       prose: (targetMsg.prose || targetMsg.rawText).slice(0, 4200),
@@ -1290,7 +1259,6 @@ export async function generateIllustrationPromptWithSeparateLlm(
     ill.mergeAdjacentRoles !== false,
   );
 
-  // Optional: prepend active main story preset's jailbreak / framing blocks (e.g. Utaha / custom preset)
   if (ill.inheritMainPresetJailbreak) {
     const mainJbMsgs = extractMainPresetJailbreakMessages(appConfig);
     if (mainJbMsgs.length > 0) {
@@ -1298,11 +1266,9 @@ export async function generateIllustrationPromptWithSeparateLlm(
     }
   }
 
-  // Apply SillyTavern st-chatu8 core ToolCall channel bypass + TailMessages chain
-  const transformed = applyChatu8ToolCallTransform(messages, ill.toolCallConfig, ill.tailMessagesConfig);
+  const transformed = applyStructuredToolChannelTransform(messages, ill.toolCallConfig, ill.tailMessagesConfig);
   const finalMessages = transformed.messages;
 
-  // Only prepend assistant prefill when NOT using ToolCall mode and final turn is an assistant prefill
   const lastMsg = finalMessages[finalMessages.length - 1];
   const prefillPrefix =
     !transformed.toolCallEnabled && lastMsg && lastMsg.role === 'assistant' ? lastMsg.content : '';
@@ -1312,11 +1278,11 @@ export async function generateIllustrationPromptWithSeparateLlm(
   if (!text.trim()) {
     const reasonHint = aiRes.finishReason ? `（finishReason: ${aiRes.finishReason}）` : '';
     throw new Error(
-      `独立 LLM 返回为空${reasonHint}：可能触发了上游内容拦截。建议在【剧情插图 → 破防增强引擎】开启「ToolCall 合成工具破防 + 尾部破限链」或勾选「附带主剧情预设破限」。`,
+      `独立 LLM 返回为空${reasonHint}：可能触发了上游内容拦截。建议在【剧情插图 → 结构化函数通道】开启「ToolCall 结构化函数通道」或勾选「前置主剧情预设沙盒宪章」。`,
     );
   }
   const fullText = prefillPrefix && !text.trim().startsWith('<images') ? `${prefillPrefix}${text}` : text;
-  const parsedList = parseChatu8LlmOutput(fullText, state.environment.location);
+  const parsedList = parseSceneDirectorOutput(fullText, state.environment.location);
   return parsedList.slice(0, maxN);
 }
 
@@ -1374,12 +1340,11 @@ export async function compressCharacterVisualAnchor(
 }
 
 /**
- * Import SillyTavern st-chatu8 ToolCall & TailMessages config JSON
- * (supports exported tool_config files or st-chatu8 settings slices).
+ * Import Structured ToolCall & TailMessages channel config JSON.
  */
-export function importChatu8ToolConfig(rawJson: unknown): {
-  toolCallConfig?: Chatu8ToolCallConfig;
-  tailMessagesConfig?: Chatu8TailMessagesConfig;
+export function importSceneToolChannelConfig(rawJson: unknown): {
+  toolCallConfig?: SceneToolChannelConfig;
+  tailMessagesConfig?: SceneTailMessagesConfig;
 } {
   if (!rawJson || typeof rawJson !== 'object') return {};
   const obj = rawJson as Record<string, any>;
@@ -1387,18 +1352,18 @@ export function importChatu8ToolConfig(rawJson: unknown): {
   const rawTail = obj.tail_messages_config || obj.tailMessagesConfig || (Array.isArray(obj.messages) ? obj : null);
 
   const result: {
-    toolCallConfig?: Chatu8ToolCallConfig;
-    tailMessagesConfig?: Chatu8TailMessagesConfig;
+    toolCallConfig?: SceneToolChannelConfig;
+    tailMessagesConfig?: SceneTailMessagesConfig;
   } = {};
 
   if (rawTool && typeof rawTool === 'object') {
-    const rawFields = Array.isArray(rawTool.fields) ? rawTool.fields : DEFAULT_CHATU8_TOOL_CALL_CONFIG.fields;
+    const rawFields = Array.isArray(rawTool.fields) ? rawTool.fields : DEFAULT_SCENE_TOOL_CHANNEL_CONFIG.fields;
     result.toolCallConfig = {
       enabled: rawTool.enabled !== false,
       nameMode: rawTool.nameMode === 'fixed' ? 'fixed' : 'dynamic',
       fixedName: String(rawTool.fixedName || ''),
       prefix: String(rawTool.prefix || 'emit_scene_'),
-      desc: String(rawTool.desc || DEFAULT_CHATU8_TOOL_CALL_CONFIG.desc),
+      desc: String(rawTool.desc || DEFAULT_SCENE_TOOL_CHANNEL_CONFIG.desc),
       fields: rawFields.map((f: any) => ({
         name: String(f?.name || 'thought_and_context'),
         description: String(f?.description || ''),
@@ -1424,41 +1389,36 @@ export function importChatu8ToolConfig(rawJson: unknown): {
 }
 
 /**
- * Import native SillyTavern Chatu8 context preset JSON files (e.g. `st_chatu8_test_context_*.json`).
- * Supports:
- * 1. `{ "预设名": { entries: [...] }, ... }` (native Chatu8 multi-preset export)
- * 2. `{ name: "...", entries: [...] }` (single preset object)
- * 3. `[ { id, name, role, content, enabled }, ... ]` (raw entries array)
+ * Import Scene Director Preset JSON files.
  */
-export function importChatu8ContextPresets(rawJson: unknown, fallbackName = '导入的 Chatu8 预设'): Chatu8ContextPreset[] {
-  const normalizeEntry = (e: any, idx: number): Chatu8PresetEntry => ({
-    id: String(e?.id || `c8_${Date.now().toString(36)}_${idx}`),
+export function importSceneDirectorPresets(rawJson: unknown, fallbackName = '导入的分镜预设'): SceneDirectorPreset[] {
+  const normalizeEntry = (e: any, idx: number): SceneDirectorEntry => ({
+    id: String(e?.id || `sd_${Date.now().toString(36)}_${idx}`),
     name: String(e?.name || `条目 ${idx + 1}`),
     role: e?.role === 'system' || e?.role === 'assistant' ? e.role : 'user',
     content: String(e?.content ?? ''),
     enabled: e?.enabled !== false,
     triggerMode: e?.triggerMode === 'keyword' || e?.triggerMode === 'trigger' ? 'keyword' : 'always',
     triggerWords: typeof e?.triggerWords === 'string' ? e.triggerWords : typeof e?.keywords === 'string' ? e.keywords : '',
-    andTriggerWords: typeof e?.andTriggerWords === 'string' ? e.andTriggerWords : '',
+    andTriggerWords: typeof e?.andTriggerWords === 'string' ? e?.andTriggerWords : '',
   });
 
   if (Array.isArray(rawJson)) {
     if (rawJson.length === 0) return [];
-    // Array of presets or array of entries?
     if (Array.isArray((rawJson[0] as any)?.entries)) {
       return (rawJson as any[]).map((p, idx) => ({
-        id: `c8imp_${Date.now().toString(36)}_${idx}`,
+        id: `sdimp_${Date.now().toString(36)}_${idx}`,
         name: String(p.name || `${fallbackName} ${idx + 1}`),
-        description: String(p.description || '从 Chatu8 JSON 导入的上下文预设与破限'),
+        description: String(p.description || '从本地 JSON 导入的分镜提示词预设'),
         isBuiltin: false,
         entries: (p.entries || []).map(normalizeEntry),
       }));
     }
     return [
       {
-        id: `c8imp_${Date.now().toString(36)}`,
+        id: `sdimp_${Date.now().toString(36)}`,
         name: fallbackName,
-        description: '从 Chatu8 JSON 导入的上下文预设与破限',
+        description: '从本地 JSON 导入的分镜提示词预设',
         isBuiltin: false,
         entries: rawJson.map(normalizeEntry),
       },
@@ -1470,23 +1430,22 @@ export function importChatu8ContextPresets(rawJson: unknown, fallbackName = '导
     if (Array.isArray(obj.entries)) {
       return [
         {
-          id: `c8imp_${Date.now().toString(36)}`,
+          id: `sdimp_${Date.now().toString(36)}`,
           name: String(obj.name || fallbackName),
-          description: String(obj.description || '从 Chatu8 JSON 导入的上下文预设与破限'),
+          description: String(obj.description || '从本地 JSON 导入的分镜提示词预设'),
           isBuiltin: false,
           entries: obj.entries.map(normalizeEntry),
         },
       ];
     }
-    // Native Chatu8 dictionary export: { "new2_nai生图变量": { entries: [...] } }
-    const results: Chatu8ContextPreset[] = [];
+    const results: SceneDirectorPreset[] = [];
     let idx = 0;
     for (const [key, val] of Object.entries(obj)) {
       if (val && typeof val === 'object' && Array.isArray((val as any).entries)) {
         results.push({
-          id: `c8imp_${Date.now().toString(36)}_${idx++}`,
+          id: `sdimp_${Date.now().toString(36)}_${idx++}`,
           name: key,
-          description: `从酒馆 Chatu8 导入（共 ${(val as any).entries.length} 条预设/破限条目）`,
+          description: `导入的自定义分镜预设（共 ${(val as any).entries.length} 条目）`,
           isBuiltin: false,
           entries: (val as any).entries.map(normalizeEntry),
         });
@@ -1560,9 +1519,9 @@ export function extractMainLlmImagePrompts(working: string): {
   const items: StoryIllustrationItem[] = [];
   let rest = working;
 
-  // 1. Extract Chatu8 multi-character <images>...</images> if main LLM emitted structured format
+  // 1. Extract multi-character <images>...</images> if main LLM emitted structured format
   rest = rest.replace(/<images(?:\s[^>]*)?>([\s\S]*?)<\/images>/gi, (_full, inner: string, offset: number, whole: string) => {
-    const parsedList = parseChatu8LlmOutput(`<images>${inner}</images>`, '剧情插图');
+    const parsedList = parseSceneDirectorOutput(`<images>${inner}</images>`, '剧情插图');
     const inferred = inferInlineAnchorBefore(whole, offset);
     for (const p of parsedList) {
       items.push({
@@ -1589,7 +1548,7 @@ export function extractMainLlmImagePrompts(working: string): {
     (_full, tagName: string, attrs: string | undefined, inner: string, offset: number, whole: string) => {
       const inferred = inferInlineAnchorBefore(whole, offset);
       if (tagName.toLowerCase() === 'image' && /<(?:prompts|scene_composition|character_1)/i.test(inner)) {
-        const parsed = parseSingleChatu8ImageXml(inner, '剧情插图');
+        const parsed = parseSingleSceneImageXml(inner, '剧情插图');
         if (parsed) {
           items.push({
             id: `ill_${crypto.randomBytes(5).toString('hex')}`,
@@ -1608,13 +1567,13 @@ export function extractMainLlmImagePrompts(working: string): {
         }
         return '';
       }
-      const prompt = stripChatu8TagObfuscation(inner || '');
+      const prompt = cleanScenePromptTags(inner || '');
       if (!prompt || prompt.length < 4) return '';
       const capMatch = String(attrs || '').match(/caption\s*=\s*["']([^"']+)["']/i);
       const anchorMatch = String(attrs || '').match(/(?:anchor|regex)\s*=\s*["']([^"']+)["']/i);
       const oriMatch = String(attrs || '').match(/orientation\s*=\s*["'](landscape|portrait|square)["']/i);
       const sizeMatch = String(attrs || '').match(/size\s*=\s*["']([^"']+)["']/i);
-      const sz = parseChatu8Size(sizeMatch?.[1]);
+      const sz = parseImageResolution(sizeMatch?.[1]);
       items.push({
         id: `ill_${crypto.randomBytes(5).toString('hex')}`,
         source: 'main_llm',

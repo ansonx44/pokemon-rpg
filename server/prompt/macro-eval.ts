@@ -17,6 +17,7 @@ export class StMacroContext {
     this.userName = userName || '训练家';
     this.options = options;
     this.noiseToken = `<!-- ctx_ref:${crypto.randomBytes(6).toString('hex')} -->`;
+    this.vars.set('target_min_words', String(Math.max(400, options.minWords || 1200)));
   }
 
   /**

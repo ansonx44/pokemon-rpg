@@ -489,7 +489,7 @@ export const SettingsView: React.FC = () => {
         {/* ==================== 1C. MOBILE LAN SHARE & DUAL-END SYNC ==================== */}
         {subTab === 'mobile' && <MobileSyncPanel />}
 
-        {/* ==================== 1B. OPTIONAL STORY ILLUSTRATION (CHATU8 + NOVELAI) ==================== */}
+        {/* ==================== 1B. OPTIONAL STORY ILLUSTRATION (SCENE DIRECTOR + NOVELAI) ==================== */}
         {subTab === 'illustration' && <IllustrationSettingsPanel />}
 
         {/* ==================== 1. AI PROVIDERS (AUTO-SAVED PER PROVIDER + FETCH MODELS) ==================== */}
@@ -1308,7 +1308,7 @@ export const SettingsView: React.FC = () => {
                     style={{ padding: '6px 10px', fontSize: 12 }}
                     onClick={async () => {
                       await api.deletePreset(editingPack.id);
-                      await updateConfig({ activePresetId: 'utaha_pokemon_v2' });
+                      await updateConfig({ activePresetId: 'pokemon_chronicle_v1' });
                       await refreshPresets();
                       showToast('已删除自定义预设包');
                     }}

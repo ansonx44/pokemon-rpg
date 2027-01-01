@@ -771,7 +771,29 @@ const CUSTOM_AURA_HOOKS: { value: '' | AuraHookType; label: string }[] = [
   })),
 ];
 
-const STARTER_AURA_IDS = new Set(['aura_rookie', 'aura_swift_wind', 'aura_iron_heart', 'aura_steady_healer']);
+const CANON_RIVAL_OPTIONS: { name: string; region: string; starter: string; note: string }[] = [
+  { name: '青绿', region: '关都地区', starter: '水箭龟 / 风速狗', note: '大木博士之孙，自信高傲的天才宿敌' },
+  { name: '小银', region: '城都地区', starter: '大力鳄 / 狃拉', note: '冷峻孤傲，在碰撞中学会信任伙伴' },
+  { name: '小光', region: '丰缘地区', starter: '艾路雷朵', note: '从体弱少年蜕变为坚韧劲敌' },
+  { name: '小遥', region: '丰缘地区', starter: '火焰鸡', note: '小田卷博士之女，开朗热情的旅伴劲敌' },
+  { name: '阿驯', region: '神奥地区', starter: '帝王拿波', note: '风风火火、动辄喊罚款十万的青梅竹马' },
+  { name: '真司', region: '神奥地区', starter: '电击魔兽', note: '崇尚纯粹强度的冷酷实力派劲敌' },
+  { name: '黑连', region: '合众地区', starter: '君主蛇', note: '追求力量意义的理性竹马劲敌' },
+  { name: '贝尔', region: '合众地区', starter: '炎武王', note: '温柔迷糊却努力追寻自我的竹马' },
+  { name: 'N', region: '合众地区', starter: '索罗亚克', note: '能倾听宝可梦心声的理想与真实追问者' },
+  { name: '莎莉娜', region: '卡洛斯地区', starter: '妖火红狐 / 仙子伊布', note: '优雅时尚、默契十足的邻家劲敌' },
+  { name: '艾岚', region: '卡洛斯地区', starter: '喷火龙(Mega X)', note: '执着登顶最强Mega进化巅峰的青年' },
+  { name: '哈乌', region: '阿罗拉地区', starter: '狙射树枭 / 阿罗拉雷丘', note: '乐观贪吃马拉萨达的太阳般劲敌' },
+  { name: '格拉吉欧', region: '阿罗拉地区', starter: '银伴战兽', note: '外冷内热、守护妹妹与搭档的孤狼剑士' },
+  { name: '赫普', region: '伽勒尔地区', starter: '轰擂金刚猩 / 藏玛然特', note: '冠军丹帝之弟，热血钻研属性克制' },
+  { name: '玛俐', region: '伽勒尔地区', starter: '长毛巨魔 / 莫鲁贝可', note: '尖钉镇冷静酷飒的恶系小偶像劲敌' },
+  { name: '彼特', region: '伽勒尔地区', starter: '布莉姆温', note: '自尊极高、后转型妖精道馆继承人的天才' },
+  { name: '妮莫', region: '帕底亚地区', starter: '魔幻假面喵 / 土王', note: '帕底亚最年轻冠军级对战狂热学姐' },
+  { name: '派帕', region: '帕底亚地区', starter: '獒教父', note: '擅长秘传料理、为搭档奔走的可靠学长' },
+  { name: '牡丹', region: '帕底亚地区', starter: '仙子伊布', note: '内向毒舌的伊布控黑客少女' },
+  { name: '乌栗', region: '北上乡/蓝莓学园', starter: '蜜集大蛇', note: '从羞怯憧憬到执念燃烧的蓝莓前冠军' },
+  { name: '丹瑜', region: '北上乡/蓝莓学园', starter: '斯魔茶', note: '心直口快却重情重义的北上乡姐姐' },
+];
 
 export const OpeningCreatorView: React.FC = () => {
   const {
@@ -822,6 +844,16 @@ export const OpeningCreatorView: React.FC = () => {
   const [useCustomCity, setUseCustomCity] = useState(false);
   const [customCity, setCustomCity] = useState('');
   const [startLocation, setStartLocation] = useState('');
+  const [startDate, setStartDate] = useState('4月1日');
+
+  // Rival Setup State
+  const [rivalMode, setRivalMode] = useState<'auto' | 'canon' | 'custom' | 'none'>('auto');
+  const [selectedCanonRivals, setSelectedCanonRivals] = useState<string[]>([]);
+  const [customRivalName, setCustomRivalName] = useState('');
+  const [customRivalGender, setCustomRivalGender] = useState('女');
+  const [customRivalTitle, setCustomRivalTitle] = useState('宿命劲敌');
+  const [customRivalPersona, setCustomRivalPersona] = useState('');
+  const [customRivalStarter, setCustomRivalStarter] = useState('伊布');
 
   const [partyMode, setPartyMode] = useState<'none' | 'auto' | 'manual'>('auto');
   const [selfPokemon, setSelfPokemon] = useState<OpeningPokemonDraft>(() => makeEmptyDraft(''));
@@ -913,8 +945,20 @@ export const OpeningCreatorView: React.FC = () => {
       `初始气场: ${auraLine}`,
       `初始地区: ${finalRegion || '（未填写）'}`,
       `初始城市: ${finalCity || '（未填写）'}`,
+      `启程日期: ${startDate.trim() || '4月1日'}`,
     ];
     if (startLocation.trim()) lines.push(`初始地点: ${startLocation.trim()}`);
+    if (rivalMode === 'canon' && selectedCanonRivals.length > 0) {
+      lines.push(`宿命劲敌: 原作劲敌【${selectedCanonRivals.join('、')}】（请按其原作性格与动态成长梯队自然融入旅途竞争与重逢）`);
+    } else if (rivalMode === 'custom' && customRivalName.trim()) {
+      lines.push(
+        `宿命劲敌: 自定义劲敌【${customRivalName.trim()}】（${customRivalGender} · ${customRivalTitle.trim() || '劲敌'} · 初始搭档：${customRivalStarter.trim() || '待定'} · 人设：${customRivalPersona.trim() || '与主角互相追赶的同辈劲敌'}）`,
+      );
+    } else if (rivalMode === 'none') {
+      lines.push('宿命劲敌: 暂不指定固定劲敌');
+    } else {
+      lines.push('宿命劲敌: 由 AI 结合所选地区与剧情契机自然安排劲敌邂逅');
+    }
     if (playerPersona.trim()) lines.push('', `玩家详细人设 / 补充档案:\n${playerPersona.trim()}`);
     if (isPokemonSelf) {
       lines.push('', formatDraftSummary('玩家自身(占队伍1号槽)', selfPokemon));
@@ -952,6 +996,14 @@ export const OpeningCreatorView: React.FC = () => {
     finalRegion,
     finalCity,
     startLocation,
+    startDate,
+    rivalMode,
+    selectedCanonRivals,
+    customRivalName,
+    customRivalGender,
+    customRivalTitle,
+    customRivalPersona,
+    customRivalStarter,
     isPokemonSelf,
     selfPokemon,
     partyMode,
@@ -999,6 +1051,7 @@ export const OpeningCreatorView: React.FC = () => {
         region: finalRegion,
         city: finalCity,
         startLocation: startLocation.trim() || undefined,
+        startDate: startDate.trim() || '4月1日',
         fieldId: 'standard',
         auraMode,
         auraId: auraMode === 'preset' ? auraId : '',
@@ -1008,6 +1061,18 @@ export const OpeningCreatorView: React.FC = () => {
         selfPokemon: isPokemonSelf ? selfPokemon : undefined,
         partyMode,
         partyDrafts: partyMode === 'manual' ? partyDrafts.filter(hasDraftSpecies) : [],
+        rivalMode,
+        selectedCanonRivals: rivalMode === 'canon' ? selectedCanonRivals : undefined,
+        customRival:
+          rivalMode === 'custom' && customRivalName.trim()
+            ? {
+                name: customRivalName.trim(),
+                gender: customRivalGender,
+                title: customRivalTitle.trim() || '宿命劲敌',
+                persona: customRivalPersona.trim() || '与主角在旅途中不断切磋成长的宿命劲敌',
+                starterSpeciesId: customRivalStarter.trim() || 'eevee',
+              }
+            : undefined,
         extraNotes: extraNotes.trim() || undefined,
         openingPromptText,
       };
@@ -1102,64 +1167,55 @@ export const OpeningCreatorView: React.FC = () => {
         {step === 0 && (
           <div className="card guide-box" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div className="guide-standalone-banner">
-              <strong>🎮 独立桌面版说明：</strong>
-              剧情由你配置的 AI 接口与预设执笔（内置完整版 <strong>宝可梦 Utaha 1029</strong>，亦可在「AI 与预设」导入任意自定义酒馆预设 JSON），战斗数值与回合结算由本地魔改 <code>@pkmn/sim</code> 引擎真实执行并生成详细伤害报表，战报自动回流给 AI 续写演出；顶部栏支持一键检查与无损增量更新。
+              <strong>🎮 独立跨平台客户端说明（开发者：HKG3 / ansonx44）：</strong>
+              本客户端为独立运行的桌面（Windows Electron）与移动端（Android APK）双端宝可梦 RPG 引擎。内置 <strong>100% 原创自研旗舰预设《🌌 宝可梦·星辰编年史》</strong> 与 <strong>《🎨 场景分镜插图工坊》</strong>（亦支持在「AI 与预设」自由导入任意自定义酒馆预设 JSON）；战斗数值、28 种动态场地、双轨制馆主 AI 与努力值结算由本地魔改 <code>@pkmn/sim</code> 引擎精确驱动并自动回流给 AI 续写演出；顶部栏支持版本区间日志预览与一键无损增量更新。
             </div>
 
             <div className="thanks-box">
-              <div className="thanks-title">📜 制作与共创致谢</div>
+              <div className="thanks-title">📜 原酒馆角色卡《宝可梦战斗爽》世界观与共创致谢</div>
               <div className="thanks-author-note">
-                作者：<strong>飞仙儿</strong>（原角色卡发布于类脑子站，二改需要授权。喜欢的话点赞、回复支持一下，不然都没动力了。）
+                原酒馆角色卡作者：<strong>飞仙儿</strong>（原角色卡发布于类脑子站；以下为原酒馆卡《宝可梦战斗爽》的历史制作与共创致谢名单）
               </div>
               <div className="thanks-content">
                 <p>
-                  <strong>【二创说明】</strong>本卡基于 <strong>南居巷</strong> 大佬的宝可梦大世界卡二创制作，但所有条目都重做了，基本可以说是张新卡了。
+                  <strong>【原卡二创说明】</strong>原卡基于 <strong>南居巷</strong> 大佬的宝可梦大世界卡二创制作，所有条目均经过重制重构。
                 </p>
-                <p><strong>【共创】</strong></p>
-                <p>• <strong>HKG3</strong>：将原版文字状态栏全面MVU化并梳理世界书分类结构（是所有后续修改的基础），补充大量绿灯人物与联盟大会世界书基础。</p>
-                <p>• <strong>弦九</strong>：全新MVU状态栏，增加了图鉴、属性克制查询、徽章盒、DIY宝可梦/技能/道具/特性等大量提升游玩体验的功能。其中点击道具、特性、招式就能一键显示效果的功能，意味着再也不用去网页搜索相关数据了，非常便利（而且图鉴这些完全不占用TOKEN，存在浏览器缓存中）。一天十更的勤奋更是恐怖如斯。目前还在改善图标和各项功能。</p>
-                <p>• <strong>duuujr</strong>：【同层论坛小手机】的原作者，包含论坛、通讯录、群聊与德文商店等功能，可用于远程联系劲敌、查看论坛讨论和自定义论坛风格；现已由<strong>狮子酱~</strong>接手并整合。顺带本卡封面也是母怪力侠制作的（论坛可能有母怪力真实你哦）。</p>
-                <p>• <strong>狮子酱~</strong>：【宝可梦小手机整合】：整合并持续维护论坛、训练家通讯录、得文云仓、得文培育中心、得文商店、宝可梦后院，以及创意工坊、训练家广场、通讯交换等功能；支持AI论坛与91论坛、宝可梦云端存取、繁育孵化与遗传、旅行养成、DIY作品发布导入、在线交流与指定/随机交换，并持续完善联机、安全、版本更新和手机端体验。</p>
-                <p>• <strong>浩二</strong>：基于弦九状态栏，制作了剑盾风和黑白2风状态栏 UI，可下载后切换（状态栏只能开一个，注意状态栏菜单里更新为最新版）。</p>
-                <p>• <strong>掌机</strong>：情境框与战斗框的美化，也是在酒馆助手的局部脚本（支持自定义配色方案，默认用的是我肘击出的图鉴方案，可以换纯色）。</p>
-                <p>• <strong>猫皮过长</strong>：宝可梦风的思维链美化。</p>
-                <p>• <strong>ΛΣƬ-骨科杯！你们知道吗？</strong>：宝可梦风格的变量更新美化。</p>
-                <p>• <strong>龙傲天</strong>：高强度测试试玩版并反馈了大量bug，提供各方面的玩法优化建议以及GIF图封面的制作。</p>
-                <p>• <strong>烟海</strong>：同样在试玩阶段熬夜测试并反馈了小手机等大量bug。</p>
-                <p><strong>【感谢】</strong></p>
-                <p>• <strong>梦星</strong> 大佬授权的【归墟】反篡改核心架构思路</p>
-                <p>• <strong>Rhysz瑞</strong> 大佬授权的命一串【技能招式美化】</p>
-                <p>• <strong>泉此方</strong> 大佬授权的二改预设</p>
-                <p>• <strong>SoliUmbra</strong>：大佬授权的小猫之神预设二改权限</p>
-                <p>• <strong>柏柏</strong> 大佬的音乐播放器</p>
-                <p>• <strong>Michael0421</strong> 大佬授权的防止3.1偷懒提示词（全面激活战斗智力）</p>
-                <p>• <strong>SheepSheep</strong> 大佬授权的咩咩预设二改</p>
-                <p>• <strong>akiyama43</strong> 大佬授权的fuck红楼梦去古风提示词</p>
-                <p>• <strong>鏡ノはな</strong> 大佬的都市宝可梦EJS条目参考（省TOKEN又智能触发，太好用了）</p>
+                <p><strong>【原卡共创】</strong></p>
+                <p>• <strong>HKG3（暨本独立跨平台客户端开发者）</strong>：将原版文字状态栏全面 MVU 化并梳理世界书分类结构（是所有后续修改的基础），补充大量绿灯人物与联盟大会世界书基础，并独立架构开发本跨平台 RPG 引擎与原生《星辰编年史》预设体系。</p>
+                <p>• <strong>弦九</strong>：原卡全新 MVU 状态栏，增加了图鉴、属性克制查询、徽章盒、DIY 宝可梦/技能/道具/特性等大量提升游玩体验的功能。</p>
+                <p>• <strong>duuujr</strong>：原卡【同层论坛小手机】的原作者，包含论坛、通讯录、群聊与德文商店等功能；后由<strong>狮子酱~</strong>接手并整合。</p>
+                <p>• <strong>狮子酱~</strong>：原卡【宝可梦小手机整合】，整合维护论坛、训练家通讯录、得文云仓、得文培育中心、得文商店、宝可梦后院、创意工坊与通讯交换等设计。</p>
+                <p>• <strong>浩二</strong>：原卡剑盾风和黑白2风状态栏 UI 设计。</p>
+                <p>• <strong>掌机</strong>：原卡情境框与战斗框配色美化设计。</p>
+                <p>• <strong>猫皮过长</strong>：原卡宝可梦风思维链美化。</p>
+                <p>• <strong>ΛΣƬ-骨科杯！你们知道吗？</strong>：原卡宝可梦风格变量更新美化。</p>
+                <p>• <strong>龙傲天</strong> &amp; <strong>烟海</strong>：原卡试玩阶段高强度测试与大量优化建议反馈。</p>
+                <p><strong>【原卡致谢】</strong></p>
+                <p>• <strong>梦星</strong> 大佬的【归墟】核心架构思路 · <strong>柏柏</strong> 大佬的音乐盒灵感 · <strong>Michael0421</strong> 大佬的战斗激活思路 · <strong>akiyama43</strong> 大佬的现代文风去古风思路 · <strong>鏡ノはな</strong> 大佬的智能触发结构参考。（注：本独立版已完全采用自研原生《星辰编年史》预设，未使用任何原卡拼合预设文本）</p>
               </div>
             </div>
 
-            <div className="guide-title">📖 核心系统与玩法指南（默认展开，点击标题可收起）</div>
+            <div className="guide-title">📖 核心系统与玩法指南（v1.10 独立引擎完整版 · 点击标题可收起）</div>
 
             <details className="guide-details" open>
-              <summary>⭐ 1. 羁绊指令与搭档觉醒</summary>
+              <summary>⭐ 1. 羁绊指令、临场羁绊进化与搭档觉醒</summary>
               <div className="guide-content">
                 <p>
                   <span className="guide-tag">羁绊指令</span>{' '}
-                  <strong>亲密度 ≥ 100 时可发动（状态栏战场有快速指令），每只宝可梦每场战斗限 1 次：</strong>
+                  <strong>亲密度 ≥ 100 时在对战面板激活，每只宝可梦每场战斗限 1 次：</strong>
                 </p>
-                <p>• <strong>「坚持住」</strong>：清除全部异常状态 ＋ 物防/特防各+1阶 ＋ 恢复30%最大HP</p>
+                <p>• <strong>「坚持住」</strong>：清除全部异常状态 ＋ 物防/特防各+1阶 ＋ 恢复 30% 最大 HP</p>
                 <p>• <strong>「站起来」</strong>：倒下濒死时以 1 HP 复苏 ＋ 物攻/特攻各+1阶 ＋ 本回合绝对锁血</p>
                 <p>• <strong>「快躲开」</strong>：对手本次攻击必定 MISS ＋ 速度+1阶 ＋ 闪避+1阶</p>
                 <p>• <strong>「趁现在」</strong>：本次行动必定先手 ＋ 必定暴击（伤害×1.5且无视防御增益）</p>
-                <p>• <strong>逆境被动</strong>：亲密≥100可在危机时提前进化先手拦截；亲密≥200可无需钥石直接触发【羁绊Mega进化】。</p>
+                <p>• <strong>🌟 逆境临场羁绊进化</strong>：满足进化等级/亲密度的未进化伙伴在战斗 HP ≤ 50% 时，可直接点击对战栏【羁绊临场进化】当场进化重算种族值并回复活力；亲密≥200可无需钥石触发【羁绊 Mega 进化】。</p>
 
                 <p style={{ marginTop: 8 }}>
-                  <span className="guide-tag">搭档觉醒</span>{' '}
-                  <strong>长期陪伴的宝可梦不用纠结种族值太低，亲密度 ≥ 200 觉醒为搭档（名字带「搭档」前缀）后，会随战斗与特训一路成长（可放心玩宝宝队）：</strong>
+                  <span className="guide-tag">搭档觉醒 &amp; 努力值(EV)</span>{' '}
+                  <strong>亲密度 ≥ 200 觉醒为「搭档」后，可在队伍详情自由指定六维培育偏向，随实战与特训一路补足种族值（可放心玩真爱宝宝队）：</strong>
                 </p>
-                <p>• <strong>觉醒瞬间</strong>：六项个体值（IV）各 <strong>+10</strong>（上限 31，特训已突破 31 者保留）；并立刻按你的培育方向发放总成长点数的 <strong>30%</strong>（系统会列出六维分配方案供你确认）。</p>
-                <p>• <strong>成长上限（随【可命令等级】解锁；原种族不足上限者补足至上限，原种族已达标者改获额外加值，二者取其一）：</strong></p>
+                <p>• <strong>出战制努力值（EV）</strong>：严格遵循原作——仅<strong>本场实际登场参战</strong>或携带<strong>学习装置</strong>的宝可梦在击倒对手后获得对应物种努力值（总上限 510，单项上限 252）；日常【特训】与性格薄荷/王冠/胶囊/膏药亦可在背包与剧情中精确塑造六维。</p>
+                <p>• <strong>搭档成长阶梯（随【可命令等级】解锁；原种族不足上限者补足至上限，已达标者获额外加值）：</strong></p>
                 <div className="guide-subtable">
                   <div className="tier-chip">Lv ≤ 28：补至 <strong>440</strong>（或 <strong>+15</strong>）</div>
                   <div className="tier-chip">Lv 29~43：补至 <strong>480</strong>（或 <strong>+20</strong>）</div>
@@ -1167,104 +1223,59 @@ export const OpeningCreatorView: React.FC = () => {
                   <div className="tier-chip">Lv 55~69：补至 <strong>540</strong>（或 <strong>+40</strong>）</div>
                   <div className="tier-chip">Lv 70~100：补至 <strong>550</strong>（或 <strong>+50</strong>）</div>
                 </div>
-                <p>• <strong>单项封顶与进化</strong>：单项加值后最高到 <strong>150</strong>（原本 ≥150 的项不再加）。进化后会按新形态重算上限，已经拿到手的加值会完整保留。</p>
-                <p>• <strong>如何成长（击败对手或者特训会增长，但后备不涨；搭档觉醒前增长个体值，觉醒后同步增长种族值）：</strong></p>
-                <p> - 打赢强敌（对手高你 3 级以上，或馆主/霸主/头目/神兽）：个体值 <strong>+3</strong>，搭档再加种族值 <strong>+6</strong></p>
-                <p> - 打赢势均力敌的对手（等级差在 ±2 级内）：个体值 <strong>+2</strong>，搭档再加种族值 <strong>+4</strong></p>
-                <p> - 打赢较弱的对手（低你 3~9 级）：个体值 <strong>+1</strong>，搭档再加种族值 <strong>+2</strong>（低 10 级以上不再增长）</p>
-                <p> - 参加【特训】：参训宝可梦个体值大幅提升（且可突破 31 上限），搭档还能同步获得双倍种族值成长。</p>
-                <p> - 携带力量系列道具：战斗时速度减半，但击倒对手或特训后，对应属性个体值额外 <strong>+2</strong>。</p>
               </div>
             </details>
 
             <details className="guide-details" open>
-              <summary>⭐ 2. 动画真实对战、招式对抗与气场</summary>
+              <summary>⭐ 2. 28 种动态场地、招式对抗与气场觉醒三选一</summary>
               <div className="guide-content">
-                <p><span className="guide-tag">招式对抗</span> 经典的对波或近身对抗情节，可通过招式对抗指令发动（无视先后手，不计属性克制）：</p>
-                <p>• 两者伤害算式差值 ≤ 20% 时形成僵持，双方各承受【差值 + 5】的抵消反冲伤害。</p>
-                <p>• 差值 ＞ 20% 时强方招式贯穿弱方招式，并以【两招差值伤害】直接命中弱方。</p>
-                <p><span className="guide-tag">物理交互</span> 结合了【游戏精确回合制+动画战术灵活】，最大限度体现AI战斗的乐趣。所有战术都会给予数值化修正。复刻经典的高空躲技能、旋转水炮，跳起躲地震，打弱点加暴击，掩体减命中，拿武器进行招式变体（如拿石头岩石伤害，投掷汽水水属性伤害），甚至能盘外招 电光一闪抢敌人精灵球，让对方放不出底牌。（高低俯冲势能×1.2、掩体提供命中-20%、浸水后速度-1阶/电系×1.5/火系×0.5、着火每回合扣5点HP等）。</p>
-                <p><span className="guide-tag">气场加成</span> 由训练家事迹或宝可梦身份决定的常驻加成：</p>
-                <p>• <strong>① 招牌量化</strong>：C级(路人/小委托)单项×1.2或阶+1；B级(道馆/城镇级)单项×1.5；A级(天王/地区级)×1.8或双效果复合；S级(神兽/世界级)×2或全场规则。</p>
-                <p>• <strong>② 阶级强化</strong>：馆主/劲敌单阶+1；天王/干部单阶+2；霸主/冠军全阶+1；神兽全阶+2。</p>
+                <p><span className="guide-tag">28 种动态场地</span> 涵盖森林、浅滩、深海、熔岩火山、雷暴平原、冰雪冻原、钟乳洞窟、幽灵古堡、都市街巷、流星瀑布、反转世界等 28 类实装环境修正（属性威力增减、特定球种如潜水球/黑暗球真实场景加成、场地专属特效显示）。</p>
+                <p><span className="guide-tag">招式对抗 &amp; 口糊战术</span> 支持对波拼招（差值 ≤20% 僵持反冲，&gt;20% 贯穿命中）与战中自由口糊战术输入框（借掩体、高低差俯冲、环境导电等由裁判小模型实时裁决为引擎数值修正）。</p>
+                <p><span className="guide-tag">14 款 C 级新手气场 &amp; 事迹觉醒</span> 开局提供 14 款严格平衡的 C 级新手气场（仅含①单一招牌效果，无②额外能力倍率）；当你在旅途中达成关键事迹（夺取徽章、击败干部、平息异变等）时，将触发<strong>【新气场觉醒三选一】</strong>，由你自己拍板收录进个人气场库并随时切换！</p>
               </div>
             </details>
 
             <details className="guide-details" open>
-              <summary>⭐ 3. 自由挑战制与道馆实力定档</summary>
+              <summary>⭐ 3. 双轨制道馆挑战、王牌 AI 与联盟守擂职务</summary>
               <div className="guide-content">
-                <p>本世界无固定线性挑战顺序，可按任意顺序挑战各地道馆。馆主会根据你当前地区的【徽章数量】动态调整考核实力：</p>
-                <p>• <strong>0 枚徽章</strong>：馆主等级 <strong>Lv.12~15</strong>｜出战 <strong>2</strong> 只｜搭档 <strong>0</strong> 只｜机制 <strong>0</strong> 种</p>
-                <p>• <strong>1 枚徽章</strong>：馆主等级 <strong>Lv.18~21</strong>｜出战 <strong>2</strong> 只｜搭档 <strong>0</strong> 只｜机制 <strong>0</strong> 种</p>
-                <p>• <strong>2~3 枚徽章</strong>：馆主等级 <strong>Lv.24~33</strong>｜出战 <strong>3</strong> 只｜搭档 <strong>2</strong> 只｜机制 <strong>1</strong> 种</p>
-                <p>• <strong>4~5 枚徽章</strong>：馆主等级 <strong>Lv.36~45</strong>｜出战 <strong>4</strong> 只｜搭档 <strong>3</strong> 只｜机制 <strong>2</strong> 种</p>
-                <p>• <strong>6 枚徽章</strong>：馆主等级 <strong>Lv.48~51</strong>｜出战 <strong>5</strong> 只｜搭档 <strong>4</strong> 只｜机制 <strong>2</strong> 种</p>
-                <p>• <strong>7 枚徽章</strong>：馆主等级 <strong>Lv.54~57</strong>｜出战 <strong>6</strong> 只｜搭档 <strong>5</strong> 只｜机制 <strong>3</strong> 种</p>
-                <p>• <strong>天王挑战</strong>：基准 <strong>Lv.75</strong>｜双方亮 6 选 <strong>3</strong> 出战，含 <strong>3</strong> 只搭档与 <strong>3</strong> 种机制（非挑战赛的全力模式为 <strong>6</strong> 只全战、<strong>6</strong> 搭档、<strong>4</strong> 机制）</p>
-                <p>• <strong>冠军挑战</strong>：基准 <strong>Lv.80</strong>（全力模式 80+）｜出战 <strong>6</strong> 只｜搭档 <strong>6</strong> 只｜机制 <strong>5</strong> 种</p>
-                <p>• <strong>阿罗拉诸岛巡礼</strong>（无道馆，按已完成大考验数 0~4 定级）：队长等级随考验数从 Lv.12 升至 Lv.36，岛屿之王/女王从 Lv.14 升至 Lv.62；出战队伍由 <strong>2 只（1 搭档 / 0 机制）</strong> 逐步升至 <strong>6 只（5 搭档 / 3 机制）</strong>，联盟战为 <strong>6 只全搭档 + 4~5 种机制</strong>。</p>
-                <p>• <strong>神兽与幻兽铁律</strong>：野外遭遇传说宝可梦固定为 <strong>二级神与幻兽 Lv.65~70</strong>、<strong>一级神 Lv.90</strong>、<strong>创世神 Lv.100</strong>（全员 HP×2），绝不会因为玩家等级低而变弱。</p>
-                <p>• <strong>机制道具获取</strong>：道馆战后无论胜负，馆主均会在结算时指点其所用机制道具（钥石/Z纯晶/太晶珠/极巨汤）的获取地点并记入支线。</p>
+                <p><span className="guide-tag">双轨制馆主阵容</span> 自由顺序挑战全地区道馆！系统为 163 位官方馆主/队长/天王/冠军/干部/劲敌配置了专属战术风格与代表阵容：</p>
+                <p>• <strong>道馆考核模式</strong>：根据你当前地区持有的【徽章数（0~7枚）】动态匹配 Lv.14 ~ Lv.56 的代表宝可梦进化阶段与出战只数（2~6只）。</p>
+                <p>• <strong>馆主全力主力队 &amp; 王牌机制 AI</strong>：非考核切磋、再战或高阶赛事中，馆主将派出 Lv.66+ 满编 6 只王牌主力；对战 AI 会智能保留 Mega / Z招式 / 极巨化 / 太晶化至其<strong>王牌宝可梦（Ace）</strong>或绝境时刻再行爆发，绝不首回合乱交底牌。</p>
+                <p>• <strong>地区大会 vs 联盟本部双轨荣誉</strong>：各地区「联盟大会（16强/8强/4强/季军/亚军/优胜）」与「联盟本部挑战（突破四天王 / 登顶地区冠军）」独立授予专属奖章；18 属性专家大师章需培育满 <strong>6 只 Lv.50+ 对应属性不同宝可梦</strong>方可加冕！</p>
+                <p>• <strong>🏛️ 玩家馆主 / 天王 / 冠军守擂台</strong>：以官方职务开局或夺冠晋升后，可在剧情侧栏开启【联盟职务守擂台】，每周领取联盟津贴并迎战登门挑战者刷新连胜纪录！</p>
               </div>
             </details>
 
             <details className="guide-details" open>
-              <summary>⭐ 4. 特训机遇与宝芬料理（动画风提升实力，避免打怪刷机）</summary>
+              <summary>⭐ 4. 树果宝芬料理、双轨制技能机与楼层同步背包</summary>
               <div className="guide-content">
-                <p><span className="guide-tag">特训机遇</span> 抵达新城镇或战斗失利后必定出现（以一集动画剧情展开）。</p>
-                <p>• 可指定领悟新技能、赚取高额报酬、提升亲密度、获得机制线索。</p>
-                <p>• 特训可使单项个体值<strong>突破 31 上限</strong>（如提升至 35/31），搭档还可同步提升种族值。</p>
-                <p><span className="guide-tag">培育家宝芬</span> 仅培育家身份才能读取到对应提示词（所以身份没培育家用不了）。使用2~5颗树果烹饪，依口味提升属性个体值与亲密度：</p>
-                <p>• 辣(物攻) / 涩(特攻) / 甜(速度) / 苦(特防) / 酸(物防) / 三味(HP)。大成功个体+5亲密+5；成功个体+2亲密+3；合口性格亲密度翻倍。每只宝可梦每日限食 5 份。</p>
+                <p><span className="guide-tag">🍲 可视化宝芬料理</span> 任何身份均可在背包内点击【宝芬料理】挑选 2~5 颗树果开锅（培育家身份享额外火候检定与收益加成）！依据辣/涩/甜/苦/酸五味提升对应个体值与亲密度，<strong>大成功可直接令个体值突破 31 上限（最高至 45）</strong>。</p>
+                <p><span className="guide-tag">💿 技能机双轨制</span> 默认采用推荐双轨制：冲浪、地震、十万伏特、守住等经典核心技能机<strong>永久无限复用</strong>；其余招式记录单次教学消耗 1 张，但会<strong>永久解锁小手机「德文商店 → 招式记录蓝图复刻」（₽3,000 随时重印）</strong>。亦可在「UI 外观」切换为全部无限或全部消耗。</p>
+                <p><span className="guide-tag">↩️ 可撤回场外行动 &amp; 楼层回滚</span> 在 UI 内使用道具、进化、做宝芬、导入模块、交换或发小手机私信都会生成待同步记录（发送下一幕前支持<strong>一键撤回还原</strong>），随下一轮行动精准同步给剧情 AI，并在该层气泡下折叠归档；删除或回滚任意历史楼层时，好感度、进化与背包状态均会精确回溯不留脏数据。</p>
               </div>
             </details>
 
-            <details className="guide-details" open>
-              <summary>⭐ 5. 竞速玩法</summary>
+            <details className="guide-details">
+              <summary>⭐ 5. 竞速大赛与华丽大赛（点击展开）</summary>
               <div className="guide-content">
-                <p>动画里经典的各种竞速比赛玩法，有陆地、冲浪、飞行、接力等多种形式。通过跑团骰子的随机性和观众、场地、事件的变化提升可玩性。即使速度再快失败也会减速</p>
-                <p><span className="guide-tag">招式和物理交互都会转化为对应效果</span>：</p>
-                <p>• <strong>先制类（神速/冲岩）</strong>：检定阈值-10，本回合位移 × 1.3。</p>
-                <p>• <strong>提速类（高速移动/顺风）</strong>：阶级增加下回合生效，出招当回合自身位移 × 0.7。</p>
-                <p>• <strong>改地类（冰光铺冰/撒菱）</strong>：改写赛道地形，后方单位需掷检定否则滑倒减速或降速。</p>
-                <p>• <strong>干扰类（吐丝/催眠粉/吼叫）</strong>：命中使目标本回合检定阈值 -10~20 点。</p>
-                <p>• <strong>攻击类</strong>：移动出手命中率×0.7且自身位移×0.85。命中使目标位移×0.6；若伤害达到其最大HP的 1/4 则直接导致目标翻车（本回合位移归零）。</p>
-                <p>• <strong>连续出招惩罚</strong>：同一招式连续使用第 2 次起，检定阈值 <strong>-20</strong> 累加，更换其他招式后消除惩罚。</p>
-                <p><span className="guide-tag">赛程机制</span>：每回合动态变换赛道地形；偶数回合触发环境事件骰（野生群干扰/天气突变）；每回合末观众掷骰触发声援或喝倒彩。</p>
+                <p>• <strong>竞速比赛</strong>：支持陆地、冲浪、飞行、接力赛制；先制/提速/改地/干扰/攻击招式各自转化为赛道位移与检定阈值修正，偶数回合触发赛道环境事件骰。</p>
+                <p>• <strong>华丽大赛</strong>：包含【初审单人表演】与【华丽对决】（双方 100 华丽点，限时 4 轮），结合招式视觉演出分、双招连携与借招反制决出华丽缎带得主。</p>
               </div>
             </details>
 
-            <details className="guide-details" open>
-              <summary>⭐ 6. 华丽大赛</summary>
+            <details className="guide-details">
+              <summary>⭐ 6. 自定义 DLC 扩展总控台与 DIY 创意工坊（点击展开）</summary>
               <div className="guide-content">
-                <p>华丽大赛分为【初审单人表演】与【华丽对决】（双方各持 100 华丽点，限时 4 轮，招式伤害减半）。</p>
-                <p>• <strong>演出分</strong> ＝ 招式威力÷10 ＋ 视觉分(基础4 + 场地交互6 + 光效特效4 + 本系2) ＋ 双招组合分(+8) × 亲密度倍率。</p>
-                <p>• <strong>点数扣减</strong>：招式命中扣除对手等同于【演出分】的点数；自身检定失误扣除自身【演出分÷2】点数；借招反制或化解对方招式使本轮演出分 × 1.5；连续压制每轮追加扣除 10 点。</p>
-                <p>• <strong>评委与观众</strong>：3 位评委每轮末独立掷骰增减华丽点（±5点）；观众席根据焦点产生沸腾加分或压力减分。</p>
+                <p>• <strong>世界书 DLC 总控台</strong>：支持一键总开关全部自定义 DLC，并提供【角色 / 宝可梦 / 特性 / 技能 / 地区 / 组织 / 机制】7 大标准模板与推荐排序插入位（Order）。</p>
+                <p>• <strong>小手机 DIY 工坊</strong>：可视化创建原创角色、多形态宝可梦、新招式、新特性与新道具，保存后自动挂载进世界书与本地对战引擎。</p>
               </div>
             </details>
 
-            <details className="guide-details" open>
-              <summary>⭐ 7. DIY自创（技能 / 特性 / 道具 / 宝可梦）</summary>
+            <details className="guide-details">
+              <summary>⭐ 7. 洛托姆小手机 &amp; 11 款世代便携扩展模块（点击展开）</summary>
               <div className="guide-content">
-                <p>【弦九】制作的一个能极大提升游玩体验的功能。点击状态栏菜单「DIY」即可DIY宝可梦、技能、特性（比如赛尔号等其他世界观的、或者单纯自己原创设定），<strong>保存后全自动写入世界书常驻生效</strong>，无需手动配置：</p>
-                <p>• <strong>本地图源</strong>：宝可梦与道具图片必须从本地选择并保存，不支持图床或网络图片直链，以免作品发布、分享或导入后出现图片无法显示的问题。</p>
-                <p>• <strong>多形态与进化链</strong>：支持添加多个形态页（基础形态/进化形态/超极巨/Mega），可自定义种族值六维、多属性、原有/自创特性与分支进化触发条件。</p>
-                <p>• <strong>创意工坊</strong>：DIY作品可通过小手机发布到创意工坊，也能浏览、点赞、分享并导入其他人的作品。但状态栏的DIY数据和图标、图鉴见过宝可梦等保存在浏览器缓存中，更换设备和浏览器会丢失尚未导本地设置</p>
-              </div>
-            </details>
-
-            <details className="guide-details" open>
-              <summary>⭐ 8. 小手机（论坛 / 通讯录 / 云仓 / 培育 / 商店 / 后院 / 创意工坊 / 广场 / 通讯交换）</summary>
-              <div className="guide-content">
-                <p>• <strong>酒馆内更新提醒</strong>：小手机和状态栏均在酒馆内部更新——小手机顶部版本号变<strong>红色</strong>代表有更新；状态栏请在状态栏<strong>设置</strong>里检查更新。（本独立版可直接在顶部栏一键检查并应用更新）</p>
-                <p>• <strong>论坛与通讯</strong>：内置宝宝宝可萌大师论坛与91论坛，可自定义板块名称和AI提示词；训练家通讯录用于管理联系人，训练家广场提供联网交流与社区互动。</p>
-                <p>• <strong>得文云仓</strong>：可将宝可梦传送到“宝可梦之家”云端保存并安全取回，在云仓、队伍、盒子、后院与交换之间移动时保持原有个体身份。</p>
-                <p>• <strong>得文培育中心</strong>：支持亲本配对、产蛋、孵化、连续繁殖与家谱记录，并包含IV、性格、精灵球、特性及父母技能遗传等培育机制。</p>
-                <p>• <strong>宝可梦后院</strong>：可让暂时不随队的宝可梦外出旅行，记录生活、关系、成长与旅行经历，需要时可返回最近的宝可梦中心。</p>
-                <p>• <strong>得文商店</strong>：提供游戏内道具、装备和分类商品，使用正文中的游戏货币购买，并支持活动与商店目录更新。</p>
-                <p>• <strong>创意工坊与通讯交换</strong>：可发布、浏览、点赞、分享和导入DIY宝可梦、招式、特性与道具；通讯交换支持指定交换与随机交换。</p>
-                <p>• <strong>整合体验</strong>：以上功能统一在小手机中使用，并支持本地优先保存、公共联机、联机线路切换、版本检查与更新。</p>
+                <p>• <strong>核心终端</strong>：常驻侧栏顶部的洛托姆小手机整合了表/里双区论坛、NPC 私信通讯录（人际栏一键直达并同步至下一幕剧情）、德文商店（含王冠/薄荷/胶囊/膏药与招式蓝图复刻）、培育屋、后院、得文云仓与<strong>🔄 通讯交换终端</strong>（奇迹交换 &amp; 高好感 NPC 交换；通信进化保留给道具「连接绳」）。</p>
+                <p>• <strong>⌚ 世代扩展插件舱</strong>：旅途中获得或购买神奥宝可表扩展（亲密检查器 / 寻宝探测仪 / 培育屋监视器 / 属性相克表）、城都宝可齿轮电台、丰缘赛事领航员、合众即时通讯器、卡洛斯全息通讯器、伽勒尔洛托姆自行车涡轮等 11 款模块道具后，在背包点【📲 导入小手机】即可永久解锁对应实用功能！</p>
               </div>
             </details>
           </div>
@@ -1519,15 +1530,15 @@ export const OpeningCreatorView: React.FC = () => {
               {auraMode === 'preset' && (
                 <div>
                   <select className="select" value={auraId} onChange={e => setAuraId(e.target.value)}>
-                    <optgroup label="🌱 默认旅人可选气场（平衡起步）">
-                      {BUILTIN_AURAS.filter(a => STARTER_AURA_IDS.has(a.id)).map(a => (
+                    <optgroup label="🌱 默认旅人可选 C 级气场（共 14 款 · 严格平衡起步）">
+                      {BUILTIN_AURAS.filter(a => a.ownerName === '默认旅人').map(a => (
                         <option key={a.id} value={a.id}>
                           [{a.rank}级] {a.title} — {a.description}
                         </option>
                       ))}
                     </optgroup>
-                    <optgroup label="👑 原作角色经典气场体验">
-                      {BUILTIN_AURAS.filter(a => !STARTER_AURA_IDS.has(a.id)).map(a => (
+                    <optgroup label="👑 原作传奇人物经典气场体验">
+                      {BUILTIN_AURAS.filter(a => a.ownerName !== '默认旅人').map(a => (
                         <option key={a.id} value={a.id}>
                           [{a.rank}级] {a.ownerName} · {a.title}
                         </option>
@@ -1676,14 +1687,140 @@ export const OpeningCreatorView: React.FC = () => {
               </div>
             </div>
 
-            <div>
-              <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>具体初始地点（可选自定义）</label>
-              <input
-                className="input"
-                value={startLocation}
-                onChange={e => setStartLocation(e.target.value)}
-                placeholder="例如：大木研究所门口 / 港口栈桥 / 宝可梦中心二楼 / 常青森林入口"
-              />
+            <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 180px', gap: 12 }}>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>具体初始地点（可选自定义）</label>
+                <input
+                  className="input"
+                  value={startLocation}
+                  onChange={e => setStartLocation(e.target.value)}
+                  placeholder="例如：大木研究所门口 / 港口栈桥 / 宝可梦中心二楼 / 常青森林入口"
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>📅 启程历法日期</label>
+                <input
+                  className="input"
+                  value={startDate}
+                  onChange={e => setStartDate(e.target.value)}
+                  placeholder="例如：4月1日"
+                />
+              </div>
+            </div>
+
+            {/* Rival Setup Block */}
+            <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <label style={{ fontSize: 12.5, fontWeight: 800 }}>🔥 宿命劲敌配置（动态成长阵容 · 记录交手胜负）</label>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                  {(
+                    [
+                      ['auto', 'AI 按地区自然安排（默认）'],
+                      ['canon', '选择原作劲敌'],
+                      ['custom', '自定义专属劲敌'],
+                      ['none', '暂不设劲敌'],
+                    ] as const
+                  ).map(([m, label]) => (
+                    <button
+                      key={m}
+                      type="button"
+                      className={`btn ${rivalMode === m ? 'btn-primary' : ''}`}
+                      style={{ padding: '4px 10px', fontSize: 11.5 }}
+                      onClick={() => setRivalMode(m)}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {rivalMode === 'auto' && (
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                  旅途中将由剧情 AI 结合你所在的<strong>{finalRegion || '当前地区'}</strong>自然安排同辈劲敌邂逅，也可在进入游戏后随时于右侧「人际」面板登记劲敌。
+                </div>
+              )}
+
+              {rivalMode === 'canon' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                    勾选 1~3 位你希望在本周目重点交锋的原作劲敌（优先高亮当前所选地区劲敌，支持跨地区多选）：
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
+                    {[...CANON_RIVAL_OPTIONS]
+                      .sort((a, b) => (a.region === finalRegion ? -1 : 1) - (b.region === finalRegion ? -1 : 1))
+                      .map(rv => {
+                        const checked = selectedCanonRivals.includes(rv.name);
+                        const isSameRegion = rv.region === finalRegion;
+                        return (
+                          <label
+                            key={rv.name}
+                            className="card"
+                            style={{
+                              padding: '6px 9px',
+                              display: 'flex',
+                              alignItems: 'flex-start',
+                              gap: 7,
+                              cursor: 'pointer',
+                              borderColor: checked ? 'var(--accent)' : isSameRegion ? 'var(--gold)' : 'var(--border-color)',
+                            }}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() =>
+                                setSelectedCanonRivals(prev =>
+                                  prev.includes(rv.name) ? prev.filter(x => x !== rv.name) : [...prev, rv.name],
+                                )
+                              }
+                              style={{ marginTop: 3 }}
+                            />
+                            <div style={{ fontSize: 11.5, lineHeight: 1.4 }}>
+                              <strong>{rv.name}</strong>{' '}
+                              <span style={{ fontSize: 10.5, color: isSameRegion ? 'var(--gold)' : 'var(--text-muted)' }}>
+                                ({rv.region.replace('地区', '')} · {rv.starter})
+                              </span>
+                              <div style={{ fontSize: 10.5, color: 'var(--text-muted)' }}>{rv.note}</div>
+                            </div>
+                          </label>
+                        );
+                      })}
+                  </div>
+                </div>
+              )}
+
+              {rivalMode === 'custom' && (
+                <div className="mobile-stack-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 110px 150px 160px', gap: 8 }}>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 700, display: 'block', marginBottom: 3 }}>劲敌姓名 *</label>
+                    <input className="input" value={customRivalName} onChange={e => setCustomRivalName(e.target.value)} placeholder="例如：凛 / 苍真" />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 700, display: 'block', marginBottom: 3 }}>性别</label>
+                    <select className="select" value={customRivalGender} onChange={e => setCustomRivalGender(e.target.value)}>
+                      <option value="女">女</option>
+                      <option value="男">男</option>
+                      <option value="其他">其他</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 700, display: 'block', marginBottom: 3 }}>头衔定位</label>
+                    <input className="input" value={customRivalTitle} onChange={e => setCustomRivalTitle(e.target.value)} placeholder="青梅竹马劲敌" />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: 11, fontWeight: 700, display: 'block', marginBottom: 3 }}>初始搭档宝可梦</label>
+                    <input className="input" value={customRivalStarter} onChange={e => setCustomRivalStarter(e.target.value)} placeholder="例如：利欧路 / 六尾" />
+                  </div>
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <label style={{ fontSize: 11, fontWeight: 700, display: 'block', marginBottom: 3 }}>劲敌性格与羁绊背景</label>
+                    <input
+                      className="input"
+                      value={customRivalPersona}
+                      onChange={e => setCustomRivalPersona(e.target.value)}
+                      placeholder="例如：表面傲娇毒舌、实则每次大赛都会在观众席偷偷记录主角战术的世家大小姐..."
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

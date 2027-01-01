@@ -13,14 +13,26 @@ import type {
   BattleKind,
   BattlePlayerAction,
   CustomRuleEntry,
+  FloorSideEvent,
   GameSave,
+  OfficialTrainerDutyState,
   OpeningConfig,
   OpeningPokemonDraft,
+  PendingSideEventRecord,
   PokemonInstance,
+  RivalEntry,
   StatKey,
   StoryPresetPack,
   TrainerStateSnapshot,
 } from '../shared/types';
+import {
+  ALL_POKEDEX_ITEMS_META,
+  KEY_ITEM_LOCATION_HINTS,
+  PHONE_EXPANSION_MODULES,
+  extractTmMoveName,
+  isPermanentTmMove,
+} from '../shared/items-extra-meta';
+import { toCalendarMonthDay } from '../shared/prose-polish';
 import {
   ALL_REGIONS_CITIES,
   BAG_ITEM_CATALOG,
@@ -53,7 +65,11 @@ import {
 } from '../shared/badges';
 import { applyAutoMedalUnlocks } from '../shared/medal-evaluator';
 import { findOfficialTrainerProfile } from '../shared/trainers-roster';
-import { buildOfficialTrainerBattleSetup, computeTrimmedPartyLevel } from './battle/trainer-builder';
+import {
+  buildDynamicRivalBattleSetup,
+  buildOfficialTrainerBattleSetup,
+  computeTrimmedPartyLevel,
+} from './battle/trainer-builder';
 import { store } from './data/store';
 import { diyRegistry, parseSillyTavernWorldbookEntries } from './data/diy-registry';
 import { ModdedPokemonBattle, activeBattles, calculatePokemonStatsSummary } from './battle/modded-engine';
@@ -69,11 +85,14 @@ import {
   checkBreedingCompatibility,
   createNurseryEgg,
   ensureSavePhone,
+  executePhoneExpansionModuleAction,
+  executePhoneOfflineTrade,
   generateForumReplies,
   hatchNurseryEgg,
   listHomePokemon,
   recallPokemonFromPasture,
   refreshForumThreads,
+  reprintDevonTmBlueprint,
   sellDevonBagItem,
   sendPhoneChatMessage,
   sendPokemonToPasture,
@@ -87,7 +106,7 @@ import {
   generateEnemyBattleTacticsWithAi,
   type PhysicsJudgeContext,
 } from './battle/physics-judge';
-import { canSpeciesLearnMove, canSpeciesLearnMoveByMethod, ensureLearnedMoves, getNewlyUnlockedLevelUpMoves, getSpeciesEggMoves, getSpeciesFullLearnset, getSpeciesMoveMethods, normalizeMoveId, parseTmBagKey, rollInnateEggMoves, sanitizeActiveMoves } from './battle/move-pool';
+import { canSpeciesLearnMove, canSpeciesLearnMoveByMethod, ensureLearnedMoves, getMoveLearnersInNationalDex, getNewlyUnlockedLevelUpMoves, getSpeciesEggMoves, getSpeciesFullLearnset, getSpeciesMoveMethods, normalizeMoveId, parseTmBagKey, rollInnateEggMoves, sanitizeActiveMoves } from './battle/move-pool';
 import {
   autoEvolvePartyFromStoryIfMatched,
   evolvePokemonInstance,
@@ -107,8 +126,8 @@ import {
   deleteIllustrationFileByUrl,
   generateIllustrationPromptWithSeparateLlm,
   generateImageWithNovelAI,
-  importChatu8ContextPresets,
-  importChatu8ToolConfig,
+  importSceneDirectorPresets,
+  importSceneToolChannelConfig,
   resolveSafeIllustrationFilePath,
   saveIllustrationPng,
   testNovelAiConnection,
@@ -139,11 +158,12 @@ import {
   inspectWorldbookEntries,
   parseAiStoryOutput,
   previewSystemPrompt,
+  reconcileProseGrantedItemsIfMissed,
   refreshNearbyPokemonForFloor,
   repairSaveMessagesIfNeeded,
   scanLocalNearbyPokemon,
   syncWildTotemBossStatus,
-} from './prompt/utaha-assembler';
+} from './prompt/story-assembler';
 import {
   generateNextStoryChapterSummary,
   getUncoveredSummaryStatus,
@@ -204,6 +224,7 @@ function buildStoryToolCallPayload(
 }
 import {
   buildBuiltinPresetById,
+  clearPresetUserOverride,
   deletePresetPack,
   ensureDefaultPresetPacks,
   getPresetPack,
@@ -587,6 +608,88 @@ function buildSaveFromOpening(opening: OpeningConfig): GameSave {
   const startCmdLv = getStartingCommandLevelByIdentity(opening.identityKey, opening.customIdentity || fullIdentity);
   const startBadges = /馆主|天王|冠军/.test(fullIdentity) ? ['本地区8枚徽章'] : [];
 
+  const initialRivals: RivalEntry[] = [];
+  if (opening.rivalMode === 'custom' && opening.customRival?.name?.trim()) {
+    const cr = opening.customRival;
+    const sp = cr.starterSpeciesId ? store.findSpecies(cr.starterSpeciesId) : undefined;
+    initialRivals.push({
+      id: `rival_${Date.now()}`,
+      name: cr.name.trim(),
+      title: cr.title?.trim() || '宿命劲敌',
+      region: opening.region || '关都地区',
+      persona: cr.persona?.trim() || '好胜执着、亦敌亦友',
+      starterSpeciesId: sp?.id || cr.starterSpeciesId?.trim() || undefined,
+      badgesCount: 0,
+      winsAgainstPlayer: 0,
+      lossesAgainstPlayer: 0,
+      lastSeenLocation: startLoc,
+      knownTeam: sp ? [{ speciesId: sp.id, nameCn: sp.nameCn, level: 5, isAce: true }] : [],
+      isCustom: true,
+    });
+  } else if (opening.rivalMode === 'canon' && Array.isArray(opening.selectedCanonRivals)) {
+    for (const rName of opening.selectedCanonRivals) {
+      const cleanName = String(rName || '').trim();
+      if (!cleanName) continue;
+      const prof = findOfficialTrainerProfile(cleanName);
+      initialRivals.push({
+        id: `rival_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        name: prof?.name || cleanName,
+        title: prof?.title || '宿命劲敌',
+        region: prof?.region || opening.region || '关都地区',
+        persona: prof?.tacticCn || '同期踏上巡礼征途的原作劲敌',
+        starterSpeciesId: prof?.team.find(t => t.ace)?.speciesId || prof?.team[0]?.speciesId,
+        badgesCount: 0,
+        winsAgainstPlayer: 0,
+        lossesAgainstPlayer: 0,
+        lastSeenLocation: startLoc,
+        knownTeam: [],
+        isCustom: false,
+      });
+    }
+  }
+
+  const leadSpType = party[0] ? store.findSpecies(party[0].speciesId)?.types?.[0] : undefined;
+  const initialDuty: OfficialTrainerDutyState | undefined = /冠军/.test(fullIdentity)
+    ? {
+        role: 'champion',
+        region: opening.region || '关都地区',
+        title: `${opening.region || '本地区'}联盟冠军`,
+        specialtyType: leadSpType || 'Dragon',
+        homeFieldId: 'ancient_ruins',
+        defenseStreak: 0,
+        totalDefenses: 0,
+      }
+    : /天王/.test(fullIdentity)
+      ? {
+          role: 'elite_four',
+          region: opening.region || '关都地区',
+          title: `${opening.region || '本地区'}联盟四天王`,
+          specialtyType: leadSpType || 'Dragon',
+          homeFieldId: 'ancient_ruins',
+          defenseStreak: 0,
+          totalDefenses: 0,
+        }
+      : /馆主/.test(fullIdentity)
+        ? {
+            role: 'gym_leader',
+            region: opening.region || '关都地区',
+            title: `${opening.city || startLoc}道馆馆主`,
+            gymName: `${opening.city || startLoc}道馆`,
+            specialtyType: leadSpType || 'Normal',
+            homeFieldId: 'standard',
+            defenseStreak: 0,
+            totalDefenses: 0,
+          }
+        : undefined;
+
+  const initialRelationships: Record<string, { affinity: number; note: string }> = {};
+  for (const rv of initialRivals) {
+    initialRelationships[rv.name] = {
+      affinity: 45,
+      note: `${rv.title || '宿命劲敌'}（${rv.persona || '同期踏上旅途的竞争对手'}）`,
+    };
+  }
+
   const state: TrainerStateSnapshot = {
     trainer: {
       name: opening.playerName.trim() || '旅人',
@@ -610,10 +713,11 @@ function buildSaveFromOpening(opening: OpeningConfig): GameSave {
     environment: {
       region: opening.region || '关都地区',
       location: startLoc,
-      date: '旅途第 1 天',
+      date: toCalendarMonthDay(opening.startDate || '4月1日'),
       time: '09:00',
       weather: '晴朗',
-      fieldId: defaultField,
+      fieldId: initialDuty?.homeFieldId || defaultField,
+      schedule: '',
     },
     party,
     box: [],
@@ -627,7 +731,9 @@ function buildSaveFromOpening(opening: OpeningConfig): GameSave {
           pokeball: 5,
           potion: 3,
         },
-    relationships: {},
+    relationships: initialRelationships,
+    rivals: initialRivals,
+    officialDuty: initialDuty,
     quests: {
       main: '',
       side: [],
@@ -816,7 +922,8 @@ app.post('/api/presets/import-st', (req, res) => {
 });
 
 app.post('/api/presets/:id/reset-builtin', (req, res) => {
-  const fresh = savePresetPack(buildBuiltinPresetById(req.params.id));
+  clearPresetUserOverride(req.params.id);
+  const fresh = savePresetPack(buildBuiltinPresetById(req.params.id), { skipUserOverride: true });
   res.json(fresh);
 });
 
@@ -1192,36 +1299,160 @@ app.get('/api/pokedex/abilities', (req, res) => {
   res.json({ total: list.length, items: list.slice(offset, offset + limit) });
 });
 
+app.get('/api/pokedex/moves/:id/learners', (req, res) => {
+  const cleanId = normalizeMoveId(req.params.id) || String(req.params.id || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const diyMove = diyRegistry.listEnabledMoves().find(m => m.id === cleanId);
+  const move =
+    store.movesById[cleanId] ||
+    (diyMove
+      ? {
+          id: diyMove.id,
+          num: 9900,
+          name: diyMove.nameEn || diyMove.id,
+          nameCn: diyMove.nameCn,
+          type: diyMove.type,
+          typeCn: TYPE_CN[diyMove.type] || diyMove.type,
+          category: diyMove.category,
+          categoryCn: diyMove.category === 'Physical' ? '物理' : diyMove.category === 'Special' ? '特殊' : '变化',
+          basePower: diyMove.basePower,
+          accuracy: diyMove.accuracy,
+          pp: diyMove.pp,
+          priority: diyMove.priority || 0,
+          descCn: diyMove.descCn,
+        }
+      : null);
+  if (!move) return res.status(404).json({ error: '未找到该招式数据' });
+
+  const learners = getMoveLearnersInNationalDex(move.id);
+  const learnerMap = new Map(learners.map(l => [l.id, l]));
+  const saveId = String(req.query.saveId || '').trim();
+  const ownedLearners: {
+    uid: string;
+    speciesId: string;
+    speciesNum?: number;
+    nameCn: string;
+    nickname?: string;
+    level: number;
+    inBox: boolean;
+    alreadyLearned: boolean;
+    methodLabelsCn: string[];
+  }[] = [];
+
+  if (saveId) {
+    const save = store.getSave(saveId);
+    if (save) {
+      const scanMon = (mon: PokemonInstance, inBox: boolean) => {
+        const sp = store.findSpecies(mon.speciesId);
+        const sid = sp?.id || mon.speciesId;
+        const hit = learnerMap.get(sid);
+        const pool = new Set([...(mon.moves || []), ...(mon.learnedMoves || [])].map(m => normalizeMoveId(m) || m));
+        const already = pool.has(move.id);
+        if (!hit && !already) return;
+        ownedLearners.push({
+          uid: mon.uid,
+          speciesId: sid,
+          speciesNum: mon.speciesNum || sp?.num,
+          nameCn: mon.nameCn,
+          nickname: mon.nickname,
+          level: mon.level,
+          inBox,
+          alreadyLearned: already,
+          methodLabelsCn: hit?.methodLabelsCn || ['已掌握'],
+        });
+      };
+      for (const p of save.state.party || []) scanMon(p, false);
+      for (const b of save.state.box || []) scanMon(b, true);
+    }
+  }
+
+  res.json({
+    move,
+    totalLearners: learners.length,
+    isPermanentTm: isPermanentTmMove(move.nameCn),
+    learners,
+    ownedLearners,
+  });
+});
+
 app.get('/api/pokedex/items', (req, res) => {
   const q = String(req.query.q || '').trim().toLowerCase();
-  const kind = String(req.query.kind || '').trim(); // all | ball | berry | mega | held
+  const kind = String(req.query.kind || '').trim(); // all | ball | berry | mega | held | tm | module
   const offset = Math.max(0, Number(req.query.offset || 0));
   const limit = Math.min(200, Math.max(1, Number(req.query.limit || 60)));
-  let list = [
-    ...diyRegistry.listEnabledItems().map((it, idx) => ({
-      id: it.id,
-      num: 9001 + idx,
-      name: it.nameEn || it.id,
-      nameCn: it.nameCn,
-      descCn: `[DIY] ${it.descCn}`,
-      isPokeball: it.category === 'ball',
-      isBerry: it.category === 'berry',
-      megaStone: it.category === 'mega' ? it.nameCn : undefined,
-      zMove: undefined,
-      isDiy: true,
-    })),
-    ...Object.values(store.itemsById),
-  ];
+
+  const buildTmEntries = () =>
+    Object.values(store.movesById)
+      .filter(mv => mv.nameCn && !mv.isZ && !mv.isMax && mv.num > 0 && mv.num < 9000)
+      .map(mv => {
+        const perm = isPermanentTmMove(mv.nameCn);
+        return {
+          id: `tm_${mv.id}`,
+          num: 10000 + (mv.num || 0),
+          name: `${perm ? 'TM' : 'TR'} - ${mv.name}`,
+          nameCn: `${perm ? '技能机' : '招式记录'}·${mv.nameCn}`,
+          descCn: perm
+            ? `【永久可复用技能机】记录着${mv.typeCn || mv.type}属性${mv.categoryCn || ''}招式「${mv.nameCn}」（威力 ${mv.basePower || '—'} / 命中 ${mv.accuracy === true ? '必中' : mv.accuracy} / PP ${mv.pp}）。使用后永久保留在背包中，可反复传授给所有适配宝可梦。${mv.descCn ? `\n招式效果：${mv.descCn}` : ''}`
+            : `【单次招式记录碟】记录着${mv.typeCn || mv.type}属性${mv.categoryCn || ''}招式「${mv.nameCn}」（威力 ${mv.basePower || '—'} / 命中 ${mv.accuracy === true ? '必中' : mv.accuracy} / PP ${mv.pp}）。双轨模式下单次传授消耗 1 张，但会自动登记蓝图至小手机【德文商店】，随时花费 ₽3,000 重印。${mv.descCn ? `\n招式效果：${mv.descCn}` : ''}`,
+          isPokeball: false,
+          isBerry: false,
+          isTm: true,
+          isPermanentTm: perm,
+          moveId: mv.id,
+          moveType: mv.type,
+          moveTypeCn: mv.typeCn || TYPE_CN[mv.type] || mv.type,
+          moveCategory: mv.category,
+          moveCategoryCn: mv.categoryCn,
+          basePower: mv.basePower,
+          accuracy: mv.accuracy,
+          pp: mv.pp,
+          locationHintCn: perm
+            ? '道馆馆主赠礼、百货公司技能机专柜、小手机德文商店或秘境遗迹探索获得。'
+            : '野外头目/极巨巢穴掉落、对战开拓区/联盟商店兑换；使用一次后可在小手机【德文商店】按蓝图重印（₽3,000）。',
+        };
+      });
+
+  let list: any[] = [];
+  if (kind === 'tm') {
+    list = buildTmEntries();
+  } else {
+    list = [
+      ...diyRegistry.listEnabledItems().map((it, idx) => ({
+        id: it.id,
+        num: 9001 + idx,
+        name: it.nameEn || it.id,
+        nameCn: it.nameCn,
+        descCn: `[DIY] ${it.descCn}`,
+        isPokeball: it.category === 'ball',
+        isBerry: it.category === 'berry',
+        megaStone: it.category === 'mega' ? it.nameCn : undefined,
+        zMove: undefined,
+        isDiy: true,
+      })),
+      ...Object.values(store.itemsById).map(it => ({
+        ...it,
+        // IMPORTANT: Key/important item acquisition hints are attached ONLY in Pokédex Item Encyclopedia, NEVER in Bag UI!
+        locationHintCn: KEY_ITEM_LOCATION_HINTS[it.id] || undefined,
+      })),
+    ];
+    if (kind === 'all' && q && /^(?:技能机|招式学习器|招式记录|tm|tr)/i.test(q)) {
+      list = [...list, ...buildTmEntries()];
+    }
+  }
+
   if (kind === 'ball') list = list.filter(it => it.isPokeball);
   else if (kind === 'berry') list = list.filter(it => it.isBerry);
-  else if (kind === 'mega') list = list.filter(it => Boolean(it.megaStone || it.zMove));
+  else if (kind === 'mega') list = list.filter(it => Boolean(it.megaStone || it.zMove || ALL_POKEDEX_ITEMS_META[it.id]?.cat === 'mega_z'));
+  else if (kind === 'held') list = list.filter(it => Boolean(ALL_POKEDEX_ITEMS_META[it.id]?.eq && !it.isBerry && !it.megaStone && !it.zMove));
+  else if (kind === 'module') list = list.filter(it => Boolean(PHONE_EXPANSION_MODULES.some(m => m.itemId === it.id)));
+
   if (q) {
     list = list.filter(
       it =>
         it.nameCn.toLowerCase().includes(q) ||
         it.name.toLowerCase().includes(q) ||
         it.id.includes(q) ||
-        (it.descCn && it.descCn.toLowerCase().includes(q)),
+        (it.descCn && it.descCn.toLowerCase().includes(q)) ||
+        (it.locationHintCn && it.locationHintCn.toLowerCase().includes(q)),
     );
   }
   list.sort((a, b) => (a.num || 9999) - (b.num || 9999));
@@ -1290,6 +1521,13 @@ app.get('/api/saves/:id', (req, res) => {
     repaired.seenSpecies = Array.from(seenSet);
     bagOrSeenChanged = true;
   }
+  if (repaired.state?.environment?.date) {
+    const normalizedDate = toCalendarMonthDay(repaired.state.environment.date);
+    if (normalizedDate !== repaired.state.environment.date) {
+      repaired.state.environment.date = normalizedDate;
+      bagOrSeenChanged = true;
+    }
+  }
   if (changed || totemChanged || bagOrSeenChanged) store.writeSave(repaired, { preserveUpdatedAt: true });
   res.json(repaired);
 });
@@ -1329,6 +1567,8 @@ app.post('/api/saves', (req, res) => {
     phone: body.phone ?? existing?.phone,
     customRules: body.customRules ?? existing?.customRules,
     storyChapters: body.storyChapters ?? existing?.storyChapters,
+    pendingSideEvents: body.pendingSideEvents ?? existing?.pendingSideEvents,
+    pendingAuraChoices: body.pendingAuraChoices ?? existing?.pendingAuraChoices,
   });
   res.json(saved);
 });
@@ -1552,6 +1792,7 @@ app.put('/api/worldbook/:entryId', (req, res) => {
       content: typeof body.content === 'string' ? body.content : cur.content,
       enabled: typeof body.enabled === 'boolean' ? body.enabled : cur.enabled,
       constant: typeof body.constant === 'boolean' ? body.constant : cur.constant,
+      order: typeof body.order === 'number' && Number.isFinite(body.order) ? Math.round(body.order) : cur.order,
     };
   } else {
     const curOv = state.overrides[entryId] || {};
@@ -1621,6 +1862,16 @@ app.delete('/api/worldbook/:entryId', (req, res) => {
 
 app.post('/api/worldbook/reset', (req, res) => {
   store.resetWorldbookOverrides();
+  const save = req.body?.saveId ? store.getSave(String(req.body.saveId)) : null;
+  const activePack = getPresetPack(store.getConfig().activePresetId);
+  res.json(inspectWorldbookEntries(save, String(req.body?.probe || ''), activePack.features.stripLegacyBattleRules !== false));
+});
+
+app.post('/api/worldbook/toggle-all-custom', (req, res) => {
+  const enabled = Boolean(req.body?.enabled);
+  const state = store.getWorldbookOverrides();
+  state.customEntries = state.customEntries.map(e => ({ ...e, enabled }));
+  store.saveWorldbookOverrides(state);
   const save = req.body?.saveId ? store.getSave(String(req.body.saveId)) : null;
   const activePack = getPresetPack(store.getConfig().activePresetId);
   res.json(inspectWorldbookEntries(save, String(req.body?.probe || ''), activePack.features.stripLegacyBattleRules !== false));
@@ -2258,6 +2509,35 @@ app.put('/api/saves/:id/party/reorder', (req, res) => {
   res.json({ save: store.writeSave(save) });
 });
 
+// ---------- Undoable Out-of-Story Side-Event Recorder ----------
+function recordPendingSideEvent(
+  save: GameSave,
+  params: {
+    kind: FloorSideEvent['kind'];
+    summary: string;
+    stateBefore?: TrainerStateSnapshot;
+    caughtSpeciesBefore?: number[];
+    seenSpeciesBefore?: number[];
+    evolutionsCountBefore?: number;
+    phoneThreadSnapshot?: { threadId: string; messageCountBefore: number };
+  },
+): PendingSideEventRecord {
+  if (!Array.isArray(save.pendingSideEvents)) save.pendingSideEvents = [];
+  const rec: PendingSideEventRecord = {
+    id: `side_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    kind: params.kind,
+    summary: params.summary,
+    timestamp: new Date().toISOString(),
+    stateBefore: params.stateBefore,
+    caughtSpeciesBefore: params.caughtSpeciesBefore,
+    seenSpeciesBefore: params.seenSpeciesBefore,
+    evolutionsCountBefore: params.evolutionsCountBefore,
+    phoneThreadSnapshot: params.phoneThreadSnapshot,
+  };
+  save.pendingSideEvents.push(rec);
+  return rec;
+}
+
 // ---------- Mainline Evolution, Out-of-Battle Bag Item Use & Held Item Equip Endpoints ----------
 app.post('/api/saves/:id/pokemon/:uid/evolve', (req, res) => {
   const save = store.getSave(req.params.id);
@@ -2267,6 +2547,10 @@ app.post('/api/saves/:id/pokemon/:uid/evolve', (req, res) => {
   }
   const mon = [...save.state.party, ...save.state.box].find(p => p.uid === req.params.uid);
   if (!mon) return res.status(404).json({ error: '未找到该宝可梦' });
+
+  const stateBefore: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
+  const caughtSpeciesBefore = [...(save.caughtSpecies || [])];
+  const evolutionsCountBefore = save.evolutionsCount || 0;
 
   const { targetSpeciesId, itemId } = (req.body || {}) as { targetSpeciesId?: string; itemId?: string };
   const cmdLv = save.state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
@@ -2279,7 +2563,7 @@ app.post('/api/saves/:id/pokemon/:uid/evolve', (req, res) => {
     return res.status(400).json({ error: evoRes.error || '当前未满足进化条件' });
   }
   save.state.bag = consolidateBagRecord(save.state.bag);
-  save.evolutionsCount = (save.evolutionsCount || 0) + 1;
+  save.evolutionsCount = evolutionsCountBefore + 1;
   const seenSet = new Set<number>(save.seenSpecies || []);
   const caughtSet = new Set<number>(save.caughtSpecies || []);
   if (mon.speciesNum && mon.speciesNum > 0) {
@@ -2288,6 +2572,16 @@ app.post('/api/saves/:id/pokemon/:uid/evolve', (req, res) => {
   }
   save.seenSpecies = Array.from(seenSet);
   save.caughtSpecies = Array.from(caughtSet);
+  const learnNote =
+    evoRes.newlyLearnedMovesCn.length > 0 ? `，领悟新招式【${evoRes.newlyLearnedMovesCn.join('、')}】` : '';
+  const itemNote = evoRes.consumedItemCn ? `（使用并消耗了背包中的【${evoRes.consumedItemCn}】）` : '';
+  recordPendingSideEvent(save, {
+    kind: 'item_evolve',
+    summary: `【场外进化已完成】宝可梦「${evoRes.oldNameCn}」已进化为「${evoRes.newNameCn}」${itemNote}${learnNote}，状态栏数据已实时更新。`,
+    stateBefore,
+    caughtSpeciesBefore,
+    evolutionsCountBefore,
+  });
   const autoMedals = applyAutoMedalUnlocks(save);
   const updated = store.writeSave(save);
   res.json({
@@ -2303,33 +2597,318 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
   if (isSaveInActiveBattle(save.id)) {
     return res.status(400).json({ error: '当前正在对战中，请切回「战斗」页面在战斗背包中使用道具！' });
   }
-  const { itemId: rawItemId, targetUid, targetSpeciesId } = (req.body || {}) as {
+  const { itemId: rawItemId, targetUid, targetSpeciesId, statKey: reqStatKey } = (req.body || {}) as {
     itemId?: string;
     targetUid?: string;
     targetSpeciesId?: string;
+    statKey?: StatKey;
   };
-  if (!rawItemId || !targetUid) {
-    return res.status(400).json({ error: '请选择道具与目标宝可梦' });
+  if (!rawItemId) {
+    return res.status(400).json({ error: '请选择要使用的道具' });
   }
+  const stateBefore: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
+  const caughtSpeciesBefore = [...(save.caughtSpecies || [])];
+  const evolutionsCountBefore = save.evolutionsCount || 0;
+
   save.state.bag = consolidateBagRecord(save.state.bag);
   const itemKey = normalizeBagItemKey(rawItemId);
   const bagLookupKey = (save.state.bag[rawItemId] || 0) > 0 ? rawItemId : itemKey;
   if ((save.state.bag[bagLookupKey] || 0) <= 0) {
     return res.status(400).json({ error: '背包中该道具数量不足！' });
   }
+
+  // A. Generational Portable Phone Expansion Modules (targetless: import into Rotom Phone!)
+  const phoneMod = PHONE_EXPANSION_MODULES.find(
+    m => m.itemId === itemKey || m.itemNameCn === rawItemId || m.moduleId === itemKey,
+  );
+  if (phoneMod) {
+    const phone = ensureSavePhone(save);
+    if (!Array.isArray(phone.unlockedModules)) phone.unlockedModules = [];
+    if (phone.unlockedModules.includes(phoneMod.moduleId)) {
+      return res.status(400).json({ error: `小手机已装载【${phoneMod.itemNameCn}】，无需重复导入！` });
+    }
+    save.state.bag[bagLookupKey] -= 1;
+    if (save.state.bag[bagLookupKey] <= 0) delete save.state.bag[bagLookupKey];
+    phone.unlockedModules.push(phoneMod.moduleId);
+    recordPendingSideEvent(save, {
+      kind: 'phone_module',
+      summary: `【小手机模块装载已完成】已将背包中的【${phoneMod.itemNameCn}】（${phoneMod.eraTag}）导入洛托姆小手机扩展舱，解锁功能：${phoneMod.desc}`,
+      stateBefore,
+    });
+    const updated = store.writeSave(save);
+    return res.json({
+      save: updated,
+      message: `📲 成功将【${phoneMod.itemNameCn}】导入小手机【⌚ 扩展插件舱】！现在可打开小手机随时调用该模块功能。`,
+    });
+  }
+
+  // B. Honey (甜甜蜜 — targetless wild ecology lure)
+  if (itemKey === 'honey') {
+    save.state.bag[bagLookupKey] -= 1;
+    if (save.state.bag[bagLookupKey] <= 0) delete save.state.bag[bagLookupKey];
+    const scanned = scanLocalNearbyPokemon(save.state);
+    save.state.nearbyPokemon = scanned;
+    const luredNames = scanned.slice(0, 3).map(n => `${n.nameCn}(Lv.${n.level})`).join('、');
+    recordPendingSideEvent(save, {
+      kind: 'item_use',
+      summary: `【场外道具已使用】在「${save.state.environment.location}」涂抹/使用了 1 份【甜甜蜜】（背包已扣除），香甜气息引来了附近野生宝可梦：${luredNames || '周边野生群落'}。`,
+      stateBefore,
+    });
+    const updated = store.writeSave(save);
+    return res.json({
+      save: updated,
+      message: `🍯 涂抹了【甜甜蜜】！香甜气味刷新了周边雷达生态：${luredNames || '已更新附近宝可梦'}！`,
+    });
+  }
+
+  // C. Explorer Kit (探险套装 — targetless underground relic dowsing, key item not consumed)
+  if (itemKey === 'explorerkit') {
+    const lootPool = [
+      'firestone', 'waterstone', 'thunderstone', 'leafstone', 'icestone', 'moonstone', 'sunstone', 'shinystone', 'duskstone', 'dawnstone',
+      'everstone', 'hardstone', 'flameplate', 'splashplate', 'zapplate', 'meadowplate', 'icicleplate', 'fistplate', 'toxicplate', 'earthplate',
+      'skyplate', 'mindplate', 'insectplate', 'stoneplate', 'spookyplate', 'dracoplate', 'dreadplate', 'ironplate', 'pixieplate', 'starpiece',
+    ];
+    const roll = rollDice(100, 1).total;
+    const foundId = lootPool[roll % lootPool.length];
+    const foundCn = BAG_ITEM_CATALOG[foundId]?.nameCn || store.getItemCn(foundId);
+    save.state.bag[foundId] = (save.state.bag[foundId] || 0) + 1;
+    save.state.bag = consolidateBagRecord(save.state.bag);
+    recordPendingSideEvent(save, {
+      kind: 'item_use',
+      summary: `【地下勘探已完成】使用【探险套装】在周边地层进行了勘探（检定 D100=${roll}），挖掘获得【${foundCn} ×1】（已自动存入背包）。`,
+      stateBefore,
+    });
+    const updated = store.writeSave(save);
+    return res.json({
+      save: updated,
+      message: `⛏️ 使用【探险套装】勘探地脉（D100=${roll}），成功挖出了【${foundCn} ×1】！`,
+    });
+  }
+
+  // All remaining items target a party Pokémon
+  if (!targetUid) {
+    return res.status(400).json({ error: '请选择目标同行宝可梦' });
+  }
   const mon = save.state.party.find(p => p.uid === targetUid);
   if (!mon) return res.status(404).json({ error: '目标宝可梦不在随行队伍中' });
+  const monLabel = mon.nickname ? `${mon.nickname}(${mon.nameCn})` : mon.nameCn;
+  const cmdLv = save.state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
+
+  // D. Dual-Track TM / TR Direct Teaching ("技能机·XX / 招式记录·XX")
+  const tmParsed = parseTmBagKey(rawItemId) || parseTmBagKey(bagLookupKey);
+  const extractedTmMove = tmParsed.isTm ? (tmParsed.moveNameCn || extractTmMoveName(rawItemId)) : null;
+  if (tmParsed.isTm && (tmParsed.moveId || extractedTmMove)) {
+    const moveId = tmParsed.moveId || normalizeMoveId(extractedTmMove || '');
+    const mvInfo = moveId ? store.movesById[moveId] : null;
+    if (!moveId || !mvInfo) {
+      return res.status(400).json({ error: `未能识别该技能机记录的招式（${rawItemId}）` });
+    }
+    if (!canSpeciesLearnMove(mon.speciesId, moveId)) {
+      return res.status(400).json({ error: `${monLabel} 的种族无法学习招式【${mvInfo.nameCn}】！` });
+    }
+    const pool = new Set(ensureLearnedMoves(mon));
+    if (pool.has(moveId)) {
+      return res.status(400).json({ error: `${monLabel} 已经掌握了【${mvInfo.nameCn}】，可在详情页配招栏随时装配！` });
+    }
+    pool.add(moveId);
+    mon.learnedMoves = Array.from(pool);
+    let equippedDirectly = false;
+    if (mon.moves.length < 4 && !mon.moves.includes(moveId)) {
+      mon.moves.push(moveId);
+      equippedDirectly = true;
+    }
+
+    const tmMode = store.getConfig().tmRuleMode || 'dual_track';
+    const permanent = tmMode === 'infinite' ? true : tmMode === 'consumable' ? false : isPermanentTmMove(mvInfo.nameCn);
+    if (!permanent) {
+      save.state.bag[bagLookupKey] -= 1;
+      if (save.state.bag[bagLookupKey] <= 0) delete save.state.bag[bagLookupKey];
+    }
+    // Always register blueprint into Rotom Phone Devon Shop for single-use TRs so player can reprint anytime
+    const phone = ensureSavePhone(save);
+    if (!Array.isArray(phone.unlockedTmRecipes)) phone.unlockedTmRecipes = [];
+    if (!phone.unlockedTmRecipes.includes(mvInfo.nameCn)) {
+      phone.unlockedTmRecipes.push(mvInfo.nameCn);
+    }
+    save.state.bag = consolidateBagRecord(save.state.bag);
+    recordPendingSideEvent(save, {
+      kind: 'item_use',
+      summary: `【技能机传授已完成】已对 ${monLabel} 使用【${rawItemId}】使其学会招式【${mvInfo.nameCn}】（${permanent ? '永久技能机未消耗' : '单次记录碟已扣除 1 张并登记德文重印蓝图'}）。`,
+      stateBefore,
+    });
+    const updated = store.writeSave(save);
+    return res.json({
+      save: updated,
+      message: `💿 ${monLabel} 成功学会了【${mvInfo.nameCn}】${equippedDirectly ? '并已装入当前出战四招' : '（已存入招式池，可在详情页随时替换上阵）'}！${permanent ? '（永久技能机保留在背包中）' : '（消耗 1 张记录碟，已同步解锁小手机德文商店重印蓝图）'}`,
+    });
+  }
 
   const meta = BAG_ITEM_CATALOG[itemKey];
   if (!meta) {
     return res.status(400).json({ error: '该道具无法直接在场外对宝可梦使用' });
   }
-  const cmdLv = save.state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
   const calc = calculatePokemonStatsSummary(mon, cmdLv);
   const maxHp = mon.maxHp && mon.maxHp > 0 ? mon.maxHp : calc.stats.hp;
   mon.maxHp = maxHp;
   const curHp = typeof mon.currentHp === 'number' ? Math.max(0, Math.min(maxHp, mon.currentHp)) : maxHp;
-  const monLabel = mon.nickname || mon.nameCn;
+
+  // E. Hyper Training Bottle Caps (银色王冠 / 金色王冠)
+  if (itemKey === 'bottlecap' || itemKey === 'goldbottlecap') {
+    const statLabelMap: Record<StatKey, string> = {
+      hp: 'HP', atk: '物攻', def: '物防', spa: '特攻', spd: '特防', spe: '速度',
+    };
+    const allKeys: StatKey[] = ['hp', 'atk', 'def', 'spa', 'spd', 'spe'];
+    const curIvs = { ...mon.ivs };
+    if (itemKey === 'goldbottlecap') {
+      const under31 = allKeys.filter(k => (curIvs[k] ?? 0) < 31);
+      if (under31.length === 0) {
+        return res.status(400).json({ error: `${monLabel} 的六维个体值均已达到或超过 31，无需使用【金色王冠】！` });
+      }
+      for (const k of under31) curIvs[k] = 31;
+      mon.ivs = curIvs;
+      save.state.bag[bagLookupKey] -= 1;
+      if (save.state.bag[bagLookupKey] <= 0) delete save.state.bag[bagLookupKey];
+      const newMax = Math.max(1, calculatePokemonStatsSummary(mon, cmdLv).stats.hp);
+      mon.maxHp = newMax;
+      mon.currentHp = curHp > 0 ? Math.min(newMax, curHp + Math.max(0, newMax - maxHp)) : 0;
+      recordPendingSideEvent(save, {
+        kind: 'item_use',
+        summary: `【极限特训已完成】对 ${monLabel} 使用了 1 枚【金色王冠】（背包已扣除），其未满 31 的六维个体值已全部锻炼至 31（6V）！`,
+        stateBefore,
+      });
+      const updated = store.writeSave(save);
+      return res.json({
+        save: updated,
+        message: `👑 对 ${monLabel} 使用【金色王冠】完成极限锻炼！${under31.map(k => statLabelMap[k]).join('、')} 个体值全部升至 31！`,
+      });
+    } else {
+      let chosenKey: StatKey | undefined = reqStatKey && allKeys.includes(reqStatKey) ? reqStatKey : undefined;
+      if (!chosenKey) {
+        const candidates = allKeys.filter(k => (curIvs[k] ?? 0) < 31);
+        if (candidates.length === 0) {
+          return res.status(400).json({ error: `${monLabel} 的六维个体值均已 ≥31，无需使用【银色王冠】！` });
+        }
+        candidates.sort((a, b) => (curIvs[a] ?? 0) - (curIvs[b] ?? 0));
+        chosenKey = candidates[0];
+      }
+      const prevIv = curIvs[chosenKey] ?? 0;
+      if (prevIv >= 31) {
+        return res.status(400).json({ error: `${monLabel} 的【${statLabelMap[chosenKey]}】个体值已达 ${prevIv}（≥31），请选择其他属性！` });
+      }
+      curIvs[chosenKey] = 31;
+      mon.ivs = curIvs;
+      save.state.bag[bagLookupKey] -= 1;
+      if (save.state.bag[bagLookupKey] <= 0) delete save.state.bag[bagLookupKey];
+      const newMax = Math.max(1, calculatePokemonStatsSummary(mon, cmdLv).stats.hp);
+      mon.maxHp = newMax;
+      mon.currentHp = curHp > 0 ? Math.min(newMax, curHp + Math.max(0, newMax - maxHp)) : 0;
+      recordPendingSideEvent(save, {
+        kind: 'item_use',
+        summary: `【极限特训已完成】对 ${monLabel} 使用了 1 枚【银色王冠】（背包已扣除），其【${statLabelMap[chosenKey]}】个体值由 ${prevIv} 锻炼至 31！`,
+        stateBefore,
+      });
+      const updated = store.writeSave(save);
+      return res.json({
+        save: updated,
+        message: `🥈 对 ${monLabel} 使用【银色王冠】成功！【${statLabelMap[chosenKey]}】个体值 ${prevIv} → 31！`,
+      });
+    }
+  }
+
+  // F. Ability Capsule & Ability Patch (特性胶囊 / 特性膏药)
+  if (itemKey === 'abilitycapsule' || itemKey === 'abilitypatch') {
+    const sp = store.findSpecies(mon.speciesId);
+    if (!sp) return res.status(400).json({ error: '未找到该宝可梦种族特性表' });
+    const normAbId = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const regularAbs = (sp.abilities || []).filter(Boolean);
+    const hiddenAb = sp.hiddenAbility || '';
+
+    if (itemKey === 'abilitycapsule') {
+      if (regularAbs.length < 2) {
+        return res.status(400).json({ error: `${sp.nameCn} 只有单一常规特性，无法使用【特性胶囊】切换！` });
+      }
+      const curIdx = regularAbs.findIndex(a => normAbId(a) === mon.abilityId);
+      if (curIdx < 0) {
+        return res.status(400).json({ error: `${monLabel} 当前为隐藏/特殊特性（${mon.abilityCn}），需使用【特性膏药】切换！` });
+      }
+      const nextAbName = regularAbs[(curIdx + 1) % regularAbs.length];
+      const nextAbId = normAbId(nextAbName);
+      const oldAbCn = mon.abilityCn;
+      mon.abilityId = nextAbId;
+      mon.abilityCn = store.getAbilityCn(nextAbId);
+      mon.isIllegalAbility = false;
+      save.state.bag[bagLookupKey] -= 1;
+      if (save.state.bag[bagLookupKey] <= 0) delete save.state.bag[bagLookupKey];
+      recordPendingSideEvent(save, {
+        kind: 'item_use',
+        summary: `【场外道具已使用】对 ${monLabel} 使用了【特性胶囊】（背包已扣除），特性由「${oldAbCn}」切换为「${mon.abilityCn}」。`,
+        stateBefore,
+      });
+      const updated = store.writeSave(save);
+      return res.json({
+        save: updated,
+        message: `💊 对 ${monLabel} 使用【特性胶囊】成功！特性由【${oldAbCn}】切换为【${mon.abilityCn}】！`,
+      });
+    } else {
+      if (!hiddenAb) {
+        return res.status(400).json({ error: `${sp.nameCn} 没有隐藏特性，无法使用【特性膏药】！` });
+      }
+      const hiddenId = normAbId(hiddenAb);
+      const oldAbCn = mon.abilityCn;
+      const nextId = mon.abilityId === hiddenId ? normAbId(regularAbs[0] || hiddenAb) : hiddenId;
+      mon.abilityId = nextId;
+      mon.abilityCn = store.getAbilityCn(nextId);
+      mon.isIllegalAbility = false;
+      save.state.bag[bagLookupKey] -= 1;
+      if (save.state.bag[bagLookupKey] <= 0) delete save.state.bag[bagLookupKey];
+      recordPendingSideEvent(save, {
+        kind: 'item_use',
+        summary: `【场外道具已使用】对 ${monLabel} 使用了【特性膏药】（背包已扣除），特性由「${oldAbCn}」觉醒/切换为「${mon.abilityCn}」。`,
+        stateBefore,
+      });
+      const updated = store.writeSave(save);
+      return res.json({
+        save: updated,
+        message: `🧬 对 ${monLabel} 使用【特性膏药】成功！特性由【${oldAbCn}】切换为【${mon.abilityCn}】！`,
+      });
+    }
+  }
+
+  // G. Nature Mints (性格薄荷)
+  const MINT_NATURE_MAP: Record<string, string> = {
+    adamantmint: 'Adamant',
+    jollymint: 'Jolly',
+    modestmint: 'Modest',
+    timidmint: 'Timid',
+    boldmint: 'Bold',
+    impishmint: 'Impish',
+    calmmint: 'Calm',
+    carefulmint: 'Careful',
+  };
+  if (MINT_NATURE_MAP[itemKey]) {
+    const nextNature = MINT_NATURE_MAP[itemKey];
+    if (mon.nature === nextNature) {
+      return res.status(400).json({ error: `${monLabel} 已经是【${NATURES_CN[nextNature] || nextNature}】性格补正，无需重复使用！` });
+    }
+    const oldNatureCn = NATURES_CN[mon.nature] || mon.nature;
+    const nextNatureCn = NATURES_CN[nextNature] || nextNature;
+    mon.nature = nextNature;
+    save.state.bag[bagLookupKey] -= 1;
+    if (save.state.bag[bagLookupKey] <= 0) delete save.state.bag[bagLookupKey];
+    const newMax = Math.max(1, calculatePokemonStatsSummary(mon, cmdLv).stats.hp);
+    mon.maxHp = newMax;
+    mon.currentHp = curHp > 0 ? Math.min(newMax, curHp) : 0;
+    recordPendingSideEvent(save, {
+      kind: 'item_use',
+      summary: `【场外道具已使用】给 ${monLabel} 闻了【${meta.nameCn}】（背包已扣除），能力成长倾向由「${oldNatureCn}」调整为「${nextNatureCn}」。`,
+      stateBefore,
+    });
+    const updated = store.writeSave(save);
+    return res.json({
+      save: updated,
+      message: `🌿 对 ${monLabel} 使用【${meta.nameCn}】成功！性格能力修正调整为【${nextNatureCn}】！`,
+    });
+  }
 
   // 1. Evolution Stone / Linking Cord
   if (meta.evoStone) {
@@ -2342,7 +2921,7 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
       return res.status(400).json({ error: evoRes.error || `${monLabel} 无法使用【${meta.nameCn}】进化` });
     }
     save.state.bag = consolidateBagRecord(save.state.bag);
-    save.evolutionsCount = (save.evolutionsCount || 0) + 1;
+    save.evolutionsCount = evolutionsCountBefore + 1;
     const seenSet = new Set<number>(save.seenSpecies || []);
     const caughtSet = new Set<number>(save.caughtSpecies || []);
     if (mon.speciesNum && mon.speciesNum > 0) {
@@ -2351,12 +2930,19 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
     }
     save.seenSpecies = Array.from(seenSet);
     save.caughtSpecies = Array.from(caughtSet);
-    const autoMedals = applyAutoMedalUnlocks(save);
-    const updated = store.writeSave(save);
     const learnMsg =
       evoRes.newlyLearnedMovesCn.length > 0
         ? `，并领悟了新招式【${evoRes.newlyLearnedMovesCn.join('、')}】`
         : '';
+    recordPendingSideEvent(save, {
+      kind: 'item_evolve',
+      summary: `【场外道具进化已完成】对「${evoRes.oldNameCn}」使用了 1 个【${meta.nameCn}】（背包已扣除），成功进化为「${evoRes.newNameCn}」（特性：${evoRes.newAbilityCn}${learnMsg}）！`,
+      stateBefore,
+      caughtSpeciesBefore,
+      evolutionsCountBefore,
+    });
+    const autoMedals = applyAutoMedalUnlocks(save);
+    const updated = store.writeSave(save);
     return res.json({
       save: updated,
       evolution: evoRes,
@@ -2408,8 +2994,13 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
     }
 
     const readyEvos = getEvolutionCandidates(mon, save.state.bag).filter(c => c.ready && !c.heldEverstone);
-    const updated = store.writeSave(save);
     const learnStr = newlyLearnedCn.length > 0 ? `，学会了【${newlyLearnedCn.join('、')}】` : '';
+    recordPendingSideEvent(save, {
+      kind: 'item_use',
+      summary: `【场外道具已使用】给 ${monLabel} 喂食了 1 颗【${meta.nameCn}】（背包已扣除），等级由 Lv.${oldLv} 提升至 Lv.${mon.level}${learnStr}。`,
+      stateBefore,
+    });
+    const updated = store.writeSave(save);
     const evoHint =
       readyEvos.length > 0
         ? `（✨ 已满足进化为 ${readyEvos.map(c => c.targetNameCn).join('/')} 的条件，可点击详情页立即进化！）`
@@ -2464,9 +3055,14 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
       } else {
         mon.maxHp = newMaxHp;
       }
+      const nextTotal = prevTotal + add;
+      recordPendingSideEvent(save, {
+        kind: 'item_use',
+        summary: `【场外营养剂已使用】对 ${monLabel} 使用了 1 瓶【${meta.nameCn}】（背包已扣除），${statCn}努力值由 ${prevVal} 提升至 ${prevVal + add}（总计 ${nextTotal}/510）。`,
+        stateBefore,
+      });
       const autoMedals = applyAutoMedalUnlocks(save);
       const updated = store.writeSave(save);
-      const nextTotal = prevTotal + add;
       return res.json({
         save: updated,
         newlyUnlockedMedals: autoMedals.newlyUnlocked,
@@ -2493,10 +3089,15 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
       mon.maxHp = newMaxHp;
       mon.currentHp = curHp > 0 ? Math.min(newMaxHp, curHp) : 0;
 
-      const autoMedals = applyAutoMedalUnlocks(save);
-      const updated = store.writeSave(save);
       const nextTotal = prevTotal - drop;
       const evPart = drop > 0 ? `${statCn} 努力值 ${prevVal} → ${prevVal - drop}（总计 ${nextTotal}/510），` : '';
+      recordPendingSideEvent(save, {
+        kind: 'item_use',
+        summary: `【场外树果喂食已完成】给 ${monLabel} 喂食了 1 颗【${meta.nameCn}】（背包已扣除），${evPart}亲密度提升至 ${mon.happiness}/255。`,
+        stateBefore,
+      });
+      const autoMedals = applyAutoMedalUnlocks(save);
+      const updated = store.writeSave(save);
       return res.json({
         save: updated,
         newlyUnlockedMedals: autoMedals.newlyUnlocked,
@@ -2515,6 +3116,11 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
     const restored = Math.min(maxHp, Math.max(1, Math.round(maxHp * (meta.healPercent || 0.5))));
     mon.currentHp = restored;
     mon.status = '';
+    recordPendingSideEvent(save, {
+      kind: 'item_use',
+      summary: `【场外伤药已使用】对濒死的 ${monLabel} 使用了 1 个【${meta.nameCn}】（背包已扣除），已苏醒并恢复至 ${restored}/${maxHp} HP。`,
+      stateBefore,
+    });
     const updated = store.writeSave(save);
     return res.json({
       save: updated,
@@ -2551,6 +3157,11 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
       curedNote = '并解除了异常状态';
       mon.status = '';
     }
+    recordPendingSideEvent(save, {
+      kind: 'item_use',
+      summary: `【场外回复已完成】对 ${monLabel} 使用了 1 个【${meta.nameCn}】（背包已扣除）${needHp ? `，HP 已恢复至 ${nextHp}/${maxHp}` : ''}${curedNote}。`,
+      stateBefore,
+    });
     const updated = store.writeSave(save);
     return res.json({
       save: updated,
@@ -2558,7 +3169,7 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
     });
   }
 
-  return res.status(400).json({ error: `【${meta.nameCn}】不是消耗型回复/进化道具（如需装备携带请点击「携带」）` });
+  return res.status(400).json({ error: `【${meta.nameCn}】不是消耗型回复/培育道具（如需装备携带请点击「携带」）` });
 });
 
 app.put('/api/saves/:id/pokemon/:uid/item', (req, res) => {
@@ -2570,6 +3181,7 @@ app.put('/api/saves/:id/pokemon/:uid/item', (req, res) => {
   const mon = [...save.state.party, ...save.state.box].find(p => p.uid === req.params.uid);
   if (!mon) return res.status(404).json({ error: '未找到该宝可梦' });
 
+  const stateBefore: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
   save.state.bag = consolidateBagRecord(save.state.bag);
   const requestedRaw = String(req.body?.itemId ?? '').trim();
   const nextKey = requestedRaw ? normalizeBagItemKey(requestedRaw) : '';
@@ -2585,6 +3197,11 @@ app.put('/api/saves/:id/pokemon/:uid/item', (req, res) => {
     mon.itemId = '';
     mon.itemCn = '';
     save.state.bag = consolidateBagRecord(save.state.bag);
+    recordPendingSideEvent(save, {
+      kind: 'item_equip',
+      summary: `【携带物调整已完成】已将 ${monLabel} 携带的【${oldCn}】卸下并放回背包。`,
+      stateBefore,
+    });
     const updated = store.writeSave(save);
     return res.json({
       save: updated,
@@ -2601,7 +3218,7 @@ app.put('/api/saves/:id/pokemon/:uid/item', (req, res) => {
     return res.status(400).json({ error: `【${catInfo.nameCn}】不可作为战斗携带道具装备！` });
   }
   if (parseTmBagKey(requestedRaw).isTm) {
-    return res.status(400).json({ error: '技能机不可作为携带道具装备，请在背包点击「剧情使用」！' });
+    return res.status(400).json({ error: '技能机不可作为携带道具装备，请在背包点击「传授」！' });
   }
   const bagLookupKey = (save.state.bag[requestedRaw] || 0) > 0 ? requestedRaw : nextKey;
   if ((save.state.bag[bagLookupKey] || 0) <= 0) {
@@ -2621,11 +3238,558 @@ app.put('/api/saves/:id/pokemon/:uid/item', (req, res) => {
   mon.itemId = nextKey;
   mon.itemCn = nextCn;
   save.state.bag = consolidateBagRecord(save.state.bag);
+  recordPendingSideEvent(save, {
+    kind: 'item_equip',
+    summary: `【携带物调整已完成】已让 ${monLabel} 携带【${nextCn}】${swappedNote}（背包已同步扣除）。`,
+    stateBefore,
+  });
   const updated = store.writeSave(save);
   res.json({
     save: updated,
     message: `🎒 已让 ${monLabel} 携带【${nextCn}】！${swappedNote}`,
   });
+});
+
+// ---------- Undo Pending Out-of-Story Side-Event (Item Use / Evolution / Poffin / Module / Phone Chat) ----------
+app.post('/api/saves/:id/side-events/undo', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const list = Array.isArray(save.pendingSideEvents) ? save.pendingSideEvents : [];
+  if (list.length === 0) {
+    return res.status(400).json({ error: '当前没有可撤回的本层场外操作记录' });
+  }
+  const requestedId = String(req.body?.eventId || '').trim();
+  // Always undo from latest if no id or if requestedId is latest; if middle id has stateBefore, only allow LIFO state rollback for safety
+  const idx = requestedId ? list.findIndex(e => e.id === requestedId) : list.length - 1;
+  if (idx < 0) return res.status(404).json({ error: '未找到该条场外操作记录' });
+  const target = list[idx];
+  if (target.stateBefore && idx !== list.length - 1) {
+    // Only block out-of-order undo if a later event ALSO mutated save.state
+    const hasLaterStateMutation = list.slice(idx + 1).some(e => Boolean(e.stateBefore));
+    if (hasLaterStateMutation) {
+      return res.status(400).json({ error: '为保证道具与宝可梦数据严密一致，请按倒序先撤回最新一条道具/进化操作！' });
+    }
+  }
+
+  if (target.stateBefore) {
+    // If it was a phone module unlock, also roll back phone.unlockedModules
+    if (target.kind === 'phone_module' && save.phone?.unlockedModules) {
+      const matchedMod = PHONE_EXPANSION_MODULES.find(m => target.summary.includes(m.itemNameCn));
+      if (matchedMod) {
+        save.phone.unlockedModules = save.phone.unlockedModules.filter(id => id !== matchedMod.moduleId);
+      }
+    }
+    save.state = JSON.parse(JSON.stringify(target.stateBefore));
+    if (target.caughtSpeciesBefore) save.caughtSpecies = [...target.caughtSpeciesBefore];
+    if (target.seenSpeciesBefore) save.seenSpecies = [...target.seenSpeciesBefore];
+    if (typeof target.evolutionsCountBefore === 'number') save.evolutionsCount = target.evolutionsCountBefore;
+  } else if (target.kind === 'phone_chat' && target.phoneThreadSnapshot && save.phone) {
+    const thread = save.phone.chatThreads.find(t => t.id === target.phoneThreadSnapshot!.threadId);
+    if (thread) {
+      thread.messages = thread.messages.slice(0, Math.max(0, target.phoneThreadSnapshot.messageCountBefore));
+    }
+  }
+
+  save.pendingSideEvents = list.filter((_, i) => i !== idx);
+  const updated = store.writeSave(save);
+  res.json({
+    save: updated,
+    message: `↩️ 已撤回：${target.summary.replace(/^【[^】]+】/, '')}`,
+  });
+});
+
+// ---------- Berry Poffin Cooking Pot (树果宝芬料理 — Breeder bonus + IV breakthrough > 31!) ----------
+app.post('/api/saves/:id/poffin/cook', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  if (isSaveInActiveBattle(save.id)) {
+    return res.status(400).json({ error: '对战进行中无法架设宝芬料理炉！' });
+  }
+  const berryKeysRaw: string[] = Array.isArray(req.body?.berryKeys) ? req.body.berryKeys.map(String).filter(Boolean) : [];
+  const targetUid = String(req.body?.targetUid || '').trim();
+  if (berryKeysRaw.length < 2 || berryKeysRaw.length > 5) {
+    return res.status(400).json({ error: '宝芬料理需要投入 2 ~ 5 颗树果进行调配！' });
+  }
+  const mon = save.state.party.find(p => p.uid === targetUid);
+  if (!mon) return res.status(404).json({ error: '请选择一位同行队伍中的宝可梦品尝宝芬！' });
+
+  const stateBefore: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
+  save.state.bag = consolidateBagRecord(save.state.bag);
+
+  // Verify berry availability & flavor profile
+  const neededCounts: Record<string, number> = {};
+  const berryNames: string[] = [];
+  for (const rawKey of berryKeysRaw) {
+    const norm = normalizeBagItemKey(rawKey);
+    const bagKey = (save.state.bag[rawKey] || 0) > 0 ? rawKey : norm;
+    const cat = BAG_ITEM_CATALOG[norm];
+    const dexIt = store.itemsById[norm];
+    const isBerryItem =
+      Boolean(dexIt?.isBerry) ||
+      ALL_POKEDEX_ITEMS_META[norm]?.cat === '树果' ||
+      /果$/.test(cat?.nameCn || dexIt?.nameCn || rawKey);
+    if (!isBerryItem) {
+      return res.status(400).json({ error: `【${rawKey}】不是可用于熬制宝芬的树果！` });
+    }
+    neededCounts[bagKey] = (neededCounts[bagKey] || 0) + 1;
+    berryNames.push(cat?.nameCn || dexIt?.nameCn || rawKey);
+  }
+  for (const [bKey, count] of Object.entries(neededCounts)) {
+    if ((save.state.bag[bKey] || 0) < count) {
+      return res.status(400).json({ error: `背包中的【${BAG_ITEM_CATALOG[bKey]?.nameCn || bKey}】数量不足（需要 ${count} 颗）！` });
+    }
+  }
+  for (const [bKey, count] of Object.entries(neededCounts)) {
+    save.state.bag[bKey] -= count;
+    if (save.state.bag[bKey] <= 0) delete save.state.bag[bKey];
+  }
+
+  // Flavor -> Stat mapping (deterministic from berry ID hash + canonical flavor hints)
+  const statPool: StatKey[] = ['atk', 'def', 'spa', 'spd', 'spe', 'hp'];
+  const statWeights: Record<StatKey, number> = { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
+  berryKeysRaw.forEach(rawKey => {
+    const id = normalizeBagItemKey(rawKey);
+    const cat = BAG_ITEM_CATALOG[id];
+    if (cat?.evStat) {
+      statWeights[cat.evStat] += 3;
+    } else if (/liechi|チイラ|枝荔/.test(id)) statWeights.atk += 4;
+    else if (/ganlon|リュガ|龙睛/.test(id)) statWeights.def += 4;
+    else if (/petaya|ヤタピ|龙火/.test(id)) statWeights.spa += 4;
+    else if (/apicot|ズア|杏仔/.test(id)) statWeights.spd += 4;
+    else if (/salac|カムラ|沙鳞/.test(id)) statWeights.spe += 4;
+    else if (/sitrus|oran|文柚|橙橙|异奇|勿花/.test(id)) statWeights.hp += 3;
+    else {
+      let hash = 0;
+      for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) >>> 0;
+      statWeights[statPool[hash % statPool.length]] += 2;
+    }
+  });
+
+  const sortedStats = [...statPool].sort((a, b) => statWeights[b] - statWeights[a]);
+  const distinctVariety = new Set(berryKeysRaw.map(k => normalizeBagItemKey(k))).size;
+  const isBreeder = /培育|饲育|料理|厨/.test(save.state.trainer.identity || '');
+  const threshold = Math.min(95, 55 + distinctVariety * 7 + (isBreeder ? 18 : 0));
+  const check = evaluateD100Check(threshold);
+
+  const boostCount = check.grade === 'crit_success' ? 3 : check.grade === 'success' ? 2 : check.grade === 'fail' ? 1 : 1;
+  const boostAmount = check.grade === 'crit_success' ? 2 : check.grade === 'success' ? 1 : 1;
+  const ivBoosts: Partial<Record<StatKey, number>> = {};
+  if (check.grade !== 'crit_fail') {
+    for (let i = 0; i < boostCount; i++) {
+      const sk = sortedStats[i % sortedStats.length];
+      const add = i === 0 ? boostAmount : 1;
+      mon.ivs[sk] = Math.min(45, (mon.ivs[sk] ?? 15) + add); // Allows breaking past 31 IV limit up to 45!
+      ivBoosts[sk] = (ivBoosts[sk] || 0) + add;
+    }
+  }
+  const hapGain =
+    (check.grade === 'crit_success' ? 28 : check.grade === 'success' ? 20 : check.grade === 'fail' ? 12 : 6) +
+    (isBreeder ? 5 : 0);
+  mon.happiness = Math.min(255, (mon.happiness ?? 70) + hapGain);
+
+  const cmdLv = save.state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
+  const prevMax = mon.maxHp || 1;
+  const newMax = Math.max(1, calculatePokemonStatsSummary(mon, cmdLv).stats.hp);
+  mon.maxHp = newMax;
+  if ((mon.currentHp ?? prevMax) > 0) {
+    mon.currentHp = Math.min(newMax, (mon.currentHp ?? prevMax) + Math.max(0, newMax - prevMax));
+  }
+
+  const flavorTitleMap: Record<StatKey, string> = {
+    atk: '辛辣浓香', def: '酸爽醇厚', spa: '涩香丝滑', spd: '微苦回甘', spe: '清甜酥脆', hp: '芳醇滋养',
+  };
+  const poffinName =
+    check.grade === 'crit_success'
+      ? `黄金大师级·${flavorTitleMap[sortedStats[0]]}宝芬`
+      : check.grade === 'success'
+        ? `顺滑上品·${flavorTitleMap[sortedStats[0]]}宝芬`
+        : check.grade === 'fail'
+          ? `家常风味·${flavorTitleMap[sortedStats[0]]}宝芬`
+          : `微焦糊边宝芬`;
+
+  const statCnMap: Record<StatKey, string> = {
+    hp: 'HP', atk: '物攻', def: '物防', spa: '特攻', spd: '特防', spe: '速度',
+  };
+  const ivSummary = Object.entries(ivBoosts)
+    .map(([k, v]) => `${statCnMap[k as StatKey]}个体值+${v}(现${mon.ivs[k as StatKey]})`)
+    .join('、');
+  const monLabel = mon.nickname || mon.nameCn;
+
+  recordPendingSideEvent(save, {
+    kind: 'poffin_cook',
+    summary: `【宝芬料理已完成】消耗树果（${berryNames.join('、')}）熬制出「${poffinName}」（料理检定 D100=${check.roll}/${threshold} ${check.labelCn}）并喂给 ${monLabel}，亲密度+${hapGain}${ivSummary ? `，潜能突破：${ivSummary}` : ''}！`,
+    stateBefore,
+  });
+  const autoMedals = applyAutoMedalUnlocks(save);
+  void autoMedals;
+  const updated = store.writeSave(save);
+  res.json({
+    save: updated,
+    poffinName,
+    roll: check.roll,
+    gradeLabel: check.labelCn,
+    ivBoosts,
+    happinessGain: hapGain,
+    message: `🍲 熬制出【${poffinName}】（D100=${check.roll} · ${check.labelCn}）！${monLabel} 大快朵颐，亲密度 +${hapGain}${ivSummary ? `，${ivSummary}` : ''}！`,
+  });
+});
+
+// ---------- Smart Bag & Stale Quest Organizer (Local + Optional Sub-LLM) ----------
+app.post('/api/saves/:id/organize-bag', async (req, res) => {
+  try {
+    const save = store.getSave(req.params.id);
+    if (!save) return res.status(404).json({ error: '存档不存在' });
+    const stateBefore: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
+
+    const beforeKeys = Object.keys(save.state.bag || {});
+    let nextBag = consolidateBagRecord(save.state.bag || {});
+    const aiMapped: Record<string, string> = {};
+
+    // Identify any remaining unknown custom Chinese keys (excluding valid TMs and known catalog items)
+    const unknownKeys = Object.keys(nextBag).filter(
+      k => !BAG_ITEM_CATALOG[k] && !store.itemsById[k] && !parseTmBagKey(k).isTm,
+    );
+
+    if (req.body?.useAi !== false && unknownKeys.length > 0) {
+      const subAi = store.getEffectiveSummaryAiConfig() || store.getEffectiveJudgeAiConfig();
+      if (subAi) {
+        try {
+          const prompt = `请将下列宝可梦RPG背包中的非标准道具名，映射为标准官方中文道具名（若是技能机请写成"技能机·招式中文名"；若属于剧情专属信物/通行证而非标准道具，保留原名）。仅输出 JSON 对象 {"原名": "标准名"}：\n${JSON.stringify(unknownKeys)}`;
+          const aiRes = await generateWithAi(
+            { ...subAi, stream: false, maxTokens: 400, temperature: 0.1 },
+            [{ role: 'user', content: prompt }],
+          );
+          const jsonMatch = aiRes.text.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            const parsedMap = JSON.parse(jsonMatch[0]) as Record<string, string>;
+            const remappedBag: Record<string, number> = {};
+            for (const [k, qty] of Object.entries(nextBag)) {
+              const mapped = parsedMap[k];
+              if (mapped && typeof mapped === 'string' && mapped.trim() && mapped.trim() !== k) {
+                const canon = normalizeBagItemKey(mapped.trim());
+                remappedBag[canon] = (remappedBag[canon] || 0) + qty;
+                aiMapped[k] = BAG_ITEM_CATALOG[canon]?.nameCn || mapped.trim();
+              } else {
+                remappedBag[k] = (remappedBag[k] || 0) + qty;
+              }
+            }
+            nextBag = consolidateBagRecord(remappedBag);
+          }
+        } catch {
+          // Sub-LLM optional; local consolidation still succeeds cleanly
+        }
+      }
+    }
+
+    save.state.bag = nextBag;
+    const mergedItemsCount = Math.max(0, beforeKeys.length - Object.keys(nextBag).length) + Object.keys(aiMapped).length;
+
+    // Also prune quests whose target unique item/badge is ALREADY in the player's bag or badges!
+    const ownedItemNames = new Set<string>();
+    for (const [k, qty] of Object.entries(nextBag)) {
+      if (qty <= 0) continue;
+      ownedItemNames.add(k);
+      if (BAG_ITEM_CATALOG[k]?.nameCn) ownedItemNames.add(BAG_ITEM_CATALOG[k].nameCn);
+      if (store.itemsById[k]?.nameCn) ownedItemNames.add(store.itemsById[k].nameCn);
+    }
+    const hasZRing = ownedItemNames.has('zring') || ownedItemNames.has('Z手环') || ownedItemNames.has('Z强力手环');
+    const shouldRetireQuest = (q: string): boolean => {
+      if (hasZRing && /打造Z强力手环|打造Z手环|夺取辉石原矿|获取辉石原矿/.test(q)) return true;
+      const quoted = q.match(/[『「【]([^』」】]{2,12})[』」】]/g) || [];
+      for (const token of quoted) {
+        const inner = token.slice(1, -1).trim();
+        if (
+          inner &&
+          (ownedItemNames.has(inner) || ownedItemNames.has(normalizeBagItemKey(inner))) &&
+          /(?:取得|获取|夺取|寻找|打造|锻造|领取)/.test(q)
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    const prevSideCount = (save.state.quests.side || []).length;
+    const prevLegendCount = (save.state.quests.legend || []).length;
+    save.state.quests.side = (save.state.quests.side || []).filter(q => !shouldRetireQuest(q));
+    save.state.quests.legend = (save.state.quests.legend || []).filter(q => !shouldRetireQuest(q));
+    const archivedQuestsCount =
+      (prevSideCount - save.state.quests.side.length) + (prevLegendCount - save.state.quests.legend.length);
+
+    if (mergedItemsCount > 0 || archivedQuestsCount > 0) {
+      recordPendingSideEvent(save, {
+        kind: 'bag_organize',
+        summary: `【背包与委托智能整理已完成】归并规范化了 ${mergedItemsCount} 项道具键名，并归档移除了 ${archivedQuestsCount} 条已完成目标的过期委托。`,
+        stateBefore,
+      });
+    }
+    const updated = store.writeSave(save);
+    res.json({
+      save: updated,
+      mergedItemsCount,
+      archivedQuestsCount,
+      aiMapped,
+      message:
+        mergedItemsCount > 0 || archivedQuestsCount > 0
+          ? `🧹 整理完成！归并标准道具 ${mergedItemsCount} 项，自动清理已完成委托 ${archivedQuestsCount} 条。`
+          : '✨ 当前背包道具图标键名与委托列表均已处于最新规范状态！',
+    });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+// ---------- Deed Aura Discovery Choice Picker (事迹感悟 · 新气场三选一) ----------
+app.post('/api/saves/:id/aura-choices/pick', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const pending = save.pendingAuraChoices;
+  if (!Array.isArray(pending) || pending.length === 0) {
+    return res.status(400).json({ error: '当前没有待领取的新气场感悟选项' });
+  }
+  if (req.body?.dismiss) {
+    save.pendingAuraChoices = undefined;
+    const updated = store.writeSave(save);
+    return res.json({ save: updated, message: '已暂存跳过本次气场感悟。' });
+  }
+  const choiceId = String(req.body?.choiceId || '').trim();
+  const chosen = pending.find(c => c.id === choiceId) || pending[0];
+  const stateBefore: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
+
+  const normalized = normalizeAuraSpec(chosen);
+  const existing = Array.isArray(save.state.trainer.auras) ? [...save.state.trainer.auras] : [];
+  const dupIdx = existing.findIndex(a => a.id === normalized.id || a.title === normalized.title);
+  if (dupIdx >= 0) existing[dupIdx] = normalized;
+  else existing.push(normalized);
+
+  save.state.trainer.auras = existing;
+  save.state.trainer.activeAuraId = normalized.id;
+  save.state.trainer.auraId = normalized.id;
+  save.state.trainer.auraMode = 'custom';
+  save.state.trainer.customAura = normalized;
+
+  // Card Deed Milestone Command Level reward (S-rank deed +3, A-rank deed +2, B-rank +1)
+  const cmdBonus = normalized.rank === 'S' ? 3 : normalized.rank === 'A' ? 2 : normalized.rank === 'B' ? 1 : 0;
+  if (cmdBonus > 0) {
+    save.state.trainer.commandLevel = Math.min(100, (save.state.trainer.commandLevel ?? 15) + cmdBonus);
+  }
+  save.pendingAuraChoices = undefined;
+  recordPendingSideEvent(save, {
+    kind: 'item_use',
+    summary: `【新气场觉醒已选定】领悟并装备了 ${normalized.rank} 级气场【${normalized.title}】（${normalized.description}）${cmdBonus > 0 ? `，指挥等级提升 +${cmdBonus}` : ''}。`,
+    stateBefore,
+  });
+  const updated = store.writeSave(save);
+  res.json({
+    save: updated,
+    message: `✨ 成功觉醒并切换至 ${normalized.rank} 级气场【${normalized.title}】${cmdBonus > 0 ? `（指挥等级 +${cmdBonus}）` : ''}！`,
+  });
+});
+
+// ---------- Partner 6-Stat Focus Customization ----------
+app.put('/api/saves/:id/pokemon/:uid/partner-focus', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const mon = [...save.state.party, ...save.state.box].find(p => p.uid === req.params.uid);
+  if (!mon) return res.status(404).json({ error: '未找到该宝可梦' });
+  const validKeys = new Set<StatKey>(['hp', 'atk', 'def', 'spa', 'spd', 'spe']);
+  const focus = (Array.isArray(req.body?.partnerFocus) ? req.body.partnerFocus : [])
+    .map((x: unknown) => String(x) as StatKey)
+    .filter((k: StatKey) => validKeys.has(k));
+  mon.partnerFocus = Array.from(new Set<StatKey>(focus)).slice(0, 6);
+  const cmdLv = save.state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
+  const prevMax = mon.maxHp || 1;
+  const nextMax = Math.max(1, calculatePokemonStatsSummary(mon, cmdLv).stats.hp);
+  mon.maxHp = nextMax;
+  if ((mon.currentHp ?? prevMax) > 0) {
+    mon.currentHp = Math.min(nextMax, Math.max(1, Math.round(((mon.currentHp ?? prevMax) / prevMax) * nextMax)));
+  }
+  res.json({ save: store.writeSave(save) });
+});
+
+// ---------- Manual Quest Complete / Archive ----------
+app.post('/api/saves/:id/quests/complete', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const kind = req.body?.kind === 'legend' ? 'legend' : 'side';
+  const questText = String(req.body?.questText || '').trim();
+  if (!questText) return res.status(400).json({ error: '未指定要归档的任务内容' });
+  const stateBefore: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
+  const list = Array.isArray(save.state.quests[kind]) ? save.state.quests[kind] : [];
+  save.state.quests[kind] = list.filter(q => q.trim() !== questText);
+  recordPendingSideEvent(save, {
+    kind: 'bag_organize',
+    summary: `【委托归档确认】委托「${questText}」已结案/移除，后续楼层请勿再次将其写入活跃任务列表。`,
+    stateBefore,
+  });
+  const updated = store.writeSave(save);
+  res.json({
+    save: updated,
+    message: `✓ 已将委托「${questText.slice(0, 24)}${questText.length > 24 ? '…' : ''}」归档移除！`,
+  });
+});
+
+// ---------- Dynamic Rivals Manager ----------
+app.post('/api/saves/:id/rivals', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  if (!Array.isArray(save.state.rivals)) save.state.rivals = [];
+  const action = req.body?.action === 'remove' ? 'remove' : 'upsert';
+  if (action === 'remove') {
+    const rid = String(req.body?.rivalId || '').trim();
+    save.state.rivals = save.state.rivals.filter(r => r.id !== rid && r.name !== rid);
+  } else {
+    const raw = (req.body?.rival || {}) as Partial<RivalEntry>;
+    const name = String(raw.name || '').trim();
+    if (!name) return res.status(400).json({ error: '请填写劲敌名称' });
+    const existingIdx = save.state.rivals.findIndex(r => (raw.id && r.id === raw.id) || r.name === name);
+    const prev = existingIdx >= 0 ? save.state.rivals[existingIdx] : undefined;
+    const starterSp = raw.starterSpeciesId ? store.findSpecies(raw.starterSpeciesId) : undefined;
+    const entry: RivalEntry = {
+      id: prev ? prev.id : raw.id || `rival_${Date.now()}`,
+      name,
+      title: String(raw.title || prev?.title || '宿命劲敌').trim(),
+      region: String(raw.region || prev?.region || save.state.environment.region || '关都地区').trim(),
+      persona: String(raw.persona || prev?.persona || '好胜执着、不断变强').trim(),
+      starterSpeciesId: starterSp?.id || raw.starterSpeciesId || prev?.starterSpeciesId,
+      badgesCount: typeof raw.badgesCount === 'number' ? raw.badgesCount : (prev?.badgesCount ?? 0),
+      winsAgainstPlayer: typeof raw.winsAgainstPlayer === 'number' ? raw.winsAgainstPlayer : (prev?.winsAgainstPlayer ?? 0),
+      lossesAgainstPlayer: typeof raw.lossesAgainstPlayer === 'number' ? raw.lossesAgainstPlayer : (prev?.lossesAgainstPlayer ?? 0),
+      lastSeenLocation: raw.lastSeenLocation || prev?.lastSeenLocation || save.state.environment.location,
+      statusNote: raw.statusNote ?? prev?.statusNote,
+      knownTeam: Array.isArray(raw.knownTeam) ? raw.knownTeam : (prev?.knownTeam || []),
+      isCustom: prev ? prev.isCustom : true,
+    };
+    if (existingIdx >= 0) save.state.rivals[existingIdx] = entry;
+    else save.state.rivals.push(entry);
+
+    if (!save.state.relationships[name]) {
+      save.state.relationships[name] = {
+        affinity: 45,
+        note: `${entry.title || '宿命劲敌'}（${entry.persona || '旅途竞争对手'}）`,
+      };
+    }
+  }
+  const updated = store.writeSave(save);
+  res.json({ save: updated, rivals: updated.state.rivals || [] });
+});
+
+// ---------- Player Gym Leader / Elite Four / Champion Official Duty Console ----------
+app.post('/api/saves/:id/official-duty', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const action = String(req.body?.action || 'configure');
+  const patch = (req.body?.duty || {}) as Partial<OfficialTrainerDutyState>;
+
+  if (action === 'promote' || action === 'configure') {
+    const leadType = save.state.party[0] ? store.findSpecies(save.state.party[0].speciesId)?.types?.[0] : undefined;
+    const role = patch.role && patch.role !== 'none' ? patch.role : (save.state.officialDuty?.role || 'gym_leader');
+    const region = patch.region || save.state.officialDuty?.region || save.state.environment.region || '关都地区';
+    const gymName = patch.gymName || save.state.officialDuty?.gymName || `${save.state.environment.location}道馆`;
+    const defaultTitle =
+      role === 'champion'
+        ? `${region}联盟冠军`
+        : role === 'elite_four'
+          ? `${region}联盟四天王`
+          : `${gymName}馆主`;
+    const nextDuty: OfficialTrainerDutyState = {
+      role,
+      region,
+      title: patch.title?.trim() || save.state.officialDuty?.title || defaultTitle,
+      gymName,
+      specialtyType: patch.specialtyType || save.state.officialDuty?.specialtyType || leadType || 'Normal',
+      homeFieldId: patch.homeFieldId || save.state.officialDuty?.homeFieldId || 'standard',
+      defenseStreak: save.state.officialDuty?.defenseStreak ?? 0,
+      totalDefenses: save.state.officialDuty?.totalDefenses ?? 0,
+      stipendClaimedDate: save.state.officialDuty?.stipendClaimedDate,
+      pendingChallenger: save.state.officialDuty?.pendingChallenger ?? null,
+    };
+    save.state.officialDuty = nextDuty;
+    const specCn = nextDuty.specialtyType ? (TYPE_CN[nextDuty.specialtyType] || nextDuty.specialtyType) : '全属性';
+    const fieldCn = nextDuty.homeFieldId ? (DYNAMIC_FIELDS[nextDuty.homeFieldId]?.nameCn || '标准对战场地') : '标准对战场地';
+    const updated = store.writeSave(save);
+    return res.json({
+      save: updated,
+      message: `🏛️ 已更新联盟任职档案：【${nextDuty.title}】（专精：${specCn} / 主场：${fieldCn}）！`,
+    });
+  }
+
+  if (!save.state.officialDuty || save.state.officialDuty.role === 'none') {
+    return res.status(400).json({ error: '当前尚未登记道馆馆主 / 四天王 / 冠军联盟职务！' });
+  }
+
+  if (action === 'claim_stipend') {
+    const curDate = toCalendarMonthDay(save.state.environment.date);
+    if (save.state.officialDuty.stipendClaimedDate === curDate) {
+      return res.status(400).json({ error: `今日（${curDate}）的联盟津贴已经领取过了，请明日再来！` });
+    }
+    const stateBefore: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
+    const stipend =
+      save.state.officialDuty.role === 'champion'
+        ? 15000
+        : save.state.officialDuty.role === 'elite_four'
+          ? 10000
+          : 6000;
+    save.state.trainer.money += stipend;
+    save.state.officialDuty.stipendClaimedDate = curDate;
+    recordPendingSideEvent(save, {
+      kind: 'item_use',
+      summary: `【联盟职务津贴已发放】于 ${curDate} 领取了联盟官方津贴 ₽${stipend.toLocaleString()}（当前资金已同步增加）。`,
+      stateBefore,
+    });
+    const updated = store.writeSave(save);
+    return res.json({
+      save: updated,
+      message: `💰 已领取今日联盟官方津贴 ₽${stipend.toLocaleString()}！`,
+    });
+  }
+
+  if (action === 'generate_challenger') {
+    const duty = save.state.officialDuty;
+    const avgLv = Math.max(25, computeTrimmedPartyLevel(save.state.party));
+    const tierKind: BattleKind =
+      duty.role === 'champion' ? 'champion' : duty.role === 'elite_four' ? 'e4' : 'gym';
+    const challengerPool =
+      duty.role === 'champion'
+        ? [
+            { name: '大会优胜挑战者·苍太', title: '地区大会新科优胜者', team: ['dragonite', 'lucario', 'gardevoir', 'arcanine', 'gengar', 'milotic'] },
+            { name: '跨区卫冕挑战者·凛音', title: '八徽章满勋精英训练家', team: ['metagross', 'salamence', 'volcarona', 'togekiss', 'weavile', 'rotomwash'] },
+          ]
+        : duty.role === 'elite_four'
+          ? [
+              { name: '联盟挑战者·修一', title: '冠军之路突破者', team: ['garchomp', 'infernape', 'staraptor', 'luxray', 'roserade'] },
+              { name: '精英挑战者·美咲', title: '八徽章强攻训练家', team: ['gyarados', 'scizor', 'espeon', 'ampharos', 'tyranitar'] },
+            ]
+          : [
+              { name: '徽章挑战者·健太', title: '巡礼新锐训练家', team: ['charmeleon', 'pikachu', 'gyarados', 'kadabra'] },
+              { name: '道馆挑战者·遥香', title: '战术派巡礼训练家', team: ['combusken', 'breloom', 'swellow', 'gardevoir'] },
+              { name: '精英挑战者·真司风青年', title: '高压强攻挑战者', team: ['electabuzz', 'magmar', 'ursaring', 'honchkrow'] },
+            ];
+    const picked = challengerPool[Math.floor(Math.random() * challengerPool.length)];
+    const validTeam = picked.team
+      .map(id => store.findSpecies(id)?.id)
+      .filter((x): x is string => Boolean(x));
+    const lvBase = duty.role === 'champion' ? Math.max(62, avgLv) : duty.role === 'elite_four' ? Math.max(54, avgLv - 2) : Math.max(24, avgLv - 3);
+    const specCn = duty.specialtyType ? (TYPE_CN[duty.specialtyType] || duty.specialtyType) : '主场';
+    const challengerBattlePayload = {
+      saveId: save.id,
+      kind: tierKind,
+      opponentName: picked.name,
+      opponentTitle: picked.title,
+      opponentTactic: `针对【${specCn}】主场精心准备的破阵挑战战术`,
+      speciesIds: validTeam,
+      levels: validTeam.map((_, i) => lvBase + (i === validTeam.length - 1 ? 2 : 0)),
+      fieldId: duty.homeFieldId || 'standard',
+      isOfficialDutyDefense: true,
+    };
+    return res.json({
+      save,
+      challengerBattlePayload,
+      message: `⚔️ 【${picked.title}】${picked.name} 登门发起正式守擂挑战！`,
+    });
+  }
+
+  res.status(400).json({ error: '未知的联盟职务操作' });
 });
 
 // ---------- Card PC Box System (Non-Battle Mobile/Pokedex Remote Access) ----------
@@ -2875,12 +4039,19 @@ app.post('/api/story/turn', async (req, res) => {
   const cfg = store.getConfig();
   const activePack = getPresetPack(cfg.activePresetId);
   const turnDiceSequence = generateTurnDiceSequence(12);
+  const sealedSideEvents: FloorSideEvent[] = (save.pendingSideEvents || []).map(ev => ({
+    id: ev.id,
+    kind: ev.kind,
+    summary: ev.summary,
+    timestamp: ev.timestamp,
+  }));
   const promptMessages = buildStoryPromptMessages(
     save,
     userInput.trim(),
     activePack,
     save.lastBattleSummary,
     turnDiceSequence,
+    sealedSideEvents,
   );
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -2906,7 +4077,7 @@ app.post('/api/story/turn', async (req, res) => {
       toolPayload.aiOptions,
     );
 
-    const { parsed, statePatch } = parseAiStoryOutput(
+    const { parsed, statePatch, auraChoices } = parseAiStoryOutput(
       result.text,
       result.thought,
       activePack.features.autoApplyTlPatch,
@@ -2916,6 +4087,7 @@ app.post('/api/story/turn', async (req, res) => {
       if (inferred) parsed.battleTrigger = inferred;
     }
     const updatedState = applyStatePatch(save.state, statePatch);
+    reconcileProseGrantedItemsIfMissed(updatedState, parsed.prose, statePatch);
     autoHealPartyFromStoryIfMatched(updatedState, {
       userInput: userInput.trim(),
       prose: parsed.prose,
@@ -2948,6 +4120,7 @@ app.post('/api/story/turn', async (req, res) => {
       timestamp: new Date().toISOString(),
       rawText: userInput.trim(),
       prose: userInput.trim(),
+      attachedSideEvents: sealedSideEvents.length > 0 ? sealedSideEvents : undefined,
     };
     const isAbnormalFinish =
       result.finishReason && !/^(?:stop|end_turn)$/i.test(result.finishReason);
@@ -2959,6 +4132,7 @@ app.post('/api/story/turn', async (req, res) => {
       ...parsed,
       finishReason: isAbnormalFinish ? result.finishReason : undefined,
       diceSequence: turnDiceSequence,
+      appliedStatePatch: statePatch || null,
       stateSnapshot: updatedState,
       stateSnapshotBefore: stateBeforeTurn,
       lastBattleSummaryBefore: battleBeforeTurn,
@@ -2974,6 +4148,8 @@ app.post('/api/story/turn', async (req, res) => {
       messages: [...save.messages, userMsg, aiMsg],
       lastBattleSummary: null,
       seenSpecies: Array.from(turnSeenSet),
+      pendingSideEvents: [],
+      pendingAuraChoices: auraChoices && auraChoices.length > 0 ? auraChoices : save.pendingAuraChoices,
     };
     const autoMedals = applyAutoMedalUnlocks(nextSaveObj);
     if (autoMedals.newlyUnlocked.length > 0) {
@@ -2996,24 +4172,110 @@ app.post('/api/story/turn', async (req, res) => {
   }
 });
 
-// Delete a single message floor cleanly (rolls back stateSnapshotBefore if deleting latest AI floor)
+// Delete single floor or roll back from a floor (?truncateFrom=true), with full timeline state rollback / replay!
 app.delete('/api/saves/:id/messages/:msgId', (req, res) => {
   const save = store.getSave(req.params.id);
   if (!save) return res.status(404).json({ error: '存档不存在' });
   const idx = save.messages.findIndex(m => m.id === req.params.msgId);
   if (idx < 0) return res.status(404).json({ error: '未找到该楼层消息' });
 
-  const target = save.messages[idx];
-  const isLatest = idx === save.messages.length - 1;
-  const nextMessages = save.messages.filter((_, i) => i !== idx);
-  let nextState = save.state;
-  let nextLastBattle = save.lastBattleSummary ?? null;
+  const truncateFrom = String(req.query.truncateFrom || '') === 'true';
+  const removedMessages = truncateFrom ? save.messages.slice(idx) : [save.messages[idx]];
+  const nextMessages = (truncateFrom ? save.messages.slice(0, idx) : save.messages.filter((_, i) => i !== idx)).map(m => ({ ...m }));
 
-  if (isLatest && target.role === 'assistant' && target.stateSnapshotBefore) {
-    nextState = JSON.parse(JSON.stringify(target.stateSnapshotBefore));
-    if (target.lastBattleSummaryBefore !== undefined) {
-      nextLastBattle = target.lastBattleSummaryBefore;
+  let nextState: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
+  let nextLastBattle = save.lastBattleSummary ?? null;
+  let nextPendingSideEvents = Array.isArray(save.pendingSideEvents) ? [...save.pendingSideEvents] : [];
+  let nextPendingAuraChoices = save.pendingAuraChoices;
+
+  // Clear pendingAuraChoices if latest AI floor was removed
+  if (nextPendingAuraChoices && removedMessages.some(m => m.role === 'assistant')) {
+    nextPendingAuraChoices = undefined;
+  }
+
+  // Find baseline state right before idx
+  let baselineBeforeIdx: TrainerStateSnapshot | null = null;
+  for (let i = idx - 1; i >= 0; i--) {
+    if (save.messages[i].stateSnapshot) {
+      baselineBeforeIdx = JSON.parse(JSON.stringify(save.messages[i].stateSnapshot));
+      break;
     }
+  }
+  if (!baselineBeforeIdx) {
+    const earliestWithBefore = removedMessages.find(m => m.stateSnapshotBefore) || save.messages.slice(idx).find(m => m.stateSnapshotBefore);
+    if (earliestWithBefore?.stateSnapshotBefore) {
+      baselineBeforeIdx = JSON.parse(JSON.stringify(earliestWithBefore.stateSnapshotBefore));
+    }
+  }
+
+  const hasLaterAssistantAfterIdx = !truncateFrom && save.messages.slice(idx + 1).some(m => m.role === 'assistant');
+
+  if (!hasLaterAssistantAfterIdx) {
+    // Trailing deletion (e.g. deleting latest assistant floor, deleting latest user+assistant pair one-by-one, or truncateFrom!)
+    let restoredFromRemaining = false;
+    for (let i = nextMessages.length - 1; i >= 0; i--) {
+      if (nextMessages[i].stateSnapshot) {
+        nextState = JSON.parse(JSON.stringify(nextMessages[i].stateSnapshot));
+        restoredFromRemaining = true;
+        break;
+      }
+    }
+    if (!restoredFromRemaining && baselineBeforeIdx) {
+      nextState = baselineBeforeIdx;
+    }
+    const firstRemovedAssistant = removedMessages.find(m => m.role === 'assistant');
+    if (firstRemovedAssistant && firstRemovedAssistant.lastBattleSummaryBefore !== undefined) {
+      nextLastBattle = firstRemovedAssistant.lastBattleSummaryBefore;
+    }
+    // If player deleted a trailing orphan user message that had sealed side-events (e.g. after deleting its AI reply),
+    // restore those side-events to pendingSideEvents only if no AI reply remained for it
+    const orphanUser =
+      removedMessages.length === 1 && removedMessages[0].role === 'user' ? removedMessages[0] : null;
+    if (orphanUser?.attachedSideEvents && orphanUser.attachedSideEvents.length > 0 && nextPendingSideEvents.length === 0) {
+      nextPendingSideEvents = orphanUser.attachedSideEvents.map(ev => ({ ...ev }));
+    }
+  } else if (baselineBeforeIdx) {
+    // Middle-floor deletion: replay subsequent assistant floors from baselineBeforeIdx so deleted floor's mutations (affinity, items, quests, evolutions) vanish!
+    const removedAssistant = removedMessages.find(m => m.role === 'assistant');
+    const removedRelBefore = removedAssistant?.stateSnapshotBefore?.relationships || baselineBeforeIdx.relationships || {};
+    const removedRelAfter = removedAssistant?.stateSnapshot?.relationships || {};
+    const taintedRelNames = new Set<string>();
+    for (const [npc, relAfter] of Object.entries(removedRelAfter)) {
+      const relBefore = removedRelBefore[npc];
+      if (!relBefore || relBefore.affinity !== relAfter.affinity || relBefore.note !== relAfter.note) {
+        taintedRelNames.add(npc);
+      }
+    }
+
+    let runningState: TrainerStateSnapshot = JSON.parse(JSON.stringify(baselineBeforeIdx));
+    for (let i = idx; i < nextMessages.length; i++) {
+      const m = nextMessages[i];
+      if (m.role !== 'assistant') continue;
+      const beforeThisFloor = JSON.parse(JSON.stringify(runningState)) as TrainerStateSnapshot;
+      if (m.appliedStatePatch !== undefined) {
+        runningState = applyStatePatch(runningState, (m.appliedStatePatch || undefined) as any);
+        reconcileProseGrantedItemsIfMissed(runningState, m.prose || '', (m.appliedStatePatch || undefined) as any);
+      } else if (m.stateSnapshot) {
+        // Legacy floor fallback (created prior to v1.10.0): adopt snapshot EXCEPT restore tainted NPC relationships untouched in this floor's prose
+        const snapClone: TrainerStateSnapshot = JSON.parse(JSON.stringify(m.stateSnapshot));
+        for (const npc of taintedRelNames) {
+          if (!(m.prose || '').includes(npc)) {
+            if (runningState.relationships[npc]) {
+              snapClone.relationships[npc] = JSON.parse(JSON.stringify(runningState.relationships[npc]));
+            } else {
+              delete snapClone.relationships[npc];
+            }
+          }
+        }
+        runningState = snapClone;
+      }
+      nextMessages[i] = {
+        ...m,
+        stateSnapshotBefore: beforeThisFloor,
+        stateSnapshot: JSON.parse(JSON.stringify(runningState)),
+      };
+    }
+    nextState = runningState;
   }
 
   const updated = store.writeSave({
@@ -3021,6 +4283,8 @@ app.delete('/api/saves/:id/messages/:msgId', (req, res) => {
     state: nextState,
     messages: nextMessages,
     lastBattleSummary: nextLastBattle,
+    pendingSideEvents: nextPendingSideEvents,
+    pendingAuraChoices: nextPendingAuraChoices,
     storyChapters: pruneOrphanedStoryChapters(save.storyChapters, nextMessages),
   });
   res.json({ save: updated });
@@ -3122,6 +4386,7 @@ app.post('/api/story/regenerate', async (req, res) => {
     activePack,
     baseLastBattle,
     turnDiceSequence,
+    preservedUserMsg?.attachedSideEvents || [],
   );
 
   res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
@@ -3144,7 +4409,7 @@ app.post('/api/story/regenerate', async (req, res) => {
       toolPayload.aiOptions,
     );
 
-    const { parsed, statePatch } = parseAiStoryOutput(
+    const { parsed, statePatch, auraChoices } = parseAiStoryOutput(
       result.text,
       result.thought,
       activePack.features.autoApplyTlPatch,
@@ -3154,6 +4419,7 @@ app.post('/api/story/regenerate', async (req, res) => {
       if (inferred) parsed.battleTrigger = inferred;
     }
     const updatedState = applyStatePatch(baseState, statePatch);
+    reconcileProseGrantedItemsIfMissed(updatedState, parsed.prose, statePatch);
     autoHealPartyFromStoryIfMatched(updatedState, {
       userInput,
       prose: parsed.prose,
@@ -3193,6 +4459,7 @@ app.post('/api/story/regenerate', async (req, res) => {
       progressSummary: parsed.progressSummary,
       proofreadReport: parsed.proofreadReport,
       appliedPatches: parsed.appliedPatches,
+      appliedStatePatch: statePatch || null,
       actionOptions: parsed.actionOptions,
       battleTrigger: parsed.battleTrigger,
       bgm: parsed.bgm,
@@ -3224,6 +4491,7 @@ app.post('/api/story/regenerate', async (req, res) => {
                 progressSummary: target.progressSummary,
                 proofreadReport: target.proofreadReport,
                 appliedPatches: target.appliedPatches,
+                appliedStatePatch: target.appliedStatePatch,
                 actionOptions: target.actionOptions,
                 battleTrigger: target.battleTrigger,
                 bgm: target.bgm,
@@ -3244,6 +4512,7 @@ app.post('/api/story/regenerate', async (req, res) => {
       ...parsed,
       finishReason: isAbnormalFinish ? result.finishReason : undefined,
       diceSequence: turnDiceSequence,
+      appliedStatePatch: statePatch || null,
       stateSnapshot: updatedState,
       stateSnapshotBefore: baseState,
       lastBattleSummaryBefore: baseLastBattle,
@@ -3265,6 +4534,7 @@ app.post('/api/story/regenerate', async (req, res) => {
       messages: nextMessages,
       lastBattleSummary: null,
       seenSpecies: Array.from(regenSeenSet),
+      pendingAuraChoices: auraChoices && auraChoices.length > 0 ? auraChoices : save.pendingAuraChoices,
       storyChapters: pruneOrphanedStoryChapters(save.storyChapters, nextMessages),
     };
     const autoMedals = applyAutoMedalUnlocks(nextSaveObj);
@@ -3330,6 +4600,7 @@ app.post('/api/saves/:id/messages/:msgId/swipe', (req, res) => {
     progressSummary: chosen.progressSummary,
     proofreadReport: chosen.proofreadReport,
     appliedPatches: chosen.appliedPatches,
+    appliedStatePatch: chosen.appliedStatePatch,
     actionOptions: chosen.actionOptions,
     battleTrigger: chosen.battleTrigger,
     bgm: chosen.bgm,
@@ -3525,6 +4796,8 @@ app.delete('/api/saves/:id/story-chapters/:chapterId', (req, res) => {
 });
 
 // ---------- Modded @pkmn/sim Battle Endpoints ----------
+const activeBattleMetaById = new Map<string, { rivalId?: string; isOfficialDutyDefense?: boolean }>();
+
 app.post('/api/battle/start', async (req, res) => {
   try {
     const { saveId, presetBattle, customConfig } = req.body || {};
@@ -3725,11 +4998,17 @@ app.post('/api/battle/start', async (req, res) => {
             : undefined;
 
         if (matchedOfficial) {
+          const badgeCase = save ? resolveBadgeCase(save.state.trainer.badges, matchedOfficial.region) : null;
+          const regionalBadgeCount = badgeCase
+            ? (badgeCase.byRegionCounts?.[matchedOfficial.region as keyof typeof badgeCase.byRegionCounts]?.owned ?? badgeCase.totalGymOwned)
+            : undefined;
           const built = buildOfficialTrainerBattleSetup(matchedOfficial, {
             playerCommandLevel: savedCommandLevel ?? DEFAULT_START_COMMAND_LEVEL,
             playerBaseLevel: baseLv,
             playerParty: playerTeam,
             playerPartyLevel: computeTrimmedPartyLevel(playerTeam),
+            regionalBadgeCount,
+            fullPower: Boolean(req.body?.fullPower),
             requestedKind: req.body?.kind,
             overrideSpeciesIds: Array.isArray(req.body?.speciesIds) ? req.body.speciesIds : undefined,
             overrideLevels: Array.isArray(req.body?.levels) ? req.body.levels : undefined,
@@ -3761,6 +5040,7 @@ app.post('/api/battle/start', async (req, res) => {
             opponentTactic: built.opponentTactic,
             opponentStyle: built.opponentStyle,
             opponentStyleLabel: built.opponentStyleLabel,
+            opponentPreferredMechanic: built.opponentPreferredMechanic,
             opponentTrainerId: built.opponentTrainerId,
             rewardBadgeId: built.rewardBadgeId,
             opponentAura: built.opponentAura,
@@ -3771,6 +5051,56 @@ app.post('/api/battle/start', async (req, res) => {
             canCatch: false,
             canRun: false,
             aiDifficulty: resolveBattleAiDifficulty(built.kind, globalAiMode, explicitDiff),
+            enableEnemyPhysics,
+            bagItems: save?.state.bag || { superpotion: 3, fullrestore: 2 },
+          };
+        } else {
+        // Check if opponent matches a saved Dynamic Rival in save.state.rivals!
+        const matchedRival =
+          req.body?.kind !== 'wild' && save?.state.rivals?.length && req.body?.opponentName
+            ? save.state.rivals.find(
+                r =>
+                  r.name === String(req.body.opponentName).trim() ||
+                  String(req.body.opponentName).includes(r.name),
+              )
+            : undefined;
+        if (matchedRival) {
+          const rankOrder: Record<string, number> = { C: 1, B: 2, A: 3, S: 4 };
+          let highestRank: 'C' | 'B' | 'A' | 'S' = 'C';
+          for (const a of save?.state.trainer.auras || []) {
+            if ((rankOrder[a.rank] || 1) > (rankOrder[highestRank] || 1)) highestRank = a.rank;
+          }
+          const builtRival = buildDynamicRivalBattleSetup(matchedRival, {
+            playerParty: playerTeam,
+            playerHighestAuraRank: highestRank,
+            overrideFieldId: req.body?.fieldId || save?.state.environment.fieldId,
+          });
+          config = {
+            kind: builtRival.kind,
+            format: requestedFormat,
+            allowNoPP: true,
+            allowMultiMechanics: true,
+            playerName: save?.state.trainer.name || '训练家',
+            playerCommandLevel: savedCommandLevel ?? DEFAULT_START_COMMAND_LEVEL,
+            playerVitality: save?.state.trainer.vitality ?? 3,
+            playerMaxVitality: save?.state.trainer.maxVitality ?? 3,
+            playerAura,
+            playerMechanicsLimit: 2,
+            playerTeam,
+            opponentName: builtRival.opponentName,
+            opponentTitle: builtRival.opponentTitle,
+            opponentTactic: builtRival.opponentTactic,
+            opponentStyle: builtRival.opponentStyle,
+            opponentStyleLabel: builtRival.opponentStyleLabel,
+            opponentPreferredMechanic: builtRival.opponentPreferredMechanic,
+            opponentTrainerId: builtRival.opponentTrainerId,
+            opponentAura: builtRival.opponentAura,
+            opponentMechanicsLimit: builtRival.opponentMechanicsLimit,
+            opponentTeam: builtRival.opponentTeam,
+            fieldId: builtRival.fieldId,
+            canCatch: false,
+            canRun: false,
+            aiDifficulty: resolveBattleAiDifficulty(builtRival.kind, globalAiMode, explicitDiff),
             enableEnemyPhysics,
             bagItems: save?.state.bag || { superpotion: 3, fullrestore: 2 },
           };
@@ -3866,6 +5196,7 @@ app.post('/api/battle/start', async (req, res) => {
         };
         }
         }
+        }
       }
     }
 
@@ -3920,6 +5251,14 @@ app.post('/api/battle/start', async (req, res) => {
     const battle = new ModdedPokemonBattle(config);
     activeBattles.set(battle.battleId, battle);
     if (saveId) activeBattleBySaveId.set(saveId, battle.battleId);
+    const rivalHit =
+      save?.state.rivals?.find(r => config.opponentName === r.name || config.opponentName.includes(r.name));
+    if (rivalHit || req.body?.isOfficialDutyDefense) {
+      activeBattleMetaById.set(battle.battleId, {
+        rivalId: rivalHit?.id,
+        isOfficialDutyDefense: Boolean(req.body?.isOfficialDutyDefense),
+      });
+    }
     res.json(battle.getSnapshot());
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
@@ -4148,6 +5487,35 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
       const nextWins =
         (save.battleWins || 0) +
         (snap.summary.winner === 'player' || snap.summary.winner === 'caught' ? 1 : 0);
+
+      // Update Dynamic Rival W/L record & Official Gym/E4/Champion Title Defense streak if applicable
+      const battleMeta = activeBattleMetaById.get(req.params.battleId);
+      activeBattleMetaById.delete(req.params.battleId);
+      if (Array.isArray(nextState.rivals) && nextState.rivals.length > 0) {
+        const rv = nextState.rivals.find(
+          r => (battleMeta?.rivalId && r.id === battleMeta.rivalId) || snap.summary!.opponentName.includes(r.name),
+        );
+        if (rv) {
+          // From rival's perspective: winsAgainstPlayer / lossesAgainstPlayer
+          if (snap.summary.winner === 'player') rv.lossesAgainstPlayer = (rv.lossesAgainstPlayer || 0) + 1;
+          else if (snap.summary.winner === 'opponent') rv.winsAgainstPlayer = (rv.winsAgainstPlayer || 0) + 1;
+          rv.lastSeenLocation = nextState.environment.location;
+        }
+      }
+      if (battleMeta?.isOfficialDutyDefense && nextState.officialDuty) {
+        if (snap.summary.winner === 'player') {
+          nextState.officialDuty.defenseStreak = (nextState.officialDuty.defenseStreak || 0) + 1;
+          nextState.officialDuty.totalDefenses = (nextState.officialDuty.totalDefenses || 0) + 1;
+          const bonus = nextState.officialDuty.role === 'champion' ? 8000 : nextState.officialDuty.role === 'elite_four' ? 5000 : 3000;
+          nextState.trainer.money += bonus;
+          snap.summary.narrativeBrief += `\n🏛️ 守擂成功：达成 ${nextState.officialDuty.defenseStreak} 连胜（累计守擂 ${nextState.officialDuty.totalDefenses} 场，获发联盟守擂奖金 ₽${bonus.toLocaleString()}）！`;
+        } else if (snap.summary.winner === 'opponent') {
+          nextState.officialDuty.defenseStreak = 0;
+          if (nextState.officialDuty.role === 'gym_leader') {
+            snap.summary.narrativeBrief += `\n🏛️ 道馆考核结束：挑战者表现优异，作为【${nextState.officialDuty.title}】向其颁发了道馆徽章。`;
+          }
+        }
+      }
       // Mark the latest unresolved battleTrigger on save.messages as resolved so returning to StoryView never re-triggers it accidentally
       const nextMessages = save.messages.map(m => ({ ...m }));
       for (let i = nextMessages.length - 1; i >= 0; i--) {
@@ -4607,6 +5975,58 @@ app.post('/api/saves/:id/phone/shop/sell', (req, res) => {
   }
 });
 
+app.post('/api/saves/:id/phone/shop/reprint-tm', (req, res) => {
+  try {
+    const save = store.getSave(req.params.id);
+    if (!save) return res.status(404).json({ error: '存档不存在' });
+    const stateBefore: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
+    const moveNameCn = String(req.body?.moveNameCn || '').trim();
+    const result = reprintDevonTmBlueprint(save, moveNameCn);
+    recordPendingSideEvent(result.save, {
+      kind: 'item_use',
+      summary: `【德文招式蓝图重印已完成】${result.message.replace(/^💿\s*/, '')}`,
+      stateBefore,
+    });
+    res.json({ ...result, save: store.writeSave(result.save) });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post('/api/saves/:id/phone/trade', (req, res) => {
+  try {
+    const save = store.getSave(req.params.id);
+    if (!save) return res.status(404).json({ error: '存档不存在' });
+    if (isSaveInActiveBattle(save.id)) return res.status(400).json({ error: '对战进行中无法使用通讯交换终端！' });
+    const result = executePhoneOfflineTrade(save, {
+      offerUid: String(req.body?.offerUid || req.body?.uid || ''),
+      mode: req.body?.mode === 'npc' ? 'npc' : 'wonder',
+      npcName: req.body?.npcName ? String(req.body.npcName) : undefined,
+    });
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post('/api/saves/:id/phone/expansion/action', (req, res) => {
+  try {
+    const save = store.getSave(req.params.id);
+    if (!save) return res.status(404).json({ error: '存档不存在' });
+    const stateBefore: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
+    const moduleId = String(req.body?.moduleId || '').trim();
+    const result = executePhoneExpansionModuleAction(save, moduleId);
+    recordPendingSideEvent(result.save, {
+      kind: 'phone_module',
+      summary: `【小手机扩展插件运行记录】${result.message}`,
+      stateBefore,
+    });
+    res.json({ ...result, save: store.writeSave(result.save) });
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
 app.post('/api/saves/:id/phone/home/upload', (req, res) => {
   try {
     const save = store.getSave(req.params.id);
@@ -5003,7 +6423,7 @@ app.get('/api/bgm/stream', async (req, res) => {
   }
 });
 
-// ---------- Chatu8-style Story Illustration (Main LLM / Separate LLM + NovelAI API) ----------
+// ---------- Scene Illustration Studio (Main LLM / Separate LLM + NovelAI API) ----------
 app.get('/api/illustrations/:saveId/:fileName', (req, res) => {
   const fullPath = resolveSafeIllustrationFilePath(req.params.saveId, req.params.fileName);
   if (!fullPath || !fs.existsSync(fullPath)) {
@@ -5056,13 +6476,13 @@ app.post('/api/illustration/test-sample', async (req, res) => {
   }
 });
 
-app.post('/api/illustration/import-chatu8-preset', (req, res) => {
+app.post('/api/illustration/import-scene-preset', (req, res) => {
   try {
     const rawJson = req.body?.json;
-    const fallbackName = typeof req.body?.name === 'string' && req.body.name.trim() ? req.body.name.trim() : '导入的 Chatu8 预设';
-    const presets = importChatu8ContextPresets(rawJson, fallbackName);
+    const fallbackName = typeof req.body?.name === 'string' && req.body.name.trim() ? req.body.name.trim() : '导入的分镜预设';
+    const presets = importSceneDirectorPresets(rawJson, fallbackName);
     if (presets.length === 0) {
-      return res.status(400).json({ ok: false, error: '未在 JSON 中识别出有效的 Chatu8 上下文预设（应包含 entries 数组）' });
+      return res.status(400).json({ ok: false, error: '未在 JSON 中识别出有效的场景分镜预设（应包含 entries 数组）' });
     }
     res.json({ ok: true, presets });
   } catch (err: any) {
@@ -5072,7 +6492,7 @@ app.post('/api/illustration/import-chatu8-preset', (req, res) => {
 
 app.post('/api/illustration/import-tool-config', (req, res) => {
   try {
-    const parsed = importChatu8ToolConfig(req.body?.json);
+    const parsed = importSceneToolChannelConfig(req.body?.json);
     if (!parsed.toolCallConfig && !parsed.tailMessagesConfig) {
       return res.status(400).json({
         ok: false,

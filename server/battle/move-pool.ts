@@ -250,6 +250,83 @@ export function getSpeciesEggMoves(speciesId: string): string[] {
   return Array.from(eggSet);
 }
 
+export interface NationalDexMoveLearner {
+  id: string;
+  num: number;
+  name: string;
+  nameCn: string;
+  types: string[];
+  forme?: string;
+  methods: MoveLearnMethod[];
+  level?: number;
+  methodLabelsCn: string[];
+}
+
+/** Fast lookup of all National Dex species capable of learning a specific move (with method breakdown) */
+export function getMoveLearnersInNationalDex(rawMoveId: string): NationalDexMoveLearner[] {
+  store.load();
+  const cleanMove = normalizeMoveId(rawMoveId) || rawMoveId.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!cleanMove) return [];
+  const learnsets = getNationalLearnsets();
+  const results: NationalDexMoveLearner[] = [];
+
+  for (const sp of store.speciesList) {
+    // Skip cosmetic / battle-only Mega & Gmax entries to keep learner list clean and canonical
+    if (sp.forme && /^(?:Mega|Mega-X|Mega-Y|Gmax|Primal|Totem|Busted|Starter)$/i.test(sp.forme)) {
+      continue;
+    }
+    const chain = collectSpeciesLearnsetChain(sp.id);
+    const methodsSet = new Set<MoveLearnMethod>();
+    let minLevel: number | undefined;
+    for (const cid of chain) {
+      const sources = learnsets[cid]?.learnset?.[cleanMove];
+      if (!Array.isArray(sources)) continue;
+      for (const code of sources) {
+        const m = String(code).match(/^\d+([LMTES])(\d+)?$/i);
+        if (!m) continue;
+        const tag = m[1].toUpperCase();
+        if (tag === 'L') {
+          methodsSet.add('levelup');
+          const lv = m[2] ? Number(m[2]) : 1;
+          if (minLevel === undefined || lv < minLevel) minLevel = lv;
+        } else if (tag === 'M') {
+          methodsSet.add('tm');
+        } else if (tag === 'T') {
+          methodsSet.add('tutor');
+        } else if (tag === 'E') {
+          methodsSet.add('egg');
+        } else if (tag === 'S') {
+          methodsSet.add('event');
+        }
+      }
+    }
+    if (methodsSet.size === 0) continue;
+    const orderedOrder: MoveLearnMethod[] = ['levelup', 'tm', 'egg', 'tutor', 'event'];
+    const methods = orderedOrder.filter(k => methodsSet.has(k));
+    const methodLabelsCn = methods.map(k => {
+      if (k === 'levelup') return minLevel && minLevel > 1 ? `Lv.${minLevel}` : '升级/回忆';
+      if (k === 'tm') return '技能机';
+      if (k === 'egg') return '蛋招式';
+      if (k === 'tutor') return '定点教学';
+      return '特殊配信';
+    });
+    results.push({
+      id: sp.id,
+      num: sp.num,
+      name: sp.name,
+      nameCn: sp.nameCn,
+      types: sp.types,
+      forme: sp.forme,
+      methods,
+      level: minLevel,
+      methodLabelsCn,
+    });
+  }
+
+  results.sort((a, b) => (a.num || 9999) - (b.num || 9999) || a.id.localeCompare(b.id));
+  return results;
+}
+
 /**
  * Built-in true 1d100 innate Egg Move check when acquiring/hatching/catching a Pokémon:
  * - Tuned to rare, rewarding rates: base 10% (hatched from egg: 30%; shiny/partner/boss bonus: +10%, cap 45%)

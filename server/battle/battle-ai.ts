@@ -33,6 +33,7 @@ export interface BattleAiContext {
   field: DynamicFieldSpec;
   difficulty: BattleAiDifficulty;
   opponentStyle?: TrainerBattleStyleId;
+  opponentPreferredMechanic?: 'mega' | 'zmove' | 'dynamax' | 'tera' | 'none';
   playerAuras: AuraSpec[];
   opponentAuras: AuraSpec[];
   opponentMechanicsUsed: number;
@@ -108,15 +109,15 @@ const DIFFICULTY_PROFILES: Record<BattleAiDifficulty, DifficultyProfile> = {
     modAwareness: 0.7,
   },
   gym: {
-    noise: 5,
+    noise: 3.5,
     randomPickChance: 0,
     allowSwitch: true,
-    switchThreshold: 14,
+    switchThreshold: 12,
     allowMechanics: true,
-    mechWillingness: 0.9,
-    statusWeight: 1.0,
-    lookaheadDepth: 1,
-    modAwareness: 0.9,
+    mechWillingness: 0.92,
+    statusWeight: 1.05,
+    lookaheadDepth: 2,
+    modAwareness: 0.92,
   },
   e4: {
     noise: 2.2,
@@ -1529,24 +1530,47 @@ export function decideModdedOpponentAction(ctx: BattleAiContext): AiDecisionResu
   }
 
   const m2 = ctx.getMeta(p2Act);
+  const remainingMechs = Math.max(0, ctx.opponentMechanicsLimit - ctx.opponentMechanicsUsed);
+  const isCurrentMonAce = Boolean(m2?.source.isPartner);
+  const hasAliveAceInBack = p2.pokemon.some(
+    p => p && p !== p2Act && !p.fainted && p.hp > 0 && Boolean(ctx.getMeta(p)?.source.isPartner),
+  );
+  // ACE MECHANIC RESERVATION RULE:
+  // Never waste the last mechanic charge on a non-Ace frontliner while the Trainer's signature Ace is alive in the back!
+  const reserveForBackAce = !isCurrentMonAce && hasAliveAceInBack && remainingMechs <= 1;
+  const prefMech = ctx.opponentPreferredMechanic;
+
   const canUseAnyMech =
     profile.allowMechanics &&
-    ctx.opponentMechanicsUsed < ctx.opponentMechanicsLimit &&
+    remainingMechs > 0 &&
+    !reserveForBackAce &&
+    prefMech !== 'none' &&
     Boolean(m2);
 
-  // Build candidate list of mechanics to evaluate alongside moves
+  // Build candidate list of mechanics to evaluate alongside moves (respecting Trainer's signature regional mechanic!)
   const mechanicOptions: { mech: 'none' | 'mega' | 'zmove' | 'dynamax' | 'tera'; teraType?: string }[] = [
     { mech: 'none' },
   ];
   if (canUseAnyMech && m2) {
     const alreadyTransformed = m2.isMega || m2.isDynamax || Boolean(m2.terastallized);
+    const allowAllMechs = !prefMech;
     if (!alreadyTransformed) {
-      if (ctx.canMegaEvolve(p2Act)) mechanicOptions.push({ mech: 'mega' });
-      mechanicOptions.push({ mech: 'tera', teraType: chooseBestTeraType(ctx, p2Act) });
-      mechanicOptions.push({ mech: 'dynamax' });
+      if ((allowAllMechs || prefMech === 'mega') && ctx.canMegaEvolve(p2Act)) {
+        mechanicOptions.push({ mech: 'mega' });
+      }
+      if (allowAllMechs || prefMech === 'tera') {
+        mechanicOptions.push({ mech: 'tera', teraType: chooseBestTeraType(ctx, p2Act) });
+      }
+      if (allowAllMechs || prefMech === 'dynamax') {
+        mechanicOptions.push({ mech: 'dynamax' });
+      }
     }
-    if (!m2.usedZMove) {
+    if (!m2.usedZMove && (allowAllMechs || prefMech === 'zmove')) {
       mechanicOptions.push({ mech: 'zmove' });
+    }
+    // Fallback: if trainer prefers 'mega' on an Ace without a valid Mega form, allow Tera only on the Ace itself
+    if (mechanicOptions.length === 1 && isCurrentMonAce && !alreadyTransformed && prefMech === 'mega') {
+      mechanicOptions.push({ mech: 'tera', teraType: chooseBestTeraType(ctx, p2Act) });
     }
   }
 
@@ -1659,10 +1683,10 @@ export function pickBestForceSwitchSlot(ctx: BattleAiContext): number | null {
     if (foe && !foe.fainted) {
       const mu = evaluateMatchupScore(ctx, cand, foe, profile.modAwareness);
       score = mu.score;
-      // Save late-game ace (partner) slightly when another good counter exists and team has >=3 left
+      // Keep Trainer's signature Ace as the dramatic anchor when other non-Ace teammates can still fight!
       const meta = ctx.getMeta(cand);
-      if (meta?.source.isPartner && aliveIndices.length >= 2 && score < 55) {
-        score -= 10;
+      if (meta?.source.isPartner && aliveIndices.length >= 2) {
+        score -= score >= 75 ? 12 : 28;
       }
     }
     score += (Math.random() - 0.5) * profile.noise;

@@ -38,6 +38,33 @@ function canSelfUpdate(): boolean {
   );
 }
 
+async function extractCrossVersionChangelogFallback(
+  currentVer: string,
+  latestVer: string,
+  signal: AbortSignal,
+): Promise<string> {
+  try {
+    const res = await fetch(`https://raw.githubusercontent.com/${GITHUB_REPO}/main/CHANGELOG.md`, {
+      signal,
+    });
+    if (!res.ok) return '';
+    const md = await res.text();
+    const sections = md.split(/(?=^##\s+\[?v?\d+\.\d+\.\d+)/m);
+    const matched: string[] = [];
+    for (const sec of sections) {
+      const m = sec.match(/^##\s+\[?v?(\d+\.\d+\.\d+)\]?/m);
+      if (!m) continue;
+      const v = m[1];
+      if (compareSemver(v, currentVer) > 0 && compareSemver(v, latestVer) <= 0) {
+        matched.push(sec.trim());
+      }
+    }
+    return matched.join('\n\n---\n\n');
+  } catch {
+    return '';
+  }
+}
+
 export async function checkGithubUpdate(edition: 'full' | 'arena'): Promise<UpdateCheckResult> {
   const base: UpdateCheckResult = {
     currentVersion: APP_VERSION,
@@ -59,7 +86,7 @@ export async function checkGithubUpdate(edition: 'full' | 'arena'): Promise<Upda
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12000);
   try {
-    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases/latest`, {
+    const res = await fetch(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=30`, {
       headers: {
         Accept: 'application/vnd.github+json',
         'User-Agent': `pokemon-rpg/${APP_VERSION}`,
@@ -81,13 +108,65 @@ export async function checkGithubUpdate(edition: 'full' | 'arena'): Promise<Upda
       };
     }
 
-    const data: any = await res.json();
+    const listRaw: any = await res.json();
+    const releases: any[] = (Array.isArray(listRaw) ? listRaw : [listRaw]).filter(
+      r => r && !r.draft && !r.prerelease && r.tag_name,
+    );
+    if (releases.length === 0) {
+      return {
+        ...base,
+        notes: '仓库尚未发布正式 Release，当前运行的即是最新版本。',
+      };
+    }
+
+    releases.sort((a, b) =>
+      compareSemver(
+        String(b.tag_name || '').replace(/^v/i, ''),
+        String(a.tag_name || '').replace(/^v/i, ''),
+      ),
+    );
+    const data = releases[0];
     const rawTag = String(data.tag_name || '').trim();
     const latestVersion = rawTag.replace(/^v/i, '') || APP_VERSION;
     const hasUpdate = compareSemver(latestVersion, APP_VERSION) > 0;
 
+    const intermediate = hasUpdate
+      ? releases.filter(r => {
+          const v = String(r.tag_name || '').replace(/^v/i, '');
+          return compareSemver(v, APP_VERSION) > 0 && compareSemver(v, latestVersion) <= 0;
+        })
+      : [data];
+
+    let aggregatedNotes = intermediate
+      .map(r => {
+        const v = String(r.tag_name || '').replace(/^v/i, '');
+        const title = String(r.name || `v${v}`).trim();
+        const dateStr = r.published_at ? String(r.published_at).slice(0, 10) : '';
+        const body = String(r.body || '').trim();
+        if (!body) return '';
+        return intermediate.length > 1
+          ? `### 📦 ${title}${dateStr ? ` (${dateStr})` : ''}\n${body}`
+          : body;
+      })
+      .filter(Boolean)
+      .join('\n\n---\n\n');
+
+    if (hasUpdate && (!aggregatedNotes || intermediate.length <= 1)) {
+      const changelogSlice = await extractCrossVersionChangelogFallback(
+        APP_VERSION,
+        latestVersion,
+        controller.signal,
+      );
+      if (changelogSlice && changelogSlice.length > aggregatedNotes.length) {
+        aggregatedNotes = changelogSlice;
+      }
+    }
+
+    if (hasUpdate && intermediate.length > 1 && aggregatedNotes) {
+      aggregatedNotes = `> 💡 **当前版本 v${APP_VERSION} → 最新版 v${latestVersion}（共跨越 ${intermediate.length} 个版本更新）**\n\n${aggregatedNotes}`;
+    }
+
     const assets: any[] = Array.isArray(data.assets) ? data.assets : [];
-    // Prefer lightweight incremental patch zip (~5 MB) for instant in-place updates; fall back to full zip
     const patchRegex = edition === 'arena' ? /pokemonarena-patch-.*\.zip$/i : /pokemonrpg-patch-.*\.zip$/i;
     const fullRegex = edition === 'arena' ? /arena|对战测试/i : /pokemonrpg|宝可梦rpg|战斗爽|full/i;
 
@@ -110,10 +189,13 @@ export async function checkGithubUpdate(edition: 'full' | 'arena'): Promise<Upda
       latestVersion,
       hasUpdate,
       isPatchPackage: Boolean(patchAsset),
-      releaseName: String(data.name || rawTag || `v${latestVersion}`),
+      releaseName:
+        hasUpdate && intermediate.length > 1
+          ? `${String(data.name || rawTag || `v${latestVersion}`)}（跨越 ${intermediate.length} 个版本）`
+          : String(data.name || rawTag || `v${latestVersion}`),
       releaseUrl: String(data.html_url || GITHUB_RELEASES_URL),
       publishedAt: String(data.published_at || ''),
-      notes: String(data.body || '').trim(),
+      notes: aggregatedNotes || String(data.body || '').trim(),
       downloadUrl: chosen?.browser_download_url ? String(chosen.browser_download_url) : '',
       downloadAssetName: chosen?.name ? String(chosen.name) : '',
       downloadSizeMb: chosen?.size ? Math.round((Number(chosen.size) / (1024 * 1024)) * 10) / 10 : 0,

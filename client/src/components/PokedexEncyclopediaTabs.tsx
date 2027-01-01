@@ -4,6 +4,7 @@ import { TYPE_CHART, TYPE_CN, TYPE_COLORS, getTypeEffectiveness } from '@shared/
 import type { PokedexAbility, PokedexItem, PokedexMove } from '@shared/types';
 import { api } from '../api';
 import { ItemIcon } from './ItemIcon';
+import { ItemDetailModal, type EnrichedPokedexItem } from './ItemDetailModal';
 
 const TYPES_18 = Object.keys(TYPE_CHART);
 
@@ -14,6 +15,7 @@ export const MovesEncyclopediaTab: React.FC = () => {
   const [page, setPage] = useState(0);
   const [items, setItems] = useState<PokedexMove[]>([]);
   const [total, setTotal] = useState(0);
+  const [activeMove, setActiveMove] = useState<PokedexMove | null>(null);
   const PAGE_SIZE = 48;
 
   useEffect(() => {
@@ -78,7 +80,13 @@ export const MovesEncyclopediaTab: React.FC = () => {
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 8 }}>
         {items.map(mv => (
-          <div key={mv.id} className="card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 5 }}>
+          <div
+            key={mv.id}
+            className="card"
+            style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 5, cursor: 'pointer' }}
+            title="点击查看完整招式说明与全图鉴可习得宝可梦"
+            onClick={() => setActiveMove(mv)}
+          >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
               <strong style={{ fontSize: 13.5 }}>
                 {mv.nameCn} <span style={{ fontSize: 11, color: 'var(--text-muted)', fontWeight: 500 }}>({mv.name})</span>
@@ -112,6 +120,7 @@ export const MovesEncyclopediaTab: React.FC = () => {
         <span style={{ fontSize: 12.5 }}>第 {page + 1} / {Math.max(1, Math.ceil(total / PAGE_SIZE))} 页</span>
         <button className="btn" disabled={(page + 1) * PAGE_SIZE >= total} onClick={() => setPage(p => p + 1)}>下一页</button>
       </div>
+      {activeMove && <ItemDetailModal move={activeMove} onClose={() => setActiveMove(null)} />}
     </div>
   );
 };
@@ -178,8 +187,9 @@ export const ItemsEncyclopediaTab: React.FC = () => {
   const [q, setQ] = useState('');
   const [kind, setKind] = useState('');
   const [page, setPage] = useState(0);
-  const [items, setItems] = useState<PokedexItem[]>([]);
+  const [items, setItems] = useState<EnrichedPokedexItem[]>([]);
   const [total, setTotal] = useState(0);
+  const [selectedItem, setSelectedItem] = useState<EnrichedPokedexItem | null>(null);
   const PAGE_SIZE = 48;
 
   useEffect(() => {
@@ -212,7 +222,10 @@ export const ItemsEncyclopediaTab: React.FC = () => {
             ['', '全部道具'],
             ['ball', '精灵球'],
             ['berry', '树果'],
+            ['held', '对战携带'],
             ['mega', '进化石 / Z纯晶'],
+            ['tm', '💿 技能机 / 记录'],
+            ['module', '⌚ 扩展模块'],
           ] as const
         ).map(([k, label]) => (
           <button
@@ -233,15 +246,36 @@ export const ItemsEncyclopediaTab: React.FC = () => {
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(290px, 1fr))', gap: 8 }}>
         {items.map(it => (
-          <div key={it.id} className="card" style={{ padding: 10, display: 'flex', alignItems: 'flex-start', gap: 10 }}>
+          <div
+            key={it.id}
+            className="card"
+            style={{ padding: 10, display: 'flex', alignItems: 'flex-start', gap: 10, cursor: 'pointer' }}
+            title="点击查看道具详细效果、获取地点参考或技能机可习得宝可梦"
+            onClick={() => setSelectedItem(it)}
+          >
             <ItemIcon itemId={it.id} nameCn={it.nameCn} size={30} />
             <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <strong style={{ fontSize: 13.5 }}>{it.nameCn}</strong>
-                <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{it.name}</span>
+                <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+                  {it.isTm && (
+                    <span
+                      className="tag-badge"
+                      style={{ fontSize: 10, padding: '0 5px', color: it.isPermanentTm ? 'var(--success)' : 'var(--gold)' }}
+                    >
+                      {it.isPermanentTm ? '永久TM' : '招式记录'}
+                    </span>
+                  )}
+                  {it.locationHintCn && (
+                    <span className="tag-badge" style={{ fontSize: 10, padding: '0 5px', color: 'var(--gold)' }}>
+                      📍 地点参考
+                    </span>
+                  )}
+                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{it.name}</span>
+                </div>
               </div>
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                {it.descCn || it.shortDesc || '暂无详细描述'}
+                {it.descCn || it.shortDesc || '点击查看详细效果与习得宝可梦'}
               </div>
             </div>
           </div>
@@ -253,6 +287,7 @@ export const ItemsEncyclopediaTab: React.FC = () => {
         <span style={{ fontSize: 12.5 }}>第 {page + 1} / {Math.max(1, Math.ceil(total / PAGE_SIZE))} 页</span>
         <button className="btn" disabled={(page + 1) * PAGE_SIZE >= total} onClick={() => setPage(p => p + 1)}>下一页</button>
       </div>
+      {selectedItem && <ItemDetailModal item={selectedItem} onClose={() => setSelectedItem(null)} />}
     </div>
   );
 };

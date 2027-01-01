@@ -177,12 +177,12 @@ const AUTO_MEDAL_RULES: Record<string, { conditionCn: string }> = {
   breed_wins_100: { conditionCn: '在真实对战引擎中累计赢得 100 场胜利后自动解锁。' },
   breed_millionaire: { conditionCn: '当前所持资金达到 ₽100,000 后自动解锁。' },
   breed_world_walker: { conditionCn: '冒险足迹跨越至少 5 个不同大地区后自动解锁。' },
-  // 18-Type Specialist Medals
+  // 18-Type Specialist Medals (Strictly requires 6 distinct Lv.50+ species of that type!)
   ...Object.fromEntries(
     Object.entries(TYPE_MASTER_MEDAL_MAP).map(([id, meta]) => [
       id,
       {
-        conditionCn: `在队伍或盒子中拥有至少 3 种不同【${meta.typeCn}】属性宝可梦，且其中至少 1 只达到 Lv.40+ 后自动解锁。`,
+        conditionCn: `在队伍或盒子中培育出至少 6 种不同且等级均达到 Lv.50+ 的【${meta.typeCn}】属性宝可梦（未满 Lv.50 不计入进度）后自动解锁。`,
       },
     ]),
   ),
@@ -675,23 +675,29 @@ export function evaluateMedalProgress(save: GameSave, medalId: string): MedalPro
       }
       if (TYPE_MASTER_MEDAL_MAP[medalId]) {
         const meta = TYPE_MASTER_MEDAL_MAP[medalId];
-        const matched = allMons.filter(m => {
+        // STRICT RULE: Only count Pokémon that have ALREADY reached Lv.50+!
+        const allOfType = allMons.filter(m => {
           const types = resolveSpeciesTypes(m.speciesId, m.speciesNum);
           return types.some(t => t.toLowerCase() === meta.typeEn.toLowerCase());
         });
-        const distinctSpecies = new Set(matched.map(m => m.speciesNum || m.speciesId)).size;
-        const maxLv = matched.reduce((mx, m) => Math.max(mx, Number(m.level) || 0), 0);
-        const met = distinctSpecies >= 3 && maxLv >= 40;
-        const speciesRatio = Math.min(1, distinctSpecies / 3);
-        const lvRatio = Math.min(1, maxLv / 40);
-        const pct = met ? 100 : Math.min(99, Math.round(((speciesRatio * 0.65) + (lvRatio * 0.35)) * 100));
+        const qualifiedLv50 = allOfType.filter(m => (Number(m.level) || 0) >= 50);
+        const distinctSpecies = new Set(qualifiedLv50.map(m => m.speciesNum || m.speciesId)).size;
+        const maxLv = allOfType.reduce((mx, m) => Math.max(mx, Number(m.level) || 0), 0);
+        const target = 6;
+        const met = distinctSpecies >= target;
+        const pct = met ? 100 : Math.min(99, Math.round((Math.min(target, distinctSpecies) / target) * 100));
         return {
-          current: Math.min(3, distinctSpecies),
-          target: 3,
-          unit: `种${meta.typeCn}系 (需主力Lv.40+)`,
+          current: Math.min(target, distinctSpecies),
+          target,
+          unit: `种 Lv.50+ ${meta.typeCn}系满编阵容`,
           percent: pct,
           met,
-          detailCn: matched.length > 0 ? `最高等级 Lv.${maxLv}` : `尚未拥有${meta.typeCn}属性宝可梦`,
+          detailCn:
+            qualifiedLv50.length > 0
+              ? `已达 Lv.50+：${distinctSpecies}/6 种（最高 Lv.${maxLv}）`
+              : allOfType.length > 0
+                ? `现有 ${allOfType.length} 只${meta.typeCn}系均未满 Lv.50（最高 Lv.${maxLv}，需 Lv.50+ 才计入）`
+                : `尚未拥有${meta.typeCn}属性宝可梦`,
         };
       }
       return null;
@@ -784,16 +790,20 @@ export function buildAwardReferencePromptBlock(save: GameSave): string {
         `- 当前地区(${regionGroup.regionFull})未持有官方道馆徽章：${unownedGyms.map(b => `${b.nameCn}(${b.cityCn}·${b.giverCn})`).join('、')}。仅在正式道馆/试炼胜利后经 <state_patch> badgesAdd 颁发对应规范名。`,
       );
     } else {
-      const champMedal = ALL_HONOR_MEDALS.find(m => m.category === 'champion' && m.originCn.includes(regionGroup.region));
-      if (champMedal && !resolved.ownedHonorIds.has(champMedal.id)) {
-        lines.push(`- 已集齐${regionGroup.regionFull}全部道馆徽章！击败本地区四天王与冠军后可颁发：「${champMedal.nameCn}」。`);
-      }
-      const unownedPlacements = ALL_HONOR_MEDALS.filter(
-        m => m.category === 'champion' && (m.id.startsWith('league_') || m.id === 'champ_league_cup') && !resolved.ownedHonorIds.has(m.id),
+      const regionConfs = ALL_HONOR_MEDALS.filter(
+        m => m.category === 'champion' && m.regionTag === regionGroup.region && m.id.startsWith('conf_') && !resolved.ownedHonorIds.has(m.id),
       );
-      if (unownedPlacements.length > 0) {
+      const regionHqs = ALL_HONOR_MEDALS.filter(
+        m => m.category === 'champion' && m.regionTag === regionGroup.region && (m.id.startsWith('e4_') || m.id.startsWith('champ_')) && !resolved.ownedHonorIds.has(m.id),
+      );
+      if (regionConfs.length > 0) {
         lines.push(
-          `- 地区联盟大会名次纪念奖章（依实际淘汰赛/决赛最终名次颁发，严禁虚报）：${unownedPlacements.map(m => m.nameCn).join('、')}。`,
+          `- 已集齐${regionGroup.regionFull} 8 徽章！【第一阶段 · 年度地区联盟大会】名次与优胜奖章（依实际淘汰赛/决赛最终名次颁发）：${regionConfs.map(m => m.nameCn).join('、')}。`,
+        );
+      }
+      if (regionHqs.length > 0) {
+        lines.push(
+          `- 【第二阶段 · 联盟本部四天王与总冠军挑战】（仅在夺得本地区大会优胜金杯后解锁挑战资格！大会优胜≠联盟总冠军）：${regionHqs.map(m => m.nameCn).join(' → ')}。`,
         );
       }
     }

@@ -8,9 +8,6 @@ import type {
   BattleAiMode,
   BattlePlayerAction,
   BattleSnapshot,
-  Chatu8ContextPreset,
-  Chatu8TailMessagesConfig,
-  Chatu8ToolCallConfig,
   CustomRuleEntry,
   CustomUiConfig,
   CustomUiSavedSlot,
@@ -23,10 +20,13 @@ import type {
   EvolutionCandidate,
   GameSave,
   HomeStoredPokemon,
+  HudLayoutPrefs,
   JudgeAiConfig,
   LanShareStatus,
   MemoryRecallMode,
   ModelTraceRecord,
+  NarrativeStyleConfig,
+  OfficialTrainerDutyState,
   OpeningConfig,
   ParsedStoryMessage,
   PastureBiomeId,
@@ -39,7 +39,14 @@ import type {
   PokedexSpecies,
   PokemonInstance,
   PokemonSpriteStyle,
+  PresetUserOverride,
+  RivalEntry,
   SavePhoneData,
+  SceneDirectorPreset,
+  SceneTailMessagesConfig,
+  SceneToolChannelConfig,
+  SpriteFramingOverride,
+  StatKey,
   StoryIllustrationConfig,
   StoryIllustrationItem,
   StoryChapterSummary,
@@ -50,11 +57,11 @@ import type {
   SyncConflictStrategy,
   SyncExportOptions,
   SyncMergeReport,
+  TmRuleMode,
   UiTheme,
   UiThemeMode,
   WorldbookInspectResponse,
   UserPersonaProfile,
-  UtahaPresetConfig,
 } from '@shared/types';
 
 export interface AppConfig {
@@ -62,6 +69,10 @@ export interface AppConfig {
   themeMode: UiThemeMode;
   spriteStyle: PokemonSpriteStyle;
   spriteScale?: number;
+  spriteFramingOverrides?: Record<string, SpriteFramingOverride>;
+  hudLayoutPrefs?: HudLayoutPrefs;
+  tmRuleMode?: TmRuleMode;
+  presetUserOverrides?: Record<string, PresetUserOverride>;
   storyFontSize: number;
   bgmPlayerEnabled: boolean;
   language?: AppLanguage;
@@ -78,7 +89,7 @@ export interface AppConfig {
   illustration: StoryIllustrationConfig;
   defaultUserPersona: string;
   activePresetId: string;
-  utaha: UtahaPresetConfig;
+  narrativeStyle: NarrativeStyleConfig;
   memoryRecallMode?: MemoryRecallMode;
   contextTokenBudget?: number;
   readingPrefs?: StoryReadingPrefs;
@@ -268,7 +279,7 @@ export const api = {
     }),
   deletePreset: (id: string) =>
     req<{ ok: boolean }>(`/api/presets/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  resetBuiltinPreset: (id = 'utaha_pokemon_v2') =>
+  resetBuiltinPreset: (id = 'pokemon_chronicle_v1') =>
     req<StoryPresetPack>(`/api/presets/${encodeURIComponent(id)}/reset-builtin`, { method: 'POST' }),
   importStPreset: (rawJson: unknown, name?: string, stripBattleMath = true) =>
     req<StoryPresetPack>('/api/presets/import-st', {
@@ -406,6 +417,7 @@ export const api = {
       comment?: string;
       keys?: string[];
       content?: string;
+      order?: number;
       saveId?: string;
       probe?: string;
     },
@@ -420,12 +432,18 @@ export const api = {
     content: string;
     constant?: boolean;
     enabled?: boolean;
+    order?: number;
     saveId?: string;
     probe?: string;
   }) =>
     req<WorldbookInspectResponse>('/api/worldbook', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+  toggleAllCustomWorldbookEntries: (enabled: boolean, saveId?: string, probe?: string) =>
+    req<WorldbookInspectResponse>('/api/worldbook/toggle-all-custom', {
+      method: 'POST',
+      body: JSON.stringify({ enabled, saveId, probe }),
     }),
   deleteOrRevertWorldbookEntry: (entryId: string, saveId?: string) =>
     req<WorldbookInspectResponse>(
@@ -546,7 +564,7 @@ export const api = {
     }),
   useBagItem: (
     saveId: string,
-    payload: { itemId: string; targetUid: string; targetSpeciesId?: string },
+    payload: { itemId: string; targetUid?: string; targetSpeciesId?: string; statKey?: StatKey },
   ) =>
     req<{
       save: GameSave;
@@ -563,6 +581,76 @@ export const api = {
       };
       newlyUnlockedMedals?: { id: string; nameCn: string }[];
     }>(`/api/saves/${encodeURIComponent(saveId)}/bag/use`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  undoPendingSideEvent: (saveId: string, eventId?: string) =>
+    req<{ save: GameSave; message: string }>(`/api/saves/${encodeURIComponent(saveId)}/side-events/undo`, {
+      method: 'POST',
+      body: JSON.stringify({ eventId }),
+    }),
+  cookBerryPoffin: (saveId: string, payload: { berryKeys: string[]; targetUid: string }) =>
+    req<{
+      save: GameSave;
+      message: string;
+      poffinName: string;
+      roll: number;
+      gradeLabel: string;
+      ivBoosts: Partial<Record<StatKey, number>>;
+      happinessGain: number;
+    }>(`/api/saves/${encodeURIComponent(saveId)}/poffin/cook`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  organizeSaveBag: (saveId: string, useAi = true) =>
+    req<{
+      save: GameSave;
+      message: string;
+      mergedItemsCount: number;
+      archivedQuestsCount: number;
+      aiMapped?: Record<string, string>;
+    }>(`/api/saves/${encodeURIComponent(saveId)}/organize-bag`, {
+      method: 'POST',
+      body: JSON.stringify({ useAi }),
+    }),
+  pickPendingAuraChoice: (saveId: string, payload: { choiceId?: string; dismiss?: boolean }) =>
+    req<{ save: GameSave; message: string }>(`/api/saves/${encodeURIComponent(saveId)}/aura-choices/pick`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  setPokemonPartnerFocus: (saveId: string, uid: string, partnerFocus: StatKey[]) =>
+    req<{ save: GameSave }>(
+      `/api/saves/${encodeURIComponent(saveId)}/pokemon/${encodeURIComponent(uid)}/partner-focus`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ partnerFocus }),
+      },
+    ),
+  completeSaveQuest: (saveId: string, payload: { kind: 'side' | 'legend'; questText: string; mode?: 'complete' | 'dismiss' }) =>
+    req<{ save: GameSave; message: string }>(`/api/saves/${encodeURIComponent(saveId)}/quests/complete`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  manageSaveRival: (
+    saveId: string,
+    payload: { action: 'upsert' | 'remove'; rival?: Partial<RivalEntry>; rivalId?: string },
+  ) =>
+    req<{ save: GameSave; rivals: RivalEntry[] }>(`/api/saves/${encodeURIComponent(saveId)}/rivals`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  manageOfficialDuty: (
+    saveId: string,
+    payload: {
+      action: 'configure' | 'promote' | 'generate_challenger' | 'claim_stipend';
+      duty?: Partial<OfficialTrainerDutyState>;
+    },
+  ) =>
+    req<{
+      save: GameSave;
+      message: string;
+      challengerBattlePayload?: Record<string, unknown>;
+    }>(`/api/saves/${encodeURIComponent(saveId)}/official-duty`, {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -603,10 +691,13 @@ export const api = {
     req<{ save: GameSave; returnedItemCn?: string }>(`/api/saves/${encodeURIComponent(saveId)}/box/${encodeURIComponent(uid)}`, {
       method: 'DELETE',
     }),
-  deleteStoryMessage: (saveId: string, msgId: string) =>
-    req<{ save: GameSave }>(`/api/saves/${encodeURIComponent(saveId)}/messages/${encodeURIComponent(msgId)}`, {
-      method: 'DELETE',
-    }),
+  deleteStoryMessage: (saveId: string, msgId: string, truncateFrom = false) =>
+    req<{ save: GameSave }>(
+      `/api/saves/${encodeURIComponent(saveId)}/messages/${encodeURIComponent(msgId)}${truncateFrom ? '?truncateFrom=true' : ''}`,
+      {
+        method: 'DELETE',
+      },
+    ),
   editStoryMessage: (saveId: string, msgId: string, content: string) =>
     req<{ save: GameSave; message: ParsedStoryMessage }>(
       `/api/saves/${encodeURIComponent(saveId)}/messages/${encodeURIComponent(msgId)}`,
@@ -754,8 +845,51 @@ export const api = {
     const sp = new URLSearchParams({ q, limit: String(limit) });
     if (opts?.kind) sp.set('kind', opts.kind);
     if (opts?.offset) sp.set('offset', String(opts.offset));
-    return req<{ total: number; items: PokedexItem[] }>(`/api/pokedex/items?${sp.toString()}`);
+    return req<{
+      total: number;
+      items: (PokedexItem & {
+        locationHintCn?: string;
+        isTm?: boolean;
+        isPermanentTm?: boolean;
+        moveId?: string;
+        moveType?: string;
+        moveTypeCn?: string;
+        moveCategory?: string;
+        moveCategoryCn?: string;
+        basePower?: number;
+        accuracy?: number | true;
+        pp?: number;
+      })[];
+    }>(`/api/pokedex/items?${sp.toString()}`);
   },
+  getMoveLearners: (moveId: string, saveId?: string) =>
+    req<{
+      move: PokedexMove;
+      totalLearners: number;
+      isPermanentTm: boolean;
+      learners: {
+        id: string;
+        num: number;
+        name: string;
+        nameCn: string;
+        types: string[];
+        forme?: string;
+        methods: string[];
+        level?: number;
+        methodLabelsCn: string[];
+      }[];
+      ownedLearners: {
+        uid: string;
+        speciesId: string;
+        speciesNum?: number;
+        nameCn: string;
+        nickname?: string;
+        level: number;
+        inBox: boolean;
+        alreadyLearned: boolean;
+        methodLabelsCn: string[];
+      }[];
+    }>(`/api/pokedex/moves/${encodeURIComponent(moveId)}/learners${saveId ? `?saveId=${encodeURIComponent(saveId)}` : ''}`),
   getItemMeta: () =>
     req<{
       categories: Record<string, string>;
@@ -911,6 +1045,33 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ itemId, qty }),
     }),
+  phoneShopReprintTm: (saveId: string, moveNameCn: string) =>
+    req<{ save: GameSave; message: string }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone/shop/reprint-tm`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ moveNameCn }),
+      },
+    ),
+  phoneTrade: (
+    saveId: string,
+    payload: { offerUid: string; mode: 'wonder' | 'npc'; npcName?: string },
+  ) =>
+    req<{ save: GameSave; received: PokemonInstance; message: string }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone/trade`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+  phoneExpansionAction: (saveId: string, moduleId: string) =>
+    req<{ save: GameSave; message: string; payload?: Record<string, any> }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone/expansion/action`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ moduleId }),
+      },
+    ),
   phoneShopSell: (saveId: string, bagKey: string, qty: number) =>
     req<{ save: GameSave; earned: number }>(`/api/saves/${encodeURIComponent(saveId)}/phone/shop/sell`, {
       method: 'POST',
@@ -1152,7 +1313,7 @@ export const api = {
   resolveBgm: (payload: BgmResolvePayload) =>
     req<BgmResolveResponse>('/api/bgm/resolve', { method: 'POST', body: JSON.stringify(payload) }),
 
-  // Chatu8-style Story Illustration (NovelAI)
+  // Scene Illustration Studio (NovelAI)
   testNaiConnection: (naiApiKey: string, naiBaseUrl?: string) =>
     req<{ ok: boolean; tierLabel?: string; anlas?: number; message: string }>('/api/illustration/test-nai', {
       method: 'POST',
@@ -1179,16 +1340,16 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  importChatu8Preset: (json: unknown, name?: string) =>
-    req<{ ok: boolean; presets: Chatu8ContextPreset[] }>('/api/illustration/import-chatu8-preset', {
+  importScenePreset: (json: unknown, name?: string) =>
+    req<{ ok: boolean; presets: SceneDirectorPreset[] }>('/api/illustration/import-scene-preset', {
       method: 'POST',
       body: JSON.stringify({ json, name }),
     }),
-  importChatu8ToolConfig: (json: unknown) =>
+  importSceneToolConfig: (json: unknown) =>
     req<{
       ok: boolean;
-      toolCallConfig?: Chatu8ToolCallConfig;
-      tailMessagesConfig?: Chatu8TailMessagesConfig;
+      toolCallConfig?: SceneToolChannelConfig;
+      tailMessagesConfig?: SceneTailMessagesConfig;
     }>('/api/illustration/import-tool-config', {
       method: 'POST',
       body: JSON.stringify({ json }),

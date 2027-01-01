@@ -9,6 +9,7 @@ import type {
   NurseryEgg,
   PastureBiomeId,
   PastureFacilityId,
+  PendingSideEventRecord,
   PhoneAppPluginDescriptor,
   PhoneChatMessage,
   PhoneChatThread,
@@ -23,15 +24,22 @@ import type {
   StatsBlock,
 } from '../../shared/types';
 import {
-  DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG,
-  DEFAULT_CHATU8_TOOL_CALL_CONFIG,
+  BAG_ITEM_CATALOG,
+  DEFAULT_SCENE_TAIL_MESSAGES_CONFIG,
+  DEFAULT_SCENE_TOOL_CHANNEL_CONFIG,
   DEFAULT_START_COMMAND_LEVEL,
+  consolidateBagRecord,
   isAiProviderConfigured,
+  normalizeBagItemKey,
 } from '../../shared/constants';
+import { PHONE_MODULE_BY_ID } from '../../shared/items-extra-meta';
+import { OFFICIAL_TRAINER_ROSTER } from '../../shared/trainers-roster';
+import { scanEcologyNearbyPokemon } from '../data/nearby-encounters';
+import { rollPokemonPotentialIvs, rollRandomNature } from '../dice';
 import { DATA_DIR, store } from '../data/store';
 import { diyRegistry } from '../data/diy-registry';
 import { generateWithAi, type AiCompletionOptions, type AiCompletionResult, type ChatMessage } from '../ai/providers';
-import { applyChatu8ToolCallTransform, extractMainPresetJailbreakMessages } from '../illustration/nai-service';
+import { applyStructuredToolChannelTransform, extractMainPresetJailbreakMessages } from '../illustration/nai-service';
 import { ensureLearnedMoves, getSpeciesEggMoves } from '../battle/move-pool';
 import { calculatePokemonStatsSummary } from '../battle/modded-engine';
 import { applyAutoMedalUnlocks } from '../../shared/medal-evaluator';
@@ -103,6 +111,24 @@ export const PHONE_APP_PLUGINS: PhoneAppPluginDescriptor[] = [
     description: '可视化管理额外 DLC 角色与 DIY 自创宝可梦、招式、特性、道具，启用后注入世界书供剧情自然邂逅，结识后自动同步至通讯录。',
   },
   {
+    id: 'trade',
+    title: '通讯交换终端',
+    subtitle: 'NPC好感交换 · 全球奇迹交换',
+    icon: '🔄',
+    section: 'local',
+    status: 'active',
+    description: '与好感度 ≥ 50 的已结识伙伴交换代表性宝可梦，或发起单机奇迹交换邂逅惊喜伙伴（注：通信进化请使用背包道具【连接绳】）。',
+  },
+  {
+    id: 'expansion',
+    title: '扩展插件舱',
+    subtitle: '宝可表 · 满金电台 · 图鉴导航仪',
+    icon: '⌚',
+    section: 'local',
+    status: 'active',
+    description: '收纳在旅途或得文商店获得的历代便携扩展卡带（神奥宝可表应用、城都满金广播、丰缘DexNav导航仪、合众转播器、极巨太晶信标）。',
+  },
+  {
     id: 'arcade',
     title: '洛托姆乐园',
     subtitle: '树果/钓鱼/挖矿小游戏（预留接口）',
@@ -110,15 +136,6 @@ export const PHONE_APP_PLUGINS: PhoneAppPluginDescriptor[] = [
     section: 'reserved',
     status: 'reserved',
     description: '预留给单机休闲小游戏集合（树果调和工坊、水域调查、地下挖掘等）的扩展插槽。',
-  },
-  {
-    id: 'trade',
-    title: '通讯交换终端',
-    subtitle: '离线NPC交换/通信进化（预留接口）',
-    icon: '🔄',
-    section: 'reserved',
-    status: 'reserved',
-    description: '预留给单机奇迹交换与通信进化委托的扩展插槽。',
   },
   {
     id: 'family',
@@ -232,6 +249,28 @@ export const DEVON_SHOP_CATALOG: DevonShopItem[] = [
   { id: 'calcium', nameCn: '特攻增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 特攻 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'calcium', iconItemId: 'calcium' },
   { id: 'zinc', nameCn: '特防增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 特防 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'zinc', iconItemId: 'zinc' },
   { id: 'carbos', nameCn: '速度增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 速度 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'carbos', iconItemId: 'carbos' },
+  // High-Tier Hyper Training, Ability & Nature Mints + Expansion Cartridges
+  { id: 'bottlecap', nameCn: '银色王冠', category: 'medicine', price: 8000, sellPrice: 4000, descCn: '极限特训：将宝可梦任选 1 项个体值（IV）直接锻炼至 31！', bagKey: 'bottlecap', iconItemId: 'bottlecap' },
+  { id: 'goldbottlecap', nameCn: '金色王冠', category: 'medicine', price: 28000, sellPrice: 14000, descCn: '完美极限特训：将宝可梦全部 6 项个体值（IV）一次性拉满至 31！', bagKey: 'goldbottlecap', iconItemId: 'goldbottlecap' },
+  { id: 'abilitycapsule', nameCn: '特性胶囊', category: 'medicine', price: 10000, sellPrice: 5000, descCn: '在宝可梦拥有的常规特性之间自由切换。', bagKey: 'abilitycapsule', iconItemId: 'abilitycapsule' },
+  { id: 'abilitypatch', nameCn: '特性膏药', category: 'medicine', price: 24000, sellPrice: 12000, descCn: '将宝可梦特性觉醒更改为稀有的「隐藏特性（梦特）」（或切回常规）。', bagKey: 'abilitypatch', iconItemId: 'abilitypatch' },
+  { id: 'adamantmint', nameCn: '固执薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「固执（攻击↑ 特攻↓）」。', bagKey: 'adamantmint', iconItemId: 'adamantmint' },
+  { id: 'jollymint', nameCn: '爽朗薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「爽朗（速度↑ 特攻↓）」。', bagKey: 'jollymint', iconItemId: 'jollymint' },
+  { id: 'modestmint', nameCn: '内敛薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「内敛（特攻↑ 攻击↓）」。', bagKey: 'modestmint', iconItemId: 'modestmint' },
+  { id: 'timidmint', nameCn: '胆小薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「胆小（速度↑ 攻击↓）」。', bagKey: 'timidmint', iconItemId: 'timidmint' },
+  { id: 'boldmint', nameCn: '大胆薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「大胆（防御↑ 攻击↓）」。', bagKey: 'boldmint', iconItemId: 'boldmint' },
+  { id: 'impishmint', nameCn: '淘气薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「淘气（防御↑ 特攻↓）」。', bagKey: 'impishmint', iconItemId: 'impishmint' },
+  { id: 'calmmint', nameCn: '温和薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「温和（特防↑ 攻击↓）」。', bagKey: 'calmmint', iconItemId: 'calmmint' },
+  { id: 'carefulmint', nameCn: '慎重薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「慎重（特防↑ 特攻↓）」。', bagKey: 'carefulmint', iconItemId: 'carefulmint' },
+  { id: 'honey', nameCn: '甜甜蜜', category: 'medicine', price: 500, sellPrice: 250, descCn: '香甜花蜜，野外使用可立即吸引稀有宝可梦靠近雷达。', bagKey: 'honey', iconItemId: 'honey' },
+  { id: 'expshare', nameCn: '学习装置', category: 'held', price: 6000, sellPrice: 3000, descCn: '携带它的后排宝可梦即使未上场也能获得完整经验值与努力值！', bagKey: 'expshare', iconItemId: 'expshare' },
+  { id: 'pokegearradio', nameCn: '满金广播卡', category: 'held', price: 3600, sellPrice: 1800, descCn: '背包内点击「导入小手机」解锁城都满金生态广播电台！', bagKey: 'pokegearradio', iconItemId: 'pokegearradio' },
+  { id: 'pokenavdexnav', nameCn: '图鉴导航仪模块', category: 'held', price: 4800, sellPrice: 2400, descCn: '背包内点击「导入小手机」解锁丰缘 DexNav 高个体潜伏扫描仪！', bagKey: 'pokenavdexnav', iconItemId: 'pokenavdexnav' },
+  { id: 'poketchfriendship', nameCn: '宝可表·亲密检测应用', category: 'held', price: 3200, sellPrice: 1600, descCn: '背包内点击「导入小手机」解锁神奥宝可表亲密触控屏（每日抚摸亲密+5）！', bagKey: 'poketchfriendship', iconItemId: 'poketchfriendship' },
+  { id: 'poketchdowsing', nameCn: '宝可表·探宝雷达应用', category: 'held', price: 3800, sellPrice: 1900, descCn: '背包内点击「导入小手机」解锁神奥宝可表声呐探宝仪！', bagKey: 'poketchdowsing', iconItemId: 'poketchdowsing' },
+  { id: 'poketchdaycare', nameCn: '宝可表·培育计步应用', category: 'held', price: 3500, sellPrice: 1750, descCn: '背包内点击「导入小手机」解锁远程孵蛋监控与暖炉加速应用！', bagKey: 'poketchdaycare', iconItemId: 'poketchdaycare' },
+  { id: 'poketchtypechart', nameCn: '宝可表·属性速查应用', category: 'held', price: 2800, sellPrice: 1400, descCn: '背包内点击「导入小手机」解锁双属性盲点速查应用！', bagKey: 'poketchtypechart', iconItemId: 'poketchtypechart' },
+  { id: 'raidenergybeacon', nameCn: '极巨太晶信标模块', category: 'held', price: 5800, sellPrice: 2900, descCn: '背包内点击「导入小手机」解锁霸主/首领高能反应探测器！', bagKey: 'raidenergybeacon', iconItemId: 'raidenergybeacon' },
   // Held Battle / Breeding Items
   { id: 'leftovers', nameCn: '吃剩的东西', category: 'held', price: 4800, sellPrice: 2400, descCn: '携带后每回合末回复 1/16 最大 HP。', bagKey: 'leftovers', iconItemId: 'leftovers' },
   { id: 'lifeorb', nameCn: '生命宝珠', category: 'held', price: 5200, sellPrice: 2600, descCn: '招式威力 ×1.3，但每次攻击损耗 1/10 HP。', bagKey: 'lifeorb', iconItemId: 'lifeorb' },
@@ -911,7 +950,7 @@ export function simulatePastureDay(save: GameSave): { save: GameSave; newLogs: n
 // ============================================================================
 function stripCodeFencesAndThoughts(raw: string): string {
   return String(raw || '')
-    .replace(/<(?:think|thinking|utaha_drafting~?)>[\s\S]*?<\/(?:think|thinking|utaha_drafting~?)>/gi, '')
+    .replace(/<(?:think|thinking|director_notes)>[\s\S]*?<\/(?:think|thinking|director_notes)>/gi, '')
     .replace(/^[\s\S]*?```(?:json)?\s*\r?\n?([\s\S]*?)```[\s\S]*$/i, '$1')
     .trim();
 }
@@ -1059,8 +1098,8 @@ function looksLikeModelRefusal(text: string): boolean {
 }
 
 /**
- * Reuse the user's active main story preset framing/NSFW blocks (e.g. Utaha or any imported preset)
- * plus the Chatu8 ToolCall synthetic channel & TailMessages chain for 91 underground forum calls.
+ * Reuse the user's active main story preset sandbox/NSFW blocks
+ * plus the structured ToolCall channel & TailMessages chain for 91 underground forum calls.
  * Never hardcodes any private preset text into source code.
  */
 function buildMature91PresetPipeline(
@@ -1068,7 +1107,7 @@ function buildMature91PresetPipeline(
   toolPrefix: string,
 ): {
   baseMessages: ChatMessage[];
-  transformed: ReturnType<typeof applyChatu8ToolCallTransform>;
+  transformed: ReturnType<typeof applyStructuredToolChannelTransform>;
   presetBlockCount: number;
 } {
   const appConfig = store.getConfig();
@@ -1087,7 +1126,7 @@ function buildMature91PresetPipeline(
       : taskMessages;
 
   const illCfg = appConfig.illustration;
-  const srcTool = illCfg?.toolCallConfig || DEFAULT_CHATU8_TOOL_CALL_CONFIG;
+  const srcTool = illCfg?.toolCallConfig || DEFAULT_SCENE_TOOL_CHANNEL_CONFIG;
   const adaptDesc = (raw?: string, fallback?: string) => {
     const base = String(raw || fallback || '').trim();
     return base
@@ -1120,13 +1159,13 @@ function buildMature91PresetPipeline(
           ],
   };
 
-  const srcTail = illCfg?.tailMessagesConfig || DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG;
+  const srcTail = illCfg?.tailMessagesConfig || DEFAULT_SCENE_TAIL_MESSAGES_CONFIG;
   const adaptedTailCfg =
     srcTail.enabled && Array.isArray(srcTail.messages) && srcTail.messages.length > 0
       ? srcTail
-      : DEFAULT_CHATU8_TAIL_MESSAGES_CONFIG;
+      : DEFAULT_SCENE_TAIL_MESSAGES_CONFIG;
 
-  const transformed = applyChatu8ToolCallTransform(baseMessages, adaptedToolCfg, adaptedTailCfg);
+  const transformed = applyStructuredToolChannelTransform(baseMessages, adaptedToolCfg, adaptedTailCfg);
   return { baseMessages, transformed, presetBlockCount: mainJbMsgs.length };
 }
 
@@ -1139,10 +1178,10 @@ async function callPhoneAiWithRetry(
     temperature: number;
     preferToolCall?: boolean;
     toolName: string;
-    chatu8Transform?: ReturnType<typeof applyChatu8ToolCallTransform>;
+    toolChannelTransform?: ReturnType<typeof applyStructuredToolChannelTransform>;
   },
 ): Promise<{ result: AiCompletionResult; modelUsed: string; presetUsed?: boolean }> {
-  const runOnce = async (aiCfg: AiProviderConfig, mode: 'chatu8' | 'tool' | 'plain'): Promise<AiCompletionResult> => {
+  const runOnce = async (aiCfg: AiProviderConfig, mode: 'channel' | 'tool' | 'plain'): Promise<AiCompletionResult> => {
     const modelStr = aiCfg.model || '';
     const keepThinking = isMandatoryThinkingModel(modelStr);
     const effectiveCfg: AiProviderConfig = {
@@ -1157,8 +1196,8 @@ async function callPhoneAiWithRetry(
             thinkingBudget: 0,
           }),
     };
-    if (mode === 'chatu8' && opts.chatu8Transform) {
-      return generateWithAi(effectiveCfg, opts.chatu8Transform.messages, undefined, opts.chatu8Transform.aiOptions);
+    if (mode === 'channel' && opts.toolChannelTransform) {
+      return generateWithAi(effectiveCfg, opts.toolChannelTransform.messages, undefined, opts.toolChannelTransform.aiOptions);
     }
     const useToolCall = mode === 'tool';
     const finalMessages: ChatMessage[] = useToolCall
@@ -1205,8 +1244,8 @@ async function callPhoneAiWithRetry(
   let lastErr: Error | null = null;
   for (const cfg of candidates) {
     const wantToolFirst = Boolean(opts.preferToolCall || cfg.enableToolCall);
-    const attempts: Array<'chatu8' | 'tool' | 'plain'> = opts.chatu8Transform
-      ? ['chatu8', 'tool', 'plain']
+    const attempts: Array<'channel' | 'tool' | 'plain'> = opts.toolChannelTransform
+      ? ['channel', 'tool', 'plain']
       : wantToolFirst
         ? ['tool', 'plain']
         : ['plain', 'tool'];
@@ -1218,7 +1257,7 @@ async function callPhoneAiWithRetry(
           return {
             result: res,
             modelUsed: `${cfg.provider}/${cfg.model}`,
-            presetUsed: mode === 'chatu8',
+            presetUsed: mode === 'channel',
           };
         }
         if (txt && looksLikeModelRefusal(txt)) {
@@ -1526,7 +1565,7 @@ export async function refreshForumThreads(
         temperature: forumType === 'mature91' ? 0.94 : 0.88,
         preferToolCall: forumType === 'mature91' ? true : Boolean(primaryAi.enableToolCall),
         toolName: forumType === 'mature91' ? 'emit_underground_forum_threads' : 'emit_forum_threads',
-        chatu8Transform: maturePipeline?.transformed,
+        toolChannelTransform: maturePipeline?.transformed,
       },
     );
     const arr = extractJsonArrayTolerant(res.text || '');
@@ -1641,7 +1680,7 @@ export async function generateForumReplies(
       temperature: thread.forumType === 'mature91' ? 0.94 : 0.88,
       preferToolCall: thread.forumType === 'mature91' ? true : Boolean(primaryAi.enableToolCall),
       toolName: 'emit_forum_replies',
-      chatu8Transform: replyMaturePipeline?.transformed,
+      toolChannelTransform: replyMaturePipeline?.transformed,
     },
   );
   const arr = extractJsonArrayTolerant(res.text || '');
@@ -1684,6 +1723,7 @@ export async function sendPhoneChatMessage(
   const clean = content.trim();
   if (!clean) throw new Error('消息不能为空');
 
+  const msgCountBefore = thread.messages.length;
   const now = new Date().toISOString();
   thread.messages.push({
     id: `cmsg_${Date.now()}_u`,
@@ -1799,6 +1839,35 @@ export async function sendPhoneChatMessage(
     });
   }
 
+  // Record this floor's phone communication into `save.pendingSideEvents` (sent ONCE on next story turn, never repeated on later floors!)
+  const newExchange = thread.messages.slice(msgCountBefore);
+  if (newExchange.length > 0) {
+    save.pendingSideEvents = Array.isArray(save.pendingSideEvents) ? save.pendingSideEvents : [];
+    const existingIdx = save.pendingSideEvents.findIndex(
+      ev => ev.kind === 'phone_chat' && ev.phoneThreadSnapshot?.threadId === thread.id,
+    );
+    const baseStartIdx =
+      existingIdx >= 0 && save.pendingSideEvents[existingIdx].phoneThreadSnapshot
+        ? save.pendingSideEvents[existingIdx].phoneThreadSnapshot!.messageCountBefore
+        : msgCountBefore;
+    const allTurnMsgs = thread.messages.slice(baseStartIdx);
+    const digest = allTurnMsgs.map(m => `${m.sender}：「${m.content}」`).join(' → ');
+    const rec: PendingSideEventRecord = {
+      id: existingIdx >= 0 ? save.pendingSideEvents[existingIdx].id : `side_chat_${Date.now()}`,
+      kind: 'phone_chat',
+      timestamp: new Date().toISOString(),
+      actorOrTarget: thread.title,
+      summary: `通过洛托姆通讯录与【${thread.title}】进行了联络`,
+      detail: digest,
+      phoneThreadSnapshot: {
+        threadId: thread.id,
+        messageCountBefore: baseStartIdx,
+      },
+    };
+    if (existingIdx >= 0) save.pendingSideEvents[existingIdx] = rec;
+    else save.pendingSideEvents.push(rec);
+  }
+
   return { save: store.writeSave(save), thread };
 }
 
@@ -1816,11 +1885,8 @@ export function buildPhoneStoryContextBlock(save: GameSave): string {
     );
   }
 
-  const syncedChats = (phone.chatThreads || []).filter(c => c.syncToStory && c.messages.length > 0);
-  for (const ch of syncedChats.slice(0, 2)) {
-    const tail = ch.messages.slice(-4).map(m => `${m.sender}:${m.content}`).join('；');
-    lines.push(`- [小手机通讯录联动·${ch.title}] 最近对话：${tail}`);
-  }
+  // Note: Phone Comm messages are now floor-bound via `save.pendingSideEvents -> userMsg.attachedSideEvents`
+  // so each conversation is sent ONLY on its immediate story turn and never re-injected on later floors!
 
   if (phone.nurseryEggs && phone.nurseryEggs.length > 0) {
     const eggTxt = phone.nurseryEggs
@@ -1849,4 +1915,288 @@ export function buildPhoneStoryContextBlock(save: GameSave): string {
     ...lines,
     '</phone_story_links>',
   ].join('\n');
+}
+
+/** Reprint a single-use TR disc from permanently unlocked Devon Shop blueprints (`phone.unlockedTmRecipes`) */
+export function reprintDevonTmBlueprint(
+  save: GameSave,
+  moveNameCn: string,
+): { save: GameSave; message: string } {
+  const phone = ensureSavePhone(save);
+  const recipes = Array.isArray(phone.unlockedTmRecipes) ? phone.unlockedTmRecipes : [];
+  const cleanMove = String(moveNameCn || '').trim();
+  if (!cleanMove || !recipes.includes(cleanMove)) {
+    throw new Error(`尚未解锁【招式记录碟·${cleanMove}】的得文复刻蓝图`);
+  }
+  const price = 3000;
+  if (save.state.trainer.money < price) {
+    throw new Error(`资金不足（复刻【技能机·${cleanMove}】需要 ₽${price}）`);
+  }
+  save.state.trainer.money -= price;
+  const bagKey = `技能机·${cleanMove}`;
+  save.state.bag[bagKey] = (save.state.bag[bagKey] || 0) + 1;
+  phone.recentShopNotes = [`在得文蓝图终端复刻了 ${bagKey}`, ...(phone.recentShopNotes || [])].slice(0, 6);
+  return {
+    save: store.writeSave(save),
+    message: `💿 已花费 ₽${price} 从得文蓝图复刻了 1 枚【${bagKey}】！`,
+  };
+}
+
+/**
+ * Offline Trade Terminal (NO free trade-evolution simulator — Linking Cord retains 100% value!):
+ * - mode === 'wonder': Offline Wonder Trade exchanging a chosen Pokémon for a random regional Pokémon of matching level.
+ * - mode === 'npc': Affinity Trade with an acquainted NPC (`affinity >= 50`), receiving a signature species from their specialty/team.
+ */
+export function executePhoneOfflineTrade(
+  save: GameSave,
+  opts: { mode: 'wonder' | 'npc'; offerUid: string; npcName?: string },
+): { save: GameSave; received: PokemonInstance; message: string } {
+  store.load();
+  const stateBefore: GameSave['state'] = JSON.parse(JSON.stringify(save.state));
+  const caughtBefore = [...(save.caughtSpecies || [])];
+  const seenBefore = [...(save.seenSpecies || [])];
+
+  const pIdx = save.state.party.findIndex(p => p.uid === opts.offerUid);
+  const bIdx = pIdx < 0 ? save.state.box.findIndex(p => p.uid === opts.offerUid) : -1;
+  if (pIdx < 0 && bIdx < 0) throw new Error('未找到要用于交换的宝可梦');
+  const offered = pIdx >= 0 ? save.state.party[pIdx] : save.state.box[bIdx];
+  const offerLabel = offered.nickname || offered.nameCn;
+  const targetLv = Math.max(5, Math.min(100, offered.level));
+
+  let chosenSpecies = store.speciesById.get('eevee') || store.speciesList[0];
+  let partnerLabel = '远方训练家';
+
+  if (opts.mode === 'npc') {
+    const npc = String(opts.npcName || '').trim();
+    const rel = save.state.relationships?.[npc];
+    if (!npc || !rel || rel.affinity < 50) {
+      throw new Error(`需要与「${npc || '目标角色'}」好感度达到 50 以上才能发起伙伴交换`);
+    }
+    partnerLabel = npc;
+    const prof = OFFICIAL_TRAINER_ROSTER.find(p => p.name === npc || p.aliases.includes(npc));
+    if (prof && prof.team.length > 0) {
+      const nonAce = prof.team.filter(m => !m.ace);
+      const pickSpec = (nonAce.length > 0 ? nonAce : prof.team)[Math.floor(Math.random() * (nonAce.length || prof.team.length))];
+      const sp = store.findSpecies(pickSpec.earlySpecies || pickSpec.speciesId);
+      if (sp) chosenSpecies = sp;
+    } else {
+      const pool = store.speciesList.filter(s => !s.forme && !s.isLegendary && !s.isMythical && s.bst >= 320 && s.bst <= 535);
+      chosenSpecies = pool[Math.floor(Math.random() * pool.length)] || chosenSpecies;
+    }
+  } else {
+    const pool = store.speciesList.filter(
+      s => !s.forme && !s.isLegendary && !s.isMythical && !s.isMega && s.id !== offered.speciesId,
+    );
+    chosenSpecies = pool[Math.floor(Math.random() * pool.length)] || chosenSpecies;
+  }
+
+  const cmdLv = save.state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL;
+  const pot = rollPokemonPotentialIvs({ isPartner: false, shiny: Math.random() < 0.02 });
+  const learned = Array.from(
+    new Set((chosenSpecies.levelUpMoves || []).filter(([lv]) => lv <= targetLv).map(([, m]) => m)),
+  ).slice(-4);
+  const moves = learned.length > 0 ? learned : ['tackle'];
+  const abId = (chosenSpecies.abilities[0] || 'pressure').toLowerCase().replace(/[^a-z0-9]/g, '');
+
+  const received: PokemonInstance = {
+    uid: `mon_${crypto.randomBytes(4).toString('hex')}`,
+    speciesId: chosenSpecies.id,
+    speciesNum: chosenSpecies.num,
+    nameCn: chosenSpecies.nameCn,
+    level: targetLv,
+    exp: 0,
+    nextLevelExp: Math.round(16 * targetLv + 0.6 * targetLv * targetLv),
+    gender: Math.random() < 0.5 ? 'M' : 'F',
+    shiny: Math.random() < 0.02,
+    abilityId: abId,
+    abilityCn: store.getAbilityCn(abId),
+    nature: rollRandomNature(),
+    ivs: pot.ivs,
+    evs: { hp: 0, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+    moves,
+    learnedMoves: [...moves],
+    itemId: '',
+    itemCn: '',
+    ballId: opts.mode === 'npc' ? 'friendball' : 'premierball',
+    happiness: 90,
+    teraType: chosenSpecies.types[0] || 'Normal',
+    isPartner: false,
+    partnerTier: 'none',
+    partnerFocus: [],
+    bossKind: 'none',
+  };
+  const hpMax = Math.max(1, calculatePokemonStatsSummary(received, cmdLv).stats.hp);
+  received.maxHp = hpMax;
+  received.currentHp = hpMax;
+
+  // Return offered Pokémon's held item safely to bag
+  if (offered.itemId) {
+    const ik = normalizeBagItemKey(offered.itemId);
+    save.state.bag[ik] = (save.state.bag[ik] || 0) + 1;
+    save.state.bag = consolidateBagRecord(save.state.bag);
+  }
+
+  if (pIdx >= 0) {
+    save.state.party[pIdx] = received;
+  } else {
+    received.boxIndex = offered.boxIndex;
+    received.boxSlot = offered.boxSlot;
+    save.state.box[bIdx] = received;
+  }
+
+  const seenSet = new Set<number>(save.seenSpecies || []);
+  const caughtSet = new Set<number>(save.caughtSpecies || []);
+  if (received.speciesNum) {
+    seenSet.add(received.speciesNum);
+    caughtSet.add(received.speciesNum);
+  }
+  save.seenSpecies = Array.from(seenSet);
+  save.caughtSpecies = Array.from(caughtSet);
+  applyAutoMedalUnlocks(save);
+
+  const summary =
+    opts.mode === 'npc'
+      ? `通过通讯交换终端与【${partnerLabel}】完成了伙伴交换：送出 ${offerLabel}，换来 Lv.${received.level} ${received.shiny ? '✨闪光' : ''}${received.nameCn}`
+      : `通过奇迹交换送出 ${offerLabel}，收到了远方传来的 Lv.${received.level} ${received.shiny ? '✨闪光' : ''}${received.nameCn}`;
+
+  save.pendingSideEvents = Array.isArray(save.pendingSideEvents) ? save.pendingSideEvents : [];
+  save.pendingSideEvents.push({
+    id: `side_trade_${Date.now()}`,
+    kind: 'trade',
+    timestamp: new Date().toISOString(),
+    actorOrTarget: partnerLabel,
+    summary,
+    stateBefore,
+    caughtSpeciesBefore: caughtBefore,
+    seenSpeciesBefore: seenBefore,
+  });
+
+  return {
+    save: store.writeSave(save),
+    received,
+    message: `🔄 ${summary}！`,
+  };
+}
+
+/** Execute interactive actions inside unlocked Generational Portable Expansion Modules (`expansion` app) */
+export function executePhoneExpansionModuleAction(
+  save: GameSave,
+  moduleId: string,
+): { save: GameSave; message: string; payload?: Record<string, any> } {
+  store.load();
+  const phone = ensureSavePhone(save);
+  const unlocked = new Set(phone.unlockedModules || []);
+  if (!unlocked.has(moduleId)) {
+    throw new Error('尚未将该扩展模块导入洛托姆小手机');
+  }
+  const modSpec = PHONE_MODULE_BY_ID[moduleId];
+  const locKey = `${save.state.environment.region}::${save.state.environment.location}`;
+
+  if (moduleId === 'pokegear_radio') {
+    const fresh = scanEcologyNearbyPokemon(save.state);
+    save.state.nearbyPokemon = fresh;
+    const lead = fresh[0];
+    const msg = `📻 【满金生态电台·大木博士讲座】今日 ${save.state.environment.location} 周边生态活跃，雷达已刷新（发现 ${lead ? `${lead.nameCn} 等 ${fresh.length} 组踪迹` : '周边野生生态'}）！`;
+    return { save: store.writeSave(save), message: msg };
+  }
+
+  if (moduleId === 'pokegear_phone') {
+    const friends = Object.entries(save.state.relationships || {}).filter(([, v]) => v.affinity >= 40);
+    if (friends.length === 0) {
+      return { save, message: '📞 目前还没有好感度 ≥ 40 的熟人训练家，多在旅途中结交朋友吧！' };
+    }
+    const [friendName] = friends[Math.floor(Math.random() * friends.length)];
+    const giftPool = ['sitrusberry', 'lumBerry', 'greatball', 'honey', 'rarecandy'];
+    const giftKey = normalizeBagItemKey(giftPool[Math.floor(Math.random() * giftPool.length)]);
+    const giftCn = BAG_ITEM_CATALOG[giftKey]?.nameCn || '文柚果';
+    save.state.bag[giftKey] = (save.state.bag[giftKey] || 0) + 1;
+    save.state.bag = consolidateBagRecord(save.state.bag);
+    return {
+      save: store.writeSave(save),
+      message: `📞 拨通了【${friendName}】的熟人回访电话！寒暄之后对方委托快龙特快寄来了 1 份旅途伴手礼【${giftCn}】！`,
+    };
+  }
+
+  if (moduleId === 'pokenav_dexnav') {
+    const base = scanEcologyNearbyPokemon(save.state);
+    if (base.length > 0) {
+      base[0] = {
+        ...base[0],
+        status: '🛰️ DexNav 锁定 · 高个体3V保底/隐藏特性反应',
+        note: '图鉴导航仪定向潜伏目标',
+      };
+      save.state.nearbyPokemon = base;
+    }
+    return {
+      save: store.writeSave(save),
+      message: `🛰️ 图鉴导航仪 DexNav 扫描完毕！已在附近雷达首位锁定高潜能潜伏个体【${base[0]?.nameCn || '稀有宝可梦'}】！`,
+    };
+  }
+
+  if (moduleId === 'poketch_friendship') {
+    const curDate = save.state.environment.date || '4月1日';
+    if (phone.friendshipTouchedDate === curDate) {
+      return { save, message: `💗 今日（${curDate}）已经在宝可表触控屏挨个抚摸过伙伴们啦，大家心情都很棒！` };
+    }
+    phone.friendshipTouchedDate = curDate;
+    for (const m of save.state.party) {
+      m.happiness = Math.min(255, (m.happiness ?? 70) + 5);
+    }
+    return {
+      save: store.writeSave(save),
+      message: `💗 在宝可表亲密触控屏摸了摸同行伙伴的脑袋，全队亲密度 +5！`,
+    };
+  }
+
+  if (moduleId === 'poketch_dowsing') {
+    phone.dowsingVisitedLocations = Array.isArray(phone.dowsingVisitedLocations) ? phone.dowsingVisitedLocations : [];
+    if (phone.dowsingVisitedLocations.includes(locKey)) {
+      return { save, message: `🧭 当前地点（${save.state.environment.location}）的隐藏物品已被探宝声呐搜寻干净啦，换个新地标再试试吧！` };
+    }
+    phone.dowsingVisitedLocations.push(locKey);
+    const lootPool = ['firestone', 'waterstone', 'thunderstone', 'leafstone', 'duskstone', 'dawnstone', 'bottlecap', 'sitrusberry', 'honey', 'earthplate', 'dracoplate'];
+    const foundKey = normalizeBagItemKey(lootPool[Math.floor(Math.random() * lootPool.length)]);
+    const foundCn = BAG_ITEM_CATALOG[foundKey]?.nameCn || foundKey;
+    save.state.bag[foundKey] = (save.state.bag[foundKey] || 0) + 1;
+    save.state.bag = consolidateBagRecord(save.state.bag);
+    return {
+      save: store.writeSave(save),
+      message: `🧭 宝可表声呐脉冲在【${save.state.environment.location}】角落发出强烈回响——发掘出了隐藏的【${foundCn} ×1】！`,
+    };
+  }
+
+  if (moduleId === 'poketch_daycare') {
+    if (!phone.nurseryEggs || phone.nurseryEggs.length === 0) {
+      return { save, message: '🥚 当前培育中心孵蛋器里还没有宝可梦蛋哦！' };
+    }
+    advanceNurseryEggs(save, 1200);
+    return {
+      save: store.writeSave(save),
+      message: '🥚 宝可表培育计步应用启动火焰身躯暖炉共鸣，所有宝可梦蛋孵化进度推进了 1,200 步！',
+    };
+  }
+
+  if (moduleId === 'raid_energy_beacon') {
+    const base = scanEcologyNearbyPokemon(save.state);
+    if (base.length > 0) {
+      const target = base[0];
+      const boostLv = Math.min(95, (target.level || 20) + 6);
+      base[0] = {
+        ...target,
+        level: boostLv,
+        status: '💎 高能巢穴反应 · 首领/霸主个体',
+        note: '极巨太晶信标诱发强敌',
+      };
+      save.state.nearbyPokemon = base;
+      return {
+        save: store.writeSave(save),
+        message: `💎 极巨太晶信标捕获高能地脉波段！Lv.${boostLv} 首领级【${target.nameCn}】出现在附近雷达首位！`,
+      };
+    }
+  }
+
+  return {
+    save,
+    message: `${modSpec?.icon || '⌚'} 【${modSpec?.title || moduleId}】运行正常，当前状态数据已同步刷新！`,
+  };
 }

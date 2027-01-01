@@ -38,8 +38,7 @@ export interface AiCompletionOptions {
 }
 
 /**
- * Decode synthetic ToolCall arguments (aligned with SillyTavern st-chatu8 toolCallDecoder.js).
- * Supports parsed object (Gemini functionCall.args / Claude tool_use.input) and raw/truncated JSON strings (OpenAI).
+ * Decode structured ToolCall arguments across Gemini functionCall.args, Claude tool_use.input, and OpenAI JSON strings.
  */
 export function extractToolCallArguments(
   rawArgs: unknown,

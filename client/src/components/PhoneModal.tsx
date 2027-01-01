@@ -31,6 +31,7 @@ import type {
   SavePhoneData,
 } from '@shared/types';
 import { resolveIdentityUiProfile } from '@shared/identity-ui';
+import { PHONE_EXPANSION_MODULES } from '@shared/items-extra-meta';
 import { api } from '../api';
 import { useAppStore } from '../store';
 import { PokemonSprite } from './PokemonSprite';
@@ -41,6 +42,8 @@ interface PhoneModalProps {
   save: GameSave;
   isPixel: boolean;
   inBattle: boolean;
+  initialApp?: ActiveApp;
+  initialContactName?: string;
   onClose: () => void;
   onSaveUpdated: (save: GameSave) => void;
   showToast: (msg: string) => void;
@@ -72,11 +75,15 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
   save,
   isPixel,
   inBattle,
+  initialApp,
+  initialContactName,
   onClose,
   onSaveUpdated,
   showToast,
 }) => {
-  const [activeApp, setActiveApp] = useState<ActiveApp>('home_screen');
+  const [activeApp, setActiveApp] = useState<ActiveApp>(() =>
+    initialContactName ? 'contacts' : initialApp || 'home_screen',
+  );
   const idProfile = resolveIdentityUiProfile(save.state.trainer.identity, save.state.trainer.origin);
   const phoneDeviceTitle = idProfile.isWildPokemon
     ? '荒野见闻 & 目击终端'
@@ -119,9 +126,16 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
   const [groupTitle, setGroupTitle] = useState('');
 
   // Shop state
-  const [shopTab, setShopTab] = useState<'buy' | 'sell'>('buy');
+  const [shopTab, setShopTab] = useState<'buy' | 'sell' | 'reprint'>('buy');
   const [shopCat, setShopCat] = useState<string>('all');
   const [shopQty, setShopQty] = useState<number>(1);
+
+  // Trade & Expansion state
+  const [tradeMode, setTradeMode] = useState<'wonder' | 'npc'>('wonder');
+  const [tradeOfferUid, setTradeOfferUid] = useState<string>('');
+  const [tradeNpcName, setTradeNpcName] = useState<string>('');
+  const [lastTradeMsg, setLastTradeMsg] = useState<string>('');
+  const [expansionOutput, setExpansionOutput] = useState<string>('');
 
   // Nursery state
   const [parentAUid, setParentAUid] = useState('');
@@ -144,14 +158,40 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
 
   useEffect(() => {
     Promise.all([api.getPhoneMeta(), api.getSavePhone(save.id)])
-      .then(([m, pRes]) => {
+      .then(async ([m, pRes]) => {
         setMeta(m);
         setPhone(pRes.phone);
         setHomeMons(pRes.home || []);
         onSaveUpdated(pRes.save);
+
+        if (initialContactName?.trim()) {
+          const targetName = initialContactName.trim();
+          setActiveApp('contacts');
+          let curPhone = pRes.phone;
+          let ct = curPhone.contacts.find(c => c.name === targetName);
+          if (!ct) {
+            const rel = pRes.save.state.relationships[targetName];
+            const added = await api.phoneAddContact(save.id, {
+              name: targetName,
+              roleTitle: rel?.note ? rel.note.slice(0, 24) : '结识伙伴',
+            });
+            onSaveUpdated(added.save);
+            if (added.save.phone) {
+              curPhone = added.save.phone;
+              setPhone(curPhone);
+            }
+            ct = added.contact;
+          }
+          if (ct) {
+            const chatRes = await api.phoneCreateChat(save.id, { memberIds: [ct.id], isGroup: false });
+            onSaveUpdated(chatRes.save);
+            if (chatRes.save.phone) setPhone(chatRes.save.phone);
+            setActiveChatId(chatRes.thread.id);
+          }
+        }
       })
       .catch(err => showToast(`小手机加载失败：${err?.message || err}`));
-  }, [save.id]);
+  }, [save.id, initialContactName]);
 
   useEffect(() => {
     if (activeApp === 'diy') {
@@ -425,7 +465,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                           type="button"
                           className="card"
                           onClick={() => {
-                            if (p.id === 'diy') setActiveApp('diy');
+                            if (p.status === 'active') setActiveApp(p.id as ActiveApp);
                           }}
                           style={{
                             cursor: 'pointer',
@@ -1168,12 +1208,15 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
             /* ==================== 3. DEVON SHOP ==================== */
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   <button type="button" className={`btn ${shopTab === 'buy' ? 'btn-primary' : ''}`} onClick={() => setShopTab('buy')}>
                     <ShoppingBag size={13} /> 购买商品（快龙特快）
                   </button>
                   <button type="button" className={`btn ${shopTab === 'sell' ? 'btn-gold' : ''}`} onClick={() => setShopTab('sell')}>
                     💰 出售背包物资
+                  </button>
+                  <button type="button" className={`btn ${shopTab === 'reprint' ? 'btn-primary' : ''}`} onClick={() => setShopTab('reprint')}>
+                    📀 招式记录蓝图复刻 ({phone?.unlockedTmRecipes?.length || 0})
                   </button>
                 </div>
                 {shopTab === 'buy' && (
@@ -1244,6 +1287,52 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                       })}
                   </div>
                 </>
+              ) : shopTab === 'reprint' ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div className="card" style={{ padding: 12, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                    💿 <strong>双轨制招式蓝图库：</strong>凡在旅途中教学消耗过的单次「招式记录」，都会自动录入德文制造局云端蓝图库，随时可支付 <strong>₽3,000</strong> 重新刻录 1 张送回背包！
+                  </div>
+                  {!phone?.unlockedTmRecipes || phone.unlockedTmRecipes.length === 0 ? (
+                    <div className="card" style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12.5 }}>
+                      暂未登记已消耗的招式记录蓝图。在背包给宝可梦使用招式记录后将自动解锁对应蓝图！
+                    </div>
+                  ) : (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(230px, 1fr))', gap: 8 }}>
+                      {phone.unlockedTmRecipes.map(moveName => {
+                        const afford = (save.state.trainer.money || 0) >= 3000;
+                        const bagCount = save.state.bag[`招式记录·${moveName}`] || save.state.bag[`技能机·${moveName}`] || 0;
+                        return (
+                          <div key={moveName} className="card" style={{ padding: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                            <div>
+                              <div style={{ fontWeight: 800, fontSize: 13 }}>📀 招式记录·{moveName}</div>
+                              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>当前持有：{bagCount} · 刻录费 ₽3,000</div>
+                            </div>
+                            <button
+                              type="button"
+                              className="btn btn-primary"
+                              style={{ padding: '4px 10px', fontSize: 11.5 }}
+                              disabled={!afford || busy}
+                              onClick={async () => {
+                                setBusy(true);
+                                try {
+                                  const res = await api.phoneShopReprintTm(save.id, moveName);
+                                  applySave(res.save);
+                                  showToast(res.message);
+                                } catch (err: any) {
+                                  showToast(err?.message || String(err));
+                                } finally {
+                                  setBusy(false);
+                                }
+                              }}
+                            >
+                              {afford ? '刻录 ×1' : '余额不足'}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               ) : (
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(240px, 1fr))', gap: 8 }}>
                   {Object.entries(save.state.bag)
@@ -1737,6 +1826,192 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
               onClosePhone={onClose}
               showToast={showToast}
             />
+          ) : activeApp === 'trade' ? (
+            /* ==================== 8. TRADE TERMINAL (NO FREE TRADE-EVO) ==================== */
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <strong style={{ fontSize: 14 }}>🔄 GTS 远程通讯交换终端</strong>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className={`btn ${tradeMode === 'wonder' ? 'btn-primary' : ''}`}
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={() => setTradeMode('wonder')}
+                    >
+                      🌐 奇迹随机交换
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn ${tradeMode === 'npc' ? 'btn-gold' : ''}`}
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      onClick={() => setTradeMode('npc')}
+                    >
+                      🤝 挚友 NPC 定向交换（好感 ≥ 50）
+                    </button>
+                  </div>
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                  {tradeMode === 'wonder'
+                    ? '将选中的宝可梦送入全球奇迹交换网络，随机换回一只同等级段异国训练家培育的宝可梦（保底含高个体项）。'
+                    : '与人际好感度 ≥ 50 的熟识训练家远程交换宝可梦，对方会回赠符合其擅长属性或地区特色的宝可梦。'}
+                  <span style={{ color: 'var(--gold)', marginLeft: 6 }}>
+                    （注：通信进化请使用实体道具【连接绳】，本终端不触发免费通信进化）
+                  </span>
+                </div>
+
+                {tradeMode === 'npc' && (
+                  <div>
+                    <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>选择交换对象（需好感度 ≥ 50）：</label>
+                    {(() => {
+                      const highAffNpcs = Object.entries(save.state.relationships).filter(([, r]) => (r.affinity || 0) >= 50);
+                      return highAffNpcs.length === 0 ? (
+                        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                          当前尚无好感度达到 50 的结识角色，多在旅途中互动建立羁绊后再来邀约交换吧！
+                        </div>
+                      ) : (
+                        <select className="select" value={tradeNpcName} onChange={e => setTradeNpcName(e.target.value)}>
+                          <option value="">请选择挚友角色…</option>
+                          {highAffNpcs.map(([name, r]) => (
+                            <option key={name} value={name}>
+                              {name}（❤️ 好感度 {r.affinity}）
+                            </option>
+                          ))}
+                        </select>
+                      );
+                    })()}
+                  </div>
+                )}
+
+                <div>
+                  <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>
+                    选择要送出交换的宝可梦（若送出同行宝可梦，队伍需至少保留 2 只）：
+                  </label>
+                  <select className="select" value={tradeOfferUid} onChange={e => setTradeOfferUid(e.target.value)}>
+                    <option value="">请选择宝可梦…</option>
+                    {allOwnedMons.map(({ mon, source }) => (
+                      <option key={mon.uid} value={mon.uid} disabled={source === 'party' && save.state.party.length <= 1}>
+                        [{source === 'party' ? '同行' : '盒子'}] {mon.nickname || mon.nameCn} Lv.{mon.level}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={busy || inBattle || !tradeOfferUid || (tradeMode === 'npc' && !tradeNpcName)}
+                    onClick={async () => {
+                      setBusy(true);
+                      try {
+                        const res = await api.phoneTrade(save.id, {
+                          offerUid: tradeOfferUid,
+                          mode: tradeMode,
+                          npcName: tradeMode === 'npc' ? tradeNpcName : undefined,
+                        });
+                        applySave(res.save);
+                        setTradeOfferUid('');
+                        setLastTradeMsg(res.message);
+                        showToast(res.message);
+                      } catch (err: any) {
+                        showToast(err?.message || String(err));
+                      } finally {
+                        setBusy(false);
+                      }
+                    }}
+                  >
+                    <RefreshCw size={13} /> {busy ? '通讯传送中…' : '确认发起通讯交换'}
+                  </button>
+                </div>
+              </div>
+
+              {lastTradeMsg && (
+                <div className="card" style={{ padding: 12, borderColor: 'var(--success)', fontSize: 12.5 }}>
+                  ✨ {lastTradeMsg}（已记入本层场外同步记录）
+                </div>
+              )}
+            </div>
+          ) : activeApp === 'expansion' ? (
+            /* ==================== 9. GENERATIONAL PORTABLE EXPANSION MODULES ==================== */
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="card" style={{ padding: 12, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                ⌚ <strong>历代便携终端扩展舱：</strong>整合城都宝可齿轮、丰缘宝可领航员、神奥宝可表、合众即时通讯器、卡洛斯全息通讯器与伽勒尔洛托姆扩展卡。在旅途中获得或于德文商店购入对应模块芯片后，在<strong>背包点击【📲 导入小手机】</strong>即可永久激活！
+              </div>
+
+              {expansionOutput && (
+                <div
+                  className="card"
+                  style={{
+                    padding: 12,
+                    borderColor: 'var(--gold)',
+                    background: 'color-mix(in srgb, var(--gold) 8%, var(--bg-card))',
+                    fontSize: 12.5,
+                    whiteSpace: 'pre-wrap',
+                    lineHeight: 1.6,
+                  }}
+                >
+                  <strong>📡 模块运行报告：</strong>
+                  <div style={{ marginTop: 4 }}>{expansionOutput}</div>
+                </div>
+              )}
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(265px, 1fr))', gap: 9 }}>
+                {Object.values(PHONE_EXPANSION_MODULES).map(mod => {
+                  const unlocked = (phone?.unlockedModules || []).includes(mod.moduleId);
+                  return (
+                    <div
+                      key={mod.moduleId}
+                      className="card"
+                      style={{
+                        padding: 11,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                        opacity: unlocked ? 1 : 0.72,
+                        borderColor: unlocked ? 'var(--accent)' : 'var(--border-color)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                        <strong style={{ fontSize: 13 }}>{mod.icon} {mod.title}</strong>
+                        <span className="tag-badge" style={{ fontSize: 10, color: unlocked ? 'var(--success)' : 'var(--text-muted)' }}>
+                          {unlocked ? '✓ 已激活' : '🔒 未导入'}
+                        </span>
+                      </div>
+                      <div style={{ fontSize: 10.5, color: 'var(--gold)' }}>{mod.eraTag} · 芯片：{mod.itemNameCn}</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', flex: 1, lineHeight: 1.5 }}>{mod.desc}</div>
+                      {unlocked ? (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          style={{ padding: '4px 10px', fontSize: 11.5 }}
+                          disabled={busy || inBattle}
+                          onClick={async () => {
+                            setBusy(true);
+                            try {
+                              const res = await api.phoneExpansionAction(save.id, mod.moduleId);
+                              applySave(res.save);
+                              setExpansionOutput(res.message);
+                              showToast(res.message);
+                            } catch (err: any) {
+                              showToast(err?.message || String(err));
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                        >
+                          ▶ 启动模块功能
+                        </button>
+                      ) : (
+                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                          获取「{mod.itemNameCn}」后在背包点【📲 导入小手机】激活
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
           ) : (
             <div className="card" style={{ padding: 28, textAlign: 'center', color: 'var(--text-secondary)' }}>
               <Lock size={24} style={{ marginBottom: 8, opacity: 0.6 }} />
