@@ -165,6 +165,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      - name: Checkout repository (for CHANGELOG.md & tag metadata)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Download Windows Artifacts
         uses: actions/download-artifact@v4
         with:
@@ -184,24 +194,11 @@ jobs:
           EXTRA_NOTES: ${{ inputs.release_notes }}
         run: |
           set -euo pipefail
-          cat > release-body.md <<EOF
-          ${EXTRA_NOTES}
-
-          ### 桌面端首次下载（Windows 绿色免安装完整版）
-          - **\`PokemonRPG-${TAG}-win-x64.zip\`**：完整正式版（AI 剧情冒险 + 回合制战斗 + 全图鉴 + 洛托姆小手机）。
-          - **\`PokemonArena-Test-${TAG}-win-x64.zip\`**：纯对战测试版（免 API Key，离线全图鉴配队 + 6 档公平暗牌 AI）。
-
-          ### Android 手机离线独立版（APK）
-          - **\`PokemonRPG-${TAG}-android.apk\`**：纯离线独立安卓 App，自带全图鉴、世界书与 \`@pkmn/sim\` 单双打战斗引擎，支持直连 AI / NovelAI 生图。
-          - **手机端更新**：在 App 内点右下角 **「更多 → 检查更新」**，直接下载新版 APK 覆盖升级，本地存档 100% 保留。
-          - **与电脑同步**：进入 **「AI与预设 → 手机与同步」**，既可导出/导入整库 \`.json\` 同步包（API Key/私有预设/插图均默认关闭按需勾选），也可在同一 Wi-Fi 下填写电脑端 IP 与 6 位配对码（或直接粘贴完整直连链接）一键双向同步。
-
-          ### 桌面端已有玩家更新方式（推荐应用内一键更新）
-          - 点击游戏顶栏 **「检查更新 → 一键原地更新」**，自动拉取轻量 \`*-patch-*.zip\` 热更包完成原地升级重启。
-          EOF
+          node scripts/extract-release-notes.mjs "$TAG" release-body.md
 
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo "Release $TAG already exists, uploading assets..."
+            echo "Release $TAG already exists, updating notes and uploading assets..."
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "宝可梦RPG · ${TAG}" --notes-file release-body.md
             gh release upload "$TAG" dist-release/* --repo "$GITHUB_REPOSITORY" --clobber
           else
             echo "Creating release $TAG..."
@@ -209,6 +206,5 @@ jobs:
               --repo "$GITHUB_REPOSITORY" \
               --verify-tag \
               --title "宝可梦RPG · ${TAG}" \
-              --notes-file release-body.md \
-              --generate-notes
+              --notes-file release-body.md
           fi
