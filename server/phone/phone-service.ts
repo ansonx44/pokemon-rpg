@@ -723,7 +723,14 @@ export function buyDevonShopItem(
   save: GameSave,
   itemId: string,
   qty: number,
-): { save: GameSave; item: DevonShopItem; totalCost: number } {
+): {
+  save: GameSave;
+  item: DevonShopItem;
+  count: number;
+  totalCost: number;
+  isCrossRegionRare: boolean;
+  branchLabel: string;
+} {
   const item = DEVON_SHOP_CATALOG.find(i => i.id === itemId);
   if (!item) throw new Error('友好商店目录中无此商品');
   const cheatMode = Boolean(store.getConfig().cheatMode);
@@ -741,20 +748,22 @@ export function buyDevonShopItem(
 
   const branch = resolveRegionTownCode(save.state.environment?.region, save.state.environment?.location);
   const phone = ensureSavePhone(save);
-  const rareNote = access.isCrossRegionRare ? '·跨区稀有' : '';
+  const isCrossRegionRare = Boolean(access.isCrossRegionRare);
+  const rareNote = isCrossRegionRare ? '·跨区稀有' : '';
+  const branchLabel = `${branch.townCode} ${branch.regionName}·${branch.townName}${rareNote}`;
   phone.recentShopNotes = [
-    `通过友好商店快龙特快【${branch.townCode} ${branch.regionName}·${branch.townName}${rareNote}】购入【${item.nameCn} ×${count}】（花费 ₽${totalCost}）`,
+    `通过友好商店快龙特快【${branchLabel}】购入【${item.nameCn} ×${count}】（花费 ₽${totalCost}）`,
     ...(phone.recentShopNotes || []),
   ].slice(0, 4);
 
-  return { save: store.writeSave(save), item, totalCost };
+  return { save: store.writeSave(save), item, count, totalCost, isCrossRegionRare, branchLabel };
 }
 
 export function sellDevonBagItem(
   save: GameSave,
   bagKey: string,
   qty: number,
-): { save: GameSave; earned: number } {
+): { save: GameSave; earned: number; count: number; itemNameCn: string } {
   const cur = save.state.bag[bagKey] || 0;
   const count = Math.max(1, Math.min(cur, Math.floor(Number(qty) || 1)));
   if (cur <= 0) throw new Error('背包里没有该物品');
@@ -764,12 +773,13 @@ export function sellDevonBagItem(
   const catItem = DEVON_SHOP_CATALOG.find(i => i.bagKey === bagKey || i.id === bagKey);
   const unitSell = catItem?.sellPrice || 150;
   const earned = unitSell * count;
+  const itemNameCn = catItem?.nameCn || BAG_ITEM_CATALOG[normalizeBagItemKey(bagKey)]?.nameCn || store.getItemCn(bagKey) || bagKey;
 
   save.state.bag[bagKey] = cur - count;
   if (save.state.bag[bagKey] <= 0) delete save.state.bag[bagKey];
   save.state.trainer.money = (save.state.trainer.money || 0) + earned;
 
-  return { save: store.writeSave(save), earned };
+  return { save: store.writeSave(save), earned, count, itemNameCn };
 }
 
 // ============================================================================
@@ -2128,9 +2138,7 @@ export function buildPhoneStoryContextBlock(save: GameSave): string {
     );
   }
 
-  if (phone.recentShopNotes && phone.recentShopNotes.length > 0) {
-    lines.push(`- [友好商店近期订单] ${phone.recentShopNotes.slice(0, 2).join('；')}`);
-  }
+  // Note: Shop purchases/sales/reprints are now delivered once via per-floor `pendingSideEvents` (with 1-click undo & rollback) instead of repeating here every turn.
 
   if (lines.length === 0) return '';
   return [

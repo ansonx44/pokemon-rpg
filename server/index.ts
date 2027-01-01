@@ -108,7 +108,11 @@ import {
   generateEnemyBattleTacticsWithAi,
   type PhysicsJudgeContext,
 } from './battle/physics-judge';
-import { canSpeciesLearnMove, canSpeciesLearnMoveByMethod, ensureLearnedMoves, getMoveLearnersInNationalDex, getNewlyUnlockedLevelUpMoves, getSpeciesEggMoves, getSpeciesFullLearnset, getSpeciesMoveMethods, normalizeMoveId, parseTmBagKey, rollInnateEggMoves, sanitizeActiveMoves } from './battle/move-pool';
+import {
+  canSpeciesLearnMove,
+  canSpeciesLearnMoveByMethod,
+  canSpeciesLearnMoveViaTmItem,
+  ensureLearnedMoves, getMoveLearnersInNationalDex, getNewlyUnlockedLevelUpMoves, getSpeciesEggMoves, getSpeciesFullLearnset, getSpeciesMoveMethods, normalizeMoveId, parseTmBagKey, rollInnateEggMoves, sanitizeActiveMoves } from './battle/move-pool';
 import {
   autoEvolvePartyFromStoryIfMatched,
   evolvePokemonInstance,
@@ -2546,7 +2550,7 @@ app.get('/api/saves/:id/pokemon/:uid/moves', (req, res) => {
       const moveId = parsed.moveId;
       const moveDetail = moveId ? detailOf(moveId) : null;
       const alreadyLearned = Boolean(moveId && poolIds.includes(moveId));
-      const compatible = Boolean(moveId && canSpeciesLearnMoveByMethod(mon.speciesId, moveId, 'tm'));
+      const compatible = Boolean(moveId && canSpeciesLearnMoveViaTmItem(mon.speciesId, moveId));
       const origMethodLabelsCn = moveId && !compatible ? getSpeciesMoveMethods(mon.speciesId, moveId).methodLabelsCn : [];
       return {
         bagKey,
@@ -2735,6 +2739,52 @@ app.post('/api/saves/:id/pokemon/:uid/evolve', (req, res) => {
   });
 });
 
+app.get('/api/saves/:id/bag/tm-eligibility', (req, res) => {
+  const save = store.getSave(req.params.id);
+  if (!save) return res.status(404).json({ error: '存档不存在' });
+  const rawItemId = String(req.query.itemId || '').trim();
+  if (!rawItemId) return res.status(400).json({ error: '缺少技能机名称参数' });
+
+  const tmParsed = parseTmBagKey(rawItemId);
+  const extractedMove = tmParsed.isTm ? (tmParsed.moveNameCn || extractTmMoveName(rawItemId)) : rawItemId;
+  const moveId = tmParsed.moveId || normalizeMoveId(extractedMove || '');
+  const mvInfo = moveId ? store.movesById[moveId] : null;
+  if (!moveId || !mvInfo) {
+    return res.status(400).json({ error: `未能识别该技能机记录的招式（${rawItemId}）` });
+  }
+
+  const tmMode = store.getConfig().tmRuleMode || 'dual_track';
+  const isPermanent = tmMode === 'infinite' ? true : tmMode === 'consumable' ? false : isPermanentTmMove(mvInfo.nameCn);
+
+  const party = (save.state.party || []).map(mon => {
+    const pool = new Set(ensureLearnedMoves(mon));
+    const alreadyLearned = pool.has(moveId);
+    const compatible = canSpeciesLearnMoveViaTmItem(mon.speciesId, moveId);
+    const origMethodsCn = !compatible ? getSpeciesMoveMethods(mon.speciesId, moveId).methodLabelsCn : [];
+    const statusLabel = alreadyLearned ? '已学会' : compatible ? '可学习' : '无法学习';
+    return {
+      uid: mon.uid,
+      canLearn: compatible && !alreadyLearned,
+      alreadyLearned,
+      compatible,
+      statusLabel,
+      origMethodsCn,
+    };
+  });
+
+  res.json({
+    itemId: rawItemId,
+    moveId,
+    moveNameCn: mvInfo.nameCn,
+    moveType: mvInfo.type,
+    moveTypeCn: mvInfo.typeCn || mvInfo.type,
+    basePower: mvInfo.basePower || 0,
+    categoryCn: mvInfo.categoryCn || mvInfo.category,
+    isPermanent,
+    party,
+  });
+});
+
 app.post('/api/saves/:id/bag/use', (req, res) => {
   const save = store.getSave(req.params.id);
   if (!save) return res.status(404).json({ error: '存档不存在' });
@@ -2847,8 +2897,10 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
     if (!moveId || !mvInfo) {
       return res.status(400).json({ error: `未能识别该技能机记录的招式（${rawItemId}）` });
     }
-    if (!canSpeciesLearnMove(mon.speciesId, moveId)) {
-      return res.status(400).json({ error: `${monLabel} 的种族无法学习招式【${mvInfo.nameCn}】！` });
+    if (!canSpeciesLearnMoveViaTmItem(mon.speciesId, moveId)) {
+      const orig = getSpeciesMoveMethods(mon.speciesId, moveId).methodLabelsCn;
+      const hint = orig.length > 0 ? `（原版仅支持：${orig.join(' / ')}）` : '';
+      return res.status(400).json({ error: `${monLabel} 无法通过技能机学习招式【${mvInfo.nameCn}】${hint}！` });
     }
     const pool = new Set(ensureLearnedMoves(mon));
     if (pool.has(moveId)) {
@@ -2877,7 +2929,7 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
     save.state.bag = consolidateBagRecord(save.state.bag);
     recordPendingSideEvent(save, {
       kind: 'item_use',
-      summary: `【技能机传授已完成】已对 ${monLabel} 使用【${rawItemId}】使其学会招式【${mvInfo.nameCn}】（${permanent ? '永久技能机未消耗' : '单次记录碟已扣除 1 张并登记德文重印蓝图'}）。`,
+      summary: `【技能机传授已完成】已对 ${monLabel} 使用【${rawItemId}】使其学会招式【${mvInfo.nameCn}】（${permanent ? '永久技能机未消耗' : '单次记录碟已扣除 1 张并登记友好商店重印蓝图'}）。`,
       stateBefore,
     });
     const updated = store.writeSave(save);
@@ -6114,8 +6166,15 @@ app.post('/api/saves/:id/phone/shop/buy', (req, res) => {
   try {
     const save = store.getSave(req.params.id);
     if (!save) return res.status(404).json({ error: '存档不存在' });
+    const stateBefore: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
     const result = buyDevonShopItem(save, String(req.body?.itemId || ''), Number(req.body?.qty) || 1);
-    res.json(result);
+    const rareTag = result.isCrossRegionRare ? '（跨区稀有进货）' : '';
+    recordPendingSideEvent(result.save, {
+      kind: 'shop_buy',
+      summary: `【友好商店购入已完成】通过洛托姆手机友好商店【${result.branchLabel}】购入了【${result.item.nameCn} ×${result.count}】${rareTag}，花费 ₽${result.totalCost}（资金与背包已自动结算，当前余额 ₽${result.save.state.trainer.money}）。`,
+      stateBefore,
+    });
+    res.json({ ...result, save: store.writeSave(result.save) });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
@@ -6136,8 +6195,14 @@ app.post('/api/saves/:id/phone/shop/sell', (req, res) => {
   try {
     const save = store.getSave(req.params.id);
     if (!save) return res.status(404).json({ error: '存档不存在' });
+    const stateBefore: TrainerStateSnapshot = JSON.parse(JSON.stringify(save.state));
     const result = sellDevonBagItem(save, String(req.body?.bagKey || ''), Number(req.body?.qty) || 1);
-    res.json(result);
+    recordPendingSideEvent(result.save, {
+      kind: 'shop_sell',
+      summary: `【友好商店出售已完成】通过友好商店出售了背包中的【${result.itemNameCn} ×${result.count}】，获得 ₽${result.earned}（背包与资金已自动结算，当前余额 ₽${result.save.state.trainer.money}）。`,
+      stateBefore,
+    });
+    res.json({ ...result, save: store.writeSave(result.save) });
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
   }
@@ -6151,8 +6216,8 @@ app.post('/api/saves/:id/phone/shop/reprint-tm', (req, res) => {
     const moveNameCn = String(req.body?.moveNameCn || '').trim();
     const result = reprintDevonTmBlueprint(save, moveNameCn);
     recordPendingSideEvent(result.save, {
-      kind: 'item_use',
-      summary: `【德文招式蓝图重印已完成】${result.message.replace(/^💿\s*/, '')}`,
+      kind: 'shop_buy',
+      summary: `【友好商店招式蓝图重印已完成】${result.message.replace(/^💿\s*/, '')}`,
       stateBefore,
     });
     res.json({ ...result, save: store.writeSave(result.save) });

@@ -614,6 +614,19 @@ export const StoryView: React.FC = () => {
   const [hudBadgeView, setHudBadgeView] = useState<string | null>(null);
   const [bagCategoryFilter, setBagCategoryFilter] = useState('全部');
   const [activeBagTmKey, setActiveBagTmKey] = useState<string | null>(null);
+  const [bagTmEligibility, setBagTmEligibility] = useState<{
+    itemId: string;
+    moveNameCn: string;
+    moveTypeCn: string;
+    basePower: number;
+    categoryCn: string;
+    isPermanent: boolean;
+    loading: boolean;
+    partyMap: Record<
+      string,
+      { canLearn: boolean; alreadyLearned: boolean; compatible: boolean; statusLabel: string; origMethodsCn: string[] }
+    >;
+  } | null>(null);
   const [activeBagAction, setActiveBagAction] = useState<{ itemId: string; mode: 'use' | 'equip' } | null>(null);
   const [bagActionBusy, setBagActionBusy] = useState(false);
   const [detailEquipOpen, setDetailEquipOpen] = useState(false);
@@ -812,6 +825,66 @@ export const StoryView: React.FC = () => {
       setBagActionBusy(false);
     }
   };
+
+  const partyTmCheckSig = (currentSave?.state.party || [])
+    .map(p => `${p.uid}:${p.speciesId}:${p.level}:${(p.learnedMoves || p.moves || []).length}`)
+    .join('|');
+
+  useEffect(() => {
+    if (!currentSave?.id || !activeBagTmKey) {
+      setBagTmEligibility(null);
+      return;
+    }
+    let alive = true;
+    setBagTmEligibility(prev =>
+      prev && prev.itemId === activeBagTmKey
+        ? { ...prev, loading: true }
+        : {
+            itemId: activeBagTmKey,
+            moveNameCn: extractTmMoveLabel(activeBagTmKey),
+            moveTypeCn: '',
+            basePower: 0,
+            categoryCn: '',
+            isPermanent: false,
+            loading: true,
+            partyMap: {},
+          },
+    );
+    api
+      .getBagTmEligibility(currentSave.id, activeBagTmKey)
+      .then(res => {
+        if (!alive) return;
+        const partyMap: Record<
+          string,
+          { canLearn: boolean; alreadyLearned: boolean; compatible: boolean; statusLabel: string; origMethodsCn: string[] }
+        > = {};
+        for (const p of res.party || []) {
+          partyMap[p.uid] = {
+            canLearn: p.canLearn,
+            alreadyLearned: p.alreadyLearned,
+            compatible: p.compatible,
+            statusLabel: p.statusLabel,
+            origMethodsCn: p.origMethodsCn || [],
+          };
+        }
+        setBagTmEligibility({
+          itemId: activeBagTmKey,
+          moveNameCn: res.moveNameCn,
+          moveTypeCn: res.moveTypeCn,
+          basePower: res.basePower,
+          categoryCn: res.categoryCn,
+          isPermanent: res.isPermanent,
+          loading: false,
+          partyMap,
+        });
+      })
+      .catch(() => {
+        if (alive) setBagTmEligibility(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [currentSave?.id, activeBagTmKey, partyTmCheckSig]);
 
   const handleUseBagItemOnMon = async (itemId: string, mon?: PokemonInstance, statKey?: StatKey) => {
     if (!currentSave || bagActionBusy || isInActiveBattle) return;
@@ -3397,47 +3470,114 @@ export const StoryView: React.FC = () => {
                         </div>
                       )}
 
-                      {isPickingTarget && (
-                        <div
-                          style={{
-                            background: 'var(--bg-subtle)',
-                            border: '1px solid var(--border-color)',
-                            borderRadius: 'var(--radius-sm)',
-                            padding: 7,
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: 5,
-                          }}
-                        >
-                          <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', fontWeight: 700 }}>
-                            点击伙伴直接学会招式（遵循双轨制消耗并记入本层同步记录，支持撤回）：
-                          </div>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-                            {state.party.map(mon => (
+                      {isPickingTarget && (() => {
+                        const elig = bagTmEligibility?.itemId === it.id ? bagTmEligibility : null;
+                        const loadingElig = !elig || elig.loading;
+                        const canLearnCount = elig
+                          ? state.party.filter(m => elig.partyMap[m.uid]?.canLearn).length
+                          : 0;
+                        const sortedParty = [...state.party].sort((a, b) => {
+                          const ea = elig?.partyMap[a.uid];
+                          const eb = elig?.partyMap[b.uid];
+                          const score = (e?: { canLearn: boolean; alreadyLearned: boolean }) =>
+                            !e ? 1 : e.canLearn ? 0 : e.alreadyLearned ? 1 : 2;
+                          return score(ea) - score(eb);
+                        });
+                        return (
+                          <div
+                            style={{
+                              background: 'var(--bg-subtle)',
+                              border: '1px solid var(--border-color)',
+                              borderRadius: 'var(--radius-sm)',
+                              padding: 7,
+                              display: 'flex',
+                              flexDirection: 'column',
+                              gap: 5,
+                            }}
+                          >
+                            <div style={{ fontSize: 10.5, color: 'var(--text-secondary)', fontWeight: 700, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                              <span>
+                                {loadingElig
+                                  ? '正在核对可学习该技能机的同行伙伴…'
+                                  : `仅可学习该招式的伙伴可点选（可学 ${canLearnCount}/${state.party.length} 只 · ${elig.isPermanent ? '永久复用' : '单次消耗+解锁重印'}）：`}
+                              </span>
+                            </div>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+                              {sortedParty.map(mon => {
+                                const info = elig?.partyMap[mon.uid];
+                                const canLearn = Boolean(info?.canLearn);
+                                const alreadyLearned = Boolean(info?.alreadyLearned);
+                                const disabled = bagActionBusy || loadingElig || !canLearn;
+                                const badgeText = loadingElig
+                                  ? '核对中'
+                                  : alreadyLearned
+                                    ? '✓ 已学会'
+                                    : canLearn
+                                      ? '可学习'
+                                      : '✕ 不可学';
+                                const hintTitle = !loadingElig && !canLearn && !alreadyLearned && info?.origMethodsCn?.length
+                                  ? `${mon.nickname || mon.nameCn} 无法通过技能机学习此招式（原版仅支持：${info.origMethodsCn.join(' / ')}）`
+                                  : !loadingElig && !canLearn && !alreadyLearned
+                                    ? `${mon.nickname || mon.nameCn} 的种族无法学习此技能机`
+                                    : alreadyLearned
+                                      ? `${mon.nickname || mon.nameCn} 已经掌握该招式`
+                                      : `点击让 ${mon.nickname || mon.nameCn} 立即学会【${elig?.moveNameCn || extractTmMoveLabel(it.nameCn)}】`;
+                                return (
+                                  <button
+                                    key={mon.uid}
+                                    type="button"
+                                    className={`btn ${canLearn ? 'btn-primary' : ''}`}
+                                    disabled={disabled}
+                                    title={hintTitle}
+                                    style={{
+                                      padding: '3px 7px',
+                                      fontSize: 11,
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      gap: 4,
+                                      opacity: loadingElig ? 0.72 : canLearn ? 1 : alreadyLearned ? 0.68 : 0.44,
+                                      cursor: disabled ? 'not-allowed' : 'pointer',
+                                    }}
+                                    onClick={() => canLearn && void handleUseBagItemOnMon(it.id, mon)}
+                                  >
+                                    <PokemonSprite speciesId={mon.speciesId} num={mon.speciesNum} shiny={mon.shiny} pixel={isPixel} size={22} />
+                                    <span>{mon.nickname || mon.nameCn}</span>
+                                    <span
+                                      style={{
+                                        fontSize: 9.5,
+                                        padding: '0 4px',
+                                        borderRadius: 4,
+                                        background: canLearn
+                                          ? 'rgba(255,255,255,0.22)'
+                                          : alreadyLearned
+                                            ? 'rgba(16,185,129,0.16)'
+                                            : 'rgba(148,163,184,0.2)',
+                                        color: canLearn ? '#fff' : alreadyLearned ? '#059669' : 'var(--text-muted)',
+                                        fontWeight: 700,
+                                      }}
+                                    >
+                                      {badgeText}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                              {!loadingElig && canLearnCount === 0 && (
+                                <div style={{ width: '100%', fontSize: 10.5, color: 'var(--text-muted)', padding: '2px 2px 0' }}>
+                                  当前同行队伍中暂无可通过技能机学会【{elig?.moveNameCn || extractTmMoveLabel(it.nameCn)}】的宝可梦。
+                                </div>
+                              )}
                               <button
-                                key={mon.uid}
                                 type="button"
-                                className="btn btn-primary"
-                                disabled={bagActionBusy}
-                                style={{ padding: '3px 7px', fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 4 }}
-                                onClick={() => void handleUseBagItemOnMon(it.id, mon)}
+                                className="btn"
+                                style={{ padding: '3px 7px', fontSize: 11 }}
+                                onClick={() => queueTmUseInStory(it.id, extractTmMoveLabel(it.nameCn), null)}
                               >
-                                <PokemonSprite speciesId={mon.speciesId} num={mon.speciesNum} shiny={mon.shiny} pixel={isPixel} size={22} />
-                                <span>{mon.nickname || mon.nameCn}</span>
-                                <span style={{ fontSize: 10, opacity: 0.85 }}>Lv.{mon.level}</span>
+                                📖 填入剧情框由 AI 演绎
                               </button>
-                            ))}
-                            <button
-                              type="button"
-                              className="btn"
-                              style={{ padding: '3px 7px', fontSize: 11 }}
-                              onClick={() => queueTmUseInStory(it.id, extractTmMoveLabel(it.nameCn), null)}
-                            >
-                              📖 填入剧情框由 AI 演绎
-                            </button>
+                            </div>
                           </div>
-                        </div>
-                      )}
+                        );
+                      })()}
                     </div>
                   );
                 })

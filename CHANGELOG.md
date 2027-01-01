@@ -1,8 +1,17 @@
 # 更新日志（Changelog）
 
-本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.10.1` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
+本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.10.2` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
 
 ---
+
+## [v1.10.2](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.10.2) - 2027-01-02
+
+- **技能机严格限制仅可对能学习的宝可梦使用**：
+  - 后端新增 `canSpeciesLearnMoveViaTmItem` 严格校验与实时查询接口 `GET /api/saves/:id/bag/tm-eligibility`：标准技能机/招式记录严格对齐全世代 `TM/HM/TR` 兼容表（定点传授专属招式如流星群兼容 `Tutor` 表），杜绝非兼容宝可梦或仅限升级/蛋遗传招式误学；
+  - 背包展开任意技能机时实时核对同行全队并按 **「可学习 → 已学会 → 不可学」** 自动排序，不可学与已学会的伙伴直接置灰禁用并标明原因，与正作掌机体验保持一致。
+- **友好商店购入与出售接入场外记录队列同步给剧情 AI**：
+  - 在友好商店购入、出售物品及蓝图重印时，与背包使用道具一致，自动记入带状态快照的 `pendingSideEvents` 待同步队列（类型 `shop_buy` / `shop_sell`），支持发送下一幕前**一键撤回**（完整还原资金与背包）；
+  - 发送下一幕时只随该楼发送一次给剧情 AI（明确标注资金与背包已自动结算，不再每楼重复注入），并作为可折叠记录归档在玩家行动气泡下方，支持历史楼层回滚与删楼精确还原。
 
 ## [v1.10.1](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.10.1) - 2027-01-02
 

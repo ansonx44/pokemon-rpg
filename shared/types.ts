@@ -529,6 +529,8 @@ export interface FloorSideEvent {
     | 'poffin_cook'
     | 'phone_module'
     | 'phone_chat'
+    | 'shop_buy'
+    | 'shop_sell'
     | 'bag_organize'
     | 'trade';
   timestamp: string;

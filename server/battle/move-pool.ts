@@ -233,6 +233,36 @@ export function canSpeciesLearnMoveByMethod(
   return info.methods.includes(method);
 }
 
+const moveHasAnyTmLearnerCache = new Map<string, boolean>();
+function doesMoveHaveAnyTmLearner(cleanMove: string): boolean {
+  const cached = moveHasAnyTmLearnerCache.get(cleanMove);
+  if (cached !== undefined) return cached;
+  const learnsets = getNationalLearnsets();
+  for (const entry of Object.values(learnsets)) {
+    const sources = entry?.learnset?.[cleanMove];
+    if (Array.isArray(sources) && sources.some(s => /^\d+M/i.test(String(s)))) {
+      moveHasAnyTmLearnerCache.set(cleanMove, true);
+      return true;
+    }
+  }
+  moveHasAnyTmLearnerCache.set(cleanMove, false);
+  return false;
+}
+
+/**
+ * Strictly verify whether a species can learn moveId from a TM/TR item:
+ * - Standard TM/TR moves: MUST have legitimate Gen 1~9 TM/HM/TR ('M') compatibility.
+ * - Tutor-only scroll moves (e.g. Draco Meteor, which has zero 'M' entries across Gen 1~9): allow Move Tutor ('T').
+ */
+export function canSpeciesLearnMoveViaTmItem(speciesId: string, moveId: string): boolean {
+  const cleanMove = normalizeMoveId(moveId) || moveId.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (!cleanMove) return false;
+  const info = getSpeciesMoveMethods(speciesId, cleanMove);
+  if (info.methods.includes('tm')) return true;
+  if (!doesMoveHaveAnyTmLearner(cleanMove) && info.methods.includes('tutor')) return true;
+  return false;
+}
+
 /** Extract all legitimate Egg Moves (sources containing 'E') for a species & its pre-evolution chain */
 export function getSpeciesEggMoves(speciesId: string): string[] {
   store.load();

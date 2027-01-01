@@ -563,6 +563,25 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload || {}),
     }),
+  getBagTmEligibility: (saveId: string, itemId: string) =>
+    req<{
+      itemId: string;
+      moveId: string;
+      moveNameCn: string;
+      moveType: string;
+      moveTypeCn: string;
+      basePower: number;
+      categoryCn: string;
+      isPermanent: boolean;
+      party: Array<{
+        uid: string;
+        canLearn: boolean;
+        alreadyLearned: boolean;
+        compatible: boolean;
+        statusLabel: string;
+        origMethodsCn: string[];
+      }>;
+    }>(`/api/saves/${encodeURIComponent(saveId)}/bag/tm-eligibility?itemId=${encodeURIComponent(itemId)}`),
   useBagItem: (
     saveId: string,
     payload: { itemId: string; targetUid?: string; targetSpeciesId?: string; statKey?: StatKey },
