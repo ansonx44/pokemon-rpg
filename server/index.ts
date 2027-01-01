@@ -216,8 +216,20 @@ store.load();
 ensureDefaultPresetPacks();
 
 const app = express();
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', String(req.headers.origin || '*'));
+  res.setHeader('Access-Control-Allow-Private-Network', 'true');
+  res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Sync-Token, Authorization');
+  res.setHeader('Access-Control-Allow-Credentials', 'true');
+  if (req.method === 'OPTIONS') {
+    res.status(204).end();
+    return;
+  }
+  next();
+});
 app.use(cors());
-app.use(express.json({ limit: '60mb' }));
+app.use(express.json({ limit: '150mb' }));
 
 // ==================== LAN SHARE & PAIRING AUTH MIDDLEWARE ====================
 let lanServer: http.Server | null = null;
@@ -225,6 +237,23 @@ let lanPort = 3457;
 let lanSelectedIp = '';
 let lanPin = String(Math.floor(100000 + Math.random() * 900000));
 let lanPairToken = crypto.randomBytes(16).toString('hex');
+let lanSyncRevision = 0;
+let lastLanSyncNotice: {
+  revision: number;
+  at: string;
+  sourceDevice: string;
+  summaryText: string;
+} | null = null;
+
+function bumpLanSyncRevision(sourceDevice: string, summaryText: string) {
+  lanSyncRevision += 1;
+  lastLanSyncNotice = {
+    revision: lanSyncRevision,
+    at: new Date().toISOString(),
+    sourceDevice: sourceDevice || '局域网设备',
+    summaryText: summaryText || '同步完成',
+  };
+}
 
 function isLoopbackIp(addr?: string | null): boolean {
   if (!addr) return false;
@@ -5188,6 +5217,14 @@ app.delete('/api/illustration/:saveId/:messageId/:illId', (req, res) => {
 });
 
 // ---------- Mobile LAN Share & Dual-End Sync API ----------
+app.get('/api/sync/revision', (_req, res) => {
+  res.json({
+    revision: lanSyncRevision,
+    lastNotice: lastLanSyncNotice,
+    lanEnabled: Boolean(lanServer && lanServer.listening),
+  });
+});
+
 app.get('/api/sync/lan/status', async (_req, res) => {
   try {
     res.json(await buildLanShareStatus());
@@ -5259,6 +5296,7 @@ app.post('/api/sync/import', (req, res) => {
       strategy,
       applyOptions: normalizeSyncExportOptions(applyOptions || bundle.options),
     });
+    bumpLanSyncRevision(bundle.deviceName || '导入同步包', report.summaryText);
     res.json(report);
   } catch (err: any) {
     res.status(500).json({ error: err?.message || String(err) });
@@ -5267,16 +5305,20 @@ app.post('/api/sync/import', (req, res) => {
 
 app.post('/api/sync/exchange', (req, res) => {
   try {
-    const { bundle, strategy, options } = (req.body || {}) as {
+    const { bundle, strategy, options, returnBundle } = (req.body || {}) as {
       bundle?: SyncBundleV1;
       strategy?: SyncConflictStrategy;
       options?: Partial<SyncExportOptions>;
+      returnBundle?: boolean;
     };
     const normOpts = normalizeSyncExportOptions(options || bundle?.options);
     const report = bundle
       ? mergeSyncBundle(bundle, { strategy, applyOptions: normOpts })
       : null;
-    const responseBundle = exportSyncBundle(normOpts);
+    if (report) {
+      bumpLanSyncRevision(bundle?.deviceName || '局域网设备', report.summaryText);
+    }
+    const responseBundle = returnBundle === false ? null : exportSyncBundle(normOpts);
     res.json({ ok: true, report, bundle: responseBundle });
   } catch (err: any) {
     res.status(500).json({ error: err?.message || String(err) });
@@ -5285,12 +5327,17 @@ app.post('/api/sync/exchange', (req, res) => {
 
 app.post('/api/sync/remote-exchange', async (req, res) => {
   try {
-    const { remoteUrl, pin, strategy, options } = (req.body || {}) as {
+    const { remoteUrl, pin, strategy, options, direction } = (req.body || {}) as {
       remoteUrl?: string;
       pin?: string;
       strategy?: SyncConflictStrategy;
       options?: Partial<SyncExportOptions>;
+      direction?: 'bidirectional' | 'push_to_remote' | 'pull_from_remote';
     };
+    const syncDir =
+      direction === 'push_to_remote' || direction === 'pull_from_remote'
+        ? direction
+        : 'bidirectional';
     const rawInput = String(remoteUrl || '').trim();
     const withProto = /^https?:\/\//i.test(rawInput) ? rawInput : rawInput ? `http://${rawInput}` : '';
     let parsedRemote: URL | null = null;
@@ -5330,27 +5377,83 @@ app.post('/api/sync/remote-exchange', async (req, res) => {
       });
     }
 
-    const outgoing = exportSyncBundle(normOpts);
-    const exRes = await fetch(`${cleanBase}/api/sync/exchange`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Sync-Token': pairData.pairToken,
-      },
-      body: JSON.stringify({ bundle: outgoing, strategy, options: normOpts }),
-    });
-    const exData = (await exRes.json().catch(() => ({}))) as {
+    const outgoing = syncDir === 'pull_from_remote' ? undefined : exportSyncBundle(normOpts);
+    const remoteStrategy: SyncConflictStrategy =
+      syncDir === 'push_to_remote' ? 'overwrite_local' : strategy || 'latest';
+    const localStrategy: SyncConflictStrategy =
+      syncDir === 'pull_from_remote' ? 'overwrite_local' : strategy || 'latest';
+
+    let exRes: Response;
+    try {
+      exRes = await fetch(`${cleanBase}/api/sync/exchange`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Sync-Token': pairData.pairToken,
+        },
+        body: JSON.stringify({
+          bundle: outgoing,
+          strategy: remoteStrategy,
+          options: normOpts,
+          returnBundle: syncDir !== 'push_to_remote',
+        }),
+      });
+    } catch (exNetErr: any) {
+      return res.status(502).json({
+        error: `传输存档数据时连接中断（${exNetErr?.message || String(exNetErr)}）。若插图过多，建议先取消勾选「包含插图原图」后再同步存档`,
+      });
+    }
+
+    const rawText = await exRes.text().catch(() => '');
+    let exData: {
       ok?: boolean;
       report?: unknown;
-      bundle?: SyncBundleV1;
+      bundle?: SyncBundleV1 | null;
       error?: string;
-    };
-    if (!exRes.ok || !exData.bundle) {
-      return res.status(502).json({ error: exData.error || '对端双向同步响应异常' });
+    } = {};
+    try {
+      exData = rawText ? JSON.parse(rawText) : {};
+    } catch {
+      exData = {};
     }
-    const localReport = mergeSyncBundle(exData.bundle, { strategy, applyOptions: normOpts });
+    if (!exRes.ok) {
+      return res.status(502).json({
+        error: exData.error || `对端响应失败 (HTTP ${exRes.status})：${rawText.slice(0, 180) || '请确认电脑端版本已升级并重启'}`,
+      });
+    }
+
+    let localReport: ReturnType<typeof mergeSyncBundle>;
+    if (syncDir === 'push_to_remote') {
+      localReport = {
+        ok: true,
+        mergedAt: new Date().toISOString(),
+        strategy: 'overwrite_local',
+        sourceDevice: '本机推送模式',
+        modules: {
+          saves: { added: 0, updated: 0, keptLocal: outgoing?.saves?.length || 0, conflictCopies: 0 },
+          personas: { added: 0, updated: 0, keptLocal: 0, conflictCopies: 0 },
+          home: { added: 0, updated: 0, keptLocal: 0, conflictCopies: 0 },
+          diy: { added: 0, updated: 0, keptLocal: 0, conflictCopies: 0 },
+          worldbook: { added: 0, updated: 0, keptLocal: 0, conflictCopies: 0 },
+          arenaTeams: { added: 0, updated: 0, keptLocal: 0, conflictCopies: 0 },
+          uiPrefs: false,
+          apiKeys: false,
+          privatePresets: { added: 0, updated: 0, keptLocal: 0, conflictCopies: 0 },
+          illustrations: { added: 0, updated: 0, keptLocal: 0, conflictCopies: 0 },
+        },
+        summaryText: `已将本机 ${outgoing?.saves?.length || 0} 份存档强制推送给对端（本机未改动）`,
+      };
+    } else {
+      if (!exData.bundle) {
+        return res.status(502).json({ error: exData.error || '对端未返回同步数据包（bundle 为空）' });
+      }
+      localReport = mergeSyncBundle(exData.bundle, { strategy: localStrategy, applyOptions: normOpts });
+      bumpLanSyncRevision(exData.bundle.deviceName || cleanBase, localReport.summaryText);
+    }
+
     res.json({
       ok: true,
+      direction: syncDir,
       localReport,
       remoteReport: exData.report || null,
     });

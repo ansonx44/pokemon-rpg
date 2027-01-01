@@ -722,8 +722,10 @@ export function mergeSyncBundle(
   const parts: string[] = [];
   if (modules.saves.added || modules.saves.updated || modules.saves.conflictCopies) {
     parts.push(
-      `存档 +${modules.saves.added}/更新${modules.saves.updated}${modules.saves.conflictCopies ? `/副本${modules.saves.conflictCopies}` : ''}`,
+      `存档 +${modules.saves.added}/更新${modules.saves.updated}${modules.saves.conflictCopies ? `/副本${modules.saves.conflictCopies}` : ''}${modules.saves.keptLocal ? `/保留本机${modules.saves.keptLocal}` : ''}`,
     );
+  } else if (modules.saves.keptLocal > 0) {
+    parts.push(`存档已比对 ${modules.saves.keptLocal} 份（本机进度一致或更靠前，未覆盖）`);
   }
   if (modules.personas.added || modules.personas.updated) {
     parts.push(`档案 +${modules.personas.added}/更新${modules.personas.updated}`);

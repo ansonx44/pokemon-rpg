@@ -113,6 +113,7 @@ interface AppStore {
   regenerateStoryMessage: (messageId: string) => Promise<{ ok: boolean; error?: string }>;
   runIllustrationForMessage: (saveId: string, messageId: string, opts?: RunIllustrationOpts) => Promise<void>;
   syncCurrentSaveFromServer: () => Promise<void>;
+  refreshAfterExternalSync: (notice?: string) => Promise<void>;
 }
 
 export const useAppStore = create<AppStore>((set, get) => ({
@@ -631,6 +632,39 @@ export const useAppStore = create<AppStore>((set, get) => ({
       }
     } catch {
       // ignore transient network glitches on wake
+    }
+  },
+
+  refreshAfterExternalSync: async notice => {
+    if (get().storyGen.streaming) return;
+    try {
+      const [config, saves, presetRes, personaRes, customAvatarRes] = await Promise.all([
+        api.getConfig(),
+        api.listSaves(),
+        api.listPresets(),
+        api.listPersonas(),
+        api.getCustomAvatars().catch(() => ({ avatars: {} })),
+      ]);
+      const curId = get().currentSave?.id;
+      const targetSaveId =
+        curId && saves.some(s => s.id === curId) ? curId : saves[0]?.id || null;
+      const nextCurrentSave = targetSaveId
+        ? await api.getSave(targetSaveId).catch(() => get().currentSave)
+        : null;
+      set({
+        config,
+        saves,
+        currentSave: nextCurrentSave,
+        presetPacks: presetRes.packs,
+        personas: personaRes.personas,
+        activePersonaId: personaRes.activePersonaId,
+        customAvatars: customAvatarRes?.avatars || {},
+      });
+      if (notice) {
+        get().showToast(notice);
+      }
+    } catch {
+      // ignore transient errors
     }
   },
 }));

@@ -1,8 +1,18 @@
 # 更新日志（Changelog）
 
-本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.9.3` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
+本文件按时间倒序（最新版本在最上方）记录「宝可梦RPG」自 `v1.0.0` 至 `v1.9.4` 的全部正式发布版本变更。安装包与对应版本标签请前往 [GitHub Releases](https://github.com/ansonx44/pokemon-rpg/releases) 查看。
 
 ---
+
+## [v1.9.4](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.9.4) - 2027-01-01
+
+- **修复 Android 手机端导出同步包找不到文件位置的问题（零权限原生保存 + 分享 + 另存为）**：
+  - 升级原生 Android 插件 `LocalFilePickerPlugin.java`，新增 `saveToDownloads`（Android 10+ 走官方零权限 `MediaStore.Downloads` 直接写入公开目录 **`内部存储 / Download / PokemonRPG / pokemon-rpg-sync-*.json`**）、`saveDocumentPicker`（调用系统原生「另存为」自由选目录）与 `shareJsonFile`（调用 Android 原生分享菜单一键发到微信/QQ/电脑）；
+  - 导出完成后直接在界面展示精确保存路径、文件大小以及「📤 分享到微信/QQ/电脑」「📁 另存为」「📋 复制 JSON」快捷按钮，彻底告别 Android WebView `<a download>` 静默丢文件。
+- **全面修复双端局域网存档同步体验与桌面端自动热刷新**：
+  - **电脑端自动热刷新**：新增轻量同步版本号端点 `GET /api/sync/revision`；手机通过局域网把最新存档同步到电脑后，电脑端界面会在 3 秒内自动热加载最新存档、人设、自定义 NPC 头像并弹出同步通知（不再停留在旧楼层让人误以为没同步成功）；
+  - **打通大存档局域网直传**：服务端显式响应 `Access-Control-Allow-Private-Network: true` 与完整 CORS 头并将 JSON 上限提升至 `150MB`，Android `nativeHttpFallback` 对超过 `512KB` 的同步包不再走高开销桥接反序列化，解决多份大存档同步超时/截断；
+  - **新增单向强推/强拉方向控制与透明结果汇报**：局域网同步面板新增 **「⬆️ 以本机为准推给对端」** 与 **「⬇️ 从对端拉取覆盖本机」** 按钮（覆盖前双方自动备份至 `.sync-backups`），记住上次对端地址，且当本地进度被保留未覆盖时明确显示具体保留份数，告别同步黑盒。
 
 ## [v1.9.3](https://github.com/ansonx44/pokemon-rpg/releases/tag/v1.9.3) - 2027-01-01
 

@@ -1221,6 +1221,12 @@ export const api = {
     ),
 
   // Mobile LAN Share & Dual-End Sync
+  getSyncRevision: () =>
+    req<{
+      revision: number;
+      lastNotice: { revision: number; at: string; sourceDevice: string; summaryText: string } | null;
+      lanEnabled: boolean;
+    }>('/api/sync/revision'),
   getLanStatus: () => req<LanShareStatus>('/api/sync/lan/status'),
   toggleLanShare: (payload: { enabled?: boolean; selectedIp?: string; rotatePin?: boolean }) =>
     req<LanShareStatus>('/api/sync/lan/toggle', {
@@ -1259,14 +1265,17 @@ export const api = {
     pin: string;
     strategy: SyncConflictStrategy;
     options: Partial<SyncExportOptions>;
+    direction?: 'bidirectional' | 'push_to_remote' | 'pull_from_remote';
   }) =>
-    req<{ ok: boolean; localReport: SyncMergeReport; remoteReport: SyncMergeReport | null }>(
-      '/api/sync/remote-exchange',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      },
-    ),
+    req<{
+      ok: boolean;
+      direction?: string;
+      localReport: SyncMergeReport;
+      remoteReport: SyncMergeReport | null;
+    }>('/api/sync/remote-exchange', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 
   // Same-floor multi-branch swipe switcher
   swipeStoryMessage: (saveId: string, msgId: string, payload: { index?: number; delta?: number }) =>

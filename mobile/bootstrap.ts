@@ -46,7 +46,9 @@ async function nativeHttpFallback(url: string, init?: RequestInit): Promise<Resp
   if (init?.body !== undefined && init?.body !== null) {
     if (typeof init.body === 'string') {
       const ct = headers['content-type'] || headers['Content-Type'] || '';
-      if (ct.includes('json')) {
+      // Avoid deserializing huge multi-MB sync JSON strings across the Capacitor JS->Java bridge
+      const isHugeSyncPayload = init.body.length > 512 * 1024 || /\/api\/sync\/exchange/i.test(url);
+      if (ct.includes('json') && !isHugeSyncPayload) {
         try {
           data = JSON.parse(init.body);
         } catch {

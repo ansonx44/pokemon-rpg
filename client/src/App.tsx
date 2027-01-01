@@ -35,6 +35,7 @@ import { UpdateCheckButton } from './components/UpdateCheckButton';
 import { BgmPlayerWidget } from './components/BgmPlayerWidget';
 import { CheatEngineModal } from './components/CheatEngineModal';
 import { applyAppLanguageToDom, stopAppLanguageObserver } from './utils/tradChinese';
+import { isMobileStandaloneMode } from './utils/mobile-runtime';
 
 const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
   { id: 'opening', label: '开局', icon: <Sparkles size={15} /> },
@@ -65,6 +66,7 @@ export const App: React.FC = () => {
     setCheatModalOpen,
     toast,
     showToast,
+    refreshAfterExternalSync,
   } = useAppStore(
     useShallow(s => ({
       tab: s.tab,
@@ -84,8 +86,10 @@ export const App: React.FC = () => {
       setCheatModalOpen: s.setCheatModalOpen,
       toast: s.toast,
       showToast: s.showToast,
+      refreshAfterExternalSync: s.refreshAfterExternalSync,
     })),
   );
+  const lastSyncRevRef = React.useRef<number | null>(null);
   const [aiPromptDismissed, setAiPromptDismissed] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [pairRequired, setPairRequired] = useState(false);
@@ -104,6 +108,41 @@ export const App: React.FC = () => {
       window.removeEventListener('pokemon-rpg-pair-required', onPairReq);
     };
   }, [init]);
+
+  // Desktop host: automatically hot-refresh UI whenever a phone/LAN device pushes a sync update!
+  useEffect(() => {
+    if (loading || isMobileStandaloneMode()) return;
+    let alive = true;
+    const pollRevision = async () => {
+      if (!alive || document.hidden) return;
+      try {
+        const res = await api.getSyncRevision();
+        if (!alive) return;
+        if (lastSyncRevRef.current === null) {
+          lastSyncRevRef.current = res.revision;
+          return;
+        }
+        if (res.revision > lastSyncRevRef.current) {
+          lastSyncRevRef.current = res.revision;
+          const summary = res.lastNotice?.summaryText || '双端数据已更新';
+          await refreshAfterExternalSync(`📲 已收到局域网同步（${summary}），界面已自动刷新！`);
+        }
+      } catch {
+        // ignore transient poll errors
+      }
+    };
+    void pollRevision();
+    const timer = window.setInterval(() => {
+      void pollRevision();
+    }, 3000);
+    const onFocus = () => void pollRevision();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [loading, refreshAfterExternalSync]);
 
   const handleSubmitPin = async (e: React.FormEvent) => {
     e.preventDefault();

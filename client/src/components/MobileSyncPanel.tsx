@@ -50,29 +50,42 @@ const CORE_OPTION_LABELS: { key: keyof SyncExportOptions; label: string }[] = [
 
 export const MobileSyncPanel: React.FC = () => {
   const {
-    refreshSaves,
-    refreshPersonas,
-    refreshPresets,
-    updateConfig,
-    loadSave,
-    currentSave,
+    refreshAfterExternalSync,
     showToast,
   } = useAppStore();
 
   const [lanStatus, setLanStatus] = useState<LanShareStatus | null>(null);
   const [lanBusy, setLanBusy] = useState(false);
   const [lanError, setLanError] = useState<string | null>(null);
+  const [lastLanNotice, setLastLanNotice] = useState<{
+    revision: number;
+    at: string;
+    sourceDevice: string;
+    summaryText: string;
+  } | null>(null);
 
   const [opts, setOpts] = useState<SyncExportOptions>(DEFAULT_OPTS);
   const [strategy, setStrategy] = useState<SyncConflictStrategy>('latest');
   const [exportBusy, setExportBusy] = useState(false);
+  const [exportedInfo, setExportedInfo] = useState<{
+    fileName: string;
+    displayPath: string;
+    sizeBytes: number;
+    jsonText: string;
+  } | null>(null);
   const [importBusy, setImportBusy] = useState(false);
   const [lastReport, setLastReport] = useState<SyncMergeReport | null>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteDraft, setPasteDraft] = useState('');
 
-  const [remoteUrl, setRemoteUrl] = useState('');
+  const [remoteUrl, setRemoteUrl] = useState(() => {
+    try {
+      return window.localStorage.getItem('pokemon_rpg_last_lan_url') || '';
+    } catch {
+      return '';
+    }
+  });
   const [remotePin, setRemotePin] = useState('');
   const [syncBusy, setSyncBusy] = useState(false);
   const [remoteReport, setRemoteReport] = useState<SyncMergeReport | null>(null);
@@ -80,8 +93,12 @@ export const MobileSyncPanel: React.FC = () => {
 
   const fetchLanStatus = async () => {
     try {
-      const s = await api.getLanStatus();
+      const [s, rev] = await Promise.all([
+        api.getLanStatus(),
+        api.getSyncRevision().catch(() => null),
+      ]);
       setLanStatus(s);
+      if (rev?.lastNotice) setLastLanNotice(rev.lastNotice);
       setLanError(null);
     } catch (err: any) {
       setLanError(err?.message || '无法读取局域网状态');
@@ -93,12 +110,7 @@ export const MobileSyncPanel: React.FC = () => {
   }, []);
 
   const afterSyncRefresh = async () => {
-    const nextCfg = await api.getConfig();
-    await updateConfig(nextCfg);
-    await Promise.all([refreshSaves(), refreshPersonas(), refreshPresets()]);
-    if (currentSave) {
-      await loadSave(currentSave.id).catch(() => {});
-    }
+    await refreshAfterExternalSync();
   };
 
   const handleToggleLan = async (enabled: boolean) => {
@@ -158,18 +170,54 @@ export const MobileSyncPanel: React.FC = () => {
     setOpts(prev => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const getNativeFilePlugin = () => {
+    const cap = (globalThis as any).Capacitor;
+    return cap?.isNativePlatform?.() ? cap?.Plugins?.LocalFilePicker : null;
+  };
+
   const handleExportBundle = async () => {
     setExportBusy(true);
     try {
       const bundle = await api.exportSyncBundle(opts);
-      const blob = new Blob([JSON.stringify(bundle)], { type: 'application/json' });
+      const jsonText = JSON.stringify(bundle);
+      const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+      const fileName = `pokemon-rpg-sync-${stamp}.json`;
+      const sizeBytes = new Blob([jsonText]).size;
+
+      const nativePlugin = getNativeFilePlugin();
+      if (nativePlugin && typeof nativePlugin.saveToDownloads === 'function') {
+        const res = (await nativePlugin.saveToDownloads({ fileName, text: jsonText })) as {
+          ok?: boolean;
+          fileName?: string;
+          displayPath?: string;
+          size?: number;
+        };
+        const displayPath = res?.displayPath || `内部存储 / Download / PokemonRPG / ${fileName}`;
+        setExportedInfo({
+          fileName: res?.fileName || fileName,
+          displayPath,
+          sizeBytes: res?.size || sizeBytes,
+          jsonText,
+        });
+        sfx.play('confirm');
+        showToast(`📦 已保存到手机：${displayPath}`);
+        return;
+      }
+
+      // Desktop / standard browser fallback
+      const blob = new Blob([jsonText], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
-      const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
       a.href = url;
-      a.download = `pokemon-rpg-sync-${stamp}.json`;
+      a.download = fileName;
       a.click();
       URL.revokeObjectURL(url);
+      setExportedInfo({
+        fileName,
+        displayPath: `浏览器/系统默认下载目录 / ${fileName}`,
+        sizeBytes,
+        jsonText,
+      });
       sfx.play('confirm');
       const extras: string[] = [];
       if (opts.includeApiKeys) extras.push('含API密钥');
@@ -181,6 +229,45 @@ export const MobileSyncPanel: React.FC = () => {
     } finally {
       setExportBusy(false);
     }
+  };
+
+  const handleSaveAsPicker = async () => {
+    if (!exportedInfo) return;
+    const nativePlugin = getNativeFilePlugin();
+    if (!nativePlugin || typeof nativePlugin.saveDocumentPicker !== 'function') {
+      showToast('仅 Android 客户端支持调用系统「另存为」选择器');
+      return;
+    }
+    try {
+      const res = (await nativePlugin.saveDocumentPicker({
+        fileName: exportedInfo.fileName,
+        text: exportedInfo.jsonText,
+      })) as { canceled?: boolean; displayPath?: string };
+      if (res?.canceled) return;
+      setExportedInfo(prev => (prev ? { ...prev, displayPath: res?.displayPath || prev.displayPath } : prev));
+      sfx.play('confirm');
+      showToast(`📁 ${res?.displayPath || '已另存到指定位置！'}`);
+    } catch (err: any) {
+      showToast(`另存为失败：${err?.message || err}`);
+    }
+  };
+
+  const handleShareExported = async () => {
+    if (!exportedInfo) return;
+    const nativePlugin = getNativeFilePlugin();
+    if (nativePlugin && typeof nativePlugin.shareJsonFile === 'function') {
+      try {
+        await nativePlugin.shareJsonFile({
+          fileName: exportedInfo.fileName,
+          text: exportedInfo.jsonText,
+        });
+        return;
+      } catch (err: any) {
+        showToast(`调用系统分享失败：${err?.message || err}`);
+        return;
+      }
+    }
+    await handleCopyText(exportedInfo.jsonText, '同步包 JSON');
   };
 
   const readFileAsUtf8 = async (file: File): Promise<string> => {
@@ -295,13 +382,20 @@ export const MobileSyncPanel: React.FC = () => {
     }
   };
 
-  const handleRemoteExchange = async () => {
+  const handleRemoteExchange = async (
+    direction: 'bidirectional' | 'push_to_remote' | 'pull_from_remote' = 'bidirectional',
+  ) => {
     const trimmedUrl = remoteUrl.trim();
     const trimmedPin = remotePin.trim();
     const hasUrlToken = /[?&](?:pairToken|pair)=[^&]+/i.test(trimmedUrl);
     if (!trimmedUrl || (!trimmedPin && !hasUrlToken)) {
       showToast('请先填写对端局域网地址与 6 位配对码（或直接粘贴含 ?pairToken= 的完整网址）');
       return;
+    }
+    try {
+      window.localStorage.setItem('pokemon_rpg_last_lan_url', trimmedUrl);
+    } catch {
+      // ignore
     }
     setSyncBusy(true);
     try {
@@ -310,13 +404,20 @@ export const MobileSyncPanel: React.FC = () => {
         pin: trimmedPin,
         strategy,
         options: opts,
+        direction,
       });
       setLastReport(res.localReport);
       setRemoteReport(res.remoteReport);
       await afterSyncRefresh();
       await fetchLanStatus();
       sfx.play('confirm');
-      showToast(`🔄 双端同步完成！本机：${res.localReport.summaryText}`);
+      const modeLabel =
+        direction === 'push_to_remote'
+          ? '已以本机为准推送到对端'
+          : direction === 'pull_from_remote'
+            ? '已从对端拉取覆盖本机'
+            : '双端智能同步完成';
+      showToast(`🔄 ${modeLabel}！本机：${res.localReport.summaryText}`);
     } catch (err: any) {
       let msg = err?.message || String(err);
       if (typeof msg === 'string' && msg.trim().startsWith('{')) {
@@ -447,8 +548,13 @@ export const MobileSyncPanel: React.FC = () => {
               </div>
 
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', lineHeight: 1.6 }}>
-                💡 首次开启若 Windows 弹出「防火墙是否允许访问」，请勾选<strong>专用网络</strong>并允许。手机未带令牌直接打开 <code>http://{lanStatus.selectedIp}:{lanStatus.port}</code> 时，只需输入上方 6 位配对码即可解锁。
+                💡 首次开启若 Windows 弹出「防火墙是否允许访问」，请勾选<strong>专用网络</strong>并允许。手机同步完成后，本机界面会在 3 秒内自动热刷新最新存档与人设。
               </div>
+              {lastLanNotice && (
+                <div style={{ fontSize: 11.5, padding: '6px 10px', borderRadius: 8, background: 'rgba(16,185,129,0.1)', border: '1px solid rgba(16,185,129,0.35)' }}>
+                  📲 最近收到同步（{new Date(lastLanNotice.at).toLocaleTimeString()} · {lastLanNotice.sourceDevice}）：{lastLanNotice.summaryText}
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -581,6 +687,50 @@ export const MobileSyncPanel: React.FC = () => {
           />
         </div>
 
+        {exportedInfo && (
+          <div
+            style={{
+              padding: '10px 12px',
+              borderRadius: 10,
+              background: 'rgba(16, 185, 129, 0.1)',
+              border: '1px solid rgba(16, 185, 129, 0.42)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              fontSize: 12,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, color: '#10b981' }}>
+              <CheckCircle2 size={15} />
+              <span>同步包已保存（{(exportedInfo.sizeBytes / 1024 / 1024).toFixed(2)} MB）</span>
+            </div>
+            <div style={{ wordBreak: 'break-all', color: 'var(--text-primary)' }}>
+              <strong>保存位置：</strong>
+              <code>{exportedInfo.displayPath}</code>
+            </div>
+            <div style={{ display: 'flex', gap: 7, flexWrap: 'wrap' }}>
+              {isMobileApp && (
+                <>
+                  <button type="button" className="btn btn-primary" style={{ padding: '5px 10px', fontSize: 11.5 }} onClick={() => void handleShareExported()}>
+                    📤 分享到微信 / QQ / 电脑
+                  </button>
+                  <button type="button" className="btn" style={{ padding: '5px 10px', fontSize: 11.5 }} onClick={() => void handleSaveAsPicker()}>
+                    📁 另存为到指定文件夹
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '5px 10px', fontSize: 11.5 }}
+                onClick={() => void handleCopyText(exportedInfo.jsonText, '同步包 JSON')}
+              >
+                <Copy size={12} /> 复制完整 JSON
+              </button>
+            </div>
+          </div>
+        )}
+
         {pasteOpen && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: 10, borderRadius: 8, background: 'var(--bg-panel)', border: '1px dashed var(--border-color)' }}>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
@@ -628,10 +778,35 @@ export const MobileSyncPanel: React.FC = () => {
             value={remotePin}
             onChange={e => setRemotePin(e.target.value.replace(/\D/g, '').slice(0, 6))}
           />
-          <button type="button" className="btn btn-gold" disabled={syncBusy} onClick={handleRemoteExchange}>
+          <button type="button" className="btn btn-gold" disabled={syncBusy} onClick={() => void handleRemoteExchange('bidirectional')}>
             {syncBusy ? <Loader2 size={14} className="spin" /> : <ArrowLeftRight size={14} />}
-            立即双向同步
+            双向智能同步
           </button>
+        </div>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            style={{ fontSize: 12, padding: '5px 11px' }}
+            disabled={syncBusy}
+            title="强制将本机存档与勾选项推送覆盖对端（对端覆盖前自动备份到 .sync-backups）"
+            onClick={() => void handleRemoteExchange('push_to_remote')}
+          >
+            ⬆️ 以本机为准推给对端
+          </button>
+          <button
+            type="button"
+            className="btn"
+            style={{ fontSize: 12, padding: '5px 11px' }}
+            disabled={syncBusy}
+            title="强制从对端拉取最新存档覆盖本机（本机覆盖前自动备份到 .sync-backups）"
+            onClick={() => void handleRemoteExchange('pull_from_remote')}
+          >
+            ⬇️ 从对端拉取覆盖本机
+          </button>
+          <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+            提示：若你在某台设备删楼重打过，建议直接点上方单向强制推/拉，双方均会自动备份旧档防丢。
+          </span>
         </div>
 
         {(lastReport || remoteReport) && (
