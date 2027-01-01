@@ -1,4 +1,6 @@
 import React, { memo, useState } from 'react';
+import type { SpriteFramingOverride } from '@shared/types';
+import { useAppStore } from '../store';
 import { PokemonSprite } from './PokemonSprite';
 import {
   extractDialogueSegmentsFromLine,
@@ -622,7 +624,17 @@ export const SpeakerAvatarBadge: React.FC<{
   isPixelSprite?: boolean;
   size?: number;
   onClick?: () => void;
-}> = ({ avatar, isPixelSprite, size, onClick }) => {
+  /** Live preview framing override used by NpcAvatarModal while dragging/zooming */
+  framingOverridePreview?: SpriteFramingOverride | null;
+}> = ({ avatar, isPixelSprite, size, onClick, framingOverridePreview }) => {
+  const savedNpcFraming = useAppStore(s => {
+    const map = s.config.npcAvatarFramingOverrides;
+    if (!map) return undefined;
+    const key = (avatar.name || '').trim();
+    return key ? map[key] : undefined;
+  });
+  const activeNpcFraming = framingOverridePreview !== undefined ? framingOverridePreview : savedNpcFraming;
+
   const allUrls = React.useMemo(
     () => [avatar.imageUrl, ...(avatar.fallbackUrls || [])].filter((u): u is string => Boolean(u)),
     [avatar.imageUrl, avatar.fallbackUrls],
@@ -677,7 +689,6 @@ export const SpeakerAvatarBadge: React.FC<{
           shiny={avatar.shiny}
           pixel={Boolean(isPixelSprite)}
           size={size ? Math.max(24, size - 4) : 42}
-          disableUserScale
         />
         {onClick && <span className="story-avatar-edit-dot">✎</span>}
       </div>
@@ -686,7 +697,37 @@ export const SpeakerAvatarBadge: React.FC<{
 
   if ((avatar.kind === 'trainer_sprite' || avatar.kind === 'custom_image') && activeUrl && !imgFailed) {
     const isShowdownFallback = activeUrl.includes('pokemonshowdown.com');
-    const isUncroppedTall = Boolean(avatar.isTallPortrait && !isShowdownFallback && !croppedDataUrl);
+    const hasManualFraming = Boolean(activeNpcFraming);
+    const useCropped = !hasManualFraming && Boolean(croppedDataUrl);
+    const isUncroppedTall = Boolean(!hasManualFraming && avatar.isTallPortrait && !isShowdownFallback && !croppedDataUrl);
+    const manualZoom = activeNpcFraming?.zoom ?? 1;
+    const manualX = activeNpcFraming?.offsetX ?? 0;
+    const manualY = activeNpcFraming?.offsetY ?? 0;
+    const imgStyle: React.CSSProperties = hasManualFraming
+      ? {
+          width: '100%',
+          height: '100%',
+          objectFit: avatar.isTallPortrait && !isShowdownFallback ? 'contain' : isShowdownFallback ? 'contain' : 'cover',
+          objectPosition: '50% 50%',
+          transform: `scale(${manualZoom}) translate(${manualX}%, ${manualY}%)`,
+          transformOrigin: 'center center',
+          userSelect: 'none',
+          pointerEvents: 'none',
+        }
+      : isUncroppedTall
+        ? {
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            objectPosition: '50% 8%',
+            transform: 'scale(1.65)',
+            transformOrigin: '50% 10%',
+          }
+        : {
+            width: '100%',
+            height: '100%',
+            objectFit: isShowdownFallback ? 'contain' : 'cover',
+          };
     return (
       <div
         className={`story-dialogue-avatar ${isShowdownFallback || avatar.kind === 'trainer_sprite' ? 'is-trainer-sprite' : 'is-custom-img'} ${clickableCls}`}
@@ -695,28 +736,14 @@ export const SpeakerAvatarBadge: React.FC<{
         onClick={onClick}
       >
         <img
-          src={croppedDataUrl || activeUrl}
+          src={useCropped ? croppedDataUrl! : activeUrl}
           alt={avatar.name}
-          crossOrigin={avatar.isTallPortrait && !croppedDataUrl && useCors && !activeUrl.startsWith('data:') ? 'anonymous' : undefined}
+          draggable={false}
+          crossOrigin={!hasManualFraming && avatar.isTallPortrait && !croppedDataUrl && useCors && !activeUrl.startsWith('data:') ? 'anonymous' : undefined}
           loading="lazy"
-          style={
-            isUncroppedTall
-              ? {
-                  width: '100%',
-                  height: '100%',
-                  objectFit: 'cover',
-                  objectPosition: '50% 8%',
-                  transform: 'scale(1.65)',
-                  transformOrigin: '50% 10%',
-                }
-              : {
-                  width: '100%',
-                  height: '100%',
-                  objectFit: isShowdownFallback ? 'contain' : 'cover',
-                }
-          }
+          style={imgStyle}
           onLoad={e => {
-            if (avatar.isTallPortrait && !isShowdownFallback && !croppedDataUrl) {
+            if (!hasManualFraming && avatar.isTallPortrait && !isShowdownFallback && !croppedDataUrl) {
               const cropped = tryAutoCropHeadFromImage(e.currentTarget, activeUrl);
               if (cropped) setCroppedDataUrl(cropped);
             }
@@ -889,12 +916,19 @@ export const StoryProseBlockView = memo<{
           );
         }
       }
+      const stripFixedDialoguePrefixWhenDisabled = (rawLine: string): string => {
+        const m = rawLine.match(
+          /^(?:\*{1,2})?(?:【([^】｜|]{1,20})(?:[｜|]([^】]{1,24}))?】|\[([^\]｜|]{1,20})(?:[｜|]([^\]]{1,24}))?\])(?:\*{1,2})?\s*[:：]\s*([“「『"][\s\S]*)$/,
+        );
+        if (!m) return rawLine;
+        return m[5];
+      };
       return (
         <p className="story-md-paragraph">
           {block.lines.map((line, idx) => (
             <React.Fragment key={idx}>
               {idx > 0 && <br />}
-              {renderInlineMarkdown(line, `p_${idx}`)}
+              {renderInlineMarkdown(stripFixedDialoguePrefixWhenDisabled(line), `p_${idx}`)}
             </React.Fragment>
           ))}
         </p>

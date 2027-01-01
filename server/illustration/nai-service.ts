@@ -103,11 +103,40 @@ export function extractPngFromNovelAiResponse(buf: Buffer): Buffer {
 }
 
 /**
- * Normalize raw English Danbooru tags and remove accidental Chinese meta-commentary notes before sending to NovelAI.
+ * Normalize raw English Danbooru tags, expand `${...}$` character state macros,
+ * convert accidental SD `(tag:1.2)` weights into NAI V4/V5 `1.2::tag::` syntax,
+ * and remove Chinese meta-commentary notes before sending to NovelAI.
  */
 export function cleanScenePromptTags(raw: string): string {
   let out = String(raw || '').trim();
   if (!out) return '';
+  // Expand `${"name":"...","angle":"...","upperBody":"sfw|nsfw|hidden","lowerBody":"sfw|nsfw|hidden"}$` macros
+  out = out.replace(/\$(\{[^{}$]+\})\$/g, (_full, jsonBody: string) => {
+    try {
+      const parsed = JSON.parse(jsonBody) as Record<string, unknown>;
+      const parts: string[] = [];
+      const rawName = typeof parsed.name === 'string' ? parsed.name.trim() : '';
+      if (rawName && !/^template\s+for\b/i.test(rawName) && !/[\u4e00-\u9fff]/.test(rawName)) {
+        parts.push(rawName);
+      }
+      const angle = typeof parsed.angle === 'string' ? parsed.angle.trim() : '';
+      if (angle) parts.push(angle);
+      const upper = typeof parsed.upperBody === 'string' ? parsed.upperBody.trim().toLowerCase() : '';
+      const lower = typeof parsed.lowerBody === 'string' ? parsed.lowerBody.trim().toLowerCase() : '';
+      if (upper === 'nsfw' && lower === 'nsfw') {
+        parts.push('completely nude');
+      } else if (upper === 'nsfw') {
+        parts.push('topless');
+      } else if (lower === 'nsfw') {
+        parts.push('bottomless');
+      }
+      return parts.join(', ');
+    } catch {
+      return '';
+    }
+  });
+  // Convert accidental Stable Diffusion `(tag:1.25)` weight syntax to NAI V4/V5 `1.25::tag::`
+  out = out.replace(/\(\s*([^():,]+?)\s*:\s*(\d+(?:\.\d+)?)\s*\)/g, '$2::$1::');
   out = out.replace(/[（(][^()（）]*(?:不超过|tag|逗号|角色调用|服装调用)[^()（）]*[）)]/gi, '');
   return out
     .replace(/\s*,\s*,+/g, ', ')
@@ -655,7 +684,20 @@ function entryMatchesKeywords(entry: SceneDirectorEntry, corpus: string): boolea
     .map(s => s.trim())
     .filter(Boolean);
   if (orWords.length > 0 && !orWords.some(w => corpus.includes(w))) return false;
-  if (andWords.length > 0 && !andWords.every(w => corpus.includes(w))) return false;
+  // Secondary AND keyword group (`andTriggerWords`): requires matching at least one keyword from the secondary group
+  // (supports `+` inside an item like `A+B` when strict multi-term conjunction is desired)
+  if (
+    andWords.length > 0 &&
+    !andWords.some(group =>
+      group
+        .split('+')
+        .map(s => s.trim())
+        .filter(Boolean)
+        .every(w => corpus.includes(w)),
+    )
+  ) {
+    return false;
+  }
   return true;
 }
 
@@ -1094,9 +1136,13 @@ export function parseSceneDirectorOutput(raw: string, fallbackCaption = '剧情�
     .trim();
 
   const imageMatches: GeneratedScenePrompt[] = [];
+  const imagesContainerMatch = working.match(/<images(?:\s+[^>]*)?>([\s\S]*?)<\/images>/i);
+  const xmlScanTarget = imagesContainerMatch
+    ? imagesContainerMatch[1]
+    : working.replace(/^[\s\S]*?<\/Tag_think>/i, (prefix) => (/<image[\s>]/i.test(prefix) ? prefix : ''));
   const imgRe = /<image(?:\s+[^>]*)?>([\s\S]*?)<\/image>/gi;
   let m: RegExpExecArray | null;
-  while ((m = imgRe.exec(working)) !== null) {
+  while ((m = imgRe.exec(xmlScanTarget)) !== null) {
     const parsed = parseSingleSceneImageXml(m[1], fallbackCaption);
     if (parsed) imageMatches.push(parsed);
   }

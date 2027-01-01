@@ -19,6 +19,7 @@ import {
 import type { WorldbookInspectEntry, WorldbookInspectResponse } from '@shared/types';
 import { api } from '../api';
 import { useAppStore } from '../store';
+import { PokemonSprite } from './PokemonSprite';
 
 type FilterMode = 'all' | 'injected' | 'constant' | 'keyword' | 'stripped' | 'custom';
 
@@ -144,7 +145,7 @@ const DLC_TEMPLATE_CATEGORIES: DlcCategorySpec[] = [
 ];
 
 export const WorldbookView: React.FC = () => {
-  const { currentSave, showToast } = useAppStore();
+  const { currentSave, config, showToast, setTab, setSettingsSubTab } = useAppStore();
   const [data, setData] = useState<WorldbookInspectResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [probeInput, setProbeInput] = useState('');
@@ -375,8 +376,8 @@ export const WorldbookView: React.FC = () => {
         <div className="wb-header-top">
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <BookMarked size={18} color="var(--accent)" />
-              <strong style={{ fontSize: 16 }}>世界书观察器（全条目 + 实时触发检视）</strong>
+              <PokemonSprite speciesId="uxie" num={480} pixel={config.spriteStyle === 'pixel'} size={26} />
+              <strong style={{ fontSize: 16 }}>由克希 · 世界书知识库（全条目 + 实时触发检视）</strong>
               {data && (
                 <span className="tag-badge" style={{ fontSize: 11.5, color: 'var(--success)', borderColor: 'var(--success)' }}>
                   本轮实注 {data.injectedCount} 条 · 约 {data.injectedChars.toLocaleString()} 字（~{data.injectedTokens.toLocaleString()} tok）
@@ -389,8 +390,17 @@ export const WorldbookView: React.FC = () => {
           </div>
 
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-            <button type="button" className="btn btn-primary" style={{ padding: '6px 11px', fontSize: 12 }} onClick={() => openCreateWithDlcTemplate('character')}>
-              <Plus size={14} /> 新建 DLC 条目
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ padding: '6px 11px', fontSize: 12 }}
+              title="前往设置内的 DIY / DLC 工坊统一管理所有扩展角色、宝可梦、招式、特性、道具与自定义世界书 DLC 条目"
+              onClick={() => {
+                setSettingsSubTab('diy');
+                setTab('settings');
+              }}
+            >
+              🧩 DIY / DLC 工坊
             </button>
             <button type="button" className="btn" style={{ padding: '6px 10px', fontSize: 12 }} onClick={() => loadWorldbook(appliedProbe)}>
               <RefreshCw size={13} /> 刷新
@@ -406,73 +416,6 @@ export const WorldbookView: React.FC = () => {
             </button>
           </div>
         </div>
-
-        {/* Prominent Custom DLC Master Control & 7-Category Template Bar */}
-        {(() => {
-          const customEntries = (data?.entries || []).filter(e => e.isCustom);
-          const enabledCustomCount = customEntries.filter(e => e.effectiveEnabled).length;
-          const allCustomOn = customEntries.length > 0 && enabledCustomCount === customEntries.length;
-          return (
-            <div
-              className="card"
-              style={{
-                padding: '10px 12px',
-                marginTop: 10,
-                borderLeft: '4px solid var(--accent)',
-                background: 'color-mix(in srgb, var(--accent) 7%, var(--bg-card))',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                  <strong style={{ fontSize: 13.5 }}>🧩 自定义 DLC 扩展总控台</strong>
-                  <span className="tag-badge" style={{ fontSize: 11, color: enabledCustomCount > 0 ? 'var(--success)' : 'var(--text-muted)' }}>
-                    已启用 {enabledCustomCount} / {customEntries.length} 项自定义 DLC
-                  </span>
-                </div>
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                  {customEntries.length > 0 && (
-                    <button
-                      type="button"
-                      className={`btn ${allCustomOn ? 'btn-gold' : 'btn-primary'}`}
-                      style={{ padding: '5px 12px', fontSize: 12, fontWeight: 800 }}
-                      onClick={() => void handleToggleAllCustomDlc(!allCustomOn)}
-                    >
-                      {allCustomOn ? '🟢 自定义 DLC 总开关：运行中（点此一键暂停）' : '⚪ 自定义 DLC 总开关：一键全部启用'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={`btn ${filterMode === 'custom' ? 'btn-primary' : ''}`}
-                    style={{ padding: '5px 10px', fontSize: 11.5 }}
-                    onClick={() => setFilterMode(filterMode === 'custom' ? 'all' : 'custom')}
-                  >
-                    {filterMode === 'custom' ? '显示全部世界书' : `仅看我的 DLC (${customEntries.length})`}
-                  </button>
-                </div>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                <span style={{ fontSize: 11.5, color: 'var(--text-secondary)', fontWeight: 700 }}>
-                  ➕ 按标准模板与推荐插入位新建：
-                </span>
-                {DLC_TEMPLATE_CATEGORIES.map(cat => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    className="btn"
-                    style={{ padding: '3px 9px', fontSize: 11.5 }}
-                    title={`推荐排序 Order：${cat.orderRange}（默认填入 ${cat.recommendedOrder}）`}
-                    onClick={() => openCreateWithDlcTemplate(cat.id)}
-                  >
-                    {cat.label} <span style={{ fontSize: 10, opacity: 0.7 }}>Order {cat.recommendedOrder}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          );
-        })()}
 
         {/* Always-visible search bar + mobile collapsible filter/probe tools */}
         <div className="wb-search-group">
@@ -916,7 +859,7 @@ export const WorldbookView: React.FC = () => {
                   className="input"
                   value={newComment}
                   onChange={e => setNewComment(e.target.value)}
-                  placeholder="例如：【DLC角色】天宫心 / 【DLC地区】星海群岛"
+                  placeholder="例如：【DLC角色】小黄 / 【DLC地区】橘子群岛"
                   required
                 />
               </div>

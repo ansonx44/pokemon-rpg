@@ -88,10 +88,12 @@ import {
   executePhoneExpansionModuleAction,
   executePhoneOfflineTrade,
   generateForumReplies,
+  getPokeMartInventoryForSave,
   hatchNurseryEgg,
   listHomePokemon,
   recallPokemonFromPasture,
   refreshForumThreads,
+  refreshPokeMartRoll,
   reprintDevonTmBlueprint,
   sellDevonBagItem,
   sendPhoneChatMessage,
@@ -1392,7 +1394,7 @@ app.get('/api/pokedex/items', (req, res) => {
           nameCn: `${perm ? '技能机' : '招式记录'}·${mv.nameCn}`,
           descCn: perm
             ? `【永久可复用技能机】记录着${mv.typeCn || mv.type}属性${mv.categoryCn || ''}招式「${mv.nameCn}」（威力 ${mv.basePower || '—'} / 命中 ${mv.accuracy === true ? '必中' : mv.accuracy} / PP ${mv.pp}）。使用后永久保留在背包中，可反复传授给所有适配宝可梦。${mv.descCn ? `\n招式效果：${mv.descCn}` : ''}`
-            : `【单次招式记录碟】记录着${mv.typeCn || mv.type}属性${mv.categoryCn || ''}招式「${mv.nameCn}」（威力 ${mv.basePower || '—'} / 命中 ${mv.accuracy === true ? '必中' : mv.accuracy} / PP ${mv.pp}）。双轨模式下单次传授消耗 1 张，但会自动登记蓝图至小手机【德文商店】，随时花费 ₽3,000 重印。${mv.descCn ? `\n招式效果：${mv.descCn}` : ''}`,
+            : `【单次招式记录碟】记录着${mv.typeCn || mv.type}属性${mv.categoryCn || ''}招式「${mv.nameCn}」（威力 ${mv.basePower || '—'} / 命中 ${mv.accuracy === true ? '必中' : mv.accuracy} / PP ${mv.pp}）。双轨模式下单次传授消耗 1 张，但会自动登记蓝图至洛托姆手机【友好商店】，随时花费 ₽3,000 重印。${mv.descCn ? `\n招式效果：${mv.descCn}` : ''}`,
           isPokeball: false,
           isBerry: false,
           isTm: true,
@@ -1406,8 +1408,8 @@ app.get('/api/pokedex/items', (req, res) => {
           accuracy: mv.accuracy,
           pp: mv.pp,
           locationHintCn: perm
-            ? '道馆馆主赠礼、百货公司技能机专柜、小手机德文商店或秘境遗迹探索获得。'
-            : '野外头目/极巨巢穴掉落、对战开拓区/联盟商店兑换；使用一次后可在小手机【德文商店】按蓝图重印（₽3,000）。',
+            ? '道馆馆主赠礼、百货公司技能机专柜、洛托姆手机友好商店或秘境遗迹探索获得。'
+            : '野外头目/极巨巢穴掉落、对战开拓区/联盟商店兑换；使用一次后可在洛托姆手机【友好商店】按蓝图重印（₽3,000）。',
         };
       });
 
@@ -1656,6 +1658,55 @@ app.delete('/api/personas/:id', (req, res) => {
   res.json(store.deletePersona(req.params.id));
 });
 
+// ---------- Same-Origin Sprite Proxy (enables Canvas alpha-trim measurement on Showdown sprites without CORS failure) ----------
+const SPRITE_PROXY_CACHE = new Map<string, { contentType: string; buf: Buffer }>();
+const ALLOWED_SPRITE_HOSTS = new Set([
+  'play.pokemonshowdown.com',
+  'fastly.jsdelivr.net',
+  'raw.githubusercontent.com',
+]);
+
+app.get('/api/sprite-proxy', async (req, res) => {
+  const rawUrl = String(req.query.url || '').trim();
+  if (!rawUrl) return res.status(400).end();
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return res.status(400).end();
+  }
+  if (parsed.protocol !== 'https:' || !ALLOWED_SPRITE_HOSTS.has(parsed.hostname)) {
+    return res.status(403).end();
+  }
+  const cached = SPRITE_PROXY_CACHE.get(rawUrl);
+  if (cached) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=604800');
+    res.setHeader('Content-Type', cached.contentType);
+    return res.send(cached.buf);
+  }
+  try {
+    const upstream = await fetch(rawUrl);
+    if (!upstream.ok) return res.status(upstream.status).end();
+    const contentType = upstream.headers.get('content-type') || 'image/png';
+    const arr = await upstream.arrayBuffer();
+    const buf = Buffer.from(arr);
+    if (buf.length <= 512_000) {
+      if (SPRITE_PROXY_CACHE.size >= 450) {
+        const firstKey = SPRITE_PROXY_CACHE.keys().next().value;
+        if (firstKey) SPRITE_PROXY_CACHE.delete(firstKey);
+      }
+      SPRITE_PROXY_CACHE.set(rawUrl, { contentType, buf });
+    }
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cache-Control', 'public, max-age=604800');
+    res.setHeader('Content-Type', contentType);
+    return res.send(buf);
+  } catch {
+    return res.status(502).end();
+  }
+});
+
 // ---------- Global Custom Character / NPC Avatars (Dialogue & Contacts) ----------
 app.get('/api/custom-avatars', (_req, res) => {
   res.json({ avatars: store.getCustomAvatars() });
@@ -1782,30 +1833,99 @@ app.put('/api/worldbook/:entryId', (req, res) => {
   const body = req.body || {};
   const state = store.getWorldbookOverrides();
 
-  const customIdx = state.customEntries.findIndex(e => String(e.id) === entryId);
-  if (customIdx >= 0) {
-    const cur = state.customEntries[customIdx];
-    state.customEntries[customIdx] = {
-      ...cur,
-      comment: typeof body.comment === 'string' ? body.comment.trim() || cur.comment : cur.comment,
-      keys: Array.isArray(body.keys) ? body.keys.map((k: any) => String(k).trim()).filter(Boolean) : cur.keys,
-      content: typeof body.content === 'string' ? body.content : cur.content,
-      enabled: typeof body.enabled === 'boolean' ? body.enabled : cur.enabled,
-      constant: typeof body.constant === 'boolean' ? body.constant : cur.constant,
-      order: typeof body.order === 'number' && Number.isFinite(body.order) ? Math.round(body.order) : cur.order,
-    };
-  } else {
-    const curOv = state.overrides[entryId] || {};
-    state.overrides[entryId] = {
-      ...curOv,
-      ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
-      ...(typeof body.constant === 'boolean' ? { constant: body.constant } : {}),
-      ...(typeof body.comment === 'string' ? { comment: body.comment.trim() } : {}),
-      ...(Array.isArray(body.keys) ? { keys: body.keys.map((k: any) => String(k).trim()).filter(Boolean) } : {}),
-      ...(typeof body.content === 'string' ? { content: body.content } : {}),
-    };
+  const reg = diyRegistry.getRegistry();
+  let handledDiy = false;
+  if (entryId.startsWith('diy_char_')) {
+    const rawId = entryId.slice('diy_char_'.length);
+    const ch = reg.characters.find(c => c.id === rawId);
+    if (ch) {
+      handledDiy = true;
+      const nextName =
+        typeof body.comment === 'string' && body.comment.trim()
+          ? body.comment.replace(/^【(?:DLC|DIY)[^】]*】\s*/, '').trim() || ch.name
+          : ch.name;
+      diyRegistry.upsertCharacter({
+        ...ch,
+        name: nextName,
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : ch.enabled,
+        constant: typeof body.constant === 'boolean' ? body.constant : ch.constant,
+        keys: Array.isArray(body.keys) ? body.keys.map((k: any) => String(k).trim()).filter(Boolean) : ch.keys,
+        loreContent: typeof body.content === 'string' ? body.content : ch.loreContent,
+      });
+    }
+  } else if (entryId.startsWith('diy_sp_')) {
+    const rawId = entryId.slice('diy_sp_'.length);
+    const sp = reg.species.find(s => s.id === rawId);
+    if (sp) {
+      handledDiy = true;
+      diyRegistry.upsertSpecies({
+        ...sp,
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : sp.enabled,
+      });
+    }
+  } else if (entryId.startsWith('diy_mv_')) {
+    const rawId = entryId.slice('diy_mv_'.length);
+    const mv = reg.moves.find(m => m.id === rawId);
+    if (mv) {
+      handledDiy = true;
+      diyRegistry.upsertMove({
+        ...mv,
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : mv.enabled,
+      });
+    }
+  } else if (entryId.startsWith('diy_ab_')) {
+    const rawId = entryId.slice('diy_ab_'.length);
+    const ab = reg.abilities.find(a => a.id === rawId);
+    if (ab) {
+      handledDiy = true;
+      diyRegistry.upsertAbility({
+        ...ab,
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : ab.enabled,
+      });
+    }
+  } else if (entryId.startsWith('diy_it_')) {
+    const rawId = entryId.slice('diy_it_'.length);
+    const it = reg.items.find(x => x.id === rawId);
+    if (it) {
+      handledDiy = true;
+      diyRegistry.upsertItem({
+        ...it,
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : it.enabled,
+      });
+    }
   }
-  store.saveWorldbookOverrides(state);
+
+  if (handledDiy) {
+    if (state.overrides[entryId]) {
+      delete state.overrides[entryId];
+      store.saveWorldbookOverrides(state);
+    }
+  } else {
+    const customIdx = state.customEntries.findIndex(e => String(e.id) === entryId);
+    if (customIdx >= 0) {
+      const cur = state.customEntries[customIdx];
+      state.customEntries[customIdx] = {
+        ...cur,
+        comment: typeof body.comment === 'string' ? body.comment.trim() || cur.comment : cur.comment,
+        keys: Array.isArray(body.keys) ? body.keys.map((k: any) => String(k).trim()).filter(Boolean) : cur.keys,
+        content: typeof body.content === 'string' ? body.content : cur.content,
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : cur.enabled,
+        constant: typeof body.constant === 'boolean' ? body.constant : cur.constant,
+        order: typeof body.order === 'number' && Number.isFinite(body.order) ? Math.round(body.order) : cur.order,
+      };
+    } else {
+      const curOv = state.overrides[entryId] || {};
+      state.overrides[entryId] = {
+        ...curOv,
+        ...(typeof body.enabled === 'boolean' ? { enabled: body.enabled } : {}),
+        ...(typeof body.constant === 'boolean' ? { constant: body.constant } : {}),
+        ...(typeof body.comment === 'string' ? { comment: body.comment.trim() } : {}),
+        ...(Array.isArray(body.keys) ? { keys: body.keys.map((k: any) => String(k).trim()).filter(Boolean) } : {}),
+        ...(typeof body.content === 'string' ? { content: body.content } : {}),
+      };
+    }
+    store.saveWorldbookOverrides(state);
+  }
   const saveId = String(body.saveId || '').trim();
   const probe = String(body.probe || '').trim();
   const save = saveId ? store.getSave(saveId) : null;
@@ -1847,6 +1967,17 @@ app.post('/api/worldbook', (req, res) => {
 
 app.delete('/api/worldbook/:entryId', (req, res) => {
   const entryId = String(req.params.entryId || '').trim();
+  if (entryId.startsWith('diy_char_')) {
+    diyRegistry.deleteCharacter(entryId.slice('diy_char_'.length));
+  } else if (entryId.startsWith('diy_sp_')) {
+    diyRegistry.deleteSpecies(entryId.slice('diy_sp_'.length));
+  } else if (entryId.startsWith('diy_mv_')) {
+    diyRegistry.deleteMove(entryId.slice('diy_mv_'.length));
+  } else if (entryId.startsWith('diy_ab_')) {
+    diyRegistry.deleteAbility(entryId.slice('diy_ab_'.length));
+  } else if (entryId.startsWith('diy_it_')) {
+    diyRegistry.deleteItem(entryId.slice('diy_it_'.length));
+  }
   const state = store.getWorldbookOverrides();
   const beforeLen = state.customEntries.length;
   state.customEntries = state.customEntries.filter(e => String(e.id) !== entryId);
@@ -1871,7 +2002,20 @@ app.post('/api/worldbook/toggle-all-custom', (req, res) => {
   const enabled = Boolean(req.body?.enabled);
   const state = store.getWorldbookOverrides();
   state.customEntries = state.customEntries.map(e => ({ ...e, enabled }));
+  for (const k of Object.keys(state.overrides)) {
+    if (k.startsWith('diy_')) delete state.overrides[k];
+  }
   store.saveWorldbookOverrides(state);
+
+  const curReg = diyRegistry.getRegistry();
+  diyRegistry.saveRegistry({
+    characters: curReg.characters.map(c => ({ ...c, enabled })),
+    species: curReg.species.map(s => ({ ...s, enabled })),
+    moves: curReg.moves.map(m => ({ ...m, enabled })),
+    abilities: curReg.abilities.map(a => ({ ...a, enabled })),
+    items: curReg.items.map(it => ({ ...it, enabled })),
+  });
+
   const save = req.body?.saveId ? store.getSave(String(req.body.saveId)) : null;
   const activePack = getPresetPack(store.getConfig().activePresetId);
   res.json(inspectWorldbookEntries(save, String(req.body?.probe || ''), activePack.features.stripLegacyBattleRules !== false));
@@ -2739,7 +2883,7 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
     const updated = store.writeSave(save);
     return res.json({
       save: updated,
-      message: `💿 ${monLabel} 成功学会了【${mvInfo.nameCn}】${equippedDirectly ? '并已装入当前出战四招' : '（已存入招式池，可在详情页随时替换上阵）'}！${permanent ? '（永久技能机保留在背包中）' : '（消耗 1 张记录碟，已同步解锁小手机德文商店重印蓝图）'}`,
+      message: `💿 ${monLabel} 成功学会了【${mvInfo.nameCn}】${equippedDirectly ? '并已装入当前出战四招' : '（已存入招式池，可在详情页随时替换上阵）'}！${permanent ? '（永久技能机保留在背包中）' : '（消耗 1 张记录碟，已同步解锁洛托姆手机友好商店重印蓝图）'}`,
     });
   }
 
@@ -3128,8 +3272,8 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
     });
   }
 
-  // 4. HP Healing & Status Cure Items / Berries
-  if (meta.healHp || meta.healPercent || meta.cureStatus) {
+  // 4. HP Healing, Status Cure & Regional Specialty Treats (with happiness boost)
+  if (meta.healHp || meta.healPercent || meta.cureStatus || (meta.happinessDelta && meta.happinessDelta > 0)) {
     if (curHp <= 0) {
       return res.status(400).json({ error: `${monLabel} 已处于濒死状态，请先使用【活力碎片】或【活力块】！` });
     }
@@ -3140,7 +3284,9 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
       curSt &&
       (!meta.cureStatuses || meta.cureStatuses.includes(curSt)),
     );
-    if (!needHp && !canCureThisStatus) {
+    const curHap = mon.happiness ?? 70;
+    const canBoostHap = Boolean(meta.happinessDelta && meta.happinessDelta > 0 && curHap < 255);
+    if (!needHp && !canCureThisStatus && !canBoostHap) {
       return res.status(400).json({ error: `对 ${monLabel} 使用【${meta.nameCn}】没有任何效果（未消耗道具）。` });
     }
     save.state.bag[bagLookupKey] -= 1;
@@ -3154,18 +3300,28 @@ app.post('/api/saves/:id/bag/use', (req, res) => {
     }
     let curedNote = '';
     if (canCureThisStatus) {
-      curedNote = '并解除了异常状态';
+      curedNote = '，解除了异常状态';
       mon.status = '';
+    }
+    let hapNote = '';
+    if (canBoostHap && meta.happinessDelta) {
+      const hapMult =
+        normalizePokeballId(mon.ballId || 'pokeball') === 'luxuryball' ||
+        normalizeBagItemKey(mon.itemId || '') === 'soothebell'
+          ? 2
+          : 1;
+      mon.happiness = Math.min(255, curHap + meta.happinessDelta * hapMult);
+      hapNote = `，亲密度升至 ${mon.happiness}/255`;
     }
     recordPendingSideEvent(save, {
       kind: 'item_use',
-      summary: `【场外回复已完成】对 ${monLabel} 使用了 1 个【${meta.nameCn}】（背包已扣除）${needHp ? `，HP 已恢复至 ${nextHp}/${maxHp}` : ''}${curedNote}。`,
+      summary: `【场外回复已完成】对 ${monLabel} 使用/喂食了 1 份【${meta.nameCn}】（背包已扣除）${needHp ? `，HP 已恢复至 ${nextHp}/${maxHp}` : ''}${curedNote}${hapNote}。`,
       stateBefore,
     });
     const updated = store.writeSave(save);
     return res.json({
       save: updated,
-      message: `💊 对 ${monLabel} 使用了【${meta.nameCn}】${needHp ? `，HP 恢复至 ${nextHp}/${maxHp}` : ''}${curedNote}！`,
+      message: `💊 对 ${monLabel} 使用了【${meta.nameCn}】${needHp ? `，HP 恢复至 ${nextHp}/${maxHp}` : ''}${curedNote}${hapNote}！`,
     });
   }
 
@@ -5950,7 +6106,8 @@ app.get('/api/saves/:id/phone', (req, res) => {
   if (!save) return res.status(404).json({ error: '存档不存在' });
   const phone = ensureSavePhone(save);
   const saved = store.writeSave(save);
-  res.json({ save: saved, phone, home: listHomePokemon() });
+  const shopInventory = getPokeMartInventoryForSave(saved, Boolean(store.getConfig().cheatMode));
+  res.json({ save: saved, phone, home: listHomePokemon(), shopInventory });
 });
 
 app.post('/api/saves/:id/phone/shop/buy', (req, res) => {
@@ -5958,6 +6115,17 @@ app.post('/api/saves/:id/phone/shop/buy', (req, res) => {
     const save = store.getSave(req.params.id);
     if (!save) return res.status(404).json({ error: '存档不存在' });
     const result = buyDevonShopItem(save, String(req.body?.itemId || ''), Number(req.body?.qty) || 1);
+    res.json(result);
+  } catch (err: any) {
+    res.status(400).json({ error: err?.message || String(err) });
+  }
+});
+
+app.post('/api/saves/:id/phone/shop/refresh', (req, res) => {
+  try {
+    const save = store.getSave(req.params.id);
+    if (!save) return res.status(404).json({ error: '存档不存在' });
+    const result = refreshPokeMartRoll(save);
     res.json(result);
   } catch (err: any) {
     res.status(400).json({ error: err?.message || String(err) });
@@ -6031,7 +6199,7 @@ app.post('/api/saves/:id/phone/home/upload', (req, res) => {
   try {
     const save = store.getSave(req.params.id);
     if (!save) return res.status(404).json({ error: '存档不存在' });
-    if (isSaveInActiveBattle(save.id)) return res.status(400).json({ error: '对战进行中无法使用得文云仓！' });
+    if (isSaveInActiveBattle(save.id)) return res.status(400).json({ error: '对战进行中无法使用宝可梦HOME！' });
     const source = req.body?.source === 'box' ? 'box' : 'party';
     const uid = String(req.body?.uid || '');
     const note = req.body?.note ? String(req.body.note) : undefined;

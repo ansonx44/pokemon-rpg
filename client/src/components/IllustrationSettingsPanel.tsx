@@ -240,7 +240,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
           role: 'system',
           enabled: true,
           triggerMode: 'always',
-          content: '你是独立视觉小说美术导演，将剧情转为英文 Danbooru 绘图提示词（只输出 <images> 或 JSON）。',
+          content: '你是独立视觉小说索罗亚克美术导演，将剧情转为英文 Danbooru 绘图提示词（只输出 <images> 或 JSON）。',
         },
         {
           id: `${id}_story`,
@@ -458,7 +458,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
           <div>
             <h3 style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <ImageIcon size={17} color="var(--accent)" /> 🎨 剧情自动插图工坊（NovelAI 场景分镜引擎）
+              <ImageIcon size={17} color="var(--accent)" /> 🎨 剧情自动插图工坊（图图犬 × 索罗亚克分镜引擎）
             </h3>
             <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3 }}>
               可选功能：在剧情推进时自动或手动挑选画面生成 NovelAI 高清二次元插画，支持独立画风预设与跨层人物外观映射。
@@ -542,7 +542,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
             }}
           >
             <div style={{ fontWeight: 900, fontSize: 13.5, display: 'flex', justifyContent: 'space-between' }}>
-              <span>🧠 模式 B：独立 LLM 逐层生提示词（多角色分镜导演引擎）</span>
+              <span>🧠 模式 B：独立 LLM 逐层生提示词（索罗亚克多角色分镜导演引擎）</span>
               {ill.promptMode === 'separate_llm' && <span className="tag-badge">当前模式</span>}
             </div>
             <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 5, lineHeight: 1.55 }}>
@@ -873,7 +873,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
                 checked={Boolean(ill.inheritMainPresetJailbreak)}
                 onChange={e => patchIll({ inheritMainPresetJailbreak: e.target.checked }, true)}
               />
-              <strong>🧩 同时前置附带当前主剧情预设包的虚构沙盒宪章模块（如星辰编年史 / 自定义主预设）</strong>
+              <strong>🧩 同时前置附带当前主剧情预设包的虚构沙盒宪章模块（如阿尔宙斯v1 / 自定义主预设）</strong>
               <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
                 （自动跳过剧情状态栏与字数规则，仅叠加虚构沙盒与成人向创作权限块）
               </span>
@@ -1097,7 +1097,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
         >
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <strong style={{ fontSize: 13.5, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-              <Flame size={15} color="var(--gold)" /> 🎬 场景分镜上下文预设工坊（支持自定义多条目与 JSON 导入导出）
+              <Flame size={15} color="var(--gold)" /> 🎬 索罗亚克场景分镜上下文预设工坊（支持自定义多条目与 JSON 导入导出）
             </strong>
             <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
               <button type="button" className="btn" style={{ padding: '4px 8px', fontSize: 11.5 }} onClick={handleNewContextPreset}>
@@ -1866,7 +1866,7 @@ export const IllustrationSettingsPanel: React.FC = () => {
             value={ill.promptReplacements}
             onChange={e => patchIll({ promptReplacements: e.target.value })}
             placeholder={
-              '示例（让主角和常用角色在每一层外貌都高度一致）：\n小辉=1boy, spiky black hair, amber eyes, red trainer jacket, black fingerless gloves\n天宫心=amamiya kokoro, long silver hair, pink eyes, hair ribbon'
+              '示例（让主角和常用角色在每一层外貌都高度一致）：\n赤红=red (pokemon), 1boy, black hair, red eyes, red cap, red jacket, black fingerless gloves\n竹兰=cynthia (pokemon), 1girl, long blonde hair, grey eyes, black fur-trimmed coat'
             }
           />
         </div>

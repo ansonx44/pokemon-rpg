@@ -25,6 +25,7 @@ import {
 import { useShallow } from 'zustand/react/shallow';
 import { api, type BgmResolvePayload, type BgmTrack } from '../api';
 import { useAppStore } from '../store';
+import { PokemonSprite } from './PokemonSprite';
 import { sfx } from '../utils/sfx';
 
 const LS_VOL = 'pokemon_rpg_bgm_vol';
@@ -112,11 +113,12 @@ const CURATED_GROUPS: { key: NonNullable<BgmTrack['category']>; label: string }[
 ];
 
 export const BgmPlayerWidget: React.FC = () => {
-  const { tab, battle, currentSave, bgmRequest, clearBgmRequest, showToast, setBgmPlayerEnabled } = useAppStore(
+  const { tab, battle, currentSave, spriteStyle, bgmRequest, clearBgmRequest, showToast, setBgmPlayerEnabled } = useAppStore(
     useShallow(s => ({
       tab: s.tab,
       battle: s.battle,
       currentSave: s.currentSave,
+      spriteStyle: s.config.spriteStyle,
       bgmRequest: s.bgmRequest,
       clearBgmRequest: s.clearBgmRequest,
       showToast: s.showToast,
@@ -803,8 +805,8 @@ export const BgmPlayerWidget: React.FC = () => {
             <div className="bgm-panel card">
             <div className="bgm-panel-head">
               <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Radio size={15} color="var(--accent)" />
-                <strong>洛托姆 OST 音乐盒</strong>
+                <PokemonSprite speciesId="meloetta" num={648} pixel={spriteStyle === 'pixel'} size={24} />
+                <strong>美洛耶塔 OST 音乐盒</strong>
                 {loading && <Loader2 size={13} className="spin" />}
               </div>
               <div className="bgm-panel-toggles">
@@ -1147,8 +1149,8 @@ export const BgmPlayerWidget: React.FC = () => {
             className={`bgm-fab ${playing ? 'is-playing' : ''}`}
             title={
               currentTrack
-                ? `洛托姆 OST：${currentTrack.title}（可拖动挪位 · 点击展开）`
-                : '洛托姆 OST 音乐盒（可拖动挪位 · 点击展开）'
+                ? `美洛耶塔 OST：${currentTrack.title}（可拖动挪位 · 点击展开）`
+                : '美洛耶塔 OST 音乐盒（可拖动挪位 · 点击展开）'
             }
             onPointerDown={handleDockPointerDown}
             onPointerMove={handleDockPointerMove}
@@ -1193,7 +1195,7 @@ export const BgmPlayerWidget: React.FC = () => {
             <button
               type="button"
               className="bgm-mini-info"
-              title="点击展开/收起洛托姆 OST 音乐盒（切换地区原声 / 锁定纯宝可梦 / 调音量）"
+              title="点击展开/收起美洛耶塔 OST 音乐盒（切换地区原声 / 锁定纯宝可梦 / 调音量）"
               onClick={() => setExpanded(v => !v)}
             >
               <Music size={12} style={{ flexShrink: 0, color: 'var(--accent)' }} />
@@ -1204,7 +1206,7 @@ export const BgmPlayerWidget: React.FC = () => {
                     ? `点此播放: ${currentTrack?.title || currentQuery}`
                     : currentTrack
                       ? `${sceneLabel ? `[${sceneLabel.replace(/^[^·]+·\s*/, '')}] ` : ''}${currentTrack.title}`
-                      : '洛托姆 OST 音乐盒'}
+                      : '美洛耶塔 OST 音乐盒'}
               </span>
               {expanded ? <ChevronDown size={13} /> : <ChevronUp size={13} />}
             </button>

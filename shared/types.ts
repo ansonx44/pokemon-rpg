@@ -453,9 +453,10 @@ export interface StoryPresetPack {
 export type TmRuleMode = 'dual_track' | 'infinite' | 'consumable';
 
 export interface SpriteFramingOverride {
-  zoom: number;    // 0.5..2.5 (1.0 = auto-trimmed default)
-  offsetX: number; // -40..40 (% of viewport)
-  offsetY: number; // -40..40 (% of viewport)
+  v?: 2;           // v2 = focal-locked image-space pan (`scale(S) translate(panX%, panY%)`)
+  zoom: number;    // 0.5..3.5 (1.0 = auto-trimmed default)
+  offsetX: number; // -65..65 (% of source image)
+  offsetY: number; // -65..65 (% of source image)
 }
 
 export interface HudLayoutPrefs {
@@ -470,6 +471,13 @@ export interface PresetUserOverride {
   features?: Partial<PresetFeatures>;
   blockEnabled?: Record<string, boolean>;
   blockContentOverrides?: Record<string, string>;
+  blockMetaOverrides?: Record<
+    string,
+    Partial<Pick<PresetPromptBlock, 'name' | 'role' | 'placement' | 'category' | 'description'>>
+  >;
+  customBlocks?: PresetPromptBlock[];
+  blockOrder?: string[];
+  deletedBlockIds?: string[];
   updatedAt?: string;
 }
 
@@ -1664,16 +1672,79 @@ export interface PhoneChatThread {
   syncToStory?: boolean; // When true, recent chat summary injected into next story prompt!
 }
 
+export type PokeMartTownBiome =
+  | 'urban'
+  | 'port'
+  | 'cave'
+  | 'forest'
+  | 'snow'
+  | 'volcano'
+  | 'desert'
+  | 'ancient'
+  | 'standard';
+
+export type PokeMartStockTag = '常备' | '本区随机' | '地区特产' | '地区技能机' | '跨区稀有';
+
+export interface PokeMartBranchInfo {
+  regionCode: string;
+  regionName: string;
+  townCode: string;
+  townNumber: number;
+  townName: string;
+  rawLocation: string;
+  biome: PokeMartTownBiome;
+  biomeLabel: string;
+  isMetropolis: boolean;
+  isDynamicWildCode: boolean;
+}
+
 export interface DevonShopItem {
   id: string;
   nameCn: string;
-  category: 'ball' | 'medicine' | 'status' | 'stone' | 'held' | 'berry' | 'tm';
+  category: 'ball' | 'medicine' | 'status' | 'specialty' | 'stone' | 'held' | 'berry' | 'tm';
   price: number;
   sellPrice: number;
   descCn: string;
   bagKey: string;
   iconItemId?: string;
   moveType?: string;
+  /** Minimum trainer commandLevel required to unlock this item in Poké Mart (default 15 = starter) */
+  minCommandLevel?: number;
+  /** Regional specialty restriction (e.g. ['城都'], ['神奥'], ['洗翠']); omit for all regions */
+  regions?: string[];
+  /** Shelf rotation mode: staple = always stocked, rotate = rotates per townCode, regional = regional pool rotated per townCode */
+  stockMode?: 'staple' | 'rotate' | 'regional';
+  /** Preferred town biomes where this item gets priority stocking */
+  biomes?: PokeMartTownBiome[];
+  /** Town names that guarantee stocking this item (e.g. 桧皮镇 for Apricorn Balls, 祝庆市 for Pokétch apps) */
+  featuredTowns?: string[];
+  /** Higher weight / guaranteed shelf presence in metropolis department stores */
+  metropolisBoost?: boolean;
+}
+
+export interface ResolvedPokeMartItem {
+  item: DevonShopItem;
+  unlocked: boolean;
+  inRegion: boolean;
+  inTownStock: boolean;
+  levelMet: boolean;
+  stockTag: PokeMartStockTag;
+  isCrossRegionRare?: boolean;
+  originRegionLabel?: string;
+  lockReason?: string;
+}
+
+export interface PokeMartInventorySnapshot {
+  branch: PokeMartBranchInfo;
+  commandLevel: number;
+  cheatMode: boolean;
+  rollSeed: number;
+  dateKey: string;
+  rareCrossRegionCount: number;
+  items: ResolvedPokeMartItem[];
+  inStockCount: number;
+  unlockedCount: number;
+  totalCatalogCount: number;
 }
 
 export interface NurseryEgg {
@@ -1745,6 +1816,8 @@ export interface SavePhoneData {
   pastureEntries: PastureEntry[];
   pastureLogs: PastureLogEntry[];
   recentShopNotes?: string[]; // Recent Devon deliveries synced optionally to story
+  shopRollSeed?: number; // Random seed used with (regionCode + townCode + date) to roll Poké Mart catalog
+  shopLastFreeRefreshKey?: string; // `${townCode}|${dateKey}` tracking daily free catalog reroll
   unlockedModules?: string[]; // Generational portable device expansion modules imported into Rotom Phone
   unlockedTmRecipes?: string[]; // Single-use TR move names unlocked for permanent Devon Shop reprint
   dowsingVisitedLocations?: string[]; // Locations already scanned by Poketch Dowsing App
@@ -1909,6 +1982,7 @@ export interface SyncUiPrefs {
   spriteStyle: PokemonSpriteStyle;
   spriteScale?: number;
   spriteFramingOverrides?: Record<string, SpriteFramingOverride>;
+  npcAvatarFramingOverrides?: Record<string, SpriteFramingOverride>;
   hudLayoutPrefs?: HudLayoutPrefs;
   tmRuleMode?: TmRuleMode;
   presetUserOverrides?: Record<string, PresetUserOverride>;

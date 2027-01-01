@@ -74,6 +74,18 @@ const CORE_CN_TO_SLUG: Record<string, string> = {
   '劲爽汽水': 'sodapop',
   '果汁牛奶': 'lemonade',
   '哞哞鲜奶': 'moomoomilk',
+  '愤怒馒头': 'ragecandybar',
+  '釜炎仙贝': 'lavacookie',
+  '森之羊羹': 'oldgateau',
+  '飞云冰淇淋': 'casteliacone',
+  '密阿雷格雷派饼': 'lumiosegalette',
+  '大马拉萨达': 'bigmalasada',
+  '伽勒尔咖喱罐头': 'currytin',
+  '甜甜苹果': 'sweetapple',
+  '酸酸苹果': 'tartapple',
+  '帕底亚野餐三明治': 'paldeasandwich',
+  '祝庆糯米团子': 'jubilifemuffin',
+  '洗翠糯米团子': 'jubilifemuffin',
   '圣灰': 'sacredash',
   '神奇糖果': 'rarecandy',
   '离洞绳': 'escaperope',
@@ -91,12 +103,18 @@ const CORE_CN_TO_SLUG: Record<string, string> = {
   '讲究眼镜': 'choicespecs',
   '讲究围巾': 'choicescarf',
   '突击背心': 'assaultvest',
-  '厚底靴': 'heavydutyboots',
+  '厚底靴': 'heavyboots',
   '凸凸头盔': 'rockyhelmet',
   '进化奇石': 'eviolite',
   '安抚之铃': 'soothebell',
   '学习装置': 'expshare',
   '模仿香草': 'mirrorherb',
+  '木炭': 'charcoal',
+  '神秘水滴': 'mysticwater',
+  '奇迹种子': 'miracleseed',
+  '磁铁': 'magnet',
+  '不融冰': 'nevermeltice',
+  '柔软沙子': 'softsand',
   '火之石': 'firestone',
   '水之石': 'waterstone',
   '雷之石': 'thunderstone',
@@ -291,6 +309,37 @@ const CUSTOM_LOCAL_ITEM_ICONS: Record<string, string> = {
       <path d="M8 18 L14 21 M19 23 L24 20" stroke="#8c5335" stroke-width="1.3" stroke-linecap="round"/>
     </svg>
   `),
+  currytin: encodeSvgDataUri(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+      <rect x="6" y="7" width="20" height="20" rx="4" fill="#d97706" stroke="#78350f" stroke-width="1.7"/>
+      <ellipse cx="16" cy="7.5" rx="10" ry="2.8" fill="#fbbf24" stroke="#78350f" stroke-width="1.4"/>
+      <rect x="7" y="13" width="18" height="9" fill="#fef3c7" stroke="#b45309" stroke-width="1"/>
+      <circle cx="13" cy="17.5" r="2.4" fill="#b45309"/>
+      <circle cx="18.5" cy="16.8" r="1.8" fill="#dc2626"/>
+      <circle cx="20.5" cy="19.2" r="1.4" fill="#16a34a"/>
+    </svg>
+  `),
+  paldeasandwich: encodeSvgDataUri(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+      <line x1="16" y1="3" x2="16" y2="12" stroke="#92400e" stroke-width="1.6" stroke-linecap="round"/>
+      <polygon points="16,3 22,5.5 16,8" fill="#ef4444"/>
+      <path d="M5 14 Q16 7 27 14 L25 18 Q16 14 7 18 Z" fill="#f59e0b" stroke="#78350f" stroke-width="1.4"/>
+      <path d="M6 17.5 Q11 15 16 18 Q21 15 26 17.5" fill="none" stroke="#22c55e" stroke-width="2.6" stroke-linecap="round"/>
+      <rect x="7" y="19" width="18" height="3" rx="1.2" fill="#ef4444"/>
+      <path d="M5 22 L27 22 L25 26.5 Q16 28 7 26.5 Z" fill="#fcd34d" stroke="#78350f" stroke-width="1.4"/>
+    </svg>
+  `),
+  jubilifemuffin: encodeSvgDataUri(`
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+      <line x1="6" y1="26" x2="26" y2="6" stroke="#92400e" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="11" cy="21" r="4.5" fill="#86efac" stroke="#166534" stroke-width="1.4"/>
+      <circle cx="16" cy="16" r="4.6" fill="#fef3c7" stroke="#92400e" stroke-width="1.4"/>
+      <circle cx="21" cy="11" r="4.5" fill="#fda4af" stroke="#9f1239" stroke-width="1.4"/>
+      <circle cx="10" cy="19.6" r="1" fill="#ffffff" opacity="0.7"/>
+      <circle cx="15" cy="14.6" r="1" fill="#ffffff" opacity="0.7"/>
+      <circle cx="20" cy="9.6" r="1" fill="#ffffff" opacity="0.7"/>
+    </svg>
+  `),
 };
 
 const CORE_KEBAB_OVERRIDES: Record<string, string> = {
@@ -310,6 +359,14 @@ const CORE_KEBAB_OVERRIDES: Record<string, string> = {
   premierball: 'premier-ball',
   cherishball: 'cherish-ball',
   safariball: 'safari-ball',
+  sportball: 'sport-ball',
+  friendball: 'friend-ball',
+  levelball: 'level-ball',
+  lureball: 'lure-ball',
+  moonball: 'moon-ball',
+  heavyball: 'heavy-ball',
+  loveball: 'love-ball',
+  fastball: 'fast-ball',
   beastball: 'beast-ball',
   dreamball: 'dream-ball',
   superpotion: 'super-potion',
@@ -317,19 +374,65 @@ const CORE_KEBAB_OVERRIDES: Record<string, string> = {
   maxpotion: 'max-potion',
   fullrestore: 'full-restore',
   fullheal: 'full-heal',
+  paralyzeheal: 'paralyze-heal',
+  burnheal: 'burn-heal',
+  iceheal: 'ice-heal',
   maxrevive: 'max-revive',
+  freshwater: 'fresh-water',
+  sodapop: 'soda-pop',
+  moomoomilk: 'moomoo-milk',
+  ragecandybar: 'rage-candy-bar',
+  lavacookie: 'lava-cookie',
+  oldgateau: 'old-gateau',
+  casteliacone: 'casteliacone',
+  lumiosegalette: 'lumiose-galette',
+  bigmalasada: 'big-malasada',
+  sweetapple: 'sweet-apple',
+  tartapple: 'tart-apple',
   oranberry: 'oran-berry',
   sitrusberry: 'sitrus-berry',
   lumberry: 'lum-berry',
   leppaberry: 'leppa-berry',
+  pomegberry: 'pomeg-berry',
+  kelpsyberry: 'kelpsy-berry',
+  qualotberry: 'qualot-berry',
+  hondewberry: 'hondew-berry',
+  grepaberry: 'grepa-berry',
+  tamatoberry: 'tamato-berry',
   lifeorb: 'life-orb',
   focussash: 'focus-sash',
   choiceband: 'choice-band',
   choicespecs: 'choice-specs',
   choicescarf: 'choice-scarf',
   assaultvest: 'assault-vest',
+  heavyboots: 'heavy-duty-boots',
   heavydutyboots: 'heavy-duty-boots',
   rockyhelmet: 'rocky-helmet',
+  mysticwater: 'mystic-water',
+  miracleseed: 'miracle-seed',
+  nevermeltice: 'never-melt-ice',
+  softsand: 'soft-sand',
+  expshare: 'exp-share',
+  machobrace: 'macho-brace',
+  hpup: 'hp-up',
+  powerweight: 'power-weight',
+  powerbracer: 'power-bracer',
+  powerbelt: 'power-belt',
+  powerlens: 'power-lens',
+  powerband: 'power-band',
+  poweranklet: 'power-anklet',
+  abilitycapsule: 'ability-capsule',
+  abilitypatch: 'ability-patch',
+  bottlecap: 'bottle-cap',
+  goldbottlecap: 'gold-bottle-cap',
+  adamantmint: 'adamant-mint',
+  jollymint: 'jolly-mint',
+  modestmint: 'modest-mint',
+  timidmint: 'timid-mint',
+  boldmint: 'bold-mint',
+  impishmint: 'impish-mint',
+  calmmint: 'calm-mint',
+  carefulmint: 'careful-mint',
   rarecandy: 'rare-candy',
   linkingcord: 'linking-cord',
   luckyegg: 'lucky-egg',
@@ -422,6 +525,15 @@ export function getItemCategoryCn(nameCn: string, itemId?: string): string {
       id === 'sodapop' ||
       id === 'lemonade' ||
       id === 'moomoomilk' ||
+      id === 'ragecandybar' ||
+      id === 'lavacookie' ||
+      id === 'oldgateau' ||
+      id === 'casteliacone' ||
+      id === 'lumiosegalette' ||
+      id === 'bigmalasada' ||
+      id === 'currytin' ||
+      id === 'paldeasandwich' ||
+      id === 'jubilifemuffin' ||
       id === 'rarecandy'
     ) {
       return '回复';
@@ -485,8 +597,119 @@ const PHONE_MODULE_ICONS: Record<string, string> = {
   raidenergybeacon: buildPhoneModuleSvgDataUri('#d946ef', 'MAX'),
 };
 
-function buildItemCandidateUrls(itemId?: string, nameCn?: string, meta?: ItemMetaData | null): string[] {
-  const n = (nameCn || '').trim();
+const SYNC_MOVE_TYPE_BY_CN: Record<string, string> = {
+  十万伏特: 'electric',
+  打雷: 'electric',
+  伏特替换: 'electric',
+  电磁波: 'electric',
+  冰冻光束: 'ice',
+  暴风雪: 'ice',
+  冰冻之风: 'ice',
+  喷射火焰: 'fire',
+  大字爆炎: 'fire',
+  过热: 'fire',
+  鬼火: 'fire',
+  地震: 'ground',
+  大地之力: 'ground',
+  守住: 'normal',
+  剑舞: 'normal',
+  替身: 'normal',
+  破坏光线: 'normal',
+  终极冲击: 'normal',
+  报恩: 'normal',
+  神速: 'normal',
+  急速折返: 'bug',
+  虫鸣: 'bug',
+  十字剪: 'bug',
+  隐形岩: 'rock',
+  岩崩: 'rock',
+  尖石攻击: 'rock',
+  冲浪: 'water',
+  水炮: 'water',
+  攀瀑: 'water',
+  热水: 'water',
+  水流裂破: 'water',
+  精神强念: 'psychic',
+  精神冲击: 'psychic',
+  冥想: 'psychic',
+  戏法空间: 'psychic',
+  暗影球: 'ghost',
+  暗影爪: 'ghost',
+  能量球: 'grass',
+  终极吸取: 'grass',
+  日光束: 'grass',
+  飞叶风暴: 'grass',
+  污泥炸弹: 'poison',
+  毒击: 'poison',
+  剧毒: 'poison',
+  龙爪: 'dragon',
+  逆鳞: 'dragon',
+  流星群: 'dragon',
+  龙之舞: 'dragon',
+  恶之波动: 'dark',
+  拍落: 'dark',
+  咬碎: 'dark',
+  挑衅: 'dark',
+  诡计: 'dark',
+  近身战: 'fighting',
+  波导弹: 'fighting',
+  劈瓦: 'fighting',
+  真气弹: 'fighting',
+  加农光炮: 'steel',
+  铁头: 'steel',
+  铁尾: 'steel',
+  月亮之力: 'fairy',
+  魔法闪耀: 'fairy',
+  嬉闹: 'fairy',
+  空气斩: 'flying',
+  空气之刃: 'flying',
+  暴风: 'flying',
+  勇鸟猛攻: 'flying',
+  燕返: 'flying',
+  顺风: 'flying',
+  点到为止: 'normal',
+  泰山压顶: 'normal',
+  梦话: 'normal',
+  太晶爆发: 'normal',
+  岩石封锁: 'rock',
+  沙暴: 'rock',
+  电击波: 'electric',
+  电球: 'electric',
+  雷电拳: 'electric',
+  睡觉: 'psychic',
+  光墙: 'psychic',
+  反射壁: 'psychic',
+  挖洞: 'ground',
+  撒菱: 'ground',
+  求雨: 'water',
+  泼冷水: 'water',
+  水流喷射: 'water',
+  大晴天: 'fire',
+  磷火: 'fire',
+  蓄能焰袭: 'fire',
+  火焰拳: 'fire',
+  闪焰冲锋: 'fire',
+  下盘踢: 'fighting',
+  扑击: 'fighting',
+  健美: 'fighting',
+  虫之抵抗: 'bug',
+  汲取: 'bug',
+  虫扑: 'bug',
+  吸取之吻: 'fairy',
+  广域破坏: 'dragon',
+  铁壁: 'steel',
+  起草: 'grass',
+  雪景: 'ice',
+  冰冻拳: 'ice',
+};
+
+function buildItemCandidateUrls(
+  itemId?: string,
+  nameCn?: string,
+  meta?: ItemMetaData | null,
+  explicitMoveType?: string,
+): string[] {
+  const n = (nameCn || itemId || '').trim();
   const urls: string[] = [];
 
   // 1. Key / Mechanic Devices exact UI sprites
@@ -511,11 +734,15 @@ function buildItemCandidateUrls(itemId?: string, nameCn?: string, meta?: ItemMet
     return urls;
   }
 
-  // 2. TM / TR Discs colored by Move Type (e.g. 技能机·铁尾 / 永久技能机·冲浪 -> tm-water.png)
-  const tmMatch = n.match(/(?:永久技能机|技能机|招式学习器|招式记录碟?|TM|TR)\s*[·・:：\-_\s]+(.+)$/i);
-  if (tmMatch || /^tm\d+/i.test(itemId || '')) {
+  // 2. TM / TR Discs colored by Move Type (e.g. 技能机·铁尾 / 永久技能机·冲浪 / tm_thunderbolt -> tm-electric.png)
+  const tmMatch = n.match(/(?:永久技能机|技能机|秘传学习器|招式学习器|招式记录碟?|TM|TR)\s*[·・:：\-_\s]+(.+)$/i);
+  if (tmMatch || /^tm[_0-9]/i.test(itemId || '') || Boolean(explicitMoveType)) {
     const moveName = tmMatch ? tmMatch[1].trim() : '';
-    const moveType = (moveName && meta?.moveTypeByCn?.[moveName]) || 'normal';
+    const moveType = (
+      explicitMoveType ||
+      (moveName && (meta?.moveTypeByCn?.[moveName] || SYNC_MOVE_TYPE_BY_CN[moveName])) ||
+      'normal'
+    ).toLowerCase();
     urls.push(
       `${CDN_BASE}item-sprites/tm-${moveType}.png`,
       `${RAW_BASE}item-sprites/tm-${moveType}.png`,
@@ -569,11 +796,12 @@ function buildItemCandidateUrls(itemId?: string, nameCn?: string, meta?: ItemMet
 interface ItemIconProps {
   itemId?: string;
   nameCn?: string;
+  moveType?: string;
   size?: number;
   className?: string;
 }
 
-export const ItemIcon: React.FC<ItemIconProps> = ({ itemId, nameCn, size = 24, className }) => {
+export const ItemIcon: React.FC<ItemIconProps> = ({ itemId, nameCn, moveType, size = 24, className }) => {
   const [meta, setMeta] = useState<ItemMetaData | null>(cachedMeta);
   const [idx, setIdx] = useState(0);
 
@@ -589,11 +817,11 @@ export const ItemIcon: React.FC<ItemIconProps> = ({ itemId, nameCn, size = 24, c
     }
   }, []);
 
-  const candidates = buildItemCandidateUrls(itemId, nameCn, meta);
+  const candidates = buildItemCandidateUrls(itemId, nameCn, meta, moveType);
 
   useEffect(() => {
     setIdx(0);
-  }, [itemId, nameCn, meta]);
+  }, [itemId, nameCn, moveType, meta]);
 
   const src = candidates[idx];
 

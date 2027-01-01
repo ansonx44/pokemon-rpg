@@ -342,11 +342,11 @@ try {
     }
   }
 
-  # 3. Refresh static seed files in portable ./data (pokedex/world/presets ONLY; never overwrite config.json/saves/home)
+  # 3. Refresh static seed files in portable ./data (pokedex/world ONLY; never overwrite config.json/saves/home/presets)
   $portableData = [System.IO.Path]::Combine($installDir, 'data')
   $bundledData = [System.IO.Path]::Combine($installDir, 'resources', 'data')
   if ([System.IO.Directory]::Exists($portableData) -and [System.IO.Directory]::Exists($bundledData)) {
-    foreach ($sub in @('pokedex', 'world', 'presets')) {
+    foreach ($sub in @('pokedex', 'world')) {
       $s = [System.IO.Path]::Combine($bundledData, $sub)
       $d = [System.IO.Path]::Combine($portableData, $sub)
       if ([System.IO.Directory]::Exists($s)) {

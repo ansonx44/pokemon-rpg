@@ -214,7 +214,7 @@ export const StoryIllustrationCard: React.FC<StoryIllustrationCardProps> = ({
                       whiteSpace: 'pre-wrap',
                     }}
                   >
-                    <strong>💭 场景导演思路 (Tag_think)：</strong>
+                    <strong>💭 索罗亚克导演思路 (Tag_think)：</strong>
                     {item.tagThink}
                   </div>
                 )}
@@ -314,7 +314,7 @@ export const StoryIllustrationCard: React.FC<StoryIllustrationCardProps> = ({
             />
             {lightboxItem.tagThink && (
               <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', whiteSpace: 'pre-wrap' }}>
-                <strong>💭 场景导演思路：</strong>
+                <strong>💭 索罗亚克导演思路：</strong>
                 {lightboxItem.tagThink}
               </div>
             )}

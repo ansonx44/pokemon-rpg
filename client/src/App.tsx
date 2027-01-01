@@ -42,7 +42,7 @@ const NAV_ITEMS: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
   { id: 'story', label: '剧情', icon: <BookOpen size={15} /> },
   { id: 'battle', label: '战斗', icon: <Swords size={15} /> },
   { id: 'pokedex', label: '图鉴', icon: <Database size={15} /> },
-  { id: 'worldbook', label: '世界书', icon: <BookMarked size={15} /> },
+  { id: 'worldbook', label: '由克希', icon: <BookMarked size={15} /> },
   { id: 'ui', label: 'UI外观', icon: <Palette size={15} /> },
   { id: 'settings', label: 'AI与预设', icon: <Settings size={15} /> },
 ];
@@ -457,7 +457,7 @@ export const App: React.FC = () => {
                 className={`btn ${tab === 'worldbook' ? 'btn-primary' : ''}`}
                 onClick={() => { setMobileMoreOpen(false); setTab('worldbook'); }}
               >
-                <BookMarked size={15} /> 世界书
+                <BookMarked size={15} /> 由克希 · 世界书
               </button>
               <button
                 type="button"

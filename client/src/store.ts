@@ -16,7 +16,7 @@ import { acquireBackgroundKeepAlive, releaseBackgroundKeepAlive } from './utils/
 import { sfx } from './utils/sfx';
 
 export type ActiveTab = 'opening' | 'story' | 'battle' | 'pokedex' | 'world' | 'worldbook' | 'ui' | 'settings';
-export type SettingsSubTab = 'ai' | 'illustration' | 'presets' | 'saves' | 'personas' | 'mobile';
+export type SettingsSubTab = 'ai' | 'illustration' | 'presets' | 'diy' | 'saves' | 'personas' | 'mobile';
 
 export interface StoryGenState {
   streaming: boolean;

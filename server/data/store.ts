@@ -134,6 +134,7 @@ export interface AppConfig {
   spriteStyle: PokemonSpriteStyle;
   spriteScale: number;
   spriteFramingOverrides?: Record<string, SpriteFramingOverride>;
+  npcAvatarFramingOverrides?: Record<string, SpriteFramingOverride>;
   hudLayoutPrefs?: HudLayoutPrefs;
   tmRuleMode?: TmRuleMode;
   presetUserOverrides?: Record<string, PresetUserOverride>;
@@ -464,20 +465,75 @@ class DataStore {
       spriteStyle: raw.spriteStyle,
     });
     const rawIll: Partial<StoryIllustrationConfig> = raw.illustration || {};
-    const mergedStyles =
+    const cleanIllustrationBrandingText = (s: string | undefined) =>
+      String(s || '')
+        .replace(/st-chatu8|chatu8/gi, '图图犬分镜工坊')
+        .replace(/kunlun_toocall_nai/gi, '图图犬·全量词库版')
+        .replace(/toocall_nai/gi, '图图犬·变量分镜版')
+        .replace(/kunlun|昆仑/gi, 'smeargle')
+        .replace(/阿撒托斯|azathoth/gi, '图图犬视觉内核')
+        .replace(/🔒\s*\[本机自用\]\s*酒馆\s*/g, '🎨 ')
+        .replace(/从本机酒馆[^，。]*导入/g, '本地自定义导入');
+
+    const mergedStyles = (
       Array.isArray(rawIll.styles) && rawIll.styles.length > 0
         ? rawIll.styles
-        : BUILTIN_NAI_STYLE_PRESETS.map(s => ({ ...s }));
-    const mergedContextPresets =
-      Array.isArray(rawIll.contextPresets) && rawIll.contextPresets.length > 0
-        ? rawIll.contextPresets.map(p =>
-            p.id === 'chatu8_light_json'
-              ? { ...BUILTIN_SCENE_DIRECTOR_PRESETS[1] }
-              : p.id === 'pokemon_director_standard' && p.isBuiltin
-                ? { ...BUILTIN_SCENE_DIRECTOR_PRESETS[0] }
-                : p,
-          )
-        : BUILTIN_SCENE_DIRECTOR_PRESETS.map(p => ({ ...p, entries: p.entries.map(e => ({ ...e })) }));
+        : BUILTIN_NAI_STYLE_PRESETS.map(s => ({ ...s }))
+    ).map(s => ({
+      ...s,
+      name: cleanIllustrationBrandingText(s.name),
+      description: cleanIllustrationBrandingText(s.description),
+    }));
+    const builtinPresetMap = new Map(
+      BUILTIN_SCENE_DIRECTOR_PRESETS.map(p => [
+        p.id,
+        { ...p, entries: p.entries.map(e => ({ ...e })) },
+      ]),
+    );
+    const sanitizeScenePresetBranding = (
+      p: (typeof BUILTIN_SCENE_DIRECTOR_PRESETS)[number],
+    ): (typeof BUILTIN_SCENE_DIRECTOR_PRESETS)[number] => {
+      const nextId =
+        p.id === 'local_private_kunlun_toocall_nai'
+          ? 'smeargle_full_library_custom'
+          : p.id === 'local_private_toocall_nai'
+            ? 'smeargle_var_custom'
+            : cleanIllustrationBrandingText(p.id);
+      return {
+        ...p,
+        id: nextId,
+        name: cleanIllustrationBrandingText(p.name),
+        description: cleanIllustrationBrandingText(p.description),
+        entries: Array.isArray(p.entries)
+          ? p.entries.map(e => ({
+              ...e,
+              id: cleanIllustrationBrandingText(e.id),
+              name: cleanIllustrationBrandingText(e.name),
+              content: cleanIllustrationBrandingText(e.content),
+            }))
+          : [],
+      };
+    };
+    const mergedContextPresets = (() => {
+      if (!Array.isArray(rawIll.contextPresets) || rawIll.contextPresets.length === 0) {
+        return Array.from(builtinPresetMap.values());
+      }
+      const existing = rawIll.contextPresets.map(p => {
+        if (p.id === 'chatu8_light_json') {
+          return builtinPresetMap.get('scene_light_json') || p;
+        }
+        if (p.id === 'starlight_director_pro') {
+          return builtinPresetMap.get('smeargle_v1') || p;
+        }
+        if (p.isBuiltin && builtinPresetMap.has(p.id)) {
+          return builtinPresetMap.get(p.id)!;
+        }
+        return sanitizeScenePresetBranding(p);
+      });
+      const existingIds = new Set(existing.map(p => p.id));
+      const missingBuiltins = Array.from(builtinPresetMap.values()).filter(p => !existingIds.has(p.id));
+      return [...missingBuiltins, ...existing];
+    })();
     const mergedToolCallConfig = {
       ...DEFAULT_SCENE_TOOL_CHANNEL_CONFIG,
       ...(rawIll.toolCallConfig || {}),
@@ -489,16 +545,34 @@ class DataStore {
     const mergedTailMessagesConfig = {
       ...DEFAULT_SCENE_TAIL_MESSAGES_CONFIG,
       ...(rawIll.tailMessagesConfig || {}),
-      messages:
+      messages: (
         Array.isArray(rawIll.tailMessagesConfig?.messages) && rawIll.tailMessagesConfig.messages.length > 0
           ? rawIll.tailMessagesConfig.messages
-          : DEFAULT_SCENE_TAIL_MESSAGES_CONFIG.messages.map(m => ({ ...m })),
+          : DEFAULT_SCENE_TAIL_MESSAGES_CONFIG.messages.map(m => ({ ...m }))
+      ).map(m => ({
+        ...m,
+        content: cleanIllustrationBrandingText(m.content),
+      })),
     };
     const normalizedContextId =
-      rawIll.activeContextPresetId === 'chatu8_light_json' ? 'scene_light_json' : rawIll.activeContextPresetId;
+      rawIll.activeContextPresetId === 'chatu8_light_json'
+        ? 'scene_light_json'
+        : rawIll.activeContextPresetId === 'starlight_director_pro'
+          ? 'smeargle_v1'
+          : rawIll.activeContextPresetId === 'local_private_kunlun_toocall_nai'
+            ? 'smeargle_full_library_custom'
+            : rawIll.activeContextPresetId === 'local_private_toocall_nai'
+              ? 'smeargle_var_custom'
+              : rawIll.activeContextPresetId;
     const illustration: StoryIllustrationConfig = {
       ...DEFAULT_ILLUSTRATION_CONFIG,
       ...rawIll,
+      mainLlmInstruction: rawIll.mainLlmInstruction
+        ? cleanIllustrationBrandingText(rawIll.mainLlmInstruction)
+        : DEFAULT_ILLUSTRATION_CONFIG.mainLlmInstruction,
+      promptSystemInstruction: rawIll.promptSystemInstruction
+        ? cleanIllustrationBrandingText(rawIll.promptSystemInstruction)
+        : DEFAULT_ILLUSTRATION_CONFIG.promptSystemInstruction,
       toolCallConfig: mergedToolCallConfig,
       tailMessagesConfig: mergedTailMessagesConfig,
       styles: mergedStyles,
@@ -520,6 +594,10 @@ class DataStore {
       spriteFramingOverrides:
         raw.spriteFramingOverrides && typeof raw.spriteFramingOverrides === 'object'
           ? raw.spriteFramingOverrides
+          : {},
+      npcAvatarFramingOverrides:
+        raw.npcAvatarFramingOverrides && typeof raw.npcAvatarFramingOverrides === 'object'
+          ? raw.npcAvatarFramingOverrides
           : {},
       hudLayoutPrefs:
         raw.hudLayoutPrefs && typeof raw.hudLayoutPrefs === 'object'
@@ -662,6 +740,10 @@ class DataStore {
         next.spriteFramingOverrides !== undefined
           ? next.spriteFramingOverrides
           : cur.spriteFramingOverrides || {},
+      npcAvatarFramingOverrides:
+        next.npcAvatarFramingOverrides !== undefined
+          ? next.npcAvatarFramingOverrides
+          : cur.npcAvatarFramingOverrides || {},
       hudLayoutPrefs: next.hudLayoutPrefs
         ? { ...(cur.hudLayoutPrefs || {}), ...next.hudLayoutPrefs }
         : cur.hudLayoutPrefs || {},

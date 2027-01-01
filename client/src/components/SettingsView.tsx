@@ -49,7 +49,9 @@ import { api } from '../api';
 import { useAppStore } from '../store';
 import { IllustrationSettingsPanel } from './IllustrationSettingsPanel';
 import { MobileSyncPanel } from './MobileSyncPanel';
-import { compressAvatarImageFile } from '../utils/speakerAvatars';
+import { DiyWorkshopPanel } from './DiyWorkshopPanel';
+import { NpcAvatarModal } from './NpcAvatarModal';
+import { buildSpeakerRegistry, compressAvatarImageFile } from '../utils/speakerAvatars';
 import { sfx } from '../utils/sfx';
 
 const PROVIDER_META: Record<AiProviderType, { label: string; hint: string; defaultBase: string }> = {
@@ -89,6 +91,7 @@ export const SettingsView: React.FC = () => {
     deleteCustomAvatar,
     saves,
     currentSave,
+    battle,
     loadSave,
     refreshSaves,
     setCurrentSave,
@@ -157,6 +160,7 @@ export const SettingsView: React.FC = () => {
   const customNpcAvatarInputRef = useRef<HTMLInputElement>(null);
   const [customAvatarNameInput, setCustomAvatarNameInput] = useState('');
   const [customAvatarUploading, setCustomAvatarUploading] = useState(false);
+  const [npcAvatarEditorTarget, setNpcAvatarEditorTarget] = useState<string | null>(null);
 
   const loadDiagnostics = async () => {
     setDiagLoading(true);
@@ -366,7 +370,7 @@ export const SettingsView: React.FC = () => {
       role: 'system',
       placement: 'before_history',
       enabled: true,
-      content: '在此编写你想追加给 AI 导演的规则、文风或剧情偏好...',
+      content: '在此编写你想追加给索罗亚克导演的规则、文风或剧情偏好...',
     };
     persistPack({ ...editingPack, blocks: [...editingPack.blocks, newBlk] });
     setEditingBlockId(newBlk.id);
@@ -474,6 +478,9 @@ export const SettingsView: React.FC = () => {
             <button className={`btn ${subTab === 'presets' ? 'btn-primary' : ''}`} onClick={() => setSubTab('presets')}>
               <Sliders size={14} /> 预设包管理 ({presetPacks.length})
             </button>
+            <button className={`btn ${subTab === 'diy' ? 'btn-primary' : ''}`} onClick={() => setSubTab('diy')}>
+              🧩 DIY / DLC 工坊
+            </button>
             <button className={`btn ${subTab === 'saves' ? 'btn-primary' : ''}`} onClick={() => setSubTab('saves')}>
               <Save size={14} /> 本地存档
             </button>
@@ -491,6 +498,23 @@ export const SettingsView: React.FC = () => {
 
         {/* ==================== 1B. OPTIONAL STORY ILLUSTRATION (SCENE DIRECTOR + NOVELAI) ==================== */}
         {subTab === 'illustration' && <IllustrationSettingsPanel />}
+
+        {/* ==================== 1D. DIY / DLC WORKSHOP (MOVED FROM ROTOM PHONE TO SETTINGS) ==================== */}
+        {subTab === 'diy' && (
+          <DiyWorkshopPanel
+            isPixel={config.spriteStyle === 'pixel'}
+            inBattle={Boolean(battle && !battle.ended)}
+            onRegistryUpdated={() => {
+              if (currentSave) {
+                api
+                  .getSavePhone(currentSave.id)
+                  .then(pRes => setCurrentSave(pRes.save))
+                  .catch(() => {});
+              }
+            }}
+            showToast={showToast}
+          />
+        )}
 
         {/* ==================== 1. AI PROVIDERS (AUTO-SAVED PER PROVIDER + FETCH MODELS) ==================== */}
         {subTab === 'ai' && (
@@ -1414,6 +1438,32 @@ export const SettingsView: React.FC = () => {
                   </label>
                   );
                 })}
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={config.readingPrefs?.enableDialogueCards !== false}
+                    onChange={async e => {
+                      const checked = e.target.checked;
+                      await updateConfig({
+                        readingPrefs: {
+                          ...(config.readingPrefs || {
+                            enableDialogueCards: true,
+                            enableAiPolish: true,
+                            stripNumericLeaks: true,
+                            enableSceneBackdrop: true,
+                            immersiveMode: false,
+                          }),
+                          enableDialogueCards: checked,
+                        },
+                      });
+                      const nextBlocks = editingPack.blocks.map(b =>
+                        b.id === 'after_dialogue_card_format' ? { ...b, enabled: checked } : b,
+                      );
+                      setEditingPack({ ...editingPack, blocks: nextBlocks });
+                    }}
+                  />
+                  💬 启用角色头像对话框（双向绑定「固定对话格式【说话人】：“台词”」模块与阅读卡片开关）
+                </label>
               </div>
             </div>
 
@@ -2096,7 +2146,7 @@ export const SettingsView: React.FC = () => {
                 <div>
                   <strong style={{ fontSize: 13.5 }}>🖼️ 自定义 NPC / 角色头像库（全局持久化 · 双端同步）</strong>
                   <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
-                    可为任意 NPC（如乔伊小姐、竹兰、天宫心、菜种）、原创路人或宝可梦昵称上传自定义头像，自动压缩保存并在剧情对话卡片与人际通讯录中全局生效；在剧情中直接点击任意对话头像也能一键更换。
+                    可为任意 NPC（如乔伊小姐、竹兰、大吾、菜种）、原创路人或宝可梦昵称上传自定义头像，自动压缩保存并在剧情对话卡片与人际通讯录中全局生效；在剧情中直接点击任意对话头像也能一键更换。
                   </div>
                 </div>
 
@@ -2105,7 +2155,7 @@ export const SettingsView: React.FC = () => {
                     className="input"
                     value={customAvatarNameInput}
                     onChange={e => setCustomAvatarNameInput(e.target.value)}
-                    placeholder="输入 NPC / 角色 / 宝可梦名称（如：天宫心、乔伊小姐、竹兰）"
+                    placeholder="输入 NPC / 角色 / 宝可梦名称（如：乔伊小姐、竹兰、沙奈朵）"
                   />
                   <input
                     ref={customNpcAvatarInputRef}
@@ -2134,15 +2184,27 @@ export const SettingsView: React.FC = () => {
                       }
                     }}
                   />
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    style={{ padding: '7px 12px', fontSize: 12, whiteSpace: 'nowrap' }}
-                    disabled={customAvatarUploading || !customAvatarNameInput.trim()}
-                    onClick={() => customNpcAvatarInputRef.current?.click()}
-                  >
-                    <ImageIcon size={13} /> {customAvatarUploading ? '处理中...' : '选择图片上传'}
-                  </button>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '7px 10px', fontSize: 12, whiteSpace: 'nowrap' }}
+                      disabled={!customAvatarNameInput.trim()}
+                      onClick={() => setNpcAvatarEditorTarget(customAvatarNameInput.trim())}
+                      title="打开手动拖拽与缩放调框器（支持官方立绘和自定义图）"
+                    >
+                      ✂️ 拖拽调框
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ padding: '7px 12px', fontSize: 12, whiteSpace: 'nowrap' }}
+                      disabled={customAvatarUploading || !customAvatarNameInput.trim()}
+                      onClick={() => customNpcAvatarInputRef.current?.click()}
+                    >
+                      <ImageIcon size={13} /> {customAvatarUploading ? '处理中...' : '上传新图'}
+                    </button>
+                  </div>
                 </div>
 
                 {currentSave && Object.keys(currentSave.state.relationships || {}).length > 0 && (
@@ -2174,6 +2236,14 @@ export const SettingsView: React.FC = () => {
                             type="button"
                             className="btn"
                             style={{ padding: '2px 6px', fontSize: 10.5 }}
+                            onClick={() => setNpcAvatarEditorTarget(name)}
+                          >
+                            调框
+                          </button>
+                          <button
+                            type="button"
+                            className="btn"
+                            style={{ padding: '2px 6px', fontSize: 10.5 }}
                             onClick={() => {
                               setCustomAvatarNameInput(name);
                               window.setTimeout(() => customNpcAvatarInputRef.current?.click(), 10);
@@ -2200,6 +2270,20 @@ export const SettingsView: React.FC = () => {
                   <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
                     暂未上传自定义 NPC 头像；输入角色名上传或直接在剧情对话卡片点击头像即可快速设置。
                   </div>
+                )}
+                {npcAvatarEditorTarget !== null && (
+                  <NpcAvatarModal
+                    initialName={npcAvatarEditorTarget}
+                    speakerRegistry={buildSpeakerRegistry(
+                      currentSave,
+                      personas.find(p => p.id === (currentSave?.personaId || activePersonaId)) || null,
+                      [],
+                      customAvatars,
+                    )}
+                    knownNpcs={Object.keys(currentSave?.state?.relationships || {})}
+                    isPixelSprite={config.spriteStyle === 'pixel'}
+                    onClose={() => setNpcAvatarEditorTarget(null)}
+                  />
                 )}
               </div>
             </div>

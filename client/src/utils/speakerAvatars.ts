@@ -45,7 +45,7 @@ export interface SpeakerRegistry {
   /** Protagonist avatar & name for first-person self-introduction resolution */
   protagonistAvatar?: ResolvedSpeakerAvatar | null;
   protagonistName?: string;
-  /** Party nicknames & species names (for matching "我怀里这孩子叫莎莎" -> protagonist) */
+  /** Party nicknames & species names (for matching "我怀里这孩子叫皮卡丘" -> protagonist) */
   partyCallNames: string[];
 }
 
@@ -132,7 +132,7 @@ const OFFICIAL_NPC_LIST: OfficialNpcMeta[] = [
   { slug: 'shelly', title: '海洋队干部', color: '#0284c7', aliases: ['泉'] },
 
   // Sinnoh
-  { slug: 'lucas', title: '神奥训练家', color: '#2563eb', aliases: ['明辉', '小辉'] },
+  { slug: 'lucas', title: '神奥训练家', color: '#2563eb', aliases: ['明辉'] },
   { slug: 'dawn', title: '神奥协调家', color: '#ec4899', aliases: ['小光'] },
   { slug: 'barry', title: '神奥劲敌', color: '#f59e0b', aliases: ['阿驯', '纯'] },
   { slug: 'roark', title: '黑金馆主', color: '#b45309', aliases: ['瓢太', '瓢太馆主'] },
@@ -936,43 +936,62 @@ function isSpokenQuoteStrict(
   return true;
 }
 
-function findKnownSpeakerInClause(clause: string, registry: SpeakerRegistry): ResolvedSpeakerAvatar | null {
-  const trimmed = clause.trim();
+function findKnownSpeakerInClause(
+  clause: string,
+  registry: SpeakerRegistry,
+  excludedNames?: Set<string>,
+): ResolvedSpeakerAvatar | null {
+  // Always strip quoted text `“...”` / `"..."` / `「...」` / `『...』` before scanning for speaker names!
+  const trimmed = stripAllQuotedSpans(clause).trim();
   if (!trimmed) return null;
 
-  let bestPos = -1;
-  let bestName = '';
-  for (const kn of registry.knownNames) {
-    if (kn.length < 2 && kn !== 'N') continue;
-    const pos = trimmed.lastIndexOf(kn);
-    if (pos >= 0 && (pos > bestPos || (pos === bestPos && kn.length > bestName.length))) {
-      bestPos = pos;
-      bestName = kn;
-    }
-  }
-  if (bestPos >= 0 && bestName) {
-    return registry.byName.get(bestName)!;
-  }
-  return null;
+  const mentions = collectEntityMentions(trimmed, registry, 'any', excludedNames);
+  if (mentions.length === 0) return null;
+  const subjects = mentions.filter(m => !m.isObjectPosition);
+  const pool = subjects.length > 0 ? subjects : mentions;
+  // Prefer the grammatical actor closest to the speech verb / end of lead-in clause among non-object subjects
+  pool.sort((a, b) => b.pos - a.pos);
+  return pool[0].avatar;
 }
 
 /**
- * Infer an unnamed dramatic speaker from a colon-ending lead-in narration line, e.g.:
- * "...一阵软绵绵的少女惊呼声，便从店堂中央传了过来：" -> "少女"
+ * Replace all quoted spans (`“...”`, `"..."`, `「...」`, `『...』`) with spaces so automatic
+ * speaker extraction NEVER mistakenly picks a name mentioned inside quotation marks!
+ */
+export function stripAllQuotedSpans(text: string): string {
+  if (!text) return '';
+  const spans = findQuoteSpans(text);
+  if (spans.length === 0) return text;
+  let out = '';
+  let last = 0;
+  for (const sp of spans) {
+    out += text.slice(last, sp.start) + ' ';
+    last = sp.end;
+  }
+  out += text.slice(last);
+  return out;
+}
+
+/**
+ * Infer a dramatic speaker from a colon-ending lead-in narration paragraph, e.g.:
+ * "沙奈朵站在明辉身侧，轻轻抬起手臂指向前方的森林：" -> "沙奈朵"
  */
 function inferPendingSpeakerFromColonLine(
   line: string,
   registry: SpeakerRegistry,
 ): ResolvedSpeakerAvatar | null {
-  const trimmed = line.trim();
+  const trimmed = stripAllQuotedSpans(line).trim();
   if (!/[：:]\s*$/.test(trimmed)) return null;
 
-  // 1. Prefer any known NPC / Pokémon / Protagonist / DIY character in the last sentence
-  const lastSentence = trimmed.split(/[。！？]/).filter(Boolean).pop() || trimmed;
-  const known = findKnownSpeakerInClause(lastSentence, registry);
-  if (known) return known;
+  // 1. Prefer grammatical subject across the colon-ending paragraph (handles multi-sentence paragraphs where sentence 2 uses "她/它")
+  const subj = inferSubjectSpeakerFromNarration(trimmed, registry, {
+    preferKind: 'any',
+    direction: 'prev',
+  });
+  if (subj) return subj;
 
   // 2. Fallback to descriptive character role right before speech/sound clue
+  const lastSentence = trimmed.split(/[。！？]/).filter(Boolean).pop() || trimmed;
   const roleMatches = lastSentence.match(
     /(少女|女孩|女生|女子|女性|小姐|大小姐|少年|男孩|男生|青年|男子|大叔|老人|老者|老爷爷|老奶奶|店长|老板|店员|服务员|护士|警官|研究员|博士|矿工|登山男|训练家|黑衣人|声音)/g,
   );
@@ -1004,7 +1023,7 @@ function looksLikePokemonCry(speech: string): boolean {
   return hasCryPunct || clean.length <= 5;
 }
 
-/** Check if a speech quote self-identifies its speaker (e.g. "你好，天宫小姐，我叫阿航……") */
+/** Check if a speech quote self-identifies its speaker (e.g. "你好，乔伊小姐，我叫赤红……") */
 function inferSpeakerFromSpeechContent(
   speech: string,
   registry: SpeakerRegistry,
@@ -1025,7 +1044,7 @@ function inferSpeakerFromSpeechContent(
       }
     }
   }
-  // Protagonist introducing their own party Pokémon ("我怀里这孩子叫莎莎 / 初始搭档圆圆 / 我的...")
+  // Protagonist introducing their own party Pokémon ("我怀里这孩子叫皮卡丘 / 初始搭档小火龙 / 我的...")
   if (
     registry.protagonistAvatar &&
     /(?:我怀里|我肩上|右肩上|左肩上|初始搭档|我的(?:搭档|伙伴|队伍)|我这(?:只|孩子))/.test(speech) &&
@@ -1036,9 +1055,20 @@ function inferSpeakerFromSpeechContent(
   return null;
 }
 
-/** Extract addressee names at the start of a speech ("你好，天宫小姐，...") so we never misattribute to the listener */
-function extractAddresseeNames(speech: string, registry: SpeakerRegistry): Set<string> {
+/**
+ * Ignore/exclude all character names mentioned INSIDE quotation marks (`"..."` / `“...”` / `『...』`)
+ * so that an addressee or third party named inside speech (e.g. `"等一下……明辉，..."` or `"大木博士刚才提到的..."`)
+ * is NEVER misidentified as the speaker of that quote!
+ */
+function extractExcludedNamesFromSpeech(
+  speech: string,
+  registry: SpeakerRegistry,
+  selfIntroAvatar: ResolvedSpeakerAvatar | null,
+  isShortCry: boolean,
+): Set<string> {
   const out = new Set<string>();
+  if (!speech || isShortCry) return out;
+
   const head = speech.slice(0, 18);
   const greetMatch = head.match(/^(?:你好|您好|嗨|喂|早安|晚安|请问|谢谢|抱歉|对不起)[，,、\s]+([\u4e00-\u9fffA-Za-z]{2,6})/);
   if (greetMatch && greetMatch[1]) {
@@ -1046,15 +1076,27 @@ function extractAddresseeNames(speech: string, registry: SpeakerRegistry): Set<s
     out.add(greetMatch[1]);
     if (addr.length >= 2) out.add(addr);
   }
-  const directVoc = head.match(/^([\u4e00-\u9fffA-Za-z]{2,5})[，,！!、]/);
-  if (directVoc && directVoc[1]) {
-    const v = directVoc[1];
-    if (registry.byName.has(v)) out.add(v);
+
+  // Scan the ENTIRE spoken text inside quotes: any character name mentioned inside `"..."`
+  // that is NOT an explicit self-introduction (`我叫XX` / `我是XX`) is an addressee/listener/third-party, NOT the speaker!
+  for (const kn of registry.knownNames) {
+    if (kn.length < 2) continue;
+    if (!speech.includes(kn)) continue;
+    const av = registry.byName.get(kn);
+    if (selfIntroAvatar && (av?.name === selfIntroAvatar.name || kn === selfIntroAvatar.name)) {
+      continue;
+    }
+    const selfClaimRe = new RegExp(`(?:我叫|我是|本人|本小姐|本大爷|吾乃)${escapeRegExp(kn)}`);
+    if (selfClaimRe.test(speech)) continue;
+    out.add(kn);
+    if (av?.name) out.add(av.name);
   }
+
   return out;
 }
 
-const OBJECT_PREPOSITION_RE = /(?:被|冲着|朝着|对着|向着|向|对|给|跟|和|与|听见|听到|听懂了?|听了|看着|望着|盯着|瞄向|看向|问|叫|喊|拍了拍|摸了摸|抚摸|抱起|看着|面对)\s*$/;
+const OBJECT_PREPOSITION_RE =
+  /(?:被|把|将|让|令|使|冲着|朝着|对着|向着|向|对|给|跟|和|与|听见|听到|听懂了?|听了|看着|望着|盯着|瞄向|看向|问|叫|喊|拍了拍|摸了摸|抚摸|抱起|抱住|抱着|搂住|搂着|抓着|抓住|握住|握着|扣住|扶着|扶住|埋在|埋进|贴在|贴着|靠在|靠着|骑在|坐在|趴在|压在|撞在|顶在|抵在|插进|顶进|捅进|射进|灌进|涌入|打湿了?|顺着|沿着|面对)\s*$/;
 
 interface CandidateMention {
   avatar: ResolvedSpeakerAvatar;
@@ -1069,7 +1111,7 @@ function collectEntityMentions(
   kindFilter: 'pokemon' | 'human' | 'any',
   excludedNames?: Set<string>,
 ): CandidateMention[] {
-  const trimmed = clause.trim();
+  const trimmed = stripAllQuotedSpans(clause).trim();
   if (!trimmed) return [];
   const mentions: CandidateMention[] = [];
   const seenSpan = new Set<string>();
@@ -1135,10 +1177,10 @@ function inferSubjectSpeakerFromNarration(
     excludedNames?: Set<string>;
   },
 ): ResolvedSpeakerAvatar | null {
-  const raw = String(narration || '').trim();
+  const raw = stripAllQuotedSpans(String(narration || '')).trim();
   if (!raw) return null;
   // Skip pure quoted dialogue lines
-  if (/^[“「『"]/.test(raw) && /[”」』"]$/.test(raw)) return null;
+  if (/^[“「『"]/.test(String(narration || '').trim()) && /[”」』"]$/.test(String(narration || '').trim())) return null;
 
   const sentences = raw.split(/[。！？!?]+/).map(s => s.trim()).filter(Boolean);
   if (sentences.length === 0) return null;
@@ -1207,17 +1249,21 @@ export function extractDialogueSegmentsFromLine(
     return [{ kind: 'narration', text: trimmed }];
   }
 
-  // Case 1: Explicit colon-prefixed speaker line: `竹兰：“台词”` / `【瓢太】：「台词」` / `阿航："台词"`
+  // Case 1: Fixed / Explicit speaker format:
+  // `【沙奈朵】：“台词”` / `【沙奈朵｜轻轻歪头】：“台词”` / `【沙奈朵】：『心灵感应』` / `[竹兰]：「台词」` / `赤红："台词"`
   const explicitMatch = trimmed.match(
-    /^(?:\*{1,2})?(?:【([^】]{1,16})】|([^\s，。！？：:“”「」『』"]{1,14}))(?:\*{1,2})?\s*[:：]\s*([“「『"])([^”」』"]+)([”」』"])\s*(.*)$/,
+    /^(?:\*{1,2})?(?:【([^】]{1,32})】|\[([^\]]{1,32})\]|([^\s，。！？：:“”「」『』"\[\]【】]{1,14}))(?:\*{1,2})?\s*[:：]\s*([“「『"])([^”」』"]+)([”」』"])\s*(.*)$/,
   );
   if (explicitMatch) {
-    const rawName = (explicitMatch[1] || explicitMatch[2] || '').trim();
-    const quoteOpen = explicitMatch[3];
-    const speech = explicitMatch[4].trim();
-    const quoteClose = explicitMatch[5];
-    const tail = explicitMatch[6].trim();
-    if (rawName && !INVALID_SPEAKER_RE.test(rawName) && speech.length >= 2) {
+    const bracketRaw = (explicitMatch[1] || explicitMatch[2] || explicitMatch[3] || '').trim();
+    const [namePart, notePart] = bracketRaw.split(/[｜|]/).map(s => s.trim());
+    const rawName = namePart || '';
+    const inlineActionNote = notePart || undefined;
+    const quoteOpen = explicitMatch[4];
+    const speech = explicitMatch[5].trim();
+    const quoteClose = explicitMatch[6];
+    const tail = explicitMatch[7].trim();
+    if (rawName && !INVALID_SPEAKER_RE.test(rawName) && speech.length >= 1) {
       const spk = resolveSpeakerAvatar(rawName, registry);
       if (ctx) {
         ctx.pendingSpeaker = null;
@@ -1228,6 +1274,7 @@ export function extractDialogueSegmentsFromLine(
           kind: 'dialogue',
           text: `${rawName}：${quoteOpen}${speech}${quoteClose}`,
           speaker: spk,
+          actionNote: inlineActionNote,
           speech,
           quoteOpen,
           quoteClose,
@@ -1251,58 +1298,80 @@ export function extractDialogueSegmentsFromLine(
 
     let speaker: ResolvedSpeakerAvatar | null = null;
     const isShortCry = looksLikePokemonCry(q.inner);
-    const addressees = extractAddresseeNames(q.inner, registry);
+    const isTelepathyQuote = q.open === '『';
 
-    // 2a. Explicit self-identification inside speech ("你好，天宫小姐，我叫阿航……")
-    speaker = inferSpeakerFromSpeechContent(q.inner, registry);
+    // 2a. Explicit self-identification inside speech ("你好，乔伊小姐，我叫赤红……")
+    const selfIntro = inferSpeakerFromSpeechContent(q.inner, registry);
+    speaker = selfIntro;
+
+    // Strict rule: ignore/exclude ALL non-self names mentioned inside quotation marks `""`!
+    const excludedNames = extractExcludedNamesFromSpeech(q.inner, registry, selfIntro, isShortCry);
+    const isExcludedSpeaker = (cand: ResolvedSpeakerAvatar | null | undefined): boolean => {
+      if (!cand || excludedNames.size === 0) return false;
+      for (const ex of excludedNames) {
+        if (ex && (cand.name === ex || cand.name.includes(ex) || ex.includes(cand.name))) {
+          return true;
+        }
+      }
+      return false;
+    };
 
     // 2b. Check Pokémon cry (party/box Pokémon take priority over generic species!)
     if (!speaker) {
       for (const cm of registry.cryMatches) {
         if (cm.shortCryOnly && !isShortCry) continue;
-        if (cm.pattern.test(q.inner)) {
+        if (cm.pattern.test(q.inner) && !isExcludedSpeaker(cm.avatar)) {
           speaker = cm.avatar;
           break;
         }
       }
     }
 
-    // 2c. Use pending speaker introduced by the previous colon-ending paragraph!
+    // 2c. Use pending speaker introduced by the previous colon-ending paragraph (ONLY if not contradicted by `""` exclusions!)
     if (!speaker && ctx?.pendingSpeaker) {
-      speaker = ctx.pendingSpeaker;
+      const pending = ctx.pendingSpeaker;
       ctx.pendingSpeaker = null;
+      if (!isExcludedSpeaker(pending)) {
+        speaker = pending;
+      }
     }
 
-    // 2d. Anime-storyboard bidirectional context resolution (without requiring "xx说道："):
-    // - Short Pokémon cries ("可多！可多——！！", "慕呜~？") look at adjacent narration's Pokémon subject (prev then next).
-    // - Human dialogue looks at adjacent narration's human subject (prev then next), excluding addressees & listener reactions.
+    // 2d. Anime-storyboard bidirectional context resolution (humans AND Pokémon treated equally; strictly excluding names inside `""`!):
     if (!speaker && ctx) {
-      if (isShortCry) {
+      if (isShortCry || isTelepathyQuote) {
         speaker =
           inferSubjectSpeakerFromNarration(ctx.prevNarrationLine, registry, {
             preferKind: 'pokemon',
             direction: 'prev',
+            excludedNames,
           }) ||
           inferSubjectSpeakerFromNarration(ctx.nextNarrationLine, registry, {
             preferKind: 'pokemon',
             direction: 'next',
+            excludedNames,
           });
-      } else {
+      }
+      if (!speaker) {
         speaker =
           inferSubjectSpeakerFromNarration(ctx.prevNarrationLine, registry, {
-            preferKind: 'human',
+            preferKind: 'any',
             direction: 'prev',
-            excludedNames: addressees,
+            excludedNames,
           }) ||
           inferSubjectSpeakerFromNarration(ctx.nextNarrationLine, registry, {
-            preferKind: 'human',
+            preferKind: 'any',
             direction: 'next',
-            excludedNames: addressees,
+            excludedNames,
           });
       }
     }
 
-    // 2e. Standalone full-line spoken sentence with clear speech punctuation -> fallback dialogue card
+    // 2e. Continuity fallback: if surrounding beat omits subject pronoun ("她/它") and lastSpeaker is NOT excluded by `""`, keep lastSpeaker
+    if (!speaker && ctx?.lastSpeaker && ctx.lastSpeaker.name !== '角色台词' && !isExcludedSpeaker(ctx.lastSpeaker)) {
+      speaker = ctx.lastSpeaker;
+    }
+
+    // 2f. Standalone full-line spoken sentence with clear speech punctuation -> fallback dialogue card
     if (!speaker && /[，。！？!?…—~～]/.test(q.inner) && q.inner.length >= 4) {
       speaker = {
         kind: 'monogram',
@@ -1354,8 +1423,11 @@ export function extractDialogueSegmentsFromLine(
       new RegExp(`${SPEECH_VERBS}[^。！？]{0,10}[：:，,]?$`).test(beforeClauseTrim) ||
       /[：:]\s*$/.test(beforeClauseTrim);
 
+    const selfIntroInline = inferSpeakerFromSpeechContent(q.inner, registry);
+    const inlineExcluded = extractExcludedNamesFromSpeech(q.inner, registry, selfIntroInline, looksLikePokemonCry(q.inner));
+
     if (beforeClauseTrim && hasSpeechIntro) {
-      const knownLead = findKnownSpeakerInClause(beforeClauseTrim, registry);
+      const knownLead = findKnownSpeakerInClause(beforeClauseTrim, registry, inlineExcluded);
       if (knownLead) {
         speaker = knownLead;
         if (before.trim().length <= 44 && !before.trim().includes('。')) {
@@ -1382,7 +1454,7 @@ export function extractDialogueSegmentsFromLine(
       const afterFirstClause = after.trim().split(/[。！？]/)[0] || '';
       const afterHasVerb = new RegExp(SPEECH_VERBS).test(afterFirstClause);
       if (afterHasVerb) {
-        const knownAfter = findKnownSpeakerInClause(afterFirstClause, registry);
+        const knownAfter = findKnownSpeakerInClause(afterFirstClause, registry, inlineExcluded);
         if (knownAfter) {
           speaker = knownAfter;
         } else {

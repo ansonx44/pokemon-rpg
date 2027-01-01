@@ -1168,7 +1168,7 @@ export const OpeningCreatorView: React.FC = () => {
           <div className="card guide-box" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div className="guide-standalone-banner">
               <strong>🎮 独立跨平台客户端说明（开发者：HKG3 / ansonx44）：</strong>
-              本客户端为独立运行的桌面（Windows Electron）与移动端（Android APK）双端宝可梦 RPG 引擎。内置 <strong>100% 原创自研旗舰预设《🌌 宝可梦·星辰编年史》</strong> 与 <strong>《🎨 场景分镜插图工坊》</strong>（亦支持在「AI 与预设」自由导入任意自定义酒馆预设 JSON）；战斗数值、28 种动态场地、双轨制馆主 AI 与努力值结算由本地魔改 <code>@pkmn/sim</code> 引擎精确驱动并自动回流给 AI 续写演出；顶部栏支持版本区间日志预览与一键无损增量更新。
+              本客户端为独立运行的桌面（Windows Electron）与移动端（Android APK）双端宝可梦 RPG 引擎。内置 <strong>100% 原创自研旗舰剧情预设《阿尔宙斯v1》</strong> 与 <strong>生图分镜预设《图图犬v1》</strong>（亦支持在「AI 与预设」自由导入任意自定义酒馆预设 JSON）；战斗数值、28 种动态场地、双轨制馆主 AI 与努力值结算由本地魔改 <code>@pkmn/sim</code> 引擎精确驱动并自动回流给 AI 续写演出；顶部栏支持版本区间日志预览与一键无损增量更新。
             </div>
 
             <div className="thanks-box">
@@ -1181,7 +1181,7 @@ export const OpeningCreatorView: React.FC = () => {
                   <strong>【原卡二创说明】</strong>原卡基于 <strong>南居巷</strong> 大佬的宝可梦大世界卡二创制作，所有条目均经过重制重构。
                 </p>
                 <p><strong>【原卡共创】</strong></p>
-                <p>• <strong>HKG3（暨本独立跨平台客户端开发者）</strong>：将原版文字状态栏全面 MVU 化并梳理世界书分类结构（是所有后续修改的基础），补充大量绿灯人物与联盟大会世界书基础，并独立架构开发本跨平台 RPG 引擎与原生《星辰编年史》预设体系。</p>
+                <p>• <strong>HKG3（暨本独立跨平台客户端开发者）</strong>：将原版文字状态栏全面 MVU 化并梳理世界书分类结构（是所有后续修改的基础），补充大量绿灯人物与联盟大会世界书基础，并独立架构开发本跨平台 RPG 引擎与原生《阿尔宙斯v1》/《图图犬v1》预设体系。</p>
                 <p>• <strong>弦九</strong>：原卡全新 MVU 状态栏，增加了图鉴、属性克制查询、徽章盒、DIY 宝可梦/技能/道具/特性等大量提升游玩体验的功能。</p>
                 <p>• <strong>duuujr</strong>：原卡【同层论坛小手机】的原作者，包含论坛、通讯录、群聊与德文商店等功能；后由<strong>狮子酱~</strong>接手并整合。</p>
                 <p>• <strong>狮子酱~</strong>：原卡【宝可梦小手机整合】，整合维护论坛、训练家通讯录、得文云仓、得文培育中心、得文商店、宝可梦后院、创意工坊与通讯交换等设计。</p>
@@ -1191,7 +1191,7 @@ export const OpeningCreatorView: React.FC = () => {
                 <p>• <strong>ΛΣƬ-骨科杯！你们知道吗？</strong>：原卡宝可梦风格变量更新美化。</p>
                 <p>• <strong>龙傲天</strong> &amp; <strong>烟海</strong>：原卡试玩阶段高强度测试与大量优化建议反馈。</p>
                 <p><strong>【原卡致谢】</strong></p>
-                <p>• <strong>梦星</strong> 大佬的【归墟】核心架构思路 · <strong>柏柏</strong> 大佬的音乐盒灵感 · <strong>Michael0421</strong> 大佬的战斗激活思路 · <strong>akiyama43</strong> 大佬的现代文风去古风思路 · <strong>鏡ノはな</strong> 大佬的智能触发结构参考。（注：本独立版已完全采用自研原生《星辰编年史》预设，未使用任何原卡拼合预设文本）</p>
+                <p>• <strong>梦星</strong> 大佬的【归墟】核心架构思路 · <strong>柏柏</strong> 大佬的音乐盒灵感 · <strong>Michael0421</strong> 大佬的战斗激活思路 · <strong>akiyama43</strong> 大佬的现代文风去古风思路 · <strong>鏡ノはな</strong> 大佬的智能触发结构参考。（注：本独立版已完全采用自研原生《阿尔宙斯v1》预设，未使用任何原卡拼合预设文本）</p>
               </div>
             </div>
 
@@ -1250,7 +1250,7 @@ export const OpeningCreatorView: React.FC = () => {
               <summary>⭐ 4. 树果宝芬料理、双轨制技能机与楼层同步背包</summary>
               <div className="guide-content">
                 <p><span className="guide-tag">🍲 可视化宝芬料理</span> 任何身份均可在背包内点击【宝芬料理】挑选 2~5 颗树果开锅（培育家身份享额外火候检定与收益加成）！依据辣/涩/甜/苦/酸五味提升对应个体值与亲密度，<strong>大成功可直接令个体值突破 31 上限（最高至 45）</strong>。</p>
-                <p><span className="guide-tag">💿 技能机双轨制</span> 默认采用推荐双轨制：冲浪、地震、十万伏特、守住等经典核心技能机<strong>永久无限复用</strong>；其余招式记录单次教学消耗 1 张，但会<strong>永久解锁小手机「德文商店 → 招式记录蓝图复刻」（₽3,000 随时重印）</strong>。亦可在「UI 外观」切换为全部无限或全部消耗。</p>
+                <p><span className="guide-tag">💿 技能机双轨制</span> 默认采用推荐双轨制：冲浪、地震、十万伏特、守住等经典核心技能机<strong>永久无限复用</strong>；其余招式记录单次教学消耗 1 张，但会<strong>永久解锁洛托姆手机「友好商店 → 招式记录蓝图复刻」（₽3,000 随时重印）</strong>。亦可在「UI 外观」切换为全部无限或全部消耗。</p>
                 <p><span className="guide-tag">↩️ 可撤回场外行动 &amp; 楼层回滚</span> 在 UI 内使用道具、进化、做宝芬、导入模块、交换或发小手机私信都会生成待同步记录（发送下一幕前支持<strong>一键撤回还原</strong>），随下一轮行动精准同步给剧情 AI，并在该层气泡下折叠归档；删除或回滚任意历史楼层时，好感度、进化与背包状态均会精确回溯不留脏数据。</p>
               </div>
             </details>
@@ -1264,17 +1264,16 @@ export const OpeningCreatorView: React.FC = () => {
             </details>
 
             <details className="guide-details">
-              <summary>⭐ 6. 自定义 DLC 扩展总控台与 DIY 创意工坊（点击展开）</summary>
+              <summary>⭐ 6. 由克希世界书 &amp; 设置内 DIY / DLC 扩展创意工坊（点击展开）</summary>
               <div className="guide-content">
-                <p>• <strong>世界书 DLC 总控台</strong>：支持一键总开关全部自定义 DLC，并提供【角色 / 宝可梦 / 特性 / 技能 / 地区 / 组织 / 机制】7 大标准模板与推荐排序插入位（Order）。</p>
-                <p>• <strong>小手机 DIY 工坊</strong>：可视化创建原创角色、多形态宝可梦、新招式、新特性与新道具，保存后自动挂载进世界书与本地对战引擎。</p>
+                <p>• <strong>由克希 · 世界书知识库</strong>：内置全地区/人物/机制动态知识条目与实时关键词触发模拟器；位于顶栏【AI与预设】设置内的【🧩 DIY / DLC 工坊】统一管理原创角色、多形态宝可梦、招式、特性、道具以及 7 大标准模板 DLC 条目。</p>
               </div>
             </details>
 
             <details className="guide-details">
-              <summary>⭐ 7. 洛托姆小手机 &amp; 11 款世代便携扩展模块（点击展开）</summary>
+              <summary>⭐ 7. 洛托姆手机 &amp; 11 款世代便携扩展模块（点击展开）</summary>
               <div className="guide-content">
-                <p>• <strong>核心终端</strong>：常驻侧栏顶部的洛托姆小手机整合了表/里双区论坛、NPC 私信通讯录（人际栏一键直达并同步至下一幕剧情）、德文商店（含王冠/薄荷/胶囊/膏药与招式蓝图复刻）、培育屋、后院、得文云仓与<strong>🔄 通讯交换终端</strong>（奇迹交换 &amp; 高好感 NPC 交换；通信进化保留给道具「连接绳」）。</p>
+                <p>• <strong>核心终端</strong>：常驻侧栏底部的洛托姆手机整合了表/里双区论坛、NPC 私信通讯录（人际栏一键直达并同步至下一幕剧情）、<strong>友好商店</strong>（按当前所在地区特产与可命令等级分级解锁货架，含招式蓝图复刻）、<strong>宝可梦培育屋</strong>、<strong>宝可梦HOME</strong>、宝可梦后院与<strong>🔄 通讯交换终端</strong>（奇迹交换 &amp; 高好感 NPC 交换；通信进化保留给道具「连接绳」）。</p>
                 <p>• <strong>⌚ 世代扩展插件舱</strong>：旅途中获得或购买神奥宝可表扩展（亲密检查器 / 寻宝探测仪 / 培育屋监视器 / 属性相克表）、城都宝可齿轮电台、丰缘赛事领航员、合众即时通讯器、卡洛斯全息通讯器、伽勒尔洛托姆自行车涡轮等 11 款模块道具后，在背包点【📲 导入小手机】即可永久解锁对应实用功能！</p>
               </div>
             </details>
@@ -1294,7 +1293,7 @@ export const OpeningCreatorView: React.FC = () => {
                   className="input"
                   value={playerName}
                   onChange={e => setPlayerName(e.target.value)}
-                  placeholder="例如：赤 / 叶子 / 小辉 / 自定义姓名"
+                  placeholder="例如：赤红 / 叶子 / 小智 / 小光 / 自定义姓名"
                 />
               </div>
               <div>

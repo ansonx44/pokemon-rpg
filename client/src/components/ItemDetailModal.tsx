@@ -173,7 +173,7 @@ export const ItemDetailModal: React.FC<ItemDetailModalProps> = ({ item, move, on
                     className="tag-badge"
                     style={{ color: isPermanentTm ? 'var(--success)' : 'var(--gold)' }}
                   >
-                    {isPermanentTm ? '💿 经典技能机（永久复用）' : '📀 招式记录（单次消耗后解锁德文商店蓝图复刻）'}
+                    {isPermanentTm ? '💿 经典技能机（永久复用）' : '📀 招式记录（单次消耗后解锁友好商店蓝图复刻）'}
                   </span>
                 )}
                 {!item && resolvedMove && (

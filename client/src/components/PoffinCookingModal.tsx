@@ -205,7 +205,7 @@ export const PoffinCookingModal: React.FC<PoffinCookingModalProps> = ({
           <strong style={{ fontSize: 12.5 }}>🍒 背包可用树果库存（{availableBerries.length} 种）</strong>
           {availableBerries.length === 0 ? (
             <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '8px 0' }}>
-              当前背包暂无树果。可在小手机「德文商店 → 树果」选购，或在野外森林采集后回来开锅！
+              当前背包暂无树果。可在洛托姆手机「友好商店 → 树果」选购，或在野外森林采集后回来开锅！
             </div>
           ) : (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 7, maxHeight: 190, overflowY: 'auto' }}>

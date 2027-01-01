@@ -35,6 +35,7 @@ import {
   getPartnerTierLabelCn,
   getRainbowRocketPhaseByCmd,
   getUnlockedMechanicsFromBag,
+  isPokemonEntityName,
   normalizeAuraSpec,
   normalizeBagItemKey,
   resolveTrainerAuras,
@@ -50,7 +51,7 @@ import { collectAssistantTurnRecords, resolveLastCoveredAssistantTurn } from './
 import { autoEvolvePartyFromStoryIfMatched, evolvePokemonInstance } from '../pokemon/evolution-service';
 import type { ChatMessage } from '../ai/providers';
 import { estimatePromptTokens } from '../ai/diagnostics';
-import { advanceCalendarDate, normalizeEnvironmentFields, toCalendarMonthDay } from '../../shared/prose-polish';
+import { advanceCalendarDate, diffCalendarDays, normalizeEnvironmentFields, toCalendarMonthDay } from '../../shared/prose-polish';
 import { sanitizePromptForStandalone } from './preset-manager';
 import { StMacroContext } from './macro-eval';
 import { buildPhoneStoryContextBlock } from '../phone/phone-service';
@@ -485,7 +486,9 @@ export function inspectWorldbookEntries(
   const corpus = buildWorldbookCorpus(save, probeText);
   const ovState = store.getWorldbookOverrides();
 
-  const diyCharEntries = diyRegistry.listEnabledCharacters().map(ch => {
+  const reg = diyRegistry.getRegistry();
+
+  const diyCharEntries = reg.characters.map(ch => {
     const teamText =
       ch.team.length > 0
         ? `\n\n【战斗引擎预设队伍（触发对战时程序自动调用）】：\n${ch.team
@@ -502,7 +505,7 @@ export function inspectWorldbookEntries(
       keys: ch.keys,
       content: `${ch.loreContent || ch.summary}${auraText}${teamText}`.trim(),
       constant: Boolean(ch.constant),
-      enabled: true,
+      enabled: ch.enabled !== false,
       order: 150,
       position: 0,
       category: 'characters',
@@ -512,7 +515,7 @@ export function inspectWorldbookEntries(
     };
   });
 
-  const diySpeciesEntries = diyRegistry.listEnabledSpecies().map(sp => {
+  const diySpeciesEntries = reg.species.map(sp => {
     const bs = sp.baseStats;
     const bst = bs.hp + bs.atk + bs.def + bs.spa + bs.spd + bs.spe;
     return {
@@ -521,7 +524,7 @@ export function inspectWorldbookEntries(
       keys: [sp.nameCn, sp.nameEn || sp.id, sp.id].filter(Boolean),
       content: `【DIY 原创宝可梦图鉴】${sp.nameCn}（${sp.id}）\n属性：${sp.types.join('/')}\n种族值（总和 ${bst}）：HP ${bs.hp} / 攻 ${bs.atk} / 防 ${bs.def} / 特攻 ${bs.spa} / 特防 ${bs.spd} / 速 ${bs.spe}\n特性：${sp.abilities.join(' / ')}\n简介：${sp.flavorCn || '原创 DIY 宝可梦。'}`,
       constant: false,
-      enabled: true,
+      enabled: sp.enabled !== false,
       order: 155,
       position: 0,
       category: 'species',
@@ -531,13 +534,13 @@ export function inspectWorldbookEntries(
     };
   });
 
-  const diyMoveEntries = diyRegistry.listEnabledMoves().map(mv => ({
+  const diyMoveEntries = reg.moves.map(mv => ({
     id: `diy_mv_${mv.id}`,
     comment: `【DIY招式】${mv.nameCn}`,
     keys: [mv.nameCn, mv.nameEn || mv.id, mv.id].filter(Boolean),
     content: `【DIY 原创招式】${mv.nameCn}（${mv.id}）\n属性：${mv.type} | 分类：${mv.category} | 威力：${mv.basePower} | 命中：${mv.accuracy === true ? '必中' : `${mv.accuracy}%`} | 先制度：${mv.priority || 0}\n效果说明：${mv.descCn}`,
     constant: false,
-    enabled: true,
+    enabled: mv.enabled !== false,
     order: 156,
     position: 0,
     category: 'move',
@@ -546,13 +549,13 @@ export function inspectWorldbookEntries(
     _isCustom: true,
   }));
 
-  const diyAbilityEntries = diyRegistry.listEnabledAbilities().map(ab => ({
+  const diyAbilityEntries = reg.abilities.map(ab => ({
     id: `diy_ab_${ab.id}`,
     comment: `【DIY特性】${ab.nameCn}`,
     keys: [ab.nameCn, ab.nameEn || ab.id, ab.id].filter(Boolean),
     content: `【DIY 原创特性】${ab.nameCn}（${ab.id}）\n效果说明：${ab.descCn}`,
     constant: false,
-    enabled: true,
+    enabled: ab.enabled !== false,
     order: 157,
     position: 0,
     category: 'ability',
@@ -561,13 +564,13 @@ export function inspectWorldbookEntries(
     _isCustom: true,
   }));
 
-  const diyItemEntries = diyRegistry.listEnabledItems().map(it => ({
+  const diyItemEntries = reg.items.map(it => ({
     id: `diy_it_${it.id}`,
     comment: `【DIY道具】${it.nameCn}`,
     keys: [it.nameCn, it.nameEn || it.id, it.id].filter(Boolean),
     content: `【DIY 原创道具】${it.nameCn}（${it.id}）\n分类：${it.category} | 价格：₽${it.price || 0}\n效果说明：${it.descCn}`,
     constant: false,
-    enabled: true,
+    enabled: it.enabled !== false,
     order: 158,
     position: 0,
     category: 'item',
@@ -601,7 +604,13 @@ export function inspectWorldbookEntries(
     const isCustom = item._isCustom;
     if (isCustom) customCount++;
 
-    const ov = !isCustom ? ovState.overrides[id] : undefined;
+    const isDiyBacked =
+      id.startsWith('diy_char_') ||
+      id.startsWith('diy_sp_') ||
+      id.startsWith('diy_mv_') ||
+      id.startsWith('diy_ab_') ||
+      id.startsWith('diy_it_');
+    const ov = !isCustom || isDiyBacked ? ovState.overrides[id] : undefined;
     const hasOverride = Boolean(ov && Object.keys(ov).length > 0);
     const comment = ov?.comment ?? item.comment;
     const keys = ov?.keys ?? item.keys ?? [];
@@ -627,7 +636,7 @@ export function inspectWorldbookEntries(
       triggerMode = 'stripped_legacy';
       strippedReason =
         item.comment === '[mvu_plot] 宝可梦bgm'
-          ? '已由本地洛托姆智能场景配乐脚本 0-Token 自动切歌接管，免除 AI 点歌消耗与错曲解析失败。'
+          ? '已由本地美洛耶塔智能场景配乐脚本 0-Token 自动切歌接管，免除 AI 点歌消耗与错曲解析失败。'
           : '已由独立版魔改 @pkmn/sim 回合制战斗引擎与内置真随机骰接管，自动剥离以避免 AI 重复手算或输出旧 MVU 补丁。';
       strippedCount++;
     } else if (isConstant) {
@@ -833,7 +842,7 @@ export function buildDynamicEngineDivisionContent(
   lines.push(
     '6. 【极简状态增量同步（无变化则不输出 `<state_patch>`，只填实际变更键！）】：',
     '   示例：`<state_patch>{"location":"百代市","date":"4月3日","time":"15:20","schedule":"铃兰大会·剩85天","moneyDelta":-200,"itemsDelta":{"伤药":1},"relationships":{"菜种":{"affinityDelta":5,"note":"森林徽章战后交流"}},"questSideAdd":["百代森林·调查草系迁徙"],"questSideRemove":["黑金炭坑深处"],"worldNews":"祝庆电视台报道时空祭典筹备启动"}</state_patch>`',
-    '   - 日期一律使用真实月日日历（如 `"4月3日"`，严禁用“旅途第N天”）；`questSideAdd` 每条支线独立成项，**已完成/已过期/同一地点的旧阶段委托务必用 `questSideRemove`（支持关键词模糊匹配，如 `["黑金炭坑"]`）及时销账移除**；大会/主线倒计时写入 `schedule`。',
+    '   - 日期一律使用真实月日日历（如 `"4月3日"`，严禁用“旅途第N天”）；`relationships` **仅限记录人类 NPC / 训练家 / 馆主 / 同伴角色**，严禁把任何宝可梦（含随身伙伴如沙奈朵、皮卡丘等）写入 `relationships`！`questSideAdd` 每条支线独立成项，**已完成/已过期/同一地点的旧阶段委托务必用 `questSideRemove`（支持关键词模糊匹配，如 `["黑金炭坑"]`）及时销账移除**；大会/主线倒计时写入 `schedule`。',
     '   - 【事迹感悟 · 新气场三选一 `<aura_choices>`】：当玩家完成重大事迹（击败道馆馆主/地方大赛夺冠/解决城镇或反派大事件/突破四天王）时，可在文末输出 `<aura_choices>[{"rank":"B","title":"气场名A","description":"①触发效果 ②单项能力×1.2","hookType":"ko_speed_or_heal","hookValue":0.12,"statBoost":{"spe":1.2}}, ...共3个不同流派候选]</aura_choices>` 供玩家在界面三选一领悟（C级=1效果无能力加成；B级=1效果+1项×1.2；A级=2效果+1~2项×1.2；S级=3效果+全能力×1.2）。',
     '   - 【队伍与特训数值同步铁律】：正文中**实际已经发生并完成**了进化、特训（含经验/个体突破31/努力值锻炼/同族试炼晋升霸主 `bossKind:"totem"`）、伤药使用、宝可梦中心机器治疗、过夜睡醒休整时，必须同步写入 `partyUpdate`（支持 `evolveTo`、`level`、`expDelta`、`evsDelta:{"atk":24,"spe":12}`、`ivsDelta:{"atk":2}`、`bossKind:"totem"`）或 `healParty`；⚠️仅口头提及或路过宝可梦中心尚未实际完成治疗时，绝对禁止输出 `healParty` 提前回血！',
     '7. 【对话气泡归属与动画分镜衔接】：保持台词独立成行、自然流畅的动画分镜感，无需生硬堆砌“xx说道”；但每当换人开口或宝可梦发声时，务必在紧邻的前一段收束句或后一段承接首句中明确点出说话者姓名/宝可梦名（多人连续交谈易混淆时可直接以动作句末冒号或 `角色名：“台词”` 清晰归属），避免台词前后都只用“他/她/小家伙”代指导致对话气泡无法精准匹配头像。',
@@ -1063,6 +1072,13 @@ export function buildStoryPromptMessages(
   });
   // Script handles BGM automatically; ensure {{getvar::bgm_rule}} expands cleanly to ""
   macro.vars.set('bgm_rule', '');
+  const dialogueCardsEnabled = store.getConfig().readingPrefs?.enableDialogueCards !== false;
+  macro.vars.set(
+    'dialogue_format_hint',
+    dialogueCardsEnabled
+      ? '每句对白、宝可梦叫声或心灵感应均单独成行，并统一采用 `【说话者姓名】：“台词”`（心灵感应为 `【宝可梦姓名】：『内容』`）固定对话格式，砍掉“某某笑着说道：”之类的粘连废话；'
+      : '每句对白单独成行，直接输出 `“台词内容”`（不加 `【姓名】：` 前缀），砍掉“某某笑着说道：”之类的粘连废话；',
+  );
   const messages: ChatMessage[] = [];
 
   const beforeBlocks = pack.blocks.filter(b => (b.placement || 'before_history') === 'before_history');
@@ -1181,6 +1197,95 @@ export function buildStoryPromptMessages(
     }
   }
 
+  // 3b. Cross-turn Continuity Anchors (Latest Record Anchor + Optional Character Status Continuity)
+  // Bridges the gap caused by stripping structured tags from Tier-3 prose history so quest IDs,
+  // end-of-scene clothing/pose snapshots, NPC knowledge gaps, and menstrual/retention day tracking NEVER drift!
+  const assistantRecordsAll = collectAssistantTurnRecords(hist);
+  const latestRecordWithHud = [...assistantRecordsAll]
+    .reverse()
+    .find(r => Boolean((r.msg.currentEvent || '').trim() || (r.msg.progressSummary || '').trim()));
+  if (latestRecordWithHud) {
+    const anchorLines: string[] = [
+      '<last_turn_record_anchor>',
+      `【上一轮宝可梦记录与现场定格锚点（第 ${latestRecordWithHud.turn} 幕 · 下一轮记录序号请顺延为 #${assistantRecordsAll.length + 1}）】：`,
+    ];
+    if (latestRecordWithHud.msg.currentEvent?.trim()) {
+      anchorLines.push('【最新主支线编号表】', latestRecordWithHud.msg.currentEvent.trim());
+    }
+    if (latestRecordWithHud.msg.progressSummary?.trim()) {
+      anchorLines.push('【上一幕冒险笔记与定格快照】', latestRecordWithHud.msg.progressSummary.trim());
+    }
+    anchorLines.push(
+      '※ 请严格顺延以上主线/支线编号（已完成项自动移除、最大支线编号只增不减），并精准承接最后一秒的衣着穿脱、道具位置、定格姿势与在场人物信息差。',
+      '</last_turn_record_anchor>',
+    );
+    messages.push({ role: 'system', content: anchorLines.join('\n') });
+  }
+
+  const specialStatusBlockEnabled =
+    Boolean(feat.enableSpecialStatusFemale) ||
+    pack.blocks.some(b => b.id === 'after_special_status_hud' && b.enabled);
+  if (specialStatusBlockEnabled && assistantRecordsAll.length > 0) {
+    const currentDate = toCalendarMonthDay(save.state.environment?.date || '4月1日');
+    const latestCharBlocks = new Map<
+      string,
+      { name: string; rawBlock: string; recordDate: string; turn: number }
+    >();
+    const recentSlice = assistantRecordsAll.slice(-14).reverse();
+    for (const rec of recentSlice) {
+      const rawSpec = (rec.msg.specialStatus || '').trim();
+      if (!rawSpec) continue;
+      const recDate = toCalendarMonthDay(
+        rec.msg.stateSnapshot?.environment?.date ||
+          (rec.msg.timePlace || '').match(/\d{1,2}月\d{1,2}日/)?.[0] ||
+          currentDate,
+      );
+      const cleanedSpec = rawSpec
+        .replace(/^<\/?special_status[^>]*>/gi, '')
+        .replace(/<\/?special_status[^>]*>$/gi, '')
+        .replace(/^【在场(?:女性NPC|角色)专属状态栏】\s*/i, '')
+        .trim();
+      const charRe = /\[([^\[\]\/\n]{1,24})\]([\s\S]*?)(?:\[\/\1\]|(?=\n[ \t]*\[[^\[\]\/\n]{1,24}\])|$)/g;
+      let cm: RegExpExecArray | null;
+      while ((cm = charRe.exec(cleanedSpec)) !== null) {
+        const cname = cm[1].trim();
+        const cbody = cm[2].replace(/\s*\*{3,}\s*$/, '').trim();
+        if (!cname || !cbody || latestCharBlocks.has(cname)) continue;
+        latestCharBlocks.set(cname, {
+          name: cname,
+          rawBlock: `[${cname}]\n${cbody.slice(0, 1200)}\n[/${cname}]`,
+          recordDate: recDate,
+          turn: rec.turn,
+        });
+        if (latestCharBlocks.size >= 4) break;
+      }
+      if (latestCharBlocks.size >= 4) break;
+    }
+
+    if (latestCharBlocks.size > 0) {
+      const continuityItems: string[] = [];
+      for (const item of latestCharBlocks.values()) {
+        const elapsed = diffCalendarDays(item.recordDate, currentDate);
+        const dayHint =
+          elapsed > 0
+            ? `距当前存档日期(${currentDate})已过去 ${elapsed} 天 → 生理周期天数需准确顺推 +${elapsed} 天，体内留存按每日约 -100 mL 自然衰减（归零后隐藏留存与受孕行）`
+            : `与当前存档日期(${currentDate})为同一日 → 保持当日周期天数，连贯承接上一幕分层着装与体内留存变动`;
+        continuityItems.push(
+          `--- 角色【${item.name}】上次记录（第 ${item.turn} 幕 · ${item.recordDate}｜${dayHint}）---\n${item.rawBlock}`,
+        );
+      }
+      messages.push({
+        role: 'system',
+        content: [
+          '<character_status_continuity>',
+          '【近期登场角色身体与状态连续性基准（仅作跨回合数值顺推与衣着防穿模参考；若某角色本幕不在场，严禁在 `<special_status>` 中输出她）】：',
+          ...continuityItems,
+          '</character_status_continuity>',
+        ].join('\n\n'),
+      });
+    }
+  }
+
   // 4. Current user turn (with optional single-floor sealed side-events attached ONLY to this immediate turn!)
   const sideEvents = Array.isArray(currentTurnSideEvents) ? currentTurnSideEvents : [];
   const sideEventsPrefix =
@@ -1198,6 +1303,21 @@ export function buildStoryPromptMessages(
 
   // 5. Evaluate all enabled after_history blocks in exact post-history order (Director CoT / HUD Tags / Output Protocol)
   pushEvaluatedBlocks(messages, afterBlocks, macro, feat.stripLegacyBattleRules, dynamicOverrides);
+
+  // 5a. If dialogue avatar cards are enabled and the user is running a custom imported preset without `after_dialogue_card_format`,
+  // append the concise fixed dialogue format rule so custom presets also pair cleanly with speaker avatar cards!
+  if (dialogueCardsEnabled && !pack.blocks.some(b => b.id === 'after_dialogue_card_format' && b.enabled)) {
+    const dlgRule = [
+      '【角色对话头像卡片固定格式（已开启）】：',
+      '正文中所有人物开口对白、宝可梦叫声与心灵感应请单独成行，并统一使用 `【说话者姓名】：“台词内容”`（心灵感应为 `【宝可梦姓名】：『内容』`）固定格式；`【...】` 内必须填写发出声音的说话者或宝可梦本人，严禁误填台词内被称呼的听众名字。',
+    ].join('\n');
+    const tail = messages[messages.length - 1];
+    if (tail && tail.role === 'system') {
+      tail.content = `${tail.content}\n\n${dlgRule}`;
+    } else {
+      messages.push({ role: 'system', content: dlgRule });
+    }
+  }
 
   // 5b. High-priority post-history battle canon lock so AI strictly matches actual battle engine facts
   if (lastBattle) {
@@ -2307,17 +2427,17 @@ export function parseAiStoryOutput(
   const imgPromptRes = extractMainLlmImagePrompts(working);
   working = imgPromptRes.rest;
 
-  // 2b. Fallback extraction for bare 【在场女性NPC专属状态栏】 or bare `[角色名] ... 👤 当前行动:` blocks without <special_status> wrapper
+  // 2b. Fallback extraction for bare 【在场角色专属状态栏】 / 【在场女性NPC专属状态栏】 or bare `[角色名] ... 👤 当前行动:` blocks without <special_status> wrapper
   let specialStatus = specialRes.content;
-  const bareSpecialRe = /(?:^|\n)[ \t]*【在场女性NPC专属状态栏】[\s\S]*?(?=\n[ \t]*(?:【文字自校】|【正文自审】|<\/?(?:director_notes|recorder_)|<(?:state_patch|current_event|progress|summary|tl_patch|battle_trigger))|$)/i;
+  const bareSpecialRe = /(?:^|\n)[ \t]*【在场(?:女性NPC|角色)专属状态栏】[\s\S]*?(?=\n[ \t]*(?:【文字自校】|【正文自审】|<\/?(?:director_notes|recorder_)|<(?:state_patch|current_event|progress|summary|tl_patch|battle_trigger|action_options|options))|$)/i;
   const bareSpecialMatch = working.match(bareSpecialRe);
   if (bareSpecialMatch) {
     const cleanedSpecial = bareSpecialMatch[0].trim();
     specialStatus = [specialStatus, cleanedSpecial].filter(Boolean).join('\n\n');
     working = working.replace(bareSpecialMatch[0], '');
   } else if (!specialStatus) {
-    // Also catch unclosed/bare `[角色名] ... 👤 当前行动:` block leaked at end of prose
-    const bareBracketRe = /(?:^|\n)[ \t]*\[[^\[\]\/\n]{1,24}\][^\n]*👤\s*当前行动[:：][\s\S]*?(?=\n[ \t]*(?:【文字自校】|【正文自审】|<\/?(?:recorder_|gametxt))|$)/i;
+    // Also catch unclosed/bare `[角色名] ... (当前着装|当前服装|当前行动):` block leaked at end of prose
+    const bareBracketRe = /(?:^|\n)[ \t]*\[[^\[\]\/\n]{1,24}\][^\n]*(?:👗\s*当前(?:着装|服装)|👤\s*当前行动)[:：][\s\S]*?(?=\n[ \t]*(?:【文字自校】|【正文自审】|<\/?(?:recorder_|gametxt))|$)/i;
     const bareBracketMatch = working.match(bareBracketRe);
     if (bareBracketMatch) {
       const cleanedSpecial = bareBracketMatch[0].replace(/\s*\*{3,}\s*$/, '').trim();
@@ -2446,8 +2566,25 @@ export function repairSaveMessagesIfNeeded(save: GameSave): { save: GameSave; ch
       illustrations: m.illustrations && m.illustrations.length > 0 ? m.illustrations : parsed.illustrations,
     };
   });
+  // Also prune any Pokémon species / party members mistakenly stored in human `state.relationships`
+  let nextState = save.state;
+  if (nextState?.relationships) {
+    const cleanRels: typeof nextState.relationships = {};
+    let removedRel = false;
+    for (const [k, v] of Object.entries(nextState.relationships)) {
+      if (isPokemonEntityName(k, { party: nextState.party, box: nextState.box })) {
+        removedRel = true;
+        continue;
+      }
+      cleanRels[k] = v;
+    }
+    if (removedRel) {
+      changed = true;
+      nextState = { ...nextState, relationships: cleanRels };
+    }
+  }
   return {
-    save: changed ? { ...save, messages: nextMessages } : save,
+    save: changed ? { ...save, state: nextState, messages: nextMessages } : save,
     changed,
   };
 }
@@ -2550,6 +2687,20 @@ export function applyStatePatch(state: TrainerStateSnapshot, patch?: StatePatchP
   }
   if (patch.relationships) {
     for (const [npc, info] of Object.entries(patch.relationships)) {
+      if (isPokemonEntityName(npc, { party: next.party, box: next.box })) {
+        // Pokémon belong in Party/Box happiness, NEVER in Human NPC Relationships!
+        const matchedMon = next.party.find(
+          m =>
+            m.nameCn === npc ||
+            m.nickname === npc ||
+            (m.nameCn && npc.includes(m.nameCn)) ||
+            (m.nickname && npc.includes(m.nickname)),
+        );
+        if (matchedMon && typeof info?.affinityDelta === 'number' && info.affinityDelta > 0) {
+          matchedMon.happiness = Math.min(255, (matchedMon.happiness ?? 70) + Math.min(20, Math.round(info.affinityDelta * 2)));
+        }
+        continue;
+      }
       const cur = next.relationships[npc] || { affinity: 30 };
       const aff = typeof info.affinity === 'number' ? info.affinity : cur.affinity + (info.affinityDelta || 0);
       next.relationships[npc] = {

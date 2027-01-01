@@ -18,11 +18,16 @@ import type {
   PhoneForumReply,
   PhoneForumThread,
   PhoneForumType,
+  PokeMartInventorySnapshot,
   PokemonInstance,
   SavePhoneData,
   StatKey,
   StatsBlock,
 } from '../../shared/types';
+import {
+  resolvePokeMartInventory,
+  resolveRegionTownCode,
+} from '../../shared/pokemart-region';
 import {
   BAG_ITEM_CATALOG,
   DEFAULT_SCENE_TAIL_MESSAGES_CONFIG,
@@ -30,6 +35,7 @@ import {
   DEFAULT_START_COMMAND_LEVEL,
   consolidateBagRecord,
   isAiProviderConfigured,
+  isPokemonEntityName,
   normalizeBagItemKey,
 } from '../../shared/constants';
 import { PHONE_MODULE_BY_ID } from '../../shared/items-extra-meta';
@@ -49,12 +55,12 @@ const POKEMON_HOME_PATH = path.join(DATA_DIR, 'pokemon_home.json');
 export const PHONE_APP_PLUGINS: PhoneAppPluginDescriptor[] = [
   {
     id: 'home',
-    title: '得文云仓 · 宝可梦之家',
+    title: '宝可梦HOME',
     subtitle: '跨存档上传 · 取回 · 永久冷存',
     icon: '☁️',
     section: 'home_banner',
     status: 'active',
-    description: '独立跨存档本地宝可梦之家（HOME），随时将任意存档里的宝可梦安全寄放并取回至其他存档。',
+    description: '独立跨存档本地宝可梦HOME，随时将任意存档里的宝可梦安全寄放并取回至其他存档。',
   },
   {
     id: 'forum',
@@ -76,16 +82,16 @@ export const PHONE_APP_PLUGINS: PhoneAppPluginDescriptor[] = [
   },
   {
     id: 'shop',
-    title: '得文商店',
-    subtitle: '球/药/进化石/技能机 · 快龙特快',
+    title: '友好商店',
+    subtitle: '按地区与可命令等级解锁货架 · 快龙特快',
     icon: '🏪',
     section: 'local',
     status: 'active',
-    description: '直接使用存档金钱购买精灵球、伤药、进化石、携带道具、树果与技能机，支持出售多余物资。',
+    description: '按当前所在地区特产与训练家可命令等级分级供应精灵球、伤药、进化石、携带道具、树果与技能机，支持出售多余物资与招式蓝图复刻。',
   },
   {
     id: 'nursery',
-    title: '得文培育中心',
+    title: '宝可梦培育屋',
     subtitle: '蛋组配对 · IV/球种/招式遗传 · 孵化',
     icon: '🥚',
     section: 'local',
@@ -100,15 +106,6 @@ export const PHONE_APP_PLUGINS: PhoneAppPluginDescriptor[] = [
     section: 'pasture_banner',
     status: 'active',
     description: '将暂时不随队的宝可梦放养至草原/林地/清泉等生态区，记录日常日记、提升亲密度并偶发拾取道具。',
-  },
-  {
-    id: 'diy',
-    title: 'DIY / DLC 工坊',
-    subtitle: '原创角色 · 宝可梦 · 招式 · 特性 · 道具',
-    icon: '🧩',
-    section: 'local',
-    status: 'active',
-    description: '可视化管理额外 DLC 角色与 DIY 自创宝可梦、招式、特性、道具，启用后注入世界书供剧情自然邂逅，结识后自动同步至通讯录。',
   },
   {
     id: 'trade',
@@ -126,7 +123,7 @@ export const PHONE_APP_PLUGINS: PhoneAppPluginDescriptor[] = [
     icon: '⌚',
     section: 'local',
     status: 'active',
-    description: '收纳在旅途或得文商店获得的历代便携扩展卡带（神奥宝可表应用、城都满金广播、丰缘DexNav导航仪、合众转播器、极巨太晶信标）。',
+    description: '收纳在旅途或各地区友好商店获得的历代便携扩展卡带（神奥宝可表应用、城都满金广播、丰缘DexNav导航仪、合众转播器、极巨太晶信标）。',
   },
   {
     id: 'arcade',
@@ -182,136 +179,283 @@ export const PASTURE_FACILITIES: { id: PastureFacilityId; name: string; bonusDes
 ];
 
 export const DEVON_SHOP_CATALOG: DevonShopItem[] = [
-  // Balls
-  { id: 'pokeball', nameCn: '精灵球', category: 'ball', price: 200, sellPrice: 100, descCn: '标准精灵球（Gen 9：×1.0）。', bagKey: 'pokeball', iconItemId: 'pokeball' },
-  { id: 'greatball', nameCn: '超级球', category: 'ball', price: 600, sellPrice: 300, descCn: '高性能球（Gen 9：×1.5）。', bagKey: 'greatball', iconItemId: 'greatball' },
-  { id: 'ultraball', nameCn: '高级球', category: 'ball', price: 1200, sellPrice: 600, descCn: '顶级常规球（Gen 9：×2.0）。', bagKey: 'ultraball', iconItemId: 'ultraball' },
-  { id: 'quickball', nameCn: '先机球', category: 'ball', price: 1000, sellPrice: 500, descCn: '第 1 回合投掷 ×5.0，否则 ×1.0（Gen 9）。', bagKey: 'quickball', iconItemId: 'quickball' },
-  { id: 'duskball', nameCn: '黑暗球', category: 'ball', price: 1000, sellPrice: 500, descCn: '夜晚或洞窟环境 ×3.0（Gen 9）。', bagKey: 'duskball', iconItemId: 'duskball' },
-  { id: 'diveball', nameCn: '潜水球', category: 'ball', price: 1000, sellPrice: 500, descCn: '对方处于水中/水面上即 ×3.5，不限属性（Gen 9）。', bagKey: 'diveball', iconItemId: 'diveball' },
-  { id: 'netball', nameCn: '捕网球', category: 'ball', price: 1000, sellPrice: 500, descCn: '水属性或虫属性目标 ×3.5（Gen 9）。', bagKey: 'netball', iconItemId: 'netball' },
-  { id: 'timerball', nameCn: '计时球', category: 'ball', price: 1000, sellPrice: 500, descCn: '随回合递增，第 11 回合达上限 ×4.0（Gen 9）。', bagKey: 'timerball', iconItemId: 'timerball' },
-  { id: 'repeatball', nameCn: '重复球', category: 'ball', price: 1000, sellPrice: 500, descCn: '曾捕获/持有同物种时 ×3.5（Gen 9）。', bagKey: 'repeatball', iconItemId: 'repeatball' },
-  { id: 'nestball', nameCn: '巢穴球', category: 'ball', price: 1000, sellPrice: 500, descCn: '目标 Lv.1~29 时 (41-等级)/10，最高 ×4.0（Gen 9）。', bagKey: 'nestball', iconItemId: 'nestball' },
-  { id: 'healball', nameCn: '治愈球', category: 'ball', price: 300, sellPrice: 150, descCn: '捕获后立即回满 HP 并清除所有异常状态（Gen 9）。', bagKey: 'healball', iconItemId: 'healball' },
-  { id: 'luxuryball', nameCn: '豪华球', category: 'ball', price: 1500, sellPrice: 750, descCn: '收服后亲密度成长速度翻倍（Gen 9）。', bagKey: 'luxuryball', iconItemId: 'luxuryball' },
-  { id: 'premierball', nameCn: '纪念球', category: 'ball', price: 300, sellPrice: 150, descCn: '纯白红环的稀有纪念款精灵球（Gen 9：×1.0）。', bagKey: 'premierball', iconItemId: 'premierball' },
-  { id: 'lureball', nameCn: '诱饵球', category: 'ball', price: 1500, sellPrice: 750, descCn: '柑果球：对方处于水中/水面上即 ×4.0（Gen 9 朱紫规则）。', bagKey: 'lureball', iconItemId: 'lureball' },
-  { id: 'levelball', nameCn: '等级球', category: 'ball', price: 1500, sellPrice: 750, descCn: '柑果球：我方等级高于目标时 ×2 / ×4 / ×8（Gen 9）。', bagKey: 'levelball', iconItemId: 'levelball' },
-  { id: 'loveball', nameCn: '甜蜜球', category: 'ball', price: 1500, sellPrice: 750, descCn: '柑果球：与我方同物种且异性时 ×8.0（Gen 9）。', bagKey: 'loveball', iconItemId: 'loveball' },
-  { id: 'fastball', nameCn: '速度球', category: 'ball', price: 1500, sellPrice: 750, descCn: '柑果球：目标速度种族值 ≥ 100 时 ×4.0（Gen 9）。', bagKey: 'fastball', iconItemId: 'fastball' },
-  { id: 'moonball', nameCn: '月亮球', category: 'ball', price: 1500, sellPrice: 750, descCn: '柑果球：月之石进化家族 ×4.0（Gen 9）。', bagKey: 'moonball', iconItemId: 'moonball' },
-  { id: 'heavyball', nameCn: '沉重球', category: 'ball', price: 1500, sellPrice: 750, descCn: '柑果球：按目标体重直接修正捕获率 -20/0/+20/+30（Gen 9）。', bagKey: 'heavyball', iconItemId: 'heavyball' },
-  { id: 'friendball', nameCn: '友友球', category: 'ball', price: 1500, sellPrice: 750, descCn: '柑果球：收服后基础亲密度直达 150（Gen 9）。', bagKey: 'friendball', iconItemId: 'friendball' },
-  { id: 'dreamball', nameCn: '梦境球', category: 'ball', price: 1500, sellPrice: 750, descCn: '目标处于睡眠状态时 ×4.0（Gen 9）。', bagKey: 'dreamball', iconItemId: 'dreamball' },
-  { id: 'beastball', nameCn: '究极球', category: 'ball', price: 3000, sellPrice: 1500, descCn: '对究极异兽 ×5.0，对普通宝可梦 ×0.1（Gen 9）。', bagKey: 'beastball', iconItemId: 'beastball' },
-  // Hisuian Ancient Poké Balls (洗翠旧式工艺球)
-  { id: 'hisuipokeball', nameCn: '洗翠精灵球', category: 'ball', price: 300, sellPrice: 150, descCn: '洗翠旧式木壳蒸汽精灵球（×1.0，出球带古典蒸汽扣环）。', bagKey: 'hisuipokeball', iconItemId: 'hisuipokeball' },
-  { id: 'hisuigreatball', nameCn: '洗翠超级球', category: 'ball', price: 750, sellPrice: 375, descCn: '洗翠苍蓝矿石强化的旧式超级球（×1.5）。', bagKey: 'hisuigreatball', iconItemId: 'hisuigreatball' },
-  { id: 'hisuiultraball', nameCn: '洗翠高级球', category: 'ball', price: 1400, sellPrice: 700, descCn: '洗翠黑铁金箍精制高级球（×2.25）。', bagKey: 'hisuiultraball', iconItemId: 'hisuiultraball' },
-  { id: 'hisuiheavyball', nameCn: '洗翠沉重球', category: 'ball', price: 800, sellPrice: 400, descCn: '洗翠黑铁球：首回合奇袭或体重≥100kg ×2.5（叠加×3.25）。', bagKey: 'hisuiheavyball', iconItemId: 'hisuiheavyball' },
-  { id: 'leadenball', nameCn: '巨重球', category: 'ball', price: 1300, sellPrice: 650, descCn: '洗翠沉重球强化版：首回合奇袭或体重≥150kg ×3.25（叠加×4.25）。', bagKey: 'leadenball', iconItemId: 'leadenball' },
-  { id: 'gigatonball', nameCn: '超重球', category: 'ball', price: 2200, sellPrice: 1100, descCn: '洗翠最高阶黑铁重球：首回合奇袭或体重≥200kg ×4.0（叠加高达×5.5！）。', bagKey: 'gigatonball', iconItemId: 'gigatonball' },
-  { id: 'featherball', nameCn: '飞羽球', category: 'ball', price: 800, sellPrice: 400, descCn: '洗翠轻快高速球：飞行系或速度种族值≥80目标 ×2.25。', bagKey: 'featherball', iconItemId: 'featherball' },
-  { id: 'wingball', nameCn: '飞梭球', category: 'ball', price: 1300, sellPrice: 650, descCn: '洗翠飞羽球强化版：飞行系或速度种族值≥90目标 ×3.25。', bagKey: 'wingball', iconItemId: 'wingball' },
-  { id: 'jetball', nameCn: '飞翼球', category: 'ball', price: 2200, sellPrice: 1100, descCn: '洗翠最高阶空战球：飞行系或速度种族值≥100目标高达 ×4.75！', bagKey: 'jetball', iconItemId: 'jetball' },
-  // Medicine
-  { id: 'potion', nameCn: '伤药', category: 'medicine', price: 300, sellPrice: 150, descCn: '回复宝可梦 20 点 HP。', bagKey: 'potion', iconItemId: 'potion' },
-  { id: 'superpotion', nameCn: '好伤药', category: 'medicine', price: 700, sellPrice: 350, descCn: '回复宝可梦 60 点 HP。', bagKey: 'superpotion', iconItemId: 'superpotion' },
-  { id: 'hyperpotion', nameCn: '厉害伤药', category: 'medicine', price: 1500, sellPrice: 750, descCn: '回复宝可梦 120 点 HP。', bagKey: 'hyperpotion', iconItemId: 'hyperpotion' },
-  { id: 'fullrestore', nameCn: '全复药', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '完全回复 HP 并治愈全部异常状态。', bagKey: 'fullrestore', iconItemId: 'fullrestore' },
-  { id: 'revive', nameCn: '活力碎片', category: 'medicine', price: 2000, sellPrice: 1000, descCn: '让濒死的宝可梦恢复一半 HP。', bagKey: 'revive', iconItemId: 'revive' },
-  // Status
-  { id: 'fullheal', nameCn: '万灵药', category: 'status', price: 600, sellPrice: 300, descCn: '治愈中毒、麻痹、灼伤、睡眠与冰冻。', bagKey: 'fullheal', iconItemId: 'fullheal' },
-  { id: 'antidote', nameCn: '解毒药', category: 'status', price: 200, sellPrice: 100, descCn: '解除宝可梦的中毒状态。', bagKey: 'antidote', iconItemId: 'antidote' },
-  { id: 'paralyzeheal', nameCn: '解麻药', category: 'status', price: 200, sellPrice: 100, descCn: '解除宝可梦的麻痹状态。', bagKey: 'paralyzeheal', iconItemId: 'paralyzeheal' },
-  { id: 'burnheal', nameCn: '灼伤药', category: 'status', price: 250, sellPrice: 125, descCn: '解除宝可梦的灼伤状态。', bagKey: 'burnheal', iconItemId: 'burnheal' },
-  // Evolution Stones
-  { id: 'firestone', nameCn: '火之石', category: 'stone', price: 3000, sellPrice: 1500, descCn: '能使特定宝可梦进化的火红石头。', bagKey: 'firestone', iconItemId: 'firestone' },
-  { id: 'waterstone', nameCn: '水之石', category: 'stone', price: 3000, sellPrice: 1500, descCn: '能使特定宝可梦进化的澄蓝石头。', bagKey: 'waterstone', iconItemId: 'waterstone' },
-  { id: 'thunderstone', nameCn: '雷之石', category: 'stone', price: 3000, sellPrice: 1500, descCn: '能使特定宝可梦进化的雷纹石头。', bagKey: 'thunderstone', iconItemId: 'thunderstone' },
-  { id: 'leafstone', nameCn: '叶之石', category: 'stone', price: 3000, sellPrice: 1500, descCn: '能使特定宝可梦进化的翠绿石头。', bagKey: 'leafstone', iconItemId: 'leafstone' },
-  { id: 'moonstone', nameCn: '月之石', category: 'stone', price: 3500, sellPrice: 1750, descCn: '如夜空般漆黑温润的进化之石。', bagKey: 'moonstone', iconItemId: 'moonstone' },
-  { id: 'sunstone', nameCn: '日之石', category: 'stone', price: 3500, sellPrice: 1750, descCn: '如太阳般炽亮耀眼的进化之石。', bagKey: 'sunstone', iconItemId: 'sunstone' },
-  { id: 'duskstone', nameCn: '暗之石', category: 'stone', price: 4000, sellPrice: 2000, descCn: '蕴含深邃暗影气息的进化之石。', bagKey: 'duskstone', iconItemId: 'duskstone' },
-  { id: 'shinystone', nameCn: '光之石', category: 'stone', price: 4000, sellPrice: 2000, descCn: '散发出柔和辉光的进化之石。', bagKey: 'shinystone', iconItemId: 'shinystone' },
-  { id: 'dawnstone', nameCn: '觉醒之石', category: 'stone', price: 4000, sellPrice: 2000, descCn: '如晨曦眼眸般清澈的进化之石（奇鲁莉安♂/雪童子♀）。', bagKey: 'dawnstone', iconItemId: 'dawnstone' },
-  { id: 'icestone', nameCn: '冰之石', category: 'stone', price: 4000, sellPrice: 2000, descCn: '凝结雪花纹路的冰晶进化石。', bagKey: 'icestone', iconItemId: 'icestone' },
-  { id: 'blackaugurite', nameCn: '黑奇石', category: 'stone', price: 4500, sellPrice: 2250, descCn: '洗翠古代黑曜玻璃矿石，可让飞天螳螂进化为【劈斧螳螂】！', bagKey: 'blackaugurite', iconItemId: 'blackaugurite' },
-  { id: 'peatblock', nameCn: '泥炭块', category: 'stone', price: 4500, sellPrice: 2250, descCn: '洗翠红莲湿地凝结的古老泥炭，可让圈圈熊进化为【月月熊】！', bagKey: 'peatblock', iconItemId: 'peatblock' },
-  { id: 'razorclaw', nameCn: '锐利之爪', category: 'stone', price: 4200, sellPrice: 2100, descCn: '锋利钩爪道具，可让狃拉进化为玛狃拉、洗翠狃拉进化为【大狃拉】！', bagKey: 'razorclaw', iconItemId: 'razorclaw' },
-  { id: 'linkingcord', nameCn: '连接绳', category: 'stone', price: 3500, sellPrice: 1750, descCn: '单机通信进化神器，可直接让隆隆石/勇吉拉/豪力/鬼斯通等完成进化！', bagKey: 'linkingcord', iconItemId: 'linkingcord' },
-  { id: 'rarecandy', nameCn: '神奇糖果', category: 'medicine', price: 4800, sellPrice: 2400, descCn: '充满能量的糖果，让宝可梦立即提升 1 级。', bagKey: 'rarecandy', iconItemId: 'rarecandy' },
-  // EV Vitamins (+10 EV each, Gen 8/9 no 100-cap)
-  { id: 'hpup', nameCn: 'HP增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 HP 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'hpup', iconItemId: 'hpup' },
-  { id: 'protein', nameCn: '攻击增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 攻击 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'protein', iconItemId: 'protein' },
-  { id: 'iron', nameCn: '防御增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 防御 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'iron', iconItemId: 'iron' },
-  { id: 'calcium', nameCn: '特攻增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 特攻 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'calcium', iconItemId: 'calcium' },
-  { id: 'zinc', nameCn: '特防增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 特防 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'zinc', iconItemId: 'zinc' },
-  { id: 'carbos', nameCn: '速度增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 速度 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'carbos', iconItemId: 'carbos' },
-  // High-Tier Hyper Training, Ability & Nature Mints + Expansion Cartridges
-  { id: 'bottlecap', nameCn: '银色王冠', category: 'medicine', price: 8000, sellPrice: 4000, descCn: '极限特训：将宝可梦任选 1 项个体值（IV）直接锻炼至 31！', bagKey: 'bottlecap', iconItemId: 'bottlecap' },
-  { id: 'goldbottlecap', nameCn: '金色王冠', category: 'medicine', price: 28000, sellPrice: 14000, descCn: '完美极限特训：将宝可梦全部 6 项个体值（IV）一次性拉满至 31！', bagKey: 'goldbottlecap', iconItemId: 'goldbottlecap' },
-  { id: 'abilitycapsule', nameCn: '特性胶囊', category: 'medicine', price: 10000, sellPrice: 5000, descCn: '在宝可梦拥有的常规特性之间自由切换。', bagKey: 'abilitycapsule', iconItemId: 'abilitycapsule' },
-  { id: 'abilitypatch', nameCn: '特性膏药', category: 'medicine', price: 24000, sellPrice: 12000, descCn: '将宝可梦特性觉醒更改为稀有的「隐藏特性（梦特）」（或切回常规）。', bagKey: 'abilitypatch', iconItemId: 'abilitypatch' },
-  { id: 'adamantmint', nameCn: '固执薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「固执（攻击↑ 特攻↓）」。', bagKey: 'adamantmint', iconItemId: 'adamantmint' },
-  { id: 'jollymint', nameCn: '爽朗薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「爽朗（速度↑ 特攻↓）」。', bagKey: 'jollymint', iconItemId: 'jollymint' },
-  { id: 'modestmint', nameCn: '内敛薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「内敛（特攻↑ 攻击↓）」。', bagKey: 'modestmint', iconItemId: 'modestmint' },
-  { id: 'timidmint', nameCn: '胆小薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「胆小（速度↑ 攻击↓）」。', bagKey: 'timidmint', iconItemId: 'timidmint' },
-  { id: 'boldmint', nameCn: '大胆薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「大胆（防御↑ 攻击↓）」。', bagKey: 'boldmint', iconItemId: 'boldmint' },
-  { id: 'impishmint', nameCn: '淘气薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「淘气（防御↑ 特攻↓）」。', bagKey: 'impishmint', iconItemId: 'impishmint' },
-  { id: 'calmmint', nameCn: '温和薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「温和（特防↑ 攻击↓）」。', bagKey: 'calmmint', iconItemId: 'calmmint' },
-  { id: 'carefulmint', nameCn: '慎重薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「慎重（特防↑ 特攻↓）」。', bagKey: 'carefulmint', iconItemId: 'carefulmint' },
-  { id: 'honey', nameCn: '甜甜蜜', category: 'medicine', price: 500, sellPrice: 250, descCn: '香甜花蜜，野外使用可立即吸引稀有宝可梦靠近雷达。', bagKey: 'honey', iconItemId: 'honey' },
-  { id: 'expshare', nameCn: '学习装置', category: 'held', price: 6000, sellPrice: 3000, descCn: '携带它的后排宝可梦即使未上场也能获得完整经验值与努力值！', bagKey: 'expshare', iconItemId: 'expshare' },
-  { id: 'pokegearradio', nameCn: '满金广播卡', category: 'held', price: 3600, sellPrice: 1800, descCn: '背包内点击「导入小手机」解锁城都满金生态广播电台！', bagKey: 'pokegearradio', iconItemId: 'pokegearradio' },
-  { id: 'pokenavdexnav', nameCn: '图鉴导航仪模块', category: 'held', price: 4800, sellPrice: 2400, descCn: '背包内点击「导入小手机」解锁丰缘 DexNav 高个体潜伏扫描仪！', bagKey: 'pokenavdexnav', iconItemId: 'pokenavdexnav' },
-  { id: 'poketchfriendship', nameCn: '宝可表·亲密检测应用', category: 'held', price: 3200, sellPrice: 1600, descCn: '背包内点击「导入小手机」解锁神奥宝可表亲密触控屏（每日抚摸亲密+5）！', bagKey: 'poketchfriendship', iconItemId: 'poketchfriendship' },
-  { id: 'poketchdowsing', nameCn: '宝可表·探宝雷达应用', category: 'held', price: 3800, sellPrice: 1900, descCn: '背包内点击「导入小手机」解锁神奥宝可表声呐探宝仪！', bagKey: 'poketchdowsing', iconItemId: 'poketchdowsing' },
-  { id: 'poketchdaycare', nameCn: '宝可表·培育计步应用', category: 'held', price: 3500, sellPrice: 1750, descCn: '背包内点击「导入小手机」解锁远程孵蛋监控与暖炉加速应用！', bagKey: 'poketchdaycare', iconItemId: 'poketchdaycare' },
-  { id: 'poketchtypechart', nameCn: '宝可表·属性速查应用', category: 'held', price: 2800, sellPrice: 1400, descCn: '背包内点击「导入小手机」解锁双属性盲点速查应用！', bagKey: 'poketchtypechart', iconItemId: 'poketchtypechart' },
-  { id: 'raidenergybeacon', nameCn: '极巨太晶信标模块', category: 'held', price: 5800, sellPrice: 2900, descCn: '背包内点击「导入小手机」解锁霸主/首领高能反应探测器！', bagKey: 'raidenergybeacon', iconItemId: 'raidenergybeacon' },
-  // Held Battle / Breeding Items
-  { id: 'leftovers', nameCn: '吃剩的东西', category: 'held', price: 4800, sellPrice: 2400, descCn: '携带后每回合末回复 1/16 最大 HP。', bagKey: 'leftovers', iconItemId: 'leftovers' },
-  { id: 'lifeorb', nameCn: '生命宝珠', category: 'held', price: 5200, sellPrice: 2600, descCn: '招式威力 ×1.3，但每次攻击损耗 1/10 HP。', bagKey: 'lifeorb', iconItemId: 'lifeorb' },
-  { id: 'focussash', nameCn: '气势披带', category: 'held', price: 3500, sellPrice: 1750, descCn: '满血遭遇致命一击时必定保留 1 点 HP。', bagKey: 'focussash', iconItemId: 'focussash' },
-  { id: 'choiceband', nameCn: '讲究头带', category: 'held', price: 5000, sellPrice: 2500, descCn: '物攻 ×1.5，但只能持续使用同一招。', bagKey: 'choiceband', iconItemId: 'choiceband' },
-  { id: 'choicespecs', nameCn: '讲究眼镜', category: 'held', price: 5000, sellPrice: 2500, descCn: '特攻 ×1.5，但只能持续使用同一招。', bagKey: 'choicespecs', iconItemId: 'choicespecs' },
-  { id: 'choicescarf', nameCn: '讲究围巾', category: 'held', price: 5000, sellPrice: 2500, descCn: '速度 ×1.5，但只能持续使用同一招。', bagKey: 'choicescarf', iconItemId: 'choicescarf' },
-  { id: 'assaultvest', nameCn: '突击背心', category: 'held', price: 4800, sellPrice: 2400, descCn: '特防 ×1.5，但无法使出变化招式。', bagKey: 'assaultvest', iconItemId: 'assaultvest' },
-  { id: 'eviolite', nameCn: '进化奇石', category: 'held', price: 4800, sellPrice: 2400, descCn: '未最终进化的宝可梦携带后物防与特防 ×1.5。', bagKey: 'eviolite', iconItemId: 'eviolite' },
-  { id: 'luckyegg', nameCn: '幸运蛋', category: 'held', price: 4500, sellPrice: 2250, descCn: '携带后战斗获得的经验值 ×1.5！', bagKey: 'luckyegg', iconItemId: 'luckyegg' },
-  { id: 'soothebell', nameCn: '安抚之铃', category: 'held', price: 2500, sellPrice: 1250, descCn: '携带后获得的亲密度成长翻倍！', bagKey: 'soothebell', iconItemId: 'soothebell' },
-  { id: 'destinyknot', nameCn: '红线', category: 'held', price: 3000, sellPrice: 1500, descCn: '培育屋神器：亲本携带时子代必遗传 5 项个体值！', bagKey: 'destinyknot', iconItemId: 'destinyknot' },
-  { id: 'everstone', nameCn: '不变之石', category: 'held', price: 2000, sellPrice: 1000, descCn: '培育屋神器：子代 100% 遗传携带亲本的性格！', bagKey: 'everstone', iconItemId: 'everstone' },
-  { id: 'mirrorherb', nameCn: '模仿香草', category: 'held', price: 3200, sellPrice: 1600, descCn: '特训与剧情后天学习遗传招式时的珍贵道具。', bagKey: 'mirrorherb', iconItemId: 'mirrorherb' },
-  // EV Training Held Items
-  { id: 'machobrace', nameCn: '强制锻炼器', category: 'held', price: 3000, sellPrice: 1500, descCn: '携带后战斗中获得的所有努力值翻倍（×2）！', bagKey: 'machobrace', iconItemId: 'machobrace' },
-  { id: 'powerweight', nameCn: '力量负重', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 HP 努力值 +8！', bagKey: 'powerweight', iconItemId: 'powerweight' },
-  { id: 'powerbracer', nameCn: '力量护腕', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 攻击 努力值 +8！', bagKey: 'powerbracer', iconItemId: 'powerbracer' },
-  { id: 'powerbelt', nameCn: '力量腰带', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 防御 努力值 +8！', bagKey: 'powerbelt', iconItemId: 'powerbelt' },
-  { id: 'powerlens', nameCn: '力量镜', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 特攻 努力值 +8！', bagKey: 'powerlens', iconItemId: 'powerlens' },
-  { id: 'powerband', nameCn: '力量束带', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 特防 努力值 +8！', bagKey: 'powerband', iconItemId: 'powerband' },
-  { id: 'poweranklet', nameCn: '力量护踝', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 速度 努力值 +8！', bagKey: 'poweranklet', iconItemId: 'poweranklet' },
-  // Berries
-  { id: 'oranberry', nameCn: '橙橙果', category: 'berry', price: 150, sellPrice: 75, descCn: '体力减半时回复少量 HP 的经典树果。', bagKey: 'oranberry', iconItemId: 'oranberry' },
-  { id: 'sitrusberry', nameCn: '文柚果', category: 'berry', price: 600, sellPrice: 300, descCn: '体力减半时立即回复 25% 最大 HP。', bagKey: 'sitrusberry', iconItemId: 'sitrusberry' },
-  { id: 'lumberry', nameCn: '木子果', category: 'berry', price: 800, sellPrice: 400, descCn: '陷入任意异常或混乱时立刻治愈。', bagKey: 'lumberry', iconItemId: 'lumberry' },
-  { id: 'pomegberry', nameCn: '榴石果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 HP 努力值 -10，并提升亲密度 +5。', bagKey: 'pomegberry', iconItemId: 'pomegberry' },
-  { id: 'kelpsyberry', nameCn: '藻根果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 攻击 努力值 -10，并提升亲密度 +5。', bagKey: 'kelpsyberry', iconItemId: 'kelpsyberry' },
-  { id: 'qualotberry', nameCn: '比巴果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 防御 努力值 -10，并提升亲密度 +5。', bagKey: 'qualotberry', iconItemId: 'qualotberry' },
-  { id: 'hondewberry', nameCn: '哈密果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 特攻 努力值 -10，并提升亲密度 +5。', bagKey: 'hondewberry', iconItemId: 'hondewberry' },
-  { id: 'grepaberry', nameCn: '萄葡果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 特防 努力值 -10，并提升亲密度 +5。', bagKey: 'grepaberry', iconItemId: 'grepaberry' },
-  { id: 'tamatoberry', nameCn: '茄番果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 速度 努力值 -10，并提升亲密度 +5。', bagKey: 'tamatoberry', iconItemId: 'tamatoberry' },
-  // Popular TMs
-  { id: 'tm_thunderbolt', nameCn: '技能机·十万伏特', category: 'tm', price: 4000, sellPrice: 2000, descCn: '电系主力特攻（威90·10%麻痹）。', bagKey: '技能机·十万伏特', moveType: 'Electric' },
-  { id: 'tm_icebeam', nameCn: '技能机·冰冻光束', category: 'tm', price: 4000, sellPrice: 2000, descCn: '冰系经典补盲特攻（威90·10%冰冻）。', bagKey: '技能机·冰冻光束', moveType: 'Ice' },
-  { id: 'tm_flamethrower', nameCn: '技能机·喷射火焰', category: 'tm', price: 4000, sellPrice: 2000, descCn: '火系稳定特攻（威90·10%灼伤）。', bagKey: '技能机·喷射火焰', moveType: 'Fire' },
-  { id: 'tm_earthquake', nameCn: '技能机·地震', category: 'tm', price: 4500, sellPrice: 2250, descCn: '地面系顶级物攻（威100·命中100）。', bagKey: '技能机·地震', moveType: 'Ground' },
-  { id: 'tm_protect', nameCn: '技能机·守住', category: 'tm', price: 2500, sellPrice: 1250, descCn: '完全抵挡本回合对手招式的必备神技。', bagKey: '技能机·守住', moveType: 'Normal' },
-  { id: 'tm_swordsdance', nameCn: '技能机·剑舞', category: 'tm', price: 3500, sellPrice: 1750, descCn: '物攻大幅提升 2 阶的经典强化招式。', bagKey: '技能机·剑舞', moveType: 'Normal' },
-  { id: 'tm_uturn', nameCn: '技能机·急速折返', category: 'tm', price: 3500, sellPrice: 1750, descCn: '攻击后立刻换回后排的联防神技。', bagKey: '技能机·急速折返', moveType: 'Bug' },
-  { id: 'tm_stealthrock', nameCn: '技能机·隐形岩', category: 'tm', price: 3500, sellPrice: 1750, descCn: '在对手场地撒下岩石钉压制换人。', bagKey: '技能机·隐形岩', moveType: 'Rock' },
+  // ==================== 1. 常备基础精灵球 & 城镇轮换特种球 ====================
+  { id: 'pokeball', nameCn: '精灵球', category: 'ball', price: 200, sellPrice: 100, descCn: '标准精灵球（Gen 9：×1.0）。', bagKey: 'pokeball', iconItemId: 'pokeball', minCommandLevel: 15, stockMode: 'staple' },
+  { id: 'greatball', nameCn: '超级球', category: 'ball', price: 600, sellPrice: 300, descCn: '高性能球（Gen 9：×1.5）。', bagKey: 'greatball', iconItemId: 'greatball', minCommandLevel: 25, stockMode: 'staple' },
+  { id: 'ultraball', nameCn: '高级球', category: 'ball', price: 1200, sellPrice: 600, descCn: '顶级常规球（Gen 9：×2.0）。', bagKey: 'ultraball', iconItemId: 'ultraball', minCommandLevel: 45, stockMode: 'staple' },
+  // 城镇轮换特种球
+  { id: 'premierball', nameCn: '纪念球', category: 'ball', price: 300, sellPrice: 150, descCn: '纯白红环的稀有纪念款精灵球（Gen 9：×1.0）。', bagKey: 'premierball', iconItemId: 'premierball', minCommandLevel: 15, stockMode: 'rotate', biomes: ['urban', 'standard'] },
+  { id: 'healball', nameCn: '治愈球', category: 'ball', price: 300, sellPrice: 150, descCn: '捕获后立即回满 HP 并清除所有异常状态（Gen 9）。', bagKey: 'healball', iconItemId: 'healball', minCommandLevel: 15, stockMode: 'rotate', biomes: ['standard', 'forest'] },
+  { id: 'nestball', nameCn: '巢穴球', category: 'ball', price: 1000, sellPrice: 500, descCn: '目标 Lv.1~29 时 (41-等级)/10，最高 ×4.0（Gen 9）。', bagKey: 'nestball', iconItemId: 'nestball', minCommandLevel: 25, stockMode: 'rotate', biomes: ['forest', 'standard'] },
+  { id: 'netball', nameCn: '捕网球', category: 'ball', price: 1000, sellPrice: 500, descCn: '水属性或虫属性目标 ×3.5（Gen 9）。', bagKey: 'netball', iconItemId: 'netball', minCommandLevel: 25, stockMode: 'rotate', biomes: ['port', 'forest'] },
+  { id: 'diveball', nameCn: '潜水球', category: 'ball', price: 1000, sellPrice: 500, descCn: '对方处于水中/水面上即 ×3.5，不限属性（Gen 9）。', bagKey: 'diveball', iconItemId: 'diveball', minCommandLevel: 25, stockMode: 'rotate', biomes: ['port'] },
+  { id: 'duskball', nameCn: '黑暗球', category: 'ball', price: 1000, sellPrice: 500, descCn: '夜晚或洞窟环境 ×3.0（Gen 9）。', bagKey: 'duskball', iconItemId: 'duskball', minCommandLevel: 35, stockMode: 'rotate', biomes: ['cave', 'ancient'] },
+  { id: 'quickball', nameCn: '先机球', category: 'ball', price: 1000, sellPrice: 500, descCn: '第 1 回合投掷 ×5.0，否则 ×1.0（Gen 9）。', bagKey: 'quickball', iconItemId: 'quickball', minCommandLevel: 35, stockMode: 'rotate', biomes: ['urban', 'desert'], metropolisBoost: true },
+  { id: 'timerball', nameCn: '计时球', category: 'ball', price: 1000, sellPrice: 500, descCn: '随回合递增，第 11 回合达上限 ×4.0（Gen 9）。', bagKey: 'timerball', iconItemId: 'timerball', minCommandLevel: 35, stockMode: 'rotate', biomes: ['cave', 'snow', 'ancient'] },
+  { id: 'repeatball', nameCn: '重复球', category: 'ball', price: 1000, sellPrice: 500, descCn: '曾捕获/持有同物种时 ×3.5（Gen 9）。', bagKey: 'repeatball', iconItemId: 'repeatball', minCommandLevel: 35, stockMode: 'rotate', biomes: ['urban', 'volcano'] },
+  { id: 'luxuryball', nameCn: '豪华球', category: 'ball', price: 1500, sellPrice: 750, descCn: '收服后亲密度成长速度翻倍（Gen 9）。', bagKey: 'luxuryball', iconItemId: 'luxuryball', minCommandLevel: 35, stockMode: 'rotate', biomes: ['urban'], metropolisBoost: true },
+  { id: 'dreamball', nameCn: '梦境球', category: 'ball', price: 1500, sellPrice: 750, descCn: '目标处于睡眠状态时 ×4.0（Gen 9）。', bagKey: 'dreamball', iconItemId: 'dreamball', minCommandLevel: 45, stockMode: 'rotate', biomes: ['ancient', 'forest'], metropolisBoost: true },
+  // 城都柑果球（城都城镇轮换，桧皮镇全线直供）
+  { id: 'lureball', nameCn: '诱饵球', category: 'ball', price: 1500, sellPrice: 750, descCn: '城都柑果球：对方处于水中/水面上即 ×4.0（Gen 9 朱紫规则）。', bagKey: 'lureball', iconItemId: 'lureball', minCommandLevel: 25, regions: ['城都'], stockMode: 'regional', biomes: ['port'], featuredTowns: ['桧皮镇', '浅葱市', '湛蓝市'] },
+  { id: 'levelball', nameCn: '等级球', category: 'ball', price: 1500, sellPrice: 750, descCn: '城都柑果球：我方等级高于目标时 ×2 / ×4 / ×8（Gen 9）。', bagKey: 'levelball', iconItemId: 'levelball', minCommandLevel: 25, regions: ['城都'], stockMode: 'regional', featuredTowns: ['桧皮镇', '烟墨市'] },
+  { id: 'loveball', nameCn: '甜蜜球', category: 'ball', price: 1500, sellPrice: 750, descCn: '城都柑果球：与我方同物种且异性时 ×8.0（Gen 9）。', bagKey: 'loveball', iconItemId: 'loveball', minCommandLevel: 25, regions: ['城都'], stockMode: 'regional', biomes: ['urban'], featuredTowns: ['桧皮镇', '满金市'] },
+  { id: 'fastball', nameCn: '速度球', category: 'ball', price: 1500, sellPrice: 750, descCn: '城都柑果球：目标速度种族值 ≥ 100 时 ×4.0（Gen 9）。', bagKey: 'fastball', iconItemId: 'fastball', minCommandLevel: 30, regions: ['城都'], stockMode: 'regional', featuredTowns: ['桧皮镇', '桔梗市'] },
+  { id: 'moonball', nameCn: '月亮球', category: 'ball', price: 1500, sellPrice: 750, descCn: '城都柑果球：月之石进化家族 ×4.0（Gen 9）。', bagKey: 'moonball', iconItemId: 'moonball', minCommandLevel: 30, regions: ['城都'], stockMode: 'regional', biomes: ['ancient'], featuredTowns: ['桧皮镇', '缘朱市'] },
+  { id: 'heavyball', nameCn: '沉重球', category: 'ball', price: 1500, sellPrice: 750, descCn: '城都柑果球：按目标体重直接修正捕获率 -20/0/+20/+30（Gen 9）。', bagKey: 'heavyball', iconItemId: 'heavyball', minCommandLevel: 30, regions: ['城都'], stockMode: 'regional', biomes: ['cave'], featuredTowns: ['桧皮镇', '卡吉镇'] },
+  { id: 'friendball', nameCn: '友友球', category: 'ball', price: 1500, sellPrice: 750, descCn: '城都柑果球：收服后基础亲密度直达 150（Gen 9）。', bagKey: 'friendball', iconItemId: 'friendball', minCommandLevel: 25, regions: ['城都'], stockMode: 'regional', biomes: ['forest'], featuredTowns: ['桧皮镇', '若叶镇'] },
+  // 阿罗拉以太基金会特产
+  { id: 'beastball', nameCn: '究极球', category: 'ball', price: 3000, sellPrice: 1500, descCn: '阿罗拉以太基金会特产：对究极异兽 ×5.0，对普通宝可梦 ×0.1（Gen 9）。', bagKey: 'beastball', iconItemId: 'beastball', minCommandLevel: 50, regions: ['阿罗拉'], stockMode: 'regional', featuredTowns: ['以太乐园', '好奥乐市'] },
+  // 洗翠地区特产旧式工艺球
+  { id: 'hisuipokeball', nameCn: '洗翠精灵球', category: 'ball', price: 300, sellPrice: 150, descCn: '洗翠旧式木壳蒸汽精灵球（×1.0，出球带古典蒸汽扣环）。', bagKey: 'hisuipokeball', iconItemId: 'hisuipokeball', minCommandLevel: 15, regions: ['洗翠'], stockMode: 'regional', featuredTowns: ['祝庆村'] },
+  { id: 'hisuigreatball', nameCn: '洗翠超级球', category: 'ball', price: 750, sellPrice: 375, descCn: '洗翠苍蓝矿石强化的旧式超级球（×1.5）。', bagKey: 'hisuigreatball', iconItemId: 'hisuigreatball', minCommandLevel: 25, regions: ['洗翠'], stockMode: 'regional', featuredTowns: ['祝庆村'] },
+  { id: 'hisuiheavyball', nameCn: '洗翠沉重球', category: 'ball', price: 800, sellPrice: 400, descCn: '洗翠黑铁球：首回合奇袭或体重≥100kg ×2.5（叠加×3.25）。', bagKey: 'hisuiheavyball', iconItemId: 'hisuiheavyball', minCommandLevel: 25, regions: ['洗翠'], stockMode: 'regional', biomes: ['cave'], featuredTowns: ['祝庆村', '天冠山麓'] },
+  { id: 'featherball', nameCn: '飞羽球', category: 'ball', price: 800, sellPrice: 400, descCn: '洗翠轻快高速球：飞行系或速度种族值≥80目标 ×2.25。', bagKey: 'featherball', iconItemId: 'featherball', minCommandLevel: 25, regions: ['洗翠'], stockMode: 'regional', biomes: ['port', 'forest'], featuredTowns: ['祝庆村', '群青海岸'] },
+  { id: 'leadenball', nameCn: '巨重球', category: 'ball', price: 1300, sellPrice: 650, descCn: '洗翠沉重球强化版：首回合奇袭或体重≥150kg ×3.25（叠加×4.25）。', bagKey: 'leadenball', iconItemId: 'leadenball', minCommandLevel: 35, regions: ['洗翠'], stockMode: 'regional', biomes: ['cave'], featuredTowns: ['祝庆村', '天冠山麓'] },
+  { id: 'wingball', nameCn: '飞梭球', category: 'ball', price: 1300, sellPrice: 650, descCn: '洗翠飞羽球强化版：飞行系或速度种族值≥90目标 ×3.25。', bagKey: 'wingball', iconItemId: 'wingball', minCommandLevel: 35, regions: ['洗翠'], stockMode: 'regional', biomes: ['port'], featuredTowns: ['祝庆村', '群青海岸'] },
+  { id: 'hisuiultraball', nameCn: '洗翠高级球', category: 'ball', price: 1400, sellPrice: 700, descCn: '洗翠黑铁金箍精制高级球（×2.25）。', bagKey: 'hisuiultraball', iconItemId: 'hisuiultraball', minCommandLevel: 45, regions: ['洗翠'], stockMode: 'regional', featuredTowns: ['祝庆村'] },
+  { id: 'gigatonball', nameCn: '超重球', category: 'ball', price: 2200, sellPrice: 1100, descCn: '洗翠最高阶黑铁重球：首回合奇袭或体重≥200kg ×4.0（叠加高达×5.5！）。', bagKey: 'gigatonball', iconItemId: 'gigatonball', minCommandLevel: 45, regions: ['洗翠'], stockMode: 'regional', biomes: ['cave', 'snow'], featuredTowns: ['祝庆村', '纯白冻土'] },
+  { id: 'jetball', nameCn: '飞翼球', category: 'ball', price: 2200, sellPrice: 1100, descCn: '洗翠最高阶空战球：飞行系或速度种族值≥100目标高达 ×4.75！', bagKey: 'jetball', iconItemId: 'jetball', minCommandLevel: 45, regions: ['洗翠'], stockMode: 'regional', biomes: ['snow', 'port'], featuredTowns: ['祝庆村', '纯白冻土'] },
+
+  // ==================== 2. 十大地区名产特产 (Regional Specialties) ====================
+  { id: 'freshwater', nameCn: '美味之水', category: 'specialty', price: 200, sellPrice: 100, descCn: '关都名产清冽矿泉水：回复 30 HP，亲密度 +3。', bagKey: 'freshwater', iconItemId: 'freshwater', minCommandLevel: 15, regions: ['关都'], stockMode: 'regional', featuredTowns: ['玉虹市', '金黄市'] },
+  { id: 'sodapop', nameCn: '劲爽汽水', category: 'specialty', price: 300, sellPrice: 150, descCn: '关都海滨气泡汽水：回复 50 HP，亲密度 +4。', bagKey: 'sodapop', iconItemId: 'sodapop', minCommandLevel: 15, regions: ['关都'], stockMode: 'regional', featuredTowns: ['玉虹市', '枯叶市'] },
+  { id: 'lemonade', nameCn: '果汁牛奶', category: 'specialty', price: 350, sellPrice: 175, descCn: '关都百货屋顶人气柠檬饮：回复 70 HP，亲密度 +5。', bagKey: 'lemonade', iconItemId: 'lemonade', minCommandLevel: 20, regions: ['关都'], stockMode: 'regional', featuredTowns: ['玉虹市'] },
+  { id: 'ragecandybar', nameCn: '愤怒馒头', category: 'specialty', price: 350, sellPrice: 175, descCn: '城都卡吉镇名产点心：回复 45 HP、解除全部异常，亲密度 +8。', bagKey: 'ragecandybar', iconItemId: 'ragecandybar', minCommandLevel: 15, regions: ['城都'], stockMode: 'regional', featuredTowns: ['卡吉镇', '满金市'] },
+  { id: 'moomoomilk', nameCn: '哞哞鲜奶', category: 'specialty', price: 500, sellPrice: 250, descCn: '城都牧场鲜榨浓醇牛奶：回复 100 HP，亲密度 +6。', bagKey: 'moomoomilk', iconItemId: 'moomoomilk', minCommandLevel: 15, regions: ['城都'], stockMode: 'regional', featuredTowns: ['缘朱市', '满金市', '浅葱市'] },
+  { id: 'lavacookie', nameCn: '釜炎仙贝', category: 'specialty', price: 350, sellPrice: 175, descCn: '丰缘釜炎温泉传统烤米饼：回复 45 HP、解除全部异常，亲密度 +8。', bagKey: 'lavacookie', iconItemId: 'lavacookie', minCommandLevel: 15, regions: ['丰缘'], stockMode: 'regional', featuredTowns: ['釜炎镇', '水静市'] },
+  { id: 'oldgateau', nameCn: '森之羊羹', category: 'specialty', price: 350, sellPrice: 175, descCn: '神奥百代森林秘制幽雅甜点：回复 45 HP、解除全部异常，亲密度 +8。', bagKey: 'oldgateau', iconItemId: 'oldgateau', minCommandLevel: 15, regions: ['神奥'], stockMode: 'regional', featuredTowns: ['百代市', '神和镇', '帷幕市'] },
+  { id: 'casteliacone', nameCn: '飞云冰淇淋', category: 'specialty', price: 350, sellPrice: 175, descCn: '合众飞云市人气冰品：回复 45 HP、解除全部异常，亲密度 +8。', bagKey: 'casteliacone', iconItemId: 'casteliacone', minCommandLevel: 15, regions: ['合众'], stockMode: 'regional', featuredTowns: ['飞云市', '雷文市'] },
+  { id: 'lumiosegalette', nameCn: '密阿雷格雷派饼', category: 'specialty', price: 350, sellPrice: 175, descCn: '卡洛斯密阿雷市香脆法式薄饼：回复 45 HP、解除全部异常，亲密度 +8。', bagKey: 'lumiosegalette', iconItemId: 'lumiosegalette', minCommandLevel: 15, regions: ['卡洛斯'], stockMode: 'regional', featuredTowns: ['密阿雷市', '白檀市'] },
+  { id: 'bigmalasada', nameCn: '大马拉萨达', category: 'specialty', price: 380, sellPrice: 190, descCn: '阿罗拉诸岛招牌热腾腾炸甜圈：回复 50 HP、解除全部异常，亲密度 +9。', bagKey: 'bigmalasada', iconItemId: 'bigmalasada', minCommandLevel: 15, regions: ['阿罗拉'], stockMode: 'regional', featuredTowns: ['好奥乐市', '可霓可市'] },
+  { id: 'currytin', nameCn: '伽勒尔咖喱罐头', category: 'specialty', price: 480, sellPrice: 240, descCn: '伽勒尔露营秘制咖喱：回复 70 HP、解除全部异常，亲密度 +10。', bagKey: 'currytin', iconItemId: 'currytin', minCommandLevel: 15, regions: ['伽勒尔'], stockMode: 'regional', featuredTowns: ['机擎市', '宫门市'] },
+  { id: 'sweetapple', nameCn: '甜甜苹果', category: 'specialty', price: 2200, sellPrice: 1100, descCn: '伽勒尔果园蜜甜红苹果：可令啃果虫进化为丰蜜龙，也可食用回 40 HP 并亲密 +8。', bagKey: 'sweetapple', iconItemId: 'sweetapple', minCommandLevel: 25, regions: ['伽勒尔'], stockMode: 'regional', featuredTowns: ['拳关市', '草路镇'] },
+  { id: 'tartapple', nameCn: '酸酸苹果', category: 'specialty', price: 2200, sellPrice: 1100, descCn: '伽勒尔果园清脆青苹果：可令啃果虫进化为苹裹龙，也可食用回 40 HP 并亲密 +8。', bagKey: 'tartapple', iconItemId: 'tartapple', minCommandLevel: 25, regions: ['伽勒尔'], stockMode: 'regional', featuredTowns: ['拳关市', '草路镇'] },
+  { id: 'paldeasandwich', nameCn: '帕底亚野餐三明治', category: 'specialty', price: 480, sellPrice: 240, descCn: '帕底亚秘传调味手工三明治：回复 75 HP、解除全部异常，亲密度 +10。', bagKey: 'paldeasandwich', iconItemId: 'paldeasandwich', minCommandLevel: 15, regions: ['帕底亚'], stockMode: 'regional', featuredTowns: ['桌台市', '锦汇镇'] },
+  { id: 'jubilifemuffin', nameCn: '祝庆糯米团子', category: 'specialty', price: 450, sellPrice: 225, descCn: '洗翠祝庆村芋饼亭招牌团子：回复 65 HP、解除全部异常，亲密度 +10。', bagKey: 'jubilifemuffin', iconItemId: 'jubilifemuffin', minCommandLevel: 15, regions: ['洗翠'], stockMode: 'regional', featuredTowns: ['祝庆村'] },
+
+  // ==================== 3. 回复伤药、营养剂、薄荷与极限特训 ====================
+  // 常备伤药
+  { id: 'potion', nameCn: '伤药', category: 'medicine', price: 300, sellPrice: 150, descCn: '回复宝可梦 30 点 HP。', bagKey: 'potion', iconItemId: 'potion', minCommandLevel: 15, stockMode: 'staple' },
+  { id: 'superpotion', nameCn: '好伤药', category: 'medicine', price: 700, sellPrice: 350, descCn: '回复宝可梦 70 点 HP。', bagKey: 'superpotion', iconItemId: 'superpotion', minCommandLevel: 25, stockMode: 'staple' },
+  { id: 'hyperpotion', nameCn: '厉害伤药', category: 'medicine', price: 1500, sellPrice: 750, descCn: '回复宝可梦 160 点 HP。', bagKey: 'hyperpotion', iconItemId: 'hyperpotion', minCommandLevel: 35, stockMode: 'staple' },
+  { id: 'revive', nameCn: '活力碎片', category: 'medicine', price: 2000, sellPrice: 1000, descCn: '让濒死的宝可梦恢复一半 HP。', bagKey: 'revive', iconItemId: 'revive', minCommandLevel: 35, stockMode: 'staple' },
+  { id: 'maxpotion', nameCn: '全满药', category: 'medicine', price: 2500, sellPrice: 1250, descCn: '完全回复宝可梦全部 HP。', bagKey: 'maxpotion', iconItemId: 'maxpotion', minCommandLevel: 45, stockMode: 'staple' },
+  { id: 'fullrestore', nameCn: '全复药', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '完全回复 HP 并治愈全部异常状态。', bagKey: 'fullrestore', iconItemId: 'fullrestore', minCommandLevel: 55, stockMode: 'staple' },
+  // 城镇轮换特供药剂
+  { id: 'honey', nameCn: '甜甜蜜', category: 'medicine', price: 500, sellPrice: 250, descCn: '香甜花蜜，野外使用可立即吸引稀有宝可梦靠近雷达。', bagKey: 'honey', iconItemId: 'honey', minCommandLevel: 15, stockMode: 'rotate', biomes: ['forest', 'standard'] },
+  { id: 'maxrevive', nameCn: '活力块', category: 'medicine', price: 4000, sellPrice: 2000, descCn: '让濒死的宝可梦立即复活并回满全部 HP。', bagKey: 'maxrevive', iconItemId: 'maxrevive', minCommandLevel: 50, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'rarecandy', nameCn: '神奇糖果', category: 'medicine', price: 4800, sellPrice: 2400, descCn: '充满能量的糖果，让宝可梦立即提升 1 级。', bagKey: 'rarecandy', iconItemId: 'rarecandy', minCommandLevel: 55, stockMode: 'rotate', metropolisBoost: true },
+  // 努力值营养饮料（按城镇轮换 3 种，大都市百货全 6 种）
+  { id: 'hpup', nameCn: 'HP增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 HP 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'hpup', iconItemId: 'hpup', minCommandLevel: 45, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'protein', nameCn: '攻击增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 攻击 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'protein', iconItemId: 'protein', minCommandLevel: 45, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'iron', nameCn: '防御增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 防御 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'iron', iconItemId: 'iron', minCommandLevel: 45, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'calcium', nameCn: '特攻增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 特攻 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'calcium', iconItemId: 'calcium', minCommandLevel: 45, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'zinc', nameCn: '特防增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 特防 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'zinc', iconItemId: 'zinc', minCommandLevel: 45, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'carbos', nameCn: '速度增强剂', category: 'medicine', price: 3000, sellPrice: 1500, descCn: '营养饮料：立即提升 速度 努力值 +10（单项上限 252 / 总计 510）。', bagKey: 'carbos', iconItemId: 'carbos', minCommandLevel: 45, stockMode: 'rotate', metropolisBoost: true },
+  // 性格薄荷（按城镇轮换 3 种，大都市 6 种）
+  { id: 'adamantmint', nameCn: '固执薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「固执（攻击↑ 特攻↓）」。', bagKey: 'adamantmint', iconItemId: 'adamantmint', minCommandLevel: 55, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'jollymint', nameCn: '爽朗薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「爽朗（速度↑ 特攻↓）」。', bagKey: 'jollymint', iconItemId: 'jollymint', minCommandLevel: 55, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'modestmint', nameCn: '内敛薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「内敛（特攻↑ 攻击↓）」。', bagKey: 'modestmint', iconItemId: 'modestmint', minCommandLevel: 55, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'timidmint', nameCn: '胆小薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「胆小（速度↑ 攻击↓）」。', bagKey: 'timidmint', iconItemId: 'timidmint', minCommandLevel: 55, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'boldmint', nameCn: '大胆薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「大胆（防御↑ 攻击↓）」。', bagKey: 'boldmint', iconItemId: 'boldmint', minCommandLevel: 55, stockMode: 'rotate' },
+  { id: 'impishmint', nameCn: '淘气薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「淘气（防御↑ 特攻↓）」。', bagKey: 'impishmint', iconItemId: 'impishmint', minCommandLevel: 55, stockMode: 'rotate' },
+  { id: 'calmmint', nameCn: '温和薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「温和（特防↑ 攻击↓）」。', bagKey: 'calmmint', iconItemId: 'calmmint', minCommandLevel: 55, stockMode: 'rotate' },
+  { id: 'carefulmint', nameCn: '慎重薄荷', category: 'medicine', price: 5000, sellPrice: 2500, descCn: '更改性格能力修正为「慎重（特防↑ 特攻↓）」。', bagKey: 'carefulmint', iconItemId: 'carefulmint', minCommandLevel: 55, stockMode: 'rotate' },
+  // 极限特训 & 特性（天王/冠军档位，按城镇轮换）
+  { id: 'abilitycapsule', nameCn: '特性胶囊', category: 'medicine', price: 10000, sellPrice: 5000, descCn: '在宝可梦拥有的常规特性之间自由切换。', bagKey: 'abilitycapsule', iconItemId: 'abilitycapsule', minCommandLevel: 60, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'bottlecap', nameCn: '银色王冠', category: 'medicine', price: 8000, sellPrice: 4000, descCn: '极限特训：将宝可梦任选 1 项个体值（IV）直接锻炼至 31！', bagKey: 'bottlecap', iconItemId: 'bottlecap', minCommandLevel: 65, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'abilitypatch', nameCn: '特性膏药', category: 'medicine', price: 24000, sellPrice: 12000, descCn: '将宝可梦特性觉醒更改为稀有的「隐藏特性（梦特）」（或切回常规）。', bagKey: 'abilitypatch', iconItemId: 'abilitypatch', minCommandLevel: 70, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'goldbottlecap', nameCn: '金色王冠', category: 'medicine', price: 28000, sellPrice: 14000, descCn: '完美极限特训：将宝可梦全部 6 项个体值（IV）一次性拉满至 31！', bagKey: 'goldbottlecap', iconItemId: 'goldbottlecap', minCommandLevel: 75, stockMode: 'rotate', metropolisBoost: true },
+
+  // ==================== 4. 状态药 ====================
+  { id: 'antidote', nameCn: '解毒药', category: 'status', price: 200, sellPrice: 100, descCn: '解除宝可梦的中毒状态。', bagKey: 'antidote', iconItemId: 'antidote', minCommandLevel: 15, stockMode: 'staple' },
+  { id: 'paralyzeheal', nameCn: '解麻药', category: 'status', price: 200, sellPrice: 100, descCn: '解除宝可梦的麻痹状态。', bagKey: 'paralyzeheal', iconItemId: 'paralyzeheal', minCommandLevel: 15, stockMode: 'staple' },
+  { id: 'burnheal', nameCn: '灼伤药', category: 'status', price: 250, sellPrice: 125, descCn: '解除宝可梦的灼伤状态。', bagKey: 'burnheal', iconItemId: 'burnheal', minCommandLevel: 15, stockMode: 'staple' },
+  { id: 'fullheal', nameCn: '万灵药', category: 'status', price: 600, sellPrice: 300, descCn: '治愈中毒、麻痹、灼伤、睡眠与冰冻。', bagKey: 'fullheal', iconItemId: 'fullheal', minCommandLevel: 25, stockMode: 'staple' },
+  { id: 'iceheal', nameCn: '解冻药', category: 'status', price: 250, sellPrice: 125, descCn: '解除宝可梦的冰冻状态。', bagKey: 'iceheal', iconItemId: 'iceheal', minCommandLevel: 15, stockMode: 'rotate', biomes: ['snow'] },
+  { id: 'awakening', nameCn: '解眠药', category: 'status', price: 250, sellPrice: 125, descCn: '解除宝可梦的睡眠状态。', bagKey: 'awakening', iconItemId: 'awakening', minCommandLevel: 15, stockMode: 'rotate', biomes: ['forest', 'ancient'] },
+
+  // ==================== 5. 进化之石 & 进化奇物（按城镇编号与地貌轮换） ====================
+  { id: 'firestone', nameCn: '火之石', category: 'stone', price: 3000, sellPrice: 1500, descCn: '能使特定宝可梦进化的火红石头。', bagKey: 'firestone', iconItemId: 'firestone', minCommandLevel: 25, stockMode: 'rotate', biomes: ['volcano', 'desert'] },
+  { id: 'waterstone', nameCn: '水之石', category: 'stone', price: 3000, sellPrice: 1500, descCn: '能使特定宝可梦进化的澄蓝石头。', bagKey: 'waterstone', iconItemId: 'waterstone', minCommandLevel: 25, stockMode: 'rotate', biomes: ['port'] },
+  { id: 'thunderstone', nameCn: '雷之石', category: 'stone', price: 3000, sellPrice: 1500, descCn: '能使特定宝可梦进化的雷纹石头。', bagKey: 'thunderstone', iconItemId: 'thunderstone', minCommandLevel: 25, stockMode: 'rotate', biomes: ['urban'] },
+  { id: 'leafstone', nameCn: '叶之石', category: 'stone', price: 3000, sellPrice: 1500, descCn: '能使特定宝可梦进化的翠绿石头。', bagKey: 'leafstone', iconItemId: 'leafstone', minCommandLevel: 25, stockMode: 'rotate', biomes: ['forest'] },
+  { id: 'moonstone', nameCn: '月之石', category: 'stone', price: 3500, sellPrice: 1750, descCn: '如夜空般漆黑温润的进化之石。', bagKey: 'moonstone', iconItemId: 'moonstone', minCommandLevel: 35, stockMode: 'rotate', biomes: ['cave', 'ancient'] },
+  { id: 'sunstone', nameCn: '日之石', category: 'stone', price: 3500, sellPrice: 1750, descCn: '如太阳般炽亮耀眼的进化之石。', bagKey: 'sunstone', iconItemId: 'sunstone', minCommandLevel: 35, stockMode: 'rotate', biomes: ['desert', 'volcano'] },
+  { id: 'icestone', nameCn: '冰之石', category: 'stone', price: 4000, sellPrice: 2000, descCn: '凝结雪花纹路的冰晶进化石。', bagKey: 'icestone', iconItemId: 'icestone', minCommandLevel: 35, stockMode: 'rotate', biomes: ['snow'] },
+  { id: 'linkingcord', nameCn: '连接绳', category: 'stone', price: 3500, sellPrice: 1750, descCn: '单机通信进化神器，可直接让隆隆石/勇吉拉/豪力/鬼斯通等完成进化！', bagKey: 'linkingcord', iconItemId: 'linkingcord', minCommandLevel: 35, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'duskstone', nameCn: '暗之石', category: 'stone', price: 4000, sellPrice: 2000, descCn: '蕴含深邃暗影气息的进化之石。', bagKey: 'duskstone', iconItemId: 'duskstone', minCommandLevel: 45, stockMode: 'rotate', biomes: ['cave', 'ancient'] },
+  { id: 'shinystone', nameCn: '光之石', category: 'stone', price: 4000, sellPrice: 2000, descCn: '散发出柔和辉光的进化之石。', bagKey: 'shinystone', iconItemId: 'shinystone', minCommandLevel: 45, stockMode: 'rotate', biomes: ['forest', 'urban'] },
+  { id: 'dawnstone', nameCn: '觉醒之石', category: 'stone', price: 4000, sellPrice: 2000, descCn: '如晨曦眼眸般清澈的进化之石（奇鲁莉安♂/雪童子♀）。', bagKey: 'dawnstone', iconItemId: 'dawnstone', minCommandLevel: 45, stockMode: 'rotate', biomes: ['ancient', 'snow'] },
+  { id: 'razorclaw', nameCn: '锐利之爪', category: 'stone', price: 4200, sellPrice: 2100, descCn: '锋利钩爪道具，可让狃拉进化为玛狃拉、洗翠狃拉进化为【大狃拉】！', bagKey: 'razorclaw', iconItemId: 'razorclaw', minCommandLevel: 45, stockMode: 'rotate', biomes: ['snow', 'cave'] },
+  { id: 'blackaugurite', nameCn: '黑奇石', category: 'stone', price: 4500, sellPrice: 2250, descCn: '洗翠/神奥古代黑曜玻璃矿石，可让飞天螳螂进化为【劈斧螳螂】！', bagKey: 'blackaugurite', iconItemId: 'blackaugurite', minCommandLevel: 45, regions: ['洗翠', '神奥'], stockMode: 'regional', biomes: ['cave', 'ancient'], featuredTowns: ['祝庆村', '黑金市', '天冠山麓'] },
+  { id: 'peatblock', nameCn: '泥炭块', category: 'stone', price: 4500, sellPrice: 2250, descCn: '洗翠/神奥红莲湿地凝结的古老泥炭，可让圈圈熊进化为【月月熊】！', bagKey: 'peatblock', iconItemId: 'peatblock', minCommandLevel: 45, regions: ['洗翠', '神奥'], stockMode: 'regional', biomes: ['forest', 'ancient'], featuredTowns: ['祝庆村', '野原市', '红莲湿地'] },
+
+  // ==================== 6. 对战 / 培育 / 属性强化 / 地区便携扩展模块 ====================
+  // 地区便携终端扩展芯片
+  { id: 'pokegearradio', nameCn: '满金广播卡', category: 'held', price: 3600, sellPrice: 1800, descCn: '城都满金市特产：背包内点击「导入小手机」解锁城都满金生态广播电台！', bagKey: 'pokegearradio', iconItemId: 'pokegearradio', minCommandLevel: 20, regions: ['城都'], stockMode: 'regional', featuredTowns: ['满金市'] },
+  { id: 'poketchtypechart', nameCn: '宝可表·属性速查应用', category: 'held', price: 2800, sellPrice: 1400, descCn: '神奥祝庆市特产：背包内点击「导入小手机」解锁双属性盲点速查应用！', bagKey: 'poketchtypechart', iconItemId: 'poketchtypechart', minCommandLevel: 20, regions: ['神奥'], stockMode: 'regional', featuredTowns: ['祝庆市'] },
+  { id: 'poketchfriendship', nameCn: '宝可表·亲密检测应用', category: 'held', price: 3200, sellPrice: 1600, descCn: '神奥祝庆市特产：背包内点击「导入小手机」解锁神奥宝可表亲密触控屏（每日抚摸亲密+5）！', bagKey: 'poketchfriendship', iconItemId: 'poketchfriendship', minCommandLevel: 25, regions: ['神奥'], stockMode: 'regional', featuredTowns: ['祝庆市', '家缘市'] },
+  { id: 'pokenavdexnav', nameCn: '图鉴导航仪模块', category: 'held', price: 4800, sellPrice: 2400, descCn: '丰缘地区特产：背包内点击「导入小手机」解锁丰缘 DexNav 高个体潜伏扫描仪！', bagKey: 'pokenavdexnav', iconItemId: 'pokenavdexnav', minCommandLevel: 25, regions: ['丰缘'], stockMode: 'regional', featuredTowns: ['卡那兹市', '凯那市', '水静市'] },
+  { id: 'poketchdowsing', nameCn: '宝可表·探宝雷达应用', category: 'held', price: 3800, sellPrice: 1900, descCn: '神奥祝庆市特产：背包内点击「导入小手机」解锁神奥宝可表声呐探宝仪！', bagKey: 'poketchdowsing', iconItemId: 'poketchdowsing', minCommandLevel: 30, regions: ['神奥'], stockMode: 'regional', featuredTowns: ['祝庆市', '帷幕市'] },
+  { id: 'poketchdaycare', nameCn: '宝可表·培育计步应用', category: 'held', price: 3500, sellPrice: 1750, descCn: '神奥祝庆市特产：背包内点击「导入小手机」解锁远程孵蛋监控与暖炉加速应用！', bagKey: 'poketchdaycare', iconItemId: 'poketchdaycare', minCommandLevel: 35, regions: ['神奥'], stockMode: 'regional', featuredTowns: ['祝庆市', '随意镇'] },
+  { id: 'raidenergybeacon', nameCn: '极巨太晶信标模块', category: 'held', price: 5800, sellPrice: 2900, descCn: '伽勒尔/帕底亚特产：背包内点击「导入小手机」解锁霸主/首领高能反应探测器！', bagKey: 'raidenergybeacon', iconItemId: 'raidenergybeacon', minCommandLevel: 45, regions: ['伽勒尔', '帕底亚'], stockMode: 'regional', featuredTowns: ['宫门市', '桌台市', '拳关市'] },
+  // 初期/中期属性强化与培育轮换道具
+  { id: 'charcoal', nameCn: '木炭', category: 'held', price: 2000, sellPrice: 1000, descCn: '携带后火属性招式威力 ×1.2。', bagKey: 'charcoal', iconItemId: 'charcoal', minCommandLevel: 15, stockMode: 'rotate', biomes: ['volcano'] },
+  { id: 'mysticwater', nameCn: '神秘水滴', category: 'held', price: 2000, sellPrice: 1000, descCn: '携带后水属性招式威力 ×1.2。', bagKey: 'mysticwater', iconItemId: 'mysticwater', minCommandLevel: 15, stockMode: 'rotate', biomes: ['port'] },
+  { id: 'miracleseed', nameCn: '奇迹种子', category: 'held', price: 2000, sellPrice: 1000, descCn: '携带后草属性招式威力 ×1.2。', bagKey: 'miracleseed', iconItemId: 'miracleseed', minCommandLevel: 15, stockMode: 'rotate', biomes: ['forest'] },
+  { id: 'magnet', nameCn: '磁铁', category: 'held', price: 2000, sellPrice: 1000, descCn: '携带后电属性招式威力 ×1.2。', bagKey: 'magnet', iconItemId: 'magnet', minCommandLevel: 15, stockMode: 'rotate', biomes: ['urban'] },
+  { id: 'nevermeltice', nameCn: '不融冰', category: 'held', price: 2000, sellPrice: 1000, descCn: '携带后冰属性招式威力 ×1.2。', bagKey: 'nevermeltice', iconItemId: 'nevermeltice', minCommandLevel: 20, stockMode: 'rotate', biomes: ['snow'] },
+  { id: 'softsand', nameCn: '柔软沙子', category: 'held', price: 2000, sellPrice: 1000, descCn: '携带后地面属性招式威力 ×1.2。', bagKey: 'softsand', iconItemId: 'softsand', minCommandLevel: 20, stockMode: 'rotate', biomes: ['desert', 'cave'] },
+  { id: 'soothebell', nameCn: '安抚之铃', category: 'held', price: 2500, sellPrice: 1250, descCn: '携带后获得的亲密度成长翻倍！', bagKey: 'soothebell', iconItemId: 'soothebell', minCommandLevel: 25, stockMode: 'rotate', biomes: ['standard', 'urban'] },
+  { id: 'everstone', nameCn: '不变之石', category: 'held', price: 2000, sellPrice: 1000, descCn: '培育屋神器：子代 100% 遗传携带亲本的性格！', bagKey: 'everstone', iconItemId: 'everstone', minCommandLevel: 25, stockMode: 'rotate', biomes: ['cave'] },
+  { id: 'machobrace', nameCn: '强制锻炼器', category: 'held', price: 3000, sellPrice: 1500, descCn: '携带后战斗中获得的所有努力值翻倍（×2）！', bagKey: 'machobrace', iconItemId: 'machobrace', minCommandLevel: 25, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'metalcoat', nameCn: '金属膜', category: 'held', price: 2800, sellPrice: 1400, descCn: '携带后钢系威力 ×1.2；也可直接进化大岩蛇 / 飞天螳螂。', bagKey: 'metalcoat', iconItemId: 'metalcoat', minCommandLevel: 30, stockMode: 'rotate', biomes: ['cave', 'urban'] },
+  { id: 'kingsrock', nameCn: '王者之证', category: 'held', price: 3000, sellPrice: 1500, descCn: '携带攻击偶发畏缩；也可进化蚊香君 / 呆呆兽。', bagKey: 'kingsrock', iconItemId: 'kingsrock', minCommandLevel: 30, stockMode: 'rotate', biomes: ['ancient', 'port'] },
+  { id: 'destinyknot', nameCn: '红线', category: 'held', price: 3000, sellPrice: 1500, descCn: '培育屋神器：亲本携带时子代必遗传 5 项个体值！', bagKey: 'destinyknot', iconItemId: 'destinyknot', minCommandLevel: 35, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'mirrorherb', nameCn: '模仿香草', category: 'held', price: 3200, sellPrice: 1600, descCn: '特训与剧情后天学习遗传招式时的珍贵道具。', bagKey: 'mirrorherb', iconItemId: 'mirrorherb', minCommandLevel: 35, stockMode: 'rotate', biomes: ['forest'] },
+  { id: 'lightclay', nameCn: '光之黏土', category: 'held', price: 3500, sellPrice: 1750, descCn: '携带后光墙与反射壁的持续时间延长至 8 回合。', bagKey: 'lightclay', iconItemId: 'lightclay', minCommandLevel: 35, stockMode: 'rotate', biomes: ['ancient', 'cave'] },
+  { id: 'expertbelt', nameCn: '达人带', category: 'held', price: 4000, sellPrice: 2000, descCn: '携带后效果绝佳招式威力 ×1.2。', bagKey: 'expertbelt', iconItemId: 'expertbelt', minCommandLevel: 40, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'expshare', nameCn: '学习装置', category: 'held', price: 6000, sellPrice: 3000, descCn: '携带它的后排宝可梦即使未上场也能获得完整经验值与努力值！', bagKey: 'expshare', iconItemId: 'expshare', minCommandLevel: 45, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'luckyegg', nameCn: '幸运蛋', category: 'held', price: 4500, sellPrice: 2250, descCn: '携带后战斗获得的经验值 ×1.5！', bagKey: 'luckyegg', iconItemId: 'luckyegg', minCommandLevel: 45, stockMode: 'rotate' },
+  { id: 'focussash', nameCn: '气势披带', category: 'held', price: 3500, sellPrice: 1750, descCn: '满血遭遇致命一击时必定保留 1 点 HP。', bagKey: 'focussash', iconItemId: 'focussash', minCommandLevel: 45, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'eviolite', nameCn: '进化奇石', category: 'held', price: 4800, sellPrice: 2400, descCn: '未最终进化的宝可梦携带后物防与特防 ×1.5。', bagKey: 'eviolite', iconItemId: 'eviolite', minCommandLevel: 45, stockMode: 'rotate', biomes: ['ancient'] },
+  { id: 'leftovers', nameCn: '吃剩的东西', category: 'held', price: 4800, sellPrice: 2400, descCn: '携带后每回合末回复 1/16 最大 HP。', bagKey: 'leftovers', iconItemId: 'leftovers', minCommandLevel: 45, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'rockyhelmet', nameCn: '凸凸头盔', category: 'held', price: 4500, sellPrice: 2250, descCn: '携带后受到接触类攻击时反弹对手 1/6 最大 HP。', bagKey: 'rockyhelmet', iconItemId: 'rockyhelmet', minCommandLevel: 45, stockMode: 'rotate', biomes: ['cave'] },
+  { id: 'heavyboots', nameCn: '厚底靴', category: 'held', price: 4200, sellPrice: 2100, descCn: '携带后不受隐形岩、撒菱等入场钉影响。', bagKey: 'heavyboots', iconItemId: 'heavyboots', minCommandLevel: 45, stockMode: 'rotate', biomes: ['snow', 'volcano'] },
+  { id: 'weaknesspolicy', nameCn: '弱点保险', category: 'held', price: 4200, sellPrice: 2100, descCn: '受到效果绝佳招式时，物攻与特攻大幅提升 +2 阶！', bagKey: 'weaknesspolicy', iconItemId: 'weaknesspolicy', minCommandLevel: 45, stockMode: 'rotate', metropolisBoost: true },
+  // EV 特训力量护具（Lv.45 精英档，按城镇轮换）
+  { id: 'powerweight', nameCn: '力量负重', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 HP 努力值 +8！', bagKey: 'powerweight', iconItemId: 'powerweight', minCommandLevel: 45, stockMode: 'rotate' },
+  { id: 'powerbracer', nameCn: '力量护腕', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 攻击 努力值 +8！', bagKey: 'powerbracer', iconItemId: 'powerbracer', minCommandLevel: 45, stockMode: 'rotate' },
+  { id: 'powerbelt', nameCn: '力量腰带', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 防御 努力值 +8！', bagKey: 'powerbelt', iconItemId: 'powerbelt', minCommandLevel: 45, stockMode: 'rotate' },
+  { id: 'powerlens', nameCn: '力量镜', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 特攻 努力值 +8！', bagKey: 'powerlens', iconItemId: 'powerlens', minCommandLevel: 45, stockMode: 'rotate' },
+  { id: 'powerband', nameCn: '力量束带', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 特防 努力值 +8！', bagKey: 'powerband', iconItemId: 'powerband', minCommandLevel: 45, stockMode: 'rotate' },
+  { id: 'poweranklet', nameCn: '力量护踝', category: 'held', price: 3000, sellPrice: 1500, descCn: '特训护具：携带后每次击倒对手额外获得 速度 努力值 +8！', bagKey: 'poweranklet', iconItemId: 'poweranklet', minCommandLevel: 45, stockMode: 'rotate' },
+  // 顶级竞技对战道具（Lv.55 联盟档，按城镇轮换）
+  { id: 'flameorb', nameCn: '火焰宝珠', category: 'held', price: 3800, sellPrice: 1900, descCn: '回合末使自身灼伤，毅力/神奇鳞片战术核心。', bagKey: 'flameorb', iconItemId: 'flameorb', minCommandLevel: 50, stockMode: 'rotate', biomes: ['volcano'] },
+  { id: 'toxicorb', nameCn: '剧毒宝珠', category: 'held', price: 3800, sellPrice: 1900, descCn: '回合末使自身剧毒，毒疗/轻装战术核心。', bagKey: 'toxicorb', iconItemId: 'toxicorb', minCommandLevel: 50, stockMode: 'rotate', biomes: ['forest'] },
+  { id: 'lifeorb', nameCn: '生命宝珠', category: 'held', price: 5200, sellPrice: 2600, descCn: '招式威力 ×1.3，但每次攻击损耗 1/10 HP。', bagKey: 'lifeorb', iconItemId: 'lifeorb', minCommandLevel: 55, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'choiceband', nameCn: '讲究头带', category: 'held', price: 5000, sellPrice: 2500, descCn: '物攻 ×1.5，但只能持续使用同一招。', bagKey: 'choiceband', iconItemId: 'choiceband', minCommandLevel: 55, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'choicespecs', nameCn: '讲究眼镜', category: 'held', price: 5000, sellPrice: 2500, descCn: '特攻 ×1.5，但只能持续使用同一招。', bagKey: 'choicespecs', iconItemId: 'choicespecs', minCommandLevel: 55, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'choicescarf', nameCn: '讲究围巾', category: 'held', price: 5000, sellPrice: 2500, descCn: '速度 ×1.5，但只能持续使用同一招。', bagKey: 'choicescarf', iconItemId: 'choicescarf', minCommandLevel: 55, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'assaultvest', nameCn: '突击背心', category: 'held', price: 4800, sellPrice: 2400, descCn: '特防 ×1.5，但无法使出变化招式。', bagKey: 'assaultvest', iconItemId: 'assaultvest', minCommandLevel: 55, stockMode: 'rotate', metropolisBoost: true },
+
+  // ==================== 7. 树果 ====================
+  { id: 'oranberry', nameCn: '橙橙果', category: 'berry', price: 150, sellPrice: 75, descCn: '体力减半时回复少量 HP 的经典树果。', bagKey: 'oranberry', iconItemId: 'oranberry', minCommandLevel: 15, stockMode: 'staple' },
+  { id: 'leppaberry', nameCn: '苹野果', category: 'berry', price: 500, sellPrice: 250, descCn: '招式 PP 耗尽时自动回复 10 点 PP，长途探索必备。', bagKey: 'leppaberry', iconItemId: 'leppaberry', minCommandLevel: 20, stockMode: 'rotate', biomes: ['forest', 'standard'] },
+  { id: 'sitrusberry', nameCn: '文柚果', category: 'berry', price: 600, sellPrice: 300, descCn: '体力减半时立即回复 25% 最大 HP。', bagKey: 'sitrusberry', iconItemId: 'sitrusberry', minCommandLevel: 25, stockMode: 'rotate', biomes: ['forest', 'urban'], metropolisBoost: true },
+  { id: 'lumberry', nameCn: '木子果', category: 'berry', price: 800, sellPrice: 400, descCn: '陷入任意异常或混乱时立刻治愈。', bagKey: 'lumberry', iconItemId: 'lumberry', minCommandLevel: 35, stockMode: 'rotate', metropolisBoost: true },
+  { id: 'pomegberry', nameCn: '榴石果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 HP 努力值 -10，并提升亲密度 +5。', bagKey: 'pomegberry', iconItemId: 'pomegberry', minCommandLevel: 35, stockMode: 'rotate' },
+  { id: 'kelpsyberry', nameCn: '藻根果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 攻击 努力值 -10，并提升亲密度 +5。', bagKey: 'kelpsyberry', iconItemId: 'kelpsyberry', minCommandLevel: 35, stockMode: 'rotate' },
+  { id: 'qualotberry', nameCn: '比巴果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 防御 努力值 -10，并提升亲密度 +5。', bagKey: 'qualotberry', iconItemId: 'qualotberry', minCommandLevel: 35, stockMode: 'rotate' },
+  { id: 'hondewberry', nameCn: '哈密果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 特攻 努力值 -10，并提升亲密度 +5。', bagKey: 'hondewberry', iconItemId: 'hondewberry', minCommandLevel: 35, stockMode: 'rotate' },
+  { id: 'grepaberry', nameCn: '萄葡果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 特防 努力值 -10，并提升亲密度 +5。', bagKey: 'grepaberry', iconItemId: 'grepaberry', minCommandLevel: 35, stockMode: 'rotate' },
+  { id: 'tamatoberry', nameCn: '茄番果', category: 'berry', price: 400, sellPrice: 200, descCn: '降低 速度 努力值 -10，并提升亲密度 +5。', bagKey: 'tamatoberry', iconItemId: 'tamatoberry', minCommandLevel: 35, stockMode: 'rotate' },
+
+  // ==================== 8. 十大地区差异化技能机池（每区特色库，按城镇编号动态刷新） ====================
+  // --- 低阶实用招式 (Lv.15 ~ Lv.25) ---
+  { id: 'tm_falseswipe', nameCn: '技能机·点到为止', category: 'tm', price: 1500, sellPrice: 750, descCn: '必定留对手 1 点 HP 的捕宠神技。', bagKey: '技能机·点到为止', moveType: 'Normal', minCommandLevel: 15, regions: ['关都', '神奥', '阿罗拉', '洗翠'], stockMode: 'regional' },
+  { id: 'tm_rocktomb', nameCn: '技能机·岩石封锁', category: 'tm', price: 1800, sellPrice: 900, descCn: '投掷岩石攻击并必定降低对手速度 1 阶。', bagKey: '技能机·岩石封锁', moveType: 'Rock', minCommandLevel: 15, regions: ['关都', '丰缘', '卡洛斯', '洗翠'], stockMode: 'regional', biomes: ['cave'] },
+  { id: 'tm_thunderwave', nameCn: '技能机·电磁波', category: 'tm', price: 1800, sellPrice: 900, descCn: '微弱电击令对手陷入麻痹，抓宠控速兼备。', bagKey: '技能机·电磁波', moveType: 'Electric', minCommandLevel: 15, regions: ['关都', '神奥', '合众'], stockMode: 'regional', biomes: ['urban'] },
+  { id: 'tm_aerialace', nameCn: '技能机·燕返', category: 'tm', price: 1800, sellPrice: 900, descCn: '必中飞行系斩击（威60），克制闪避流。', bagKey: '技能机·燕返', moveType: 'Flying', minCommandLevel: 15, regions: ['城都', '丰缘', '卡洛斯', '洗翠'], stockMode: 'regional' },
+  { id: 'tm_rest', nameCn: '技能机·睡觉', category: 'tm', price: 1800, sellPrice: 900, descCn: '沉睡两回合，立即回满全部 HP 并治愈异常。', bagKey: '技能机·睡觉', moveType: 'Psychic', minCommandLevel: 15, regions: ['城都', '关都'], stockMode: 'regional' },
+  { id: 'tm_sleeptalk', nameCn: '技能机·梦话', category: 'tm', price: 1800, sellPrice: 900, descCn: '睡眠状态下随机使出自身已学招式，绝配睡觉流。', bagKey: '技能机·梦话', moveType: 'Normal', minCommandLevel: 15, regions: ['城都'], stockMode: 'regional' },
+  { id: 'tm_shockwave', nameCn: '技能机·电击波', category: 'tm', price: 1800, sellPrice: 900, descCn: '丰缘紫堇市招牌必中电击（威60）。', bagKey: '技能机·电击波', moveType: 'Electric', minCommandLevel: 15, regions: ['丰缘'], stockMode: 'regional' },
+  { id: 'tm_icywind', nameCn: '技能机·冰冻之风', category: 'tm', price: 1800, sellPrice: 900, descCn: '寒风吹袭对手全体并必定降速的双打控场招式。', bagKey: '技能机·冰冻之风', moveType: 'Ice', minCommandLevel: 15, regions: ['神奥', '阿罗拉'], stockMode: 'regional', biomes: ['snow'] },
+  { id: 'tm_lowsweep', nameCn: '技能机·下盘踢', category: 'tm', price: 1800, sellPrice: 900, descCn: '瞄准下盘的格斗系招式（威65），必定降低对手速度。', bagKey: '技能机·下盘踢', moveType: 'Fighting', minCommandLevel: 15, regions: ['合众'], stockMode: 'regional' },
+  { id: 'tm_strugglebug', nameCn: '技能机·虫之抵抗', category: 'tm', price: 1800, sellPrice: 900, descCn: '合众飞云道馆招牌招式：攻击全体并降特攻。', bagKey: '技能机·虫之抵抗', moveType: 'Bug', minCommandLevel: 15, regions: ['合众'], stockMode: 'regional' },
+  { id: 'tm_drainingkiss', nameCn: '技能机·吸取之吻', category: 'tm', price: 1800, sellPrice: 900, descCn: '卡洛斯妖精系续航招式：吸取造成伤害的 75% 回复体力。', bagKey: '技能机·吸取之吻', moveType: 'Fairy', minCommandLevel: 15, regions: ['卡洛斯'], stockMode: 'regional' },
+  { id: 'tm_lightscreen', nameCn: '技能机·光墙', category: 'tm', price: 2000, sellPrice: 1000, descCn: '5 回合内令我方受到的特殊招式伤害减半。', bagKey: '技能机·光墙', moveType: 'Psychic', minCommandLevel: 15, regions: ['卡洛斯', '伽勒尔'], stockMode: 'regional' },
+  { id: 'tm_reflect', nameCn: '技能机·反射壁', category: 'tm', price: 2000, sellPrice: 1000, descCn: '5 回合内令我方受到的物理招式伤害减半。', bagKey: '技能机·反射壁', moveType: 'Psychic', minCommandLevel: 15, regions: ['卡洛斯', '伽勒尔'], stockMode: 'regional' },
+  { id: 'tm_electroball', nameCn: '技能机·电球', category: 'tm', price: 1800, sellPrice: 900, descCn: '速度比对手越快威力越惊人的高速电系招式。', bagKey: '技能机·电球', moveType: 'Electric', minCommandLevel: 15, regions: ['阿罗拉'], stockMode: 'regional' },
+  { id: 'tm_breakingswipe', nameCn: '技能机·广域破坏', category: 'tm', price: 2200, sellPrice: 1100, descCn: '伽勒尔拳关市招牌龙系招式：横扫全体并降低对手物攻。', bagKey: '技能机·广域破坏', moveType: 'Dragon', minCommandLevel: 15, regions: ['伽勒尔'], stockMode: 'regional' },
+  { id: 'tm_trailblaze', nameCn: '技能机·起草', category: 'tm', price: 1800, sellPrice: 900, descCn: '帕底亚深钵道馆招牌招式：攻击同时提升自身速度 1 阶。', bagKey: '技能机·起草', moveType: 'Grass', minCommandLevel: 15, regions: ['帕底亚'], stockMode: 'regional' },
+  { id: 'tm_chillingwater', nameCn: '技能机·泼冷水', category: 'tm', price: 1800, sellPrice: 900, descCn: '帕底亚玻瓶道馆招牌招式：泼洒冷水并降低对手物攻 1 阶。', bagKey: '技能机·泼冷水', moveType: 'Water', minCommandLevel: 15, regions: ['帕底亚'], stockMode: 'regional', biomes: ['port'] },
+  { id: 'tm_pounce', nameCn: '技能机·虫扑', category: 'tm', price: 1800, sellPrice: 900, descCn: '帕底亚圆模道馆招牌招式：虫系突袭并必定降低对手速度。', bagKey: '技能机·虫扑', moveType: 'Bug', minCommandLevel: 15, regions: ['帕底亚'], stockMode: 'regional' },
+
+  { id: 'tm_protect', nameCn: '技能机·守住', category: 'tm', price: 2500, sellPrice: 1250, descCn: '完全抵挡本回合对手招式的必备神技。', bagKey: '技能机·守住', moveType: 'Normal', minCommandLevel: 25, regions: ['关都', '城都', '丰缘', '神奥', '合众', '卡洛斯', '阿罗拉', '伽勒尔', '帕底亚'], stockMode: 'regional' },
+  { id: 'tm_dig', nameCn: '技能机·挖洞', category: 'tm', price: 2200, sellPrice: 1100, descCn: '第一回合潜入地下回避攻击，次合破土猛击（威80）。', bagKey: '技能机·挖洞', moveType: 'Ground', minCommandLevel: 25, regions: ['关都'], stockMode: 'regional', biomes: ['cave'] },
+  { id: 'tm_bodyslam', nameCn: '技能机·泰山压顶', category: 'tm', price: 2600, sellPrice: 1300, descCn: '关都经典一般系重压（威85·30%麻痹）。', bagKey: '技能机·泰山压顶', moveType: 'Normal', minCommandLevel: 25, regions: ['关都'], stockMode: 'regional' },
+  { id: 'tm_irontail', nameCn: '技能机·铁尾', category: 'tm', price: 2600, sellPrice: 1300, descCn: '城都浅葱道馆招牌钢系重击（威100·30%降防）。', bagKey: '技能机·铁尾', moveType: 'Steel', minCommandLevel: 25, regions: ['城都', '洗翠'], stockMode: 'regional' },
+  { id: 'tm_spikes', nameCn: '技能机·撒菱', category: 'tm', price: 2600, sellPrice: 1300, descCn: '在对手场地铺设最多 3 层地钉，惩罚换人。', bagKey: '技能机·撒菱', moveType: 'Ground', minCommandLevel: 25, regions: ['城都'], stockMode: 'regional' },
+  { id: 'tm_raindance', nameCn: '技能机·求雨', category: 'tm', price: 2400, sellPrice: 1200, descCn: '丰缘海洋天气秘技：开启 5 回合雨天强化水系。', bagKey: '技能机·求雨', moveType: 'Water', minCommandLevel: 25, regions: ['丰缘'], stockMode: 'regional', biomes: ['port'] },
+  { id: 'tm_sunnyday', nameCn: '技能机·大晴天', category: 'tm', price: 2400, sellPrice: 1200, descCn: '丰缘烈日天气秘技：开启 5 回合晴天强化火系。', bagKey: '技能机·大晴天', moveType: 'Fire', minCommandLevel: 25, regions: ['丰缘'], stockMode: 'regional', biomes: ['volcano'] },
+  { id: 'tm_sandstorm', nameCn: '技能机·沙暴', category: 'tm', price: 2400, sellPrice: 1200, descCn: '卷起 5 回合沙暴，大幅强化岩石系特防。', bagKey: '技能机·沙暴', moveType: 'Rock', minCommandLevel: 25, regions: ['丰缘'], stockMode: 'regional', biomes: ['desert', 'cave'] },
+  { id: 'tm_willowisp', nameCn: '技能机·磷火', category: 'tm', price: 2600, sellPrice: 1300, descCn: '释放幽蓝鬼火令对手灼伤，物攻伤害直接减半！', bagKey: '技能机·磷火', moveType: 'Fire', minCommandLevel: 25, regions: ['神奥'], stockMode: 'regional', biomes: ['ancient'] },
+  { id: 'tm_taunt', nameCn: '技能机·挑衅', category: 'tm', price: 2600, sellPrice: 1300, descCn: '3 回合内封锁对手全部变化招式，破盾必带。', bagKey: '技能机·挑衅', moveType: 'Dark', minCommandLevel: 25, regions: ['神奥', '阿罗拉'], stockMode: 'regional' },
+  { id: 'tm_voltswitch', nameCn: '技能机·伏特替换', category: 'tm', price: 2800, sellPrice: 1400, descCn: '合众雷文道馆招牌招式：电击后瞬间换人游击！', bagKey: '技能机·伏特替换', moveType: 'Electric', minCommandLevel: 25, regions: ['合众', '伽勒尔'], stockMode: 'regional' },
+  { id: 'tm_trickroom', nameCn: '技能机·戏法空间', category: 'tm', price: 2800, sellPrice: 1400, descCn: '5 回合内颠倒出手顺位，速度越慢越先行动！', bagKey: '技能机·戏法空间', moveType: 'Psychic', minCommandLevel: 25, regions: ['合众'], stockMode: 'regional' },
+  { id: 'tm_flamecharge', nameCn: '技能机·蓄能焰袭', category: 'tm', price: 2200, sellPrice: 1100, descCn: '包裹火焰撞击并提升自身速度 1 阶。', bagKey: '技能机·蓄能焰袭', moveType: 'Fire', minCommandLevel: 25, regions: ['卡洛斯'], stockMode: 'regional' },
+  { id: 'tm_tailwind', nameCn: '技能机·顺风', category: 'tm', price: 2800, sellPrice: 1400, descCn: '阿罗拉海风双打核心：4 回合内我方全队速度翻倍！', bagKey: '技能机·顺风', moveType: 'Flying', minCommandLevel: 25, regions: ['阿罗拉'], stockMode: 'regional', biomes: ['port'] },
+  { id: 'tm_leechlife', nameCn: '技能机·汲取', category: 'tm', price: 2800, sellPrice: 1400, descCn: '高威虫系吸血物攻（威80），回复造成伤害的一半 HP。', bagKey: '技能机·汲取', moveType: 'Bug', minCommandLevel: 25, regions: ['阿罗拉'], stockMode: 'regional' },
+  { id: 'tm_irondefense', nameCn: '技能机·铁壁', category: 'tm', price: 2600, sellPrice: 1300, descCn: '如钢铁般硬化身躯，大幅提升物防 +2 阶。', bagKey: '技能机·铁壁', moveType: 'Steel', minCommandLevel: 25, regions: ['伽勒尔'], stockMode: 'regional' },
+  { id: 'tm_terablast', nameCn: '技能机·太晶爆发', category: 'tm', price: 3200, sellPrice: 1600, descCn: '帕底亚专属秘技：太晶化时属性转为当前太晶属性，并自动取双攻较高项计算！', bagKey: '技能机·太晶爆发', moveType: 'Normal', minCommandLevel: 25, regions: ['帕底亚'], stockMode: 'regional', featuredTowns: ['桌台市', '酿光市'] },
+  { id: 'tm_snowscape', nameCn: '技能机·雪景', category: 'tm', price: 2400, sellPrice: 1200, descCn: '帕底亚霜抹山招牌天气：5 回合降雪，冰系物防 ×1.5！', bagKey: '技能机·雪景', moveType: 'Ice', minCommandLevel: 25, regions: ['帕底亚'], stockMode: 'regional', biomes: ['snow'] },
+  { id: 'tm_shadowclaw', nameCn: '技能机·暗影爪', category: 'tm', price: 2800, sellPrice: 1400, descCn: '以影之利爪劈斩（威70），容易击中要害。', bagKey: '技能机·暗影爪', moveType: 'Ghost', minCommandLevel: 25, regions: ['神奥', '洗翠'], stockMode: 'regional', biomes: ['ancient'] },
+
+  // --- 中坚核心战术招式 (Lv.35 ~ Lv.45) ---
+  { id: 'tm_gigadrain', nameCn: '技能机·终极吸取', category: 'tm', price: 3400, sellPrice: 1700, descCn: '关都玉虹道馆招牌草系特攻（威75），吸取一半伤害回复体力。', bagKey: '技能机·终极吸取', moveType: 'Grass', minCommandLevel: 35, regions: ['关都'], stockMode: 'regional', biomes: ['forest'] },
+  { id: 'tm_shadowball', nameCn: '技能机·暗影球', category: 'tm', price: 3600, sellPrice: 1800, descCn: '城都缘朱道馆招牌幽灵系主力特攻（威80·20%降特防）。', bagKey: '技能机·暗影球', moveType: 'Ghost', minCommandLevel: 35, regions: ['城都', '卡洛斯'], stockMode: 'regional', biomes: ['ancient'] },
+  { id: 'tm_toxic', nameCn: '技能机·剧毒', category: 'tm', price: 3400, sellPrice: 1700, descCn: '令对手陷入逐回合加剧的剧毒状态，消耗战利器。', bagKey: '技能机·剧毒', moveType: 'Poison', minCommandLevel: 35, regions: ['城都', '关都'], stockMode: 'regional' },
+  { id: 'tm_crunch', nameCn: '技能机·咬碎', category: 'tm', price: 3500, sellPrice: 1750, descCn: '恶系强力物攻（威80·20%降防）。', bagKey: '技能机·咬碎', moveType: 'Dark', minCommandLevel: 35, regions: ['城都'], stockMode: 'regional' },
+  { id: 'tm_calmmind', nameCn: '技能机·冥想', category: 'tm', price: 3500, sellPrice: 1750, descCn: '丰缘绿岭道馆招牌强化：同时提升特攻与特防 +1 阶。', bagKey: '技能机·冥想', moveType: 'Psychic', minCommandLevel: 35, regions: ['丰缘', '洗翠'], stockMode: 'regional' },
+  { id: 'tm_brickbreak', nameCn: '技能机·劈瓦', category: 'tm', price: 3200, sellPrice: 1600, descCn: '格斗系稳健物攻（威75），同时击碎对手的光墙与反射壁！', bagKey: '技能机·劈瓦', moveType: 'Fighting', minCommandLevel: 35, regions: ['丰缘'], stockMode: 'regional' },
+  { id: 'tm_rockslide', nameCn: '技能机·岩崩', category: 'tm', price: 3500, sellPrice: 1750, descCn: '岩石系范围物攻（威75·30%畏缩），双打强招。', bagKey: '技能机·岩崩', moveType: 'Rock', minCommandLevel: 35, regions: ['丰缘', '阿罗拉'], stockMode: 'regional', biomes: ['cave'] },
+  { id: 'tm_stealthrock', nameCn: '技能机·隐形岩', category: 'tm', price: 3500, sellPrice: 1750, descCn: '神奥黑金道馆经典神技：在对手场地撒下岩石钉压制换人。', bagKey: '技能机·隐形岩', moveType: 'Rock', minCommandLevel: 35, regions: ['神奥', '帕底亚'], stockMode: 'regional', biomes: ['cave'] },
+  { id: 'tm_uturn', nameCn: '技能机·急速折返', category: 'tm', price: 3500, sellPrice: 1750, descCn: '攻击后立刻换回后排的联防游击神技（威70）。', bagKey: '技能机·急速折返', moveType: 'Bug', minCommandLevel: 35, regions: ['神奥', '合众', '帕底亚'], stockMode: 'regional' },
+  { id: 'tm_poisonjab', nameCn: '技能机·毒击', category: 'tm', price: 3500, sellPrice: 1750, descCn: '毒系主力物攻（威80·30%中毒），克制妖精。', bagKey: '技能机·毒击', moveType: 'Poison', minCommandLevel: 35, regions: ['神奥', '洗翠'], stockMode: 'regional' },
+  { id: 'tm_scald', nameCn: '技能机·热水', category: 'tm', price: 3800, sellPrice: 1900, descCn: '合众青海波招牌水系特攻（威80·30%灼伤）！', bagKey: '技能机·热水', moveType: 'Water', minCommandLevel: 35, regions: ['合众'], stockMode: 'regional', biomes: ['port'] },
+  { id: 'tm_xscissor', nameCn: '技能机·十字剪', category: 'tm', price: 3400, sellPrice: 1700, descCn: '虫系双刃主力物攻（威80）。', bagKey: '技能机·十字剪', moveType: 'Bug', minCommandLevel: 35, regions: ['合众'], stockMode: 'regional' },
+  { id: 'tm_psyshock', nameCn: '技能机·精神冲击', category: 'tm', price: 3600, sellPrice: 1800, descCn: '以特攻冲击对手物理防御（威80），专破特盾！', bagKey: '技能机·精神冲击', moveType: 'Psychic', minCommandLevel: 35, regions: ['合众'], stockMode: 'regional' },
+  { id: 'tm_dazzlinggleam', nameCn: '技能机·魔法闪耀', category: 'tm', price: 3600, sellPrice: 1800, descCn: '卡洛斯香薰道馆招牌妖精系范围特攻（威80）。', bagKey: '技能机·魔法闪耀', moveType: 'Fairy', minCommandLevel: 35, regions: ['卡洛斯', '帕底亚'], stockMode: 'regional' },
+  { id: 'tm_airslash', nameCn: '技能机·空气之刃', category: 'tm', price: 3500, sellPrice: 1750, descCn: '飞行系主力特攻（威75·30%畏缩）。', bagKey: '技能机·空气之刃', moveType: 'Flying', minCommandLevel: 35, regions: ['卡洛斯'], stockMode: 'regional' },
+  { id: 'tm_liquidation', nameCn: '技能机·水流裂破', category: 'tm', price: 3600, sellPrice: 1800, descCn: '阿罗拉水系强力物攻（威85·20%降防）。', bagKey: '技能机·水流裂破', moveType: 'Water', minCommandLevel: 35, regions: ['阿罗拉', '伽勒尔'], stockMode: 'regional', biomes: ['port'] },
+  { id: 'tm_bugbuzz', nameCn: '技能机·虫鸣', category: 'tm', price: 3600, sellPrice: 1800, descCn: '穿透替身的虫系高威特攻（威90·10%降特防）。', bagKey: '技能机·虫鸣', moveType: 'Bug', minCommandLevel: 35, regions: ['阿罗拉'], stockMode: 'regional' },
+  { id: 'tm_ironhead', nameCn: '技能机·铁头', category: 'tm', price: 3600, sellPrice: 1800, descCn: '钢系主力物攻（威80·30%畏缩）。', bagKey: '技能机·铁头', moveType: 'Steel', minCommandLevel: 35, regions: ['伽勒尔', '洗翠'], stockMode: 'regional' },
+  { id: 'tm_knockoff', nameCn: '技能机·拍落', category: 'tm', price: 3800, sellPrice: 1900, descCn: '打落对手携带道具并提升 1.5 倍威力的顶级恶系神技！', bagKey: '技能机·拍落', moveType: 'Dark', minCommandLevel: 35, regions: ['伽勒尔', '帕底亚'], stockMode: 'regional' },
+  { id: 'tm_bodypress', nameCn: '技能机·扑击', category: 'tm', price: 3800, sellPrice: 1900, descCn: '伽勒尔物理盾牌杀招：以自身物防替代物攻计算伤害（威80）！', bagKey: '技能机·扑击', moveType: 'Fighting', minCommandLevel: 35, regions: ['伽勒尔'], stockMode: 'regional' },
+  { id: 'tm_aquajet', nameCn: '技能机·水流喷射', category: 'tm', price: 3200, sellPrice: 1600, descCn: '先制 +1 水系突进物攻（威40），收割残血必备。', bagKey: '技能机·水流喷射', moveType: 'Water', minCommandLevel: 35, regions: ['帕底亚'], stockMode: 'regional' },
+  { id: 'tm_bulkup', nameCn: '技能机·健美', category: 'tm', price: 3500, sellPrice: 1750, descCn: '同时提升物攻与物防 +1 阶的硬派强化招式。', bagKey: '技能机·健美', moveType: 'Fighting', minCommandLevel: 35, regions: ['合众', '帕底亚', '洗翠'], stockMode: 'regional' },
+  { id: 'tm_icepunch', nameCn: '技能机·冰冻拳', category: 'tm', price: 3400, sellPrice: 1700, descCn: '洗翠古法传授拳技：冰系物攻补盲（威75·10%冰冻）。', bagKey: '技能机·冰冻拳', moveType: 'Ice', minCommandLevel: 35, regions: ['洗翠'], stockMode: 'regional', biomes: ['snow'] },
+  { id: 'tm_firepunch', nameCn: '技能机·火焰拳', category: 'tm', price: 3400, sellPrice: 1700, descCn: '洗翠古法传授拳技：火系物攻补盲（威75·10%灼伤）。', bagKey: '技能机·火焰拳', moveType: 'Fire', minCommandLevel: 35, regions: ['洗翠'], stockMode: 'regional' },
+  { id: 'tm_thunderpunch', nameCn: '技能机·雷电拳', category: 'tm', price: 3400, sellPrice: 1700, descCn: '洗翠古法传授拳技：电系物攻补盲（威75·10%麻痹）。', bagKey: '技能机·雷电拳', moveType: 'Electric', minCommandLevel: 35, regions: ['洗翠'], stockMode: 'regional' },
+
+  { id: 'tm_swordsdance', nameCn: '技能机·剑舞', category: 'tm', price: 3800, sellPrice: 1900, descCn: '物攻大幅提升 2 阶的经典强化招式。', bagKey: '技能机·剑舞', moveType: 'Normal', minCommandLevel: 45, regions: ['关都', '卡洛斯'], stockMode: 'regional', metropolisBoost: true },
+  { id: 'tm_psychic', nameCn: '技能机·精神强念', category: 'tm', price: 4000, sellPrice: 2000, descCn: '超能力系主力特攻（威90·10%降特防）。', bagKey: '技能机·精神强念', moveType: 'Psychic', minCommandLevel: 45, regions: ['关都', '阿罗拉'], stockMode: 'regional', metropolisBoost: true },
+  { id: 'tm_dragonclaw', nameCn: '技能机·龙爪', category: 'tm', price: 3800, sellPrice: 1900, descCn: '城都烟墨龙穴传授的稳定龙系物攻（威80）。', bagKey: '技能机·龙爪', moveType: 'Dragon', minCommandLevel: 45, regions: ['城都', '阿罗拉'], stockMode: 'regional' },
+  { id: 'tm_substitute', nameCn: '技能机·替身', category: 'tm', price: 3800, sellPrice: 1900, descCn: '消耗 1/4 HP 制造挡伤挡异常的替身人偶。', bagKey: '技能机·替身', moveType: 'Normal', minCommandLevel: 45, regions: ['城都'], stockMode: 'regional' },
+  { id: 'tm_overheat', nameCn: '技能机·过热', category: 'tm', price: 4200, sellPrice: 2100, descCn: '丰缘釜炎道馆镇馆大招：爆发火系极高特攻（威130）。', bagKey: '技能机·过热', moveType: 'Fire', minCommandLevel: 45, regions: ['丰缘'], stockMode: 'regional', biomes: ['volcano'] },
+  { id: 'tm_dragondance', nameCn: '技能机·龙之舞', category: 'tm', price: 4200, sellPrice: 2100, descCn: '神秘龙舞同时提升物攻与速度 +1 阶，顶级清场神技！', bagKey: '技能机·龙之舞', moveType: 'Dragon', minCommandLevel: 45, regions: ['丰缘', '伽勒尔'], stockMode: 'regional', metropolisBoost: true },
+  { id: 'tm_solarbeam', nameCn: '技能机·日光束', category: 'tm', price: 3800, sellPrice: 1900, descCn: '大晴天下瞬发的高威草系光束（威120）。', bagKey: '技能机·日光束', moveType: 'Grass', minCommandLevel: 45, regions: ['丰缘'], stockMode: 'regional' },
+  { id: 'tm_energyball', nameCn: '技能机·能量球', category: 'tm', price: 3800, sellPrice: 1900, descCn: '神奥百代道馆进阶秘技：草系主力特攻（威90·10%降特防）。', bagKey: '技能机·能量球', moveType: 'Grass', minCommandLevel: 45, regions: ['神奥', '卡洛斯'], stockMode: 'regional', biomes: ['forest'] },
+  { id: 'tm_flashcannon', nameCn: '技能机·加农光炮', category: 'tm', price: 3800, sellPrice: 1900, descCn: '神奥水脉道馆招牌钢系特攻（威80·10%降特防）。', bagKey: '技能机·加农光炮', moveType: 'Steel', minCommandLevel: 45, regions: ['神奥', '帕底亚'], stockMode: 'regional' },
+  { id: 'tm_darkpulse', nameCn: '技能机·恶之波动', category: 'tm', price: 3800, sellPrice: 1900, descCn: '释放恶意波动的恶系主力特攻（威80·20%畏缩）。', bagKey: '技能机·恶之波动', moveType: 'Dark', minCommandLevel: 45, regions: ['神奥'], stockMode: 'regional' },
+  { id: 'tm_stoneedge', nameCn: '技能机·尖石攻击', category: 'tm', price: 4200, sellPrice: 2100, descCn: '岩石系顶级物攻（威100），极易击中要害！', bagKey: '技能机·尖石攻击', moveType: 'Rock', minCommandLevel: 45, regions: ['神奥', '洗翠'], stockMode: 'regional', biomes: ['cave'] },
+  { id: 'tm_nastyplot', nameCn: '技能机·诡计', category: 'tm', price: 4000, sellPrice: 2000, descCn: '特攻大幅提升 2 阶的暴力特攻强化技。', bagKey: '技能机·诡计', moveType: 'Dark', minCommandLevel: 45, regions: ['合众', '伽勒尔'], stockMode: 'regional', metropolisBoost: true },
+  { id: 'tm_sludgebomb', nameCn: '技能机·污泥炸弹', category: 'tm', price: 3800, sellPrice: 1900, descCn: '毒系主力特攻（威90·30%中毒）。', bagKey: '技能机·污泥炸弹', moveType: 'Poison', minCommandLevel: 45, regions: ['合众', '阿罗拉'], stockMode: 'regional' },
+  { id: 'tm_playrough', nameCn: '技能机·嬉闹', category: 'tm', price: 4000, sellPrice: 2000, descCn: '妖精系主力物攻（威90·10%降物攻）。', bagKey: '技能机·嬉闹', moveType: 'Fairy', minCommandLevel: 45, regions: ['卡洛斯', '伽勒尔'], stockMode: 'regional' },
+  { id: 'tm_aurasphere', nameCn: '技能机·波导弹', category: 'tm', price: 4200, sellPrice: 2100, descCn: '神奥钢铁岛/洗翠传承必中格斗波导特攻（威80）。', bagKey: '技能机·波导弹', moveType: 'Fighting', minCommandLevel: 45, regions: ['神奥', '洗翠'], stockMode: 'regional', biomes: ['ancient'] },
+
+  // --- 馆主/联盟高威王牌招式 (Lv.55) ---
+  { id: 'tm_thunderbolt', nameCn: '技能机·十万伏特', category: 'tm', price: 4200, sellPrice: 2100, descCn: '关都枯叶/神奥滨海招牌电系主力特攻（威90·10%麻痹）。', bagKey: '技能机·十万伏特', moveType: 'Electric', minCommandLevel: 55, regions: ['关都', '神奥'], stockMode: 'regional', featuredTowns: ['枯叶市', '滨海市'], metropolisBoost: true },
+  { id: 'tm_icebeam', nameCn: '技能机·冰冻光束', category: 'tm', price: 4200, sellPrice: 2100, descCn: '冰系经典顶级特攻（威90·10%冰冻）。', bagKey: '技能机·冰冻光束', moveType: 'Ice', minCommandLevel: 55, regions: ['关都', '丰缘', '神奥'], stockMode: 'regional', biomes: ['snow'], metropolisBoost: true },
+  { id: 'tm_flamethrower', nameCn: '技能机·喷射火焰', category: 'tm', price: 4200, sellPrice: 2100, descCn: '火系稳定主力特攻（威90·10%灼伤）。', bagKey: '技能机·喷射火焰', moveType: 'Fire', minCommandLevel: 55, regions: ['关都', '卡洛斯'], stockMode: 'regional', metropolisBoost: true },
+  { id: 'tm_fireblast', nameCn: '技能机·大字爆炎', category: 'tm', price: 4600, sellPrice: 2300, descCn: '关都红莲道馆招牌火系大招（威110·10%灼伤）。', bagKey: '技能机·大字爆炎', moveType: 'Fire', minCommandLevel: 55, regions: ['关都'], stockMode: 'regional', biomes: ['volcano'] },
+  { id: 'tm_earthquake', nameCn: '技能机·地震', category: 'tm', price: 4600, sellPrice: 2300, descCn: '地面系顶级物攻（威100·命中100）。', bagKey: '技能机·地震', moveType: 'Ground', minCommandLevel: 55, regions: ['关都', '城都', '丰缘'], stockMode: 'regional', metropolisBoost: true },
+  { id: 'tm_blizzard', nameCn: '技能机·暴风雪', category: 'tm', price: 4600, sellPrice: 2300, descCn: '城都卡吉冰窟招牌冰系大招（威110，雪天必中）。', bagKey: '技能机·暴风雪', moveType: 'Ice', minCommandLevel: 55, regions: ['城都'], stockMode: 'regional', biomes: ['snow'] },
+  { id: 'tm_outrage', nameCn: '技能机·逆鳞', category: 'tm', price: 4800, sellPrice: 2400, descCn: '龙系狂暴连击顶级物攻（威120）。', bagKey: '技能机·逆鳞', moveType: 'Dragon', minCommandLevel: 55, regions: ['城都', '洗翠'], stockMode: 'regional' },
+  { id: 'tm_surf', nameCn: '技能机·冲浪', category: 'tm', price: 4200, sellPrice: 2100, descCn: '丰缘碧海经典水系范围主力特攻（威90）。', bagKey: '技能机·冲浪', moveType: 'Water', minCommandLevel: 55, regions: ['丰缘'], stockMode: 'regional', biomes: ['port'] },
+  { id: 'tm_earthpower', nameCn: '技能机·大地之力', category: 'tm', price: 4400, sellPrice: 2200, descCn: '神奥/洗翠/帕底亚顶级地面特攻（威90·10%降特防）。', bagKey: '技能机·大地之力', moveType: 'Ground', minCommandLevel: 55, regions: ['神奥', '帕底亚', '洗翠'], stockMode: 'regional' },
+  { id: 'tm_focusblast', nameCn: '技能机·真气弹', category: 'tm', price: 4500, sellPrice: 2250, descCn: '神奥帷幕百货高威格斗特攻（威120·10%降特防）。', bagKey: '技能机·真气弹', moveType: 'Fighting', minCommandLevel: 55, regions: ['神奥'], stockMode: 'regional', metropolisBoost: true },
+  { id: 'tm_thunder', nameCn: '技能机·打雷', category: 'tm', price: 4600, sellPrice: 2300, descCn: '合众暴雷大招（威110·30%麻痹，雨天必中）。', bagKey: '技能机·打雷', moveType: 'Electric', minCommandLevel: 55, regions: ['合众'], stockMode: 'regional' },
+  { id: 'tm_hydropump', nameCn: '技能机·水炮', category: 'tm', price: 4600, sellPrice: 2300, descCn: '高压水柱顶级水系特攻（威110）。', bagKey: '技能机·水炮', moveType: 'Water', minCommandLevel: 55, regions: ['合众', '伽勒尔'], stockMode: 'regional', biomes: ['port'] },
+  { id: 'tm_closecombat', nameCn: '技能机·近身战', category: 'tm', price: 4800, sellPrice: 2400, descCn: '舍弃防御倾力爆发的格斗系最强物攻（威120）。', bagKey: '技能机·近身战', moveType: 'Fighting', minCommandLevel: 55, regions: ['合众', '伽勒尔', '洗翠'], stockMode: 'regional', metropolisBoost: true },
+  { id: 'tm_moonblast', nameCn: '技能机·月亮之力', category: 'tm', price: 4600, sellPrice: 2300, descCn: '卡洛斯最强妖精系特攻（威95·30%降特攻）。', bagKey: '技能机·月亮之力', moveType: 'Fairy', minCommandLevel: 55, regions: ['卡洛斯'], stockMode: 'regional', metropolisBoost: true },
+  { id: 'tm_bravebird', nameCn: '技能机·勇鸟猛攻', category: 'tm', price: 4600, sellPrice: 2300, descCn: '舍身俯冲的飞行系最强物攻（威120）。', bagKey: '技能机·勇鸟猛攻', moveType: 'Flying', minCommandLevel: 55, regions: ['卡洛斯', '伽勒尔'], stockMode: 'regional' },
+  { id: 'tm_hurricane', nameCn: '技能机·暴风', category: 'tm', price: 4600, sellPrice: 2300, descCn: '阿罗拉飓风大招（威110·30%混乱，雨天必中）。', bagKey: '技能机·暴风', moveType: 'Flying', minCommandLevel: 55, regions: ['阿罗拉'], stockMode: 'regional' },
+  { id: 'tm_leafstorm', nameCn: '技能机·飞叶风暴', category: 'tm', price: 4600, sellPrice: 2300, descCn: '阿罗拉丛林爆发草系最强特攻（威130）。', bagKey: '技能机·飞叶风暴', moveType: 'Grass', minCommandLevel: 55, regions: ['阿罗拉'], stockMode: 'regional', biomes: ['forest'] },
+  { id: 'tm_flareblitz', nameCn: '技能机·闪焰冲锋', category: 'tm', price: 4800, sellPrice: 2400, descCn: '全身烈焰突击的火系顶级物攻（威120·10%灼伤）。', bagKey: '技能机·闪焰冲锋', moveType: 'Fire', minCommandLevel: 55, regions: ['阿罗拉', '帕底亚'], stockMode: 'regional' },
+  { id: 'tm_dracometeor', nameCn: '技能机·流星群', category: 'tm', price: 5000, sellPrice: 2500, descCn: '帕底亚/联盟大师级龙系最强特攻（威130）。', bagKey: '技能机·流星群', moveType: 'Dragon', minCommandLevel: 55, regions: ['帕底亚'], stockMode: 'regional', metropolisBoost: true },
 ];
 
 export function ensureSavePhone(save: GameSave): SavePhoneData {
@@ -325,7 +469,11 @@ export function ensureSavePhone(save: GameSave): SavePhoneData {
       pastureEntries: [],
       pastureLogs: [],
       recentShopNotes: [],
+      shopRollSeed: Math.floor(1000 + Math.random() * 90000),
     };
+  }
+  if (!Number.isFinite(save.phone.shopRollSeed)) {
+    save.phone.shopRollSeed = Math.floor(1000 + Math.random() * 90000);
   }
   const p = save.phone;
   if (!Array.isArray(p.forumThreads)) p.forumThreads = [];
@@ -337,11 +485,12 @@ export function ensureSavePhone(save: GameSave): SavePhoneData {
   if (!Array.isArray(p.pastureLogs)) p.pastureLogs = [];
   if (!Array.isArray(p.recentShopNotes)) p.recentShopNotes = [];
 
-  // Sync NPCs from save.state.relationships into contacts automatically
+  // Sync human NPCs from save.state.relationships into contacts automatically (strictly skip Pokémon!)
   const rels = save.state?.relationships || {};
+  const monFilterOpts = { party: save.state?.party || [], box: save.state?.box || [] };
   for (const [name, rel] of Object.entries(rels)) {
     const clean = name.trim();
-    if (!clean) continue;
+    if (!clean || isPokemonEntityName(clean, monFilterOpts)) continue;
     const existing = p.contacts.find(c => c.name === clean);
     if (!existing) {
       p.contacts.push({
@@ -355,6 +504,8 @@ export function ensureSavePhone(save: GameSave): SavePhoneData {
       existing.lastSyncedAffinity = rel.affinity;
     }
   }
+  // Remove any Pokémon mistakenly synced into contacts previously
+  p.contacts = p.contacts.filter(c => !isPokemonEntityName(c.name, monFilterOpts));
 
   // Sync metadata for enabled DLC / DIY characters ONLY when already met in story relationships
   // or explicitly added by player; prune stale auto-injected DLC contacts & empty threads
@@ -500,15 +651,86 @@ export function withdrawPokemonFromHome(
 }
 
 // ============================================================================
-// 2. Devon Shop (得文商店)
+// 2. Poké Mart (友好商店 · 地区/城镇编号 + 随机数动态刷新 + 稀有跨区进货 + 可命令等级)
 // ============================================================================
+export function getSaveShopDateKey(save: GameSave): string {
+  const env = save.state.environment as any;
+  const rawDate = String(env?.date || env?.calendarDate || '').trim();
+  if (rawDate) return rawDate;
+  const day = Number(env?.day || 1);
+  return `D${Number.isFinite(day) && day > 0 ? Math.floor(day) : 1}`;
+}
+
+export function getPokeMartInventoryForSave(
+  save: GameSave,
+  bypassLocks = false,
+): PokeMartInventorySnapshot {
+  const phone = ensureSavePhone(save);
+  return resolvePokeMartInventory(DEVON_SHOP_CATALOG, {
+    region: save.state.environment?.region,
+    location: save.state.environment?.location,
+    commandLevel: save.state.trainer.commandLevel || 15,
+    cheatMode: bypassLocks,
+    rollSeed: phone.shopRollSeed ?? 1001,
+    dateKey: getSaveShopDateKey(save),
+  });
+}
+
+export function refreshPokeMartRoll(save: GameSave): {
+  save: GameSave;
+  shopInventory: PokeMartInventorySnapshot;
+  cost: number;
+  freeUsed: boolean;
+} {
+  const phone = ensureSavePhone(save);
+  const cheatMode = Boolean(store.getConfig().cheatMode);
+  const branch = resolveRegionTownCode(save.state.environment?.region, save.state.environment?.location);
+  const dateKey = getSaveShopDateKey(save);
+  const freeKey = `${branch.townCode}|${dateKey}`;
+  const isFree = cheatMode || phone.shopLastFreeRefreshKey !== freeKey;
+  const cost = isFree ? 0 : 200;
+
+  if (cost > 0 && (save.state.trainer.money || 0) < cost) {
+    throw new Error(`调货刷新费不足！需要 ₽${cost}，当前仅有 ₽${save.state.trainer.money || 0}`);
+  }
+  if (cost > 0) {
+    save.state.trainer.money = (save.state.trainer.money || 0) - cost;
+  }
+  phone.shopLastFreeRefreshKey = freeKey;
+
+  const prev = phone.shopRollSeed ?? 1001;
+  let nextSeed = Math.floor(1000 + Math.random() * 90000);
+  if (nextSeed === prev) nextSeed = prev + 137;
+  phone.shopRollSeed = nextSeed;
+
+  const saved = store.writeSave(save);
+  const shopInventory = getPokeMartInventoryForSave(saved, cheatMode);
+  return { save: saved, shopInventory, cost, freeUsed: isFree && !cheatMode };
+}
+
+export function checkShopItemAvailability(
+  item: DevonShopItem,
+  save: GameSave,
+  bypassLocks = false,
+): { unlocked: boolean; reason?: string; isCrossRegionRare?: boolean } {
+  const snapshot = getPokeMartInventoryForSave(save, bypassLocks);
+  const entry = snapshot.items.find(x => x.item.id === item.id);
+  if (!entry) return { unlocked: false, reason: '友好商店目录中无此商品' };
+  return { unlocked: entry.unlocked, reason: entry.lockReason, isCrossRegionRare: entry.isCrossRegionRare };
+}
+
 export function buyDevonShopItem(
   save: GameSave,
   itemId: string,
   qty: number,
 ): { save: GameSave; item: DevonShopItem; totalCost: number } {
   const item = DEVON_SHOP_CATALOG.find(i => i.id === itemId);
-  if (!item) throw new Error('得文商店目录中无此商品');
+  if (!item) throw new Error('友好商店目录中无此商品');
+  const cheatMode = Boolean(store.getConfig().cheatMode);
+  const access = checkShopItemAvailability(item, save, cheatMode);
+  if (!access.unlocked) {
+    throw new Error(`暂未上架/未解锁【${item.nameCn}】：${access.reason}`);
+  }
   const count = Math.max(1, Math.min(99, Math.floor(Number(qty) || 1)));
   const totalCost = item.price * count;
   if ((save.state.trainer.money || 0) < totalCost) {
@@ -517,9 +739,11 @@ export function buyDevonShopItem(
   save.state.trainer.money -= totalCost;
   save.state.bag[item.bagKey] = (save.state.bag[item.bagKey] || 0) + count;
 
+  const branch = resolveRegionTownCode(save.state.environment?.region, save.state.environment?.location);
   const phone = ensureSavePhone(save);
+  const rareNote = access.isCrossRegionRare ? '·跨区稀有' : '';
   phone.recentShopNotes = [
-    `通过得文商店快龙特快购入【${item.nameCn} ×${count}】（花费 ₽${totalCost}）`,
+    `通过友好商店快龙特快【${branch.townCode} ${branch.regionName}·${branch.townName}${rareNote}】购入【${item.nameCn} ×${count}】（花费 ₽${totalCost}）`,
     ...(phone.recentShopNotes || []),
   ].slice(0, 4);
 
@@ -1905,7 +2129,7 @@ export function buildPhoneStoryContextBlock(save: GameSave): string {
   }
 
   if (phone.recentShopNotes && phone.recentShopNotes.length > 0) {
-    lines.push(`- [得文商店近期订单] ${phone.recentShopNotes.slice(0, 2).join('；')}`);
+    lines.push(`- [友好商店近期订单] ${phone.recentShopNotes.slice(0, 2).join('；')}`);
   }
 
   if (lines.length === 0) return '';
@@ -1926,7 +2150,7 @@ export function reprintDevonTmBlueprint(
   const recipes = Array.isArray(phone.unlockedTmRecipes) ? phone.unlockedTmRecipes : [];
   const cleanMove = String(moveNameCn || '').trim();
   if (!cleanMove || !recipes.includes(cleanMove)) {
-    throw new Error(`尚未解锁【招式记录碟·${cleanMove}】的得文复刻蓝图`);
+    throw new Error(`尚未解锁【招式记录碟·${cleanMove}】的友好商店复刻蓝图`);
   }
   const price = 3000;
   if (save.state.trainer.money < price) {
@@ -1935,10 +2159,10 @@ export function reprintDevonTmBlueprint(
   save.state.trainer.money -= price;
   const bagKey = `技能机·${cleanMove}`;
   save.state.bag[bagKey] = (save.state.bag[bagKey] || 0) + 1;
-  phone.recentShopNotes = [`在得文蓝图终端复刻了 ${bagKey}`, ...(phone.recentShopNotes || [])].slice(0, 6);
+  phone.recentShopNotes = [`在友好商店蓝图终端复刻了 ${bagKey}`, ...(phone.recentShopNotes || [])].slice(0, 6);
   return {
     save: store.writeSave(save),
-    message: `💿 已花费 ₽${price} 从得文蓝图复刻了 1 枚【${bagKey}】！`,
+    message: `💿 已花费 ₽${price} 在友好商店复刻了 1 枚【${bagKey}】！`,
   };
 }
 

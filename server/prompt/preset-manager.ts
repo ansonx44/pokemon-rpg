@@ -213,7 +213,23 @@ export function ensureDefaultPresetPacks() {
   } else {
     try {
       const existing = JSON.parse(fs.readFileSync(builtinPath, 'utf-8')) as StoryPresetPack;
-      if (existing.isBuiltin && existing.version !== freshPack.version) {
+      if (
+        existing.isBuiltin &&
+        (existing.version !== freshPack.version || existing.blocks?.length !== freshPack.blocks.length)
+      ) {
+        // Rescue any direct on-disk edits made to pokemon_chronicle_v1.json into config.json overrides before refreshing base template!
+        try {
+          const curCfg = store.getConfig();
+          if (!curCfg.presetUserOverrides?.[BUILTIN_CHRONICLE_PRESET_ID]) {
+            const freshMap = new Map(freshPack.blocks.map(b => [b.id, b]));
+            const rescuedCustom = (existing.blocks || []).filter(b => !freshMap.has(b.id));
+            if (rescuedCustom.length > 0) {
+              persistBuiltinPresetOverride(freshPack, existing);
+            }
+          }
+        } catch {
+          // ignore rescue error
+        }
         fs.writeFileSync(builtinPath, JSON.stringify(freshPack, null, 2), 'utf-8');
       }
     } catch {
@@ -224,7 +240,9 @@ export function ensureDefaultPresetPacks() {
 
 /** Overlay user's config.json-persisted overrides onto a preset pack and sync top-level feature switches to native blocks */
 export function applyPresetUserOverrides(pack: StoryPresetPack): StoryPresetPack {
-  const ov = store.getConfig().presetUserOverrides?.[pack.id];
+  const cfg = store.getConfig();
+  const ov = cfg.presetUserOverrides?.[pack.id];
+  const dialogueCardsEnabled = cfg.readingPrefs?.enableDialogueCards !== false;
   const mergedFeatures = {
     ...pack.features,
     ...(ov?.features || {}),
@@ -233,26 +251,94 @@ export function applyPresetUserOverrides(pack: StoryPresetPack): StoryPresetPack
     ...pack.defaultParams,
     ...(ov?.defaultParams || {}),
   };
-  const mergedBlocks = pack.blocks.map(b => {
-    let enabled =
-      ov?.blockEnabled && typeof ov.blockEnabled[b.id] === 'boolean' ? ov.blockEnabled[b.id] : b.enabled;
-    if (b.id === 'after_special_status_hud') {
-      enabled = Boolean(mergedFeatures.enableSpecialStatusFemale);
-    } else if (b.id === 'after_action_options') {
-      enabled = Boolean(mergedFeatures.enableOptions);
-    } else if (b.id === 'perspective_third' && !(ov?.blockEnabled && 'perspective_third' in ov.blockEnabled)) {
-      enabled = mergedFeatures.perspective === 'third';
-    } else if (b.id === 'perspective_second' && !(ov?.blockEnabled && 'perspective_second' in ov.blockEnabled)) {
-      enabled = mergedFeatures.perspective === 'second';
-    } else if (b.id === 'perspective_first' && !(ov?.blockEnabled && 'perspective_first' in ov.blockEnabled)) {
-      enabled = mergedFeatures.perspective === 'first_user';
+
+  const deletedSet = new Set(
+    (ov?.deletedBlockIds || []).filter(id => id !== 'engine_core_division'),
+  );
+  const baseIds = new Set(pack.blocks.map(b => b.id));
+
+  const hydratedBase = pack.blocks
+    .filter(b => !deletedSet.has(b.id))
+    .map(b => {
+      let enabled =
+        ov?.blockEnabled && typeof ov.blockEnabled[b.id] === 'boolean' ? ov.blockEnabled[b.id] : b.enabled;
+      if (b.id === 'after_special_status_hud') {
+        enabled = Boolean(mergedFeatures.enableSpecialStatusFemale);
+      } else if (b.id === 'after_action_options') {
+        enabled = Boolean(mergedFeatures.enableOptions);
+      } else if (b.id === 'after_dialogue_card_format') {
+        enabled = dialogueCardsEnabled;
+      } else if (b.id === 'perspective_third' && !(ov?.blockEnabled && 'perspective_third' in ov.blockEnabled)) {
+        enabled = mergedFeatures.perspective === 'third';
+      } else if (b.id === 'perspective_second' && !(ov?.blockEnabled && 'perspective_second' in ov.blockEnabled)) {
+        enabled = mergedFeatures.perspective === 'second';
+      } else if (b.id === 'perspective_first' && !(ov?.blockEnabled && 'perspective_first' in ov.blockEnabled)) {
+        enabled = mergedFeatures.perspective === 'first_user';
+      }
+      const content =
+        b.id !== 'engine_core_division' &&
+        ov?.blockContentOverrides &&
+        typeof ov.blockContentOverrides[b.id] === 'string'
+          ? ov.blockContentOverrides[b.id]
+          : b.content;
+      const metaOv = b.id !== 'engine_core_division' ? ov?.blockMetaOverrides?.[b.id] : undefined;
+      return {
+        ...b,
+        ...(metaOv || {}),
+        id: b.id,
+        enabled,
+        content,
+      };
+    });
+
+  // Append user-added custom blocks stored in config.json (never lost on client/preset updates!)
+  const extraCustomBlocks: PresetPromptBlock[] = Array.isArray(ov?.customBlocks)
+    ? ov!.customBlocks.filter(cb => cb && cb.id && !baseIds.has(cb.id) && !deletedSet.has(cb.id))
+    : [];
+
+  let mergedBlocks: PresetPromptBlock[] = [...hydratedBase, ...extraCustomBlocks];
+
+  // Respect user's custom block ordering while seamlessly slotting newly added official blocks next to their template neighbors
+  if (Array.isArray(ov?.blockOrder) && ov!.blockOrder.length > 0) {
+    const byId = new Map(mergedBlocks.map(b => [b.id, b]));
+    const ordered: PresetPromptBlock[] = [];
+    const placed = new Set<string>();
+    for (const id of ov!.blockOrder) {
+      const blk = byId.get(id);
+      if (blk && !placed.has(id)) {
+        ordered.push(blk);
+        placed.add(id);
+      }
     }
-    const content =
-      b.id !== 'engine_core_division' && ov?.blockContentOverrides && typeof ov.blockContentOverrides[b.id] === 'string'
-        ? ov.blockContentOverrides[b.id]
-        : b.content;
-    return { ...b, enabled, content };
-  });
+    // Insert any newly introduced official blocks right after their nearest preceding template neighbor
+    for (let i = 0; i < hydratedBase.length; i++) {
+      const blk = hydratedBase[i];
+      if (placed.has(blk.id)) continue;
+      let insertIdx = -1;
+      for (let prev = i - 1; prev >= 0; prev--) {
+        const prevId = hydratedBase[prev].id;
+        const idxInOrdered = ordered.findIndex(x => x.id === prevId);
+        if (idxInOrdered !== -1) {
+          insertIdx = idxInOrdered + 1;
+          break;
+        }
+      }
+      if (insertIdx === -1) {
+        ordered.unshift(blk);
+      } else {
+        ordered.splice(insertIdx, 0, blk);
+      }
+      placed.add(blk.id);
+    }
+    for (const blk of extraCustomBlocks) {
+      if (!placed.has(blk.id)) {
+        ordered.push(blk);
+        placed.add(blk.id);
+      }
+    }
+    mergedBlocks = ordered;
+  }
+
   return {
     ...pack,
     defaultParams: mergedParams,
@@ -261,16 +347,40 @@ export function applyPresetUserOverrides(pack: StoryPresetPack): StoryPresetPack
   };
 }
 
-/** Compute diff between user-edited pack and disk base pack, persisting customizations into config.json */
+/** Compute diff between user-edited pack and disk base pack, persisting ALL customizations (slots, custom blocks, renames, order) into config.json */
 function persistBuiltinPresetOverride(basePack: StoryPresetPack, editedPack: StoryPresetPack) {
+  const cfg = store.getConfig();
   const baseBlockMap = new Map(basePack.blocks.map(b => [b.id, b]));
+  const editedIds = new Set(editedPack.blocks.map(b => b.id));
   const blockEnabled: Record<string, boolean> = {};
   const blockContentOverrides: Record<string, string> = {};
+  const blockMetaOverrides: NonNullable<PresetUserOverride['blockMetaOverrides']> = {};
+  const customBlocks: PresetPromptBlock[] = [];
   const syncedFeatures = { ...editedPack.features };
 
+  let nextReadingPrefs = cfg.readingPrefs;
   for (const b of editedPack.blocks) {
     const baseB = baseBlockMap.get(b.id);
-    if (!baseB) continue;
+    if (!baseB) {
+      customBlocks.push({ ...b });
+      continue;
+    }
+    if (b.id === 'after_dialogue_card_format') {
+      const curFlag = cfg.readingPrefs?.enableDialogueCards !== false;
+      if (Boolean(b.enabled) !== curFlag) {
+        nextReadingPrefs = {
+          ...(cfg.readingPrefs || {
+            enableDialogueCards: true,
+            enableAiPolish: true,
+            stripNumericLeaks: true,
+            enableSceneBackdrop: true,
+            immersiveMode: false,
+          }),
+          enableDialogueCards: Boolean(b.enabled),
+        };
+      }
+      continue;
+    }
     if (b.id === 'after_special_status_hud' && Boolean(b.enabled) !== Boolean(basePack.features.enableSpecialStatusFemale)) {
       if (Boolean(b.enabled) !== Boolean(editedPack.features.enableSpecialStatusFemale)) {
         syncedFeatures.enableSpecialStatusFemale = Boolean(b.enabled);
@@ -284,20 +394,46 @@ function persistBuiltinPresetOverride(basePack: StoryPresetPack, editedPack: Sto
     if (Boolean(b.enabled) !== Boolean(baseB.enabled)) {
       blockEnabled[b.id] = Boolean(b.enabled);
     }
-    if (b.id !== 'engine_core_division' && typeof b.content === 'string' && b.content !== baseB.content) {
-      blockContentOverrides[b.id] = b.content;
+    if (b.id !== 'engine_core_division') {
+      if (typeof b.content === 'string' && b.content !== baseB.content) {
+        blockContentOverrides[b.id] = b.content;
+      }
+      const metaDiff: Partial<Pick<PresetPromptBlock, 'name' | 'role' | 'placement' | 'category' | 'description'>> = {};
+      if (b.name && b.name !== baseB.name) metaDiff.name = b.name;
+      if (b.role && b.role !== baseB.role) metaDiff.role = b.role;
+      if (b.placement && b.placement !== baseB.placement) metaDiff.placement = b.placement;
+      if (b.category && b.category !== baseB.category) metaDiff.category = b.category;
+      if (b.description !== undefined && b.description !== baseB.description) metaDiff.description = b.description;
+      if (Object.keys(metaDiff).length > 0) {
+        blockMetaOverrides[b.id] = metaDiff;
+      }
     }
   }
+
+  const deletedBlockIds = basePack.blocks
+    .filter(b => b.id !== 'engine_core_division' && !editedIds.has(b.id))
+    .map(b => b.id);
+
+  const baseOrderStr = basePack.blocks.filter(b => !deletedBlockIds.includes(b.id)).map(b => b.id).join(',');
+  const editedOrderList = editedPack.blocks.map(b => b.id);
+  const hasCustomOrder = customBlocks.length > 0 || editedOrderList.join(',') !== baseOrderStr;
+
   const ov: PresetUserOverride = {
     defaultParams: { ...editedPack.defaultParams },
     features: syncedFeatures,
     blockEnabled,
     blockContentOverrides,
+    ...(Object.keys(blockMetaOverrides).length > 0 ? { blockMetaOverrides } : {}),
+    ...(customBlocks.length > 0 ? { customBlocks } : {}),
+    ...(deletedBlockIds.length > 0 ? { deletedBlockIds } : {}),
+    ...(hasCustomOrder ? { blockOrder: editedOrderList } : {}),
     updatedAt: new Date().toISOString(),
   };
-  const cfg = store.getConfig();
   const nextMap = { ...(cfg.presetUserOverrides || {}), [editedPack.id]: ov };
-  store.saveConfig({ presetUserOverrides: nextMap });
+  store.saveConfig({
+    presetUserOverrides: nextMap,
+    ...(nextReadingPrefs !== cfg.readingPrefs ? { readingPrefs: nextReadingPrefs } : {}),
+  });
 }
 
 export function clearPresetUserOverride(id: string) {

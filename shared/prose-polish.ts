@@ -296,6 +296,27 @@ export function advanceCalendarDate(baseDate: string, daysDelta: number): string
   return `${month}月${day}日`;
 }
 
+/**
+ * Compute non-negative calendar days elapsed from `prevDate` to `currDate` (e.g. "4月1日" -> "4月4日" = 3).
+ * Handles year wrap-around (e.g. "12月30日" -> "1月2日" = 3). Returns 0 if dates are equal or unparseable.
+ */
+export function diffCalendarDays(prevDate?: string, currDate?: string): number {
+  const a = toCalendarMonthDay(prevDate || '').match(/^(\d{1,2})月(\d{1,2})日$/);
+  const b = toCalendarMonthDay(currDate || '').match(/^(\d{1,2})月(\d{1,2})日$/);
+  if (!a || !b) return 0;
+  const toDayOfYear = (m: number, d: number) => {
+    let sum = 0;
+    for (let i = 0; i < m - 1; i++) sum += MONTH_DAYS[i] || 30;
+    return sum + d;
+  };
+  const da = toDayOfYear(parseInt(a[1], 10), parseInt(a[2], 10));
+  const db = toDayOfYear(parseInt(b[1], 10), parseInt(b[2], 10));
+  if (db >= da) return db - da;
+  // Year rollover (e.g. Dec 30 -> Jan 2) only if wrap distance is reasonably small (<= 180 days)
+  const wrapped = 365 - da + db;
+  return wrapped <= 180 ? wrapped : 0;
+}
+
 /** Convert legacy `旅途第 N 天` / `第 N 天` / `Day N` into real calendar dates (`4月1日` = Day 1) */
 export function toCalendarMonthDay(rawDate?: string): string {
   const s = String(rawDate || '').trim();

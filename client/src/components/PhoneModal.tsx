@@ -19,7 +19,6 @@ import {
 } from 'lucide-react';
 import type {
   DevonShopItem,
-  DiyRegistryData,
   GameSave,
   HomeStoredPokemon,
   PastureBiomeId,
@@ -32,11 +31,11 @@ import type {
 } from '@shared/types';
 import { resolveIdentityUiProfile } from '@shared/identity-ui';
 import { PHONE_EXPANSION_MODULES } from '@shared/items-extra-meta';
+import { resolvePokeMartInventory } from '@shared/pokemart-region';
 import { api } from '../api';
 import { useAppStore } from '../store';
 import { PokemonSprite } from './PokemonSprite';
 import { ItemIcon } from './ItemIcon';
-import { DiyWorkshopPanel } from './DiyWorkshopPanel';
 
 interface PhoneModalProps {
   save: GameSave;
@@ -61,14 +60,16 @@ interface PhoneMetaData {
 }
 
 const SHOP_CAT_LABELS: Record<string, string> = {
-  all: '全部商品',
+  all: '全部货架',
+  rare: '✨ 跨区稀有',
+  specialty: '地区特产',
+  tm: '技能机',
   ball: '精灵球',
   medicine: '回复伤药',
   status: '状态药',
   stone: '进化之石',
   held: '对战/培育道具',
   berry: '树果',
-  tm: '技能机',
 };
 
 export const PhoneModal: React.FC<PhoneModalProps> = ({
@@ -91,7 +92,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
       ? `${idProfile.orgMeta.name} · 加密行动终端`
       : idProfile.routeKind === 'officer'
         ? '国际警察 / 君莎警务终端'
-        : '洛托姆宝可梦小手机';
+        : '洛托姆手机';
   const phoneDeviceIcon = idProfile.isWildPokemon
     ? '🐾'
     : idProfile.isOrgMember && idProfile.orgMeta
@@ -102,7 +103,6 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
   const [meta, setMeta] = useState<PhoneMetaData | null>(null);
   const [phone, setPhone] = useState<SavePhoneData | null>(save.phone || null);
   const [homeMons, setHomeMons] = useState<HomeStoredPokemon[]>([]);
-  const [diyData, setDiyData] = useState<DiyRegistryData | null>(null);
   const [busy, setBusy] = useState(false);
 
   // Forum state
@@ -129,6 +129,8 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
   const [shopTab, setShopTab] = useState<'buy' | 'sell' | 'reprint'>('buy');
   const [shopCat, setShopCat] = useState<string>('all');
   const [shopQty, setShopQty] = useState<number>(1);
+  const [shopShowLocked, setShopShowLocked] = useState<boolean>(false);
+  const cheatMode = useAppStore(s => Boolean(s.config.cheatMode));
 
   // Trade & Expansion state
   const [tradeMode, setTradeMode] = useState<'wonder' | 'npc'>('wonder');
@@ -190,14 +192,8 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
           }
         }
       })
-      .catch(err => showToast(`小手机加载失败：${err?.message || err}`));
+      .catch(err => showToast(`洛托姆手机加载失败：${err?.message || err}`));
   }, [save.id, initialContactName]);
-
-  useEffect(() => {
-    if (activeApp === 'diy') {
-      api.getDiyRegistry().then(setDiyData).catch(() => {});
-    }
-  }, [activeApp]);
 
   // Check breeding compatibility when parents change
   useEffect(() => {
@@ -296,7 +292,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
         <div style={{ flex: 1, overflowY: 'auto', padding: 14 }}>
           {!meta || !phone ? (
             <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-secondary)' }}>
-              正在连接洛托姆小手机网络……
+              正在连接洛托姆手机网络……
             </div>
           ) : activeApp === 'home_screen' ? (
             /* ==================== HOME DESKTOP ==================== */
@@ -325,7 +321,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                         : `你好，${save.state.trainer.name}！今天也和伙伴一起出发吧`}
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-                    {idProfile.partyTabLabel} {save.state.party.length}/6 · {idProfile.boxShortLabel} {save.state.box.length} 只 · 孵蛋 {phone.nurseryEggs.length} 枚 · 后院 {phone.pastureEntries.length} 只 · 云仓 HOME {homeMons.length} 只
+                    {idProfile.partyTabLabel} {save.state.party.length}/6 · {idProfile.boxShortLabel} {save.state.box.length} 只 · 孵蛋 {phone.nurseryEggs.length} 枚 · 后院 {phone.pastureEntries.length} 只 · 宝可梦HOME {homeMons.length} 只
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
@@ -338,49 +334,14 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                 </div>
               </div>
 
-              {/* Cloud HOME Banner */}
-              {meta.plugins
-                .filter(p => p.section === 'home_banner')
-                .map(p => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    className="card"
-                    onClick={() => setActiveApp(p.id as ActiveApp)}
-                    style={{
-                      cursor: 'pointer',
-                      textAlign: 'left',
-                      color: 'var(--text-primary)',
-                      padding: '12px 16px',
-                      borderColor: '#38bdf8',
-                      background: 'rgba(56, 189, 248, 0.1)',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: 12,
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                      <span style={{ fontSize: 28 }}>{p.icon}</span>
-                      <div>
-                        <div style={{ fontWeight: 900, fontSize: 15 }}>{p.title}</div>
-                        <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>{p.subtitle}</div>
-                      </div>
-                    </div>
-                    <span className="tag-badge" style={{ fontSize: 12, fontWeight: 800 }}>
-                      跨档云仓 {homeMons.length} 只 ›
-                    </span>
-                  </button>
-                ))}
-
-              {/* Core 4 Local Apps Grid */}
+              {/* Core Local Apps Grid */}
               <div>
                 <div style={{ fontSize: 12, fontWeight: 800, color: 'var(--text-secondary)', marginBottom: 8 }}>
                   常用本地应用
                 </div>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
                   {meta.plugins
-                    .filter(p => p.section === 'local')
+                    .filter(p => p.section === 'local' && p.id !== 'diy')
                     .map(p => {
                       const badge =
                         p.id === 'nursery' && phone.nurseryEggs.length > 0
@@ -417,6 +378,41 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                     })}
                 </div>
               </div>
+
+              {/* Cloud HOME Box Banner (Moved below Local Apps!) */}
+              {meta.plugins
+                .filter(p => p.section === 'home_banner')
+                .map(p => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className="card"
+                    onClick={() => setActiveApp(p.id as ActiveApp)}
+                    style={{
+                      cursor: 'pointer',
+                      textAlign: 'left',
+                      color: 'var(--text-primary)',
+                      padding: '12px 16px',
+                      borderColor: '#38bdf8',
+                      background: 'rgba(56, 189, 248, 0.1)',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 12,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <span style={{ fontSize: 28 }}>{p.icon}</span>
+                      <div>
+                        <div style={{ fontWeight: 900, fontSize: 15 }}>{p.title}</div>
+                        <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>{p.subtitle}</div>
+                      </div>
+                    </div>
+                    <span className="tag-badge" style={{ fontSize: 12, fontWeight: 800 }}>
+                      宝可梦HOME {homeMons.length} 只 ›
+                    </span>
+                  </button>
+                ))}
 
               {/* Pasture Banner */}
               {meta.plugins
@@ -1231,66 +1227,285 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                 )}
               </div>
 
-              {shopTab === 'buy' ? (
-                <>
-                  <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
-                    {Object.entries(SHOP_CAT_LABELS).map(([k, label]) => (
-                      <button
-                        key={k}
-                        type="button"
-                        className={`btn ${shopCat === k ? 'btn-primary' : ''}`}
-                        style={{ padding: '3px 9px', fontSize: 11.5 }}
-                        onClick={() => setShopCat(k)}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
+              {shopTab === 'buy' ? (() => {
+                const curCmd = Math.max(0, Math.floor(save.state.trainer.commandLevel || 15));
+                const tierName =
+                  curCmd >= 75
+                    ? '殿堂大师货架'
+                    : curCmd >= 60
+                      ? '天王/高阶货架'
+                      : curCmd >= 55
+                        ? '馆主/联盟货架'
+                        : curCmd >= 45
+                          ? '精英货架'
+                          : curCmd >= 35
+                            ? '中坚货架'
+                            : curCmd >= 25
+                              ? '进阶货架'
+                              : '新手货架';
+                const envAny = save.state.environment as any;
+                const dateKey =
+                  String(envAny?.date || envAny?.calendarDate || '').trim() ||
+                  `D${Math.max(1, Math.floor(Number(envAny?.day || 1)))}`;
+                const rollSeed = phone?.shopRollSeed ?? save.phone?.shopRollSeed ?? 1001;
+                const martSnap = resolvePokeMartInventory(meta.shopCatalog, {
+                  region: save.state.environment?.region,
+                  location: save.state.environment?.location,
+                  commandLevel: curCmd,
+                  cheatMode,
+                  rollSeed,
+                  dateKey,
+                });
+                const { branch } = martSnap;
+                const freeKey = `${branch.townCode}|${dateKey}`;
+                const refreshIsFree = cheatMode || (phone?.shopLastFreeRefreshKey || save.phone?.shopLastFreeRefreshKey) !== freeKey;
 
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 8 }}>
-                    {meta.shopCatalog
-                      .filter(it => shopCat === 'all' || it.category === shopCat)
-                      .map(it => {
-                        const owned = save.state.bag[it.bagKey] || 0;
-                        const total = it.price * shopQty;
-                        const afford = (save.state.trainer.money || 0) >= total;
+                const unlockedByCat: Record<string, number> = { all: martSnap.unlockedCount, rare: 0 };
+                for (const entry of martSnap.items) {
+                  if (entry.unlocked) {
+                    unlockedByCat[entry.item.category] = (unlockedByCat[entry.item.category] || 0) + 1;
+                    if (entry.isCrossRegionRare) unlockedByCat.rare += 1;
+                  }
+                }
+                const sortWeight = (x: typeof martSnap.items[number]) => {
+                  if (x.unlocked && x.isCrossRegionRare) return 0; // 跨区稀有置顶高光！
+                  if (x.unlocked) return 1;
+                  if (x.inTownStock) return 2; // 本批已刷出但可命令等级不够
+                  if (x.inRegion) return 3; // 本地区本批未刷出
+                  return 4; // 其他地区
+                };
+                const filteredList = martSnap.items
+                  .filter(x => {
+                    if (shopCat === 'all') return true;
+                    if (shopCat === 'rare') return Boolean(x.isCrossRegionRare);
+                    return x.item.category === shopCat;
+                  })
+                  .filter(x => shopShowLocked || x.unlocked)
+                  .sort((a, b) => sortWeight(a) - sortWeight(b));
+
+                return (
+                  <>
+                    {/* Poké Mart Region/Area Code + Random Roll Seed + Cross-Region Rare Banner */}
+                    <div
+                      className="card"
+                      style={{
+                        padding: '9px 12px',
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: 8,
+                        background: 'rgba(56, 189, 248, 0.08)',
+                        borderColor: 'rgba(56, 189, 248, 0.35)',
+                        fontSize: 12,
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minWidth: 220 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <strong>🏪 友好商店</strong>
+                          <span
+                            className="tag-badge"
+                            style={{
+                              fontSize: 11,
+                              fontFamily: 'monospace',
+                              fontWeight: 800,
+                              color: '#0284c7',
+                              borderColor: 'rgba(2, 132, 199, 0.45)',
+                              background: 'rgba(56, 189, 248, 0.14)',
+                            }}
+                          >
+                            {branch.townCode}
+                          </span>
+                          <strong style={{ fontSize: 12.5 }}>
+                            {branch.regionName} · {branch.townName}
+                          </strong>
+                          <span className="tag-badge" style={{ fontSize: 10.5 }}>
+                            {branch.isDynamicWildCode ? '🌿 野外快龙配送' : `📍 ${branch.biomeLabel}`}
+                          </span>
+                          <span className="tag-badge" style={{ fontSize: 10.5, fontFamily: 'monospace' }}>
+                            🎲 批号 #{rollSeed % 10000}
+                          </span>
+                          <span className="tag-badge" style={{ fontSize: 10.5 }}>
+                            🎖️ 可命令 Lv.{curCmd} · {tierName}
+                          </span>
+                          {cheatMode && (
+                            <span className="tag-badge" style={{ fontSize: 10.5, color: 'var(--gold)', borderColor: 'var(--gold)' }}>
+                              ⚡ 作弊模式全目录免限
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: 11.2, color: 'var(--text-secondary)' }}>
+                          本批可购 <strong>{martSnap.unlockedCount}</strong> 件（含{' '}
+                          <strong style={{ color: '#d97706' }}>✨ {unlockedByCat.rare} 件跨区稀有进货</strong>
+                          {' '}· 本批货架共 {martSnap.inStockCount} 件）· 城镇与野外皆可使用，按地区/区域编号 + 随机数动态刷货，主产本地区并稀有刷出外地珍品！
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="btn btn-gold"
+                          style={{ padding: '4px 10px', fontSize: 11.5 }}
+                          disabled={busy}
+                          onClick={async () => {
+                            setBusy(true);
+                            try {
+                              const res = await api.phoneShopRefresh(save.id);
+                              applySave(res.save);
+                              const rareCnt = res.shopInventory?.rareCrossRegionCount || 0;
+                              showToast(
+                                `🎲 已刷新友好商店目录${res.cost > 0 ? `（调货费 ₽${res.cost}）` : '（今日首次免费）'}！本批刷出 ${rareCnt} 件跨区稀有商品！`,
+                              );
+                            } catch (err: any) {
+                              showToast(err?.message || String(err));
+                            } finally {
+                              setBusy(false);
+                            }
+                          }}
+                        >
+                          <RefreshCw size={12} /> 换一批货架（{refreshIsFree ? '免费' : '₽200'}）
+                        </button>
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 11.5, cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={shopShowLocked}
+                            onChange={e => setShopShowLocked(e.target.checked)}
+                          />
+                          <span>预览未刷出 / 未解锁目录</span>
+                        </label>
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                      {Object.entries(SHOP_CAT_LABELS).map(([k, label]) => {
+                        const cnt = unlockedByCat[k] || 0;
+                        const isRareTab = k === 'rare';
                         return (
-                          <div key={it.id} className="card" style={{ padding: 10, display: 'flex', flexDirection: 'column', gap: 6 }}>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                              <ItemIcon itemId={it.iconItemId || it.bagKey} size={26} />
-                              <div style={{ flex: 1 }}>
-                                <div style={{ fontWeight: 800, fontSize: 13 }}>{it.nameCn}</div>
-                                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>背包持有：{owned}</div>
-                              </div>
-                              <strong style={{ color: 'var(--gold)', fontSize: 13 }}>₽{it.price}</strong>
-                            </div>
-                            <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', flex: 1 }}>{it.descCn}</div>
-                            <button
-                              type="button"
-                              className="btn btn-primary"
-                              style={{ padding: '4px 8px', fontSize: 11.5 }}
-                              disabled={!afford}
-                              onClick={async () => {
-                                try {
-                                  const res = await api.phoneShopBuy(save.id, it.id, shopQty);
-                                  applySave(res.save);
-                                  showToast(`已购入 ${it.nameCn} ×${shopQty}（花费 ₽${res.totalCost}）！`);
-                                } catch (err: any) {
-                                  showToast(err?.message || String(err));
-                                }
-                              }}
-                            >
-                              {afford ? `下单 ×${shopQty} (₽${total})` : `余额不足 (需 ₽${total})`}
-                            </button>
-                          </div>
+                          <button
+                            key={k}
+                            type="button"
+                            className={`btn ${shopCat === k ? (isRareTab ? 'btn-gold' : 'btn-primary') : ''}`}
+                            style={{
+                              padding: '3px 9px',
+                              fontSize: 11.5,
+                              ...(isRareTab && shopCat !== k && cnt > 0
+                                ? { borderColor: '#f59e0b', color: '#d97706' }
+                                : {}),
+                            }}
+                            onClick={() => setShopCat(k)}
+                          >
+                            {label} ({cnt})
+                          </button>
                         );
                       })}
-                  </div>
-                </>
-              ) : shopTab === 'reprint' ? (
+                    </div>
+
+                    {filteredList.length === 0 ? (
+                      <div className="card" style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12.5 }}>
+                        当前批次【{branch.townCode} #{rollSeed % 10000}】在 Lv.{curCmd} 档位下该分类暂无商品，可点右上角「🎲 换一批货架」或勾选「预览未刷出 / 未解锁目录」查看！
+                      </div>
+                    ) : (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(250px, 1fr))', gap: 8 }}>
+                        {filteredList.map(entry => {
+                          const it = entry.item;
+                          const owned = save.state.bag[it.bagKey] || 0;
+                          const total = it.price * shopQty;
+                          const afford = (save.state.trainer.money || 0) >= total;
+                          const reqCmd = it.minCommandLevel ?? 15;
+                          const isRare = Boolean(entry.isCrossRegionRare);
+                          const badgeColor = isRare
+                            ? '#d97706'
+                            : entry.stockTag === '地区特产'
+                              ? '#ea580c'
+                              : entry.stockTag === '地区技能机'
+                                ? '#7c3aed'
+                                : entry.stockTag === '本区随机'
+                                  ? '#0284c7'
+                                  : undefined;
+                          return (
+                            <div
+                              key={it.id}
+                              className="card"
+                              style={{
+                                padding: 10,
+                                display: 'flex',
+                                flexDirection: 'column',
+                                gap: 6,
+                                opacity: entry.unlocked ? 1 : 0.62,
+                                ...(isRare && entry.unlocked
+                                  ? {
+                                      borderColor: 'rgba(245, 158, 11, 0.72)',
+                                      background: 'rgba(245, 158, 11, 0.07)',
+                                    }
+                                  : {}),
+                              }}
+                            >
+                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                                <ItemIcon itemId={it.iconItemId || it.id} nameCn={it.nameCn} moveType={it.moveType} size={26} />
+                                <div style={{ flex: 1, minWidth: 0 }}>
+                                  <div style={{ fontWeight: 800, fontSize: 13, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                                    <span>{it.nameCn}</span>
+                                    {entry.stockTag !== '常备' && (
+                                      <span
+                                        className="tag-badge"
+                                        style={{
+                                          fontSize: 9.5,
+                                          padding: '0 5px',
+                                          color: badgeColor,
+                                          borderColor: badgeColor,
+                                          ...(isRare ? { background: 'rgba(245, 158, 11, 0.16)', fontWeight: 800 } : {}),
+                                        }}
+                                      >
+                                        {isRare ? `✨ 跨区稀有·${entry.originRegionLabel || '外地'}` : entry.stockTag}
+                                      </span>
+                                    )}
+                                    {!isRare && it.regions && it.regions.length > 0 && it.regions.length <= 3 && (
+                                      <span className="tag-badge" style={{ fontSize: 9.5, padding: '0 5px', opacity: 0.88 }}>
+                                        {it.regions.join('/')}
+                                      </span>
+                                    )}
+                                    {reqCmd > 15 && (
+                                      <span className="tag-badge" style={{ fontSize: 9.5, padding: '0 5px', opacity: 0.85 }}>
+                                        Lv.{reqCmd}+
+                                      </span>
+                                    )}
+                                  </div>
+                                  <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>背包持有：{owned}</div>
+                                </div>
+                                <strong style={{ color: 'var(--gold)', fontSize: 13 }}>₽{it.price}</strong>
+                              </div>
+                              <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', flex: 1 }}>{it.descCn}</div>
+                              <button
+                                type="button"
+                                className={`btn ${entry.unlocked ? (isRare ? 'btn-gold' : 'btn-primary') : ''}`}
+                                style={{ padding: '4px 8px', fontSize: 11.5 }}
+                                disabled={!entry.unlocked || !afford}
+                                onClick={async () => {
+                                  try {
+                                    const res = await api.phoneShopBuy(save.id, it.id, shopQty);
+                                    applySave(res.save);
+                                    showToast(`已购入${isRare ? '【跨区稀有】' : ''} ${it.nameCn} ×${shopQty}（花费 ₽${res.totalCost}）！`);
+                                  } catch (err: any) {
+                                    showToast(err?.message || String(err));
+                                  }
+                                }}
+                              >
+                                {!entry.unlocked
+                                  ? `${entry.inTownStock ? '🔒' : !entry.inRegion ? '🗺️' : '🎲'} ${entry.lockReason}`
+                                  : afford
+                                    ? `下单 ×${shopQty} (₽${total})`
+                                    : `余额不足 (需 ₽${total})`}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                );
+              })() : shopTab === 'reprint' ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <div className="card" style={{ padding: 12, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-                    💿 <strong>双轨制招式蓝图库：</strong>凡在旅途中教学消耗过的单次「招式记录」，都会自动录入德文制造局云端蓝图库，随时可支付 <strong>₽3,000</strong> 重新刻录 1 张送回背包！
+                    💿 <strong>双轨制招式蓝图库：</strong>凡在旅途中教学消耗过的单次「招式记录」，都会自动录入友好商店云端蓝图库，随时可支付 <strong>₽3,000</strong> 重新刻录 1 张送回背包！
                   </div>
                   {!phone?.unlockedTmRecipes || phone.unlockedTmRecipes.length === 0 ? (
                     <div className="card" style={{ padding: 24, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12.5 }}>
@@ -1303,9 +1518,12 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                         const bagCount = save.state.bag[`招式记录·${moveName}`] || save.state.bag[`技能机·${moveName}`] || 0;
                         return (
                           <div key={moveName} className="card" style={{ padding: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-                            <div>
-                              <div style={{ fontWeight: 800, fontSize: 13 }}>📀 招式记录·{moveName}</div>
-                              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>当前持有：{bagCount} · 刻录费 ₽3,000</div>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                              <ItemIcon nameCn={`招式记录·${moveName}`} size={24} />
+                              <div>
+                                <div style={{ fontWeight: 800, fontSize: 13 }}>招式记录·{moveName}</div>
+                                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>当前持有：{bagCount} · 刻录费 ₽3,000</div>
+                              </div>
                             </div>
                             <button
                               type="button"
@@ -1343,7 +1561,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                       return (
                         <div key={k} className="card" style={{ padding: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <ItemIcon itemId={k} size={24} />
+                            <ItemIcon itemId={found?.iconItemId || k} nameCn={found?.nameCn || k} moveType={found?.moveType} size={24} />
                             <div>
                               <div style={{ fontWeight: 800, fontSize: 12.5 }}>{found?.nameCn || k}</div>
                               <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>持有 ×{count} · 回收价 ₽{unitSell}</div>
@@ -1667,12 +1885,12 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
               </div>
             </div>
           ) : activeApp === 'home' ? (
-            /* ==================== 6. CROSS-SAVE POKEMON HOME (得文云仓) ==================== */
+            /* ==================== 6. CROSS-SAVE POKEMON HOME ==================== */
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
               {/* Left: Current Save -> Upload */}
               <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <strong style={{ fontSize: 13.5, color: 'var(--accent)' }}>
-                  ⬆️ 当前存档「{save.name}」上传至宝可梦之家
+                  ⬆️ 当前存档「{save.name}」上传至宝可梦HOME
                 </strong>
                 <input
                   className="input"
@@ -1715,7 +1933,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                             applySave(res.save);
                             setHomeMons(res.home);
                             setHomeNote('');
-                            showToast(`已将 ${mon.nickname || mon.nameCn} 上传至跨存档宝可梦之家！`);
+                            showToast(`已将 ${mon.nickname || mon.nameCn} 上传至宝可梦HOME！`);
                           } catch (err: any) {
                             showToast(err?.message || String(err));
                           }
@@ -1731,7 +1949,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
               {/* Right: Global Cross-Save HOME -> Withdraw */}
               <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8, borderColor: '#38bdf8' }}>
                 <strong style={{ fontSize: 13.5, color: '#38bdf8' }}>
-                  ☁️ 跨存档宝可梦之家 ({homeMons.length} 只 · 全部存档通用)
+                  ☁️ 宝可梦HOME ({homeMons.length} 只 · 全部存档通用)
                 </strong>
                 <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
                   存在本地独立文件 <code>pokemon_home.json</code>，切换任意新旧存档都可以直接取回使用！
@@ -1811,21 +2029,6 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
                 </div>
               </div>
             </div>
-          ) : activeApp === 'diy' ? (
-            <DiyWorkshopPanel
-              diyData={diyData}
-              isPixel={isPixel}
-              inBattle={inBattle}
-              onRegistryUpdated={next => {
-                setDiyData(next);
-                api.getSavePhone(save.id).then(pRes => {
-                  setPhone(pRes.phone);
-                  onSaveUpdated(pRes.save);
-                }).catch(() => {});
-              }}
-              onClosePhone={onClose}
-              showToast={showToast}
-            />
           ) : activeApp === 'trade' ? (
             /* ==================== 8. TRADE TERMINAL (NO FREE TRADE-EVO) ==================== */
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -1936,7 +2139,7 @@ export const PhoneModal: React.FC<PhoneModalProps> = ({
             /* ==================== 9. GENERATIONAL PORTABLE EXPANSION MODULES ==================== */
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="card" style={{ padding: 12, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
-                ⌚ <strong>历代便携终端扩展舱：</strong>整合城都宝可齿轮、丰缘宝可领航员、神奥宝可表、合众即时通讯器、卡洛斯全息通讯器与伽勒尔洛托姆扩展卡。在旅途中获得或于德文商店购入对应模块芯片后，在<strong>背包点击【📲 导入小手机】</strong>即可永久激活！
+                ⌚ <strong>历代便携终端扩展舱：</strong>整合城都宝可齿轮、丰缘宝可领航员、神奥宝可表、合众即时通讯器、卡洛斯全息通讯器与伽勒尔洛托姆扩展卡。在旅途中获得或于各地区友好商店购入对应模块芯片后，在<strong>背包点击【📲 导入小手机】</strong>即可永久激活！
               </div>
 
               {expansionOutput && (

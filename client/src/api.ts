@@ -70,6 +70,7 @@ export interface AppConfig {
   spriteStyle: PokemonSpriteStyle;
   spriteScale?: number;
   spriteFramingOverrides?: Record<string, SpriteFramingOverride>;
+  npcAvatarFramingOverrides?: Record<string, SpriteFramingOverride>;
   hudLayoutPrefs?: HudLayoutPrefs;
   tmRuleMode?: TmRuleMode;
   presetUserOverrides?: Record<string, PresetUserOverride>;
@@ -1045,6 +1046,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ itemId, qty }),
     }),
+  phoneShopRefresh: (saveId: string) =>
+    req<{ save: GameSave; shopInventory: any; cost: number; freeUsed: boolean }>(
+      `/api/saves/${encodeURIComponent(saveId)}/phone/shop/refresh`,
+      { method: 'POST' },
+    ),
   phoneShopReprintTm: (saveId: string, moveNameCn: string) =>
     req<{ save: GameSave; message: string }>(
       `/api/saves/${encodeURIComponent(saveId)}/phone/shop/reprint-tm`,

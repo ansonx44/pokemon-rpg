@@ -1,10 +1,12 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  BookMarked,
   Download,
   Edit3,
   FileCode2,
   ImagePlus,
   Plus,
+  Save,
   Sparkles,
   Swords,
   Trash2,
@@ -34,19 +36,104 @@ import type {
   DiyMoveEntry,
   DiyRegistryData,
   DiySpeciesEntry,
+  WorldbookInspectEntry,
 } from '@shared/types';
 import { api } from '../api';
 import { useAppStore } from '../store';
 import { PokemonSprite, refreshDiySpriteCache } from './PokemonSprite';
 
 interface Props {
-  diyData: DiyRegistryData | null;
+  diyData?: DiyRegistryData | null;
   isPixel: boolean;
   inBattle: boolean;
-  onRegistryUpdated: (next: DiyRegistryData) => void;
-  onClosePhone: () => void;
+  onRegistryUpdated?: (next: DiyRegistryData) => void;
+  onClosePhone?: () => void;
   showToast: (msg: string) => void;
 }
+
+interface DlcTemplateSpec {
+  id: string;
+  label: string;
+  prefix: string;
+  recommendedOrder: number;
+  orderRange: string;
+  defaultConstant: boolean;
+  sampleKeys: string;
+  template: string;
+}
+
+const DLC_WORLDBOOK_TEMPLATES: DlcTemplateSpec[] = [
+  {
+    id: 'character',
+    label: '👤 角色',
+    prefix: '【DLC角色】',
+    recommendedOrder: 150,
+    orderRange: '140 ~ 175',
+    defaultConstant: false,
+    sampleKeys: '角色名, 称号或昵称',
+    template: `【角色档案】\n- 姓名：\n- 身份 / 所属地区：\n- 外貌与穿搭特征：\n- 性格底色与说话习惯：\n- 代表宝可梦阵容（含王牌与擅长战术）：\n- 气场 / 羁绊机制（可选）：\n- 与主角互动契机 / 情感态度：`,
+  },
+  {
+    id: 'pokemon',
+    label: '🐾 宝可梦',
+    prefix: '【DLC宝可梦】',
+    recommendedOrder: 185,
+    orderRange: '180 ~ 195',
+    defaultConstant: false,
+    sampleKeys: '物种名, 地区形态名',
+    template: `【原创 / 扩展宝可梦图鉴】\n- 名称与分类：\n- 属性：\n- 种族值定位与常见特性：\n- 栖息地与生态习性：\n- 招牌招式与进化条件：\n- 外观与叫声描写要点：`,
+  },
+  {
+    id: 'ability',
+    label: '🧬 特性',
+    prefix: '【DLC特性】',
+    recommendedOrder: 198,
+    orderRange: '196 ~ 205',
+    defaultConstant: false,
+    sampleKeys: '特性名称, 代表持有者',
+    template: `【自定义特性规则】\n- 特性名称：\n- 持有宝可梦：\n- 触发时机：\n- 战场与叙事表现效果：\n- 弱点或反制方式：`,
+  },
+  {
+    id: 'move',
+    label: '⚔️ 技能',
+    prefix: '【DLC技能】',
+    recommendedOrder: 210,
+    orderRange: '206 ~ 215',
+    defaultConstant: false,
+    sampleKeys: '招式名称',
+    template: `【自定义招式设定】\n- 招式名称：\n- 属性 / 分类（物理·特殊·变化）：\n- 参考威力 / 命中 / PP：\n- 招式视觉演出与环境交互效果：\n- 可习得宝可梦或领悟条件：`,
+  },
+  {
+    id: 'region',
+    label: '🗺️ 地区',
+    prefix: '【DLC地区】',
+    recommendedOrder: 75,
+    orderRange: '60 ~ 95',
+    defaultConstant: false,
+    sampleKeys: '地区名, 核心城市名, 道路/秘境名',
+    template: `【扩展地区 / 秘境风物志】\n- 地区 / 地标名称：\n- 地理气候与人文风貌：\n- 主要城镇、道馆或试炼设施：\n- 常见栖息野生宝可梦与稀有刷新点：\n- 潜藏传说或当地支线传闻：`,
+  },
+  {
+    id: 'faction',
+    label: '🏴 组织',
+    prefix: '【DLC组织】',
+    recommendedOrder: 110,
+    orderRange: '100 ~ 125',
+    defaultConstant: false,
+    sampleKeys: '组织名, 首领名, 干部名',
+    template: `【扩展组织 / 势力档案】\n- 组织名称与标志：\n- 核心理念与真实目的：\n- 活动地区与据点：\n- 首领、核心干部及主力宝可梦配置：\n- 对联盟及普通训练家的行事风格：`,
+  },
+  {
+    id: 'mechanic',
+    label: '⚙️ 机制',
+    prefix: '【DLC机制】',
+    recommendedOrder: 35,
+    orderRange: '20 ~ 45',
+    defaultConstant: true,
+    sampleKeys: '机制名称',
+    template: `【扩展世界法则 / 特殊机制】\n- 机制名称：\n- 适用范围与开启条件：\n- 核心运作规则（叙事与判定基准）：\n- 限制条件与代价：`,
+  },
+];
 
 const ALL_TYPES = Object.keys(TYPE_CN);
 
@@ -192,15 +279,53 @@ function makeEmptyItemDraft(): Partial<DiyItemEntry> {
 }
 
 export const DiyWorkshopPanel: React.FC<Props> = ({
-  diyData,
+  diyData: externalDiyData,
   isPixel,
   inBattle,
-  onRegistryUpdated,
+  onRegistryUpdated: externalOnRegistryUpdated,
   onClosePhone,
   showToast,
 }) => {
-  const [subTab, setSubTab] = useState<'characters' | 'species' | 'moves' | 'abilities' | 'items' | 'bundle'>('characters');
+  const currentSave = useAppStore(s => s.currentSave);
+  const [localDiyData, setLocalDiyData] = useState<DiyRegistryData | null>(externalDiyData ?? null);
+  const [subTab, setSubTab] = useState<'characters' | 'species' | 'moves' | 'abilities' | 'items' | 'worldbook_dlc' | 'bundle'>('characters');
   const [busy, setBusy] = useState(false);
+
+  // Worldbook custom DLC entries (regions / factions / mechanics / freeform lore + overview)
+  const [wbCustomEntries, setWbCustomEntries] = useState<WorldbookInspectEntry[]>([]);
+  const [wbDlcModalOpen, setWbDlcModalOpen] = useState(false);
+  const [wbEditingEntryId, setWbEditingEntryId] = useState<string | null>(null);
+  const [wbCatId, setWbCatId] = useState<string>('region');
+  const [wbComment, setWbComment] = useState('');
+  const [wbKeys, setWbKeys] = useState('');
+  const [wbContent, setWbContent] = useState('');
+  const [wbConstant, setWbConstant] = useState(false);
+  const [wbOrder, setWbOrder] = useState<number>(75);
+
+  const loadWbCustomEntries = useCallback(async () => {
+    try {
+      const res = await api.getWorldbook(currentSave?.id, '');
+      setWbCustomEntries(res.entries.filter(e => e.isCustom));
+    } catch {
+      // ignore
+    }
+  }, [currentSave?.id]);
+
+  useEffect(() => {
+    if (externalDiyData !== undefined) {
+      setLocalDiyData(externalDiyData);
+    } else {
+      api.getDiyRegistry().then(setLocalDiyData).catch(() => {});
+    }
+    void loadWbCustomEntries();
+  }, [externalDiyData, loadWbCustomEntries]);
+
+  const diyData = externalDiyData !== undefined ? externalDiyData : localDiyData;
+  const onRegistryUpdated = (next: DiyRegistryData) => {
+    setLocalDiyData(next);
+    externalOnRegistryUpdated?.(next);
+    void loadWbCustomEntries();
+  };
 
   // Character editor state
   const [editingCharOpen, setEditingCharOpen] = useState(false);
@@ -338,7 +463,7 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
     setBusy(true);
     try {
       await useAppStore.getState().startQuickBattle({ diyCharacterId: ch.id });
-      onClosePhone();
+      onClosePhone?.();
       showToast(`⚔️ 已向 ${ch.name} 发起切磋对战！`);
     } catch (err: any) {
       showToast(`启动对战失败：${err?.message || err}`);
@@ -410,15 +535,138 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
   const bs = spDraft.baseStats || { hp: 80, atk: 80, def: 80, spa: 80, spd: 80, spe: 80 };
   const spBst = bs.hp + bs.atk + bs.def + bs.spa + bs.spd + bs.spe;
 
+  const pureWbDlcEntries = wbCustomEntries.filter(
+    e =>
+      !e.id.startsWith('diy_char_') &&
+      !e.id.startsWith('diy_sp_') &&
+      !e.id.startsWith('diy_mv_') &&
+      !e.id.startsWith('diy_ab_') &&
+      !e.id.startsWith('diy_it_'),
+  );
+  const totalDlcCount =
+    characters.length +
+    speciesList.length +
+    movesList.length +
+    abilitiesList.length +
+    itemsList.length +
+    pureWbDlcEntries.length;
+  const enabledDlcCount =
+    characters.filter(x => x.enabled !== false).length +
+    speciesList.filter(x => x.enabled !== false).length +
+    movesList.filter(x => x.enabled !== false).length +
+    abilitiesList.filter(x => x.enabled !== false).length +
+    itemsList.filter(x => x.enabled !== false).length +
+    pureWbDlcEntries.filter(x => x.effectiveEnabled).length;
+  const allDlcEnabled = totalDlcCount > 0 && enabledDlcCount === totalDlcCount;
+
+  const handleToggleAllDlc = async (nextEnabled: boolean) => {
+    setBusy(true);
+    try {
+      await api.toggleAllCustomWorldbookEntries(nextEnabled, currentSave?.id, '');
+      const freshReg = await api.getDiyRegistry();
+      onRegistryUpdated(freshReg);
+      showToast(nextEnabled ? '🧩 已一键启用全部 DIY / DLC 扩展条目！' : '⏸️ 已暂停全部 DIY / DLC 扩展条目');
+    } catch (err: any) {
+      showToast(`切换失败：${err?.message || err}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openCreateWbDlc = (catId = 'region') => {
+    const spec = DLC_WORLDBOOK_TEMPLATES.find(c => c.id === catId) || DLC_WORLDBOOK_TEMPLATES[4];
+    setWbEditingEntryId(null);
+    setWbCatId(spec.id);
+    setWbComment(`${spec.prefix} `);
+    setWbKeys(spec.sampleKeys);
+    setWbConstant(spec.defaultConstant);
+    setWbOrder(spec.recommendedOrder);
+    setWbContent(spec.template);
+    setWbDlcModalOpen(true);
+  };
+
+  const openEditWbDlc = (entry: WorldbookInspectEntry) => {
+    setWbEditingEntryId(entry.id);
+    setWbComment(entry.comment);
+    setWbKeys(entry.keys.join(', '));
+    setWbConstant(entry.triggerMode === 'constant');
+    setWbOrder(entry.order ?? 75);
+    setWbContent(entry.rawContent);
+    setWbDlcModalOpen(true);
+  };
+
+  const handleSaveWbDlc = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wbComment.trim() || !wbContent.trim()) {
+      showToast('请填写 DLC 条目标题与正文内容');
+      return;
+    }
+    setBusy(true);
+    try {
+      const keysArr = wbKeys
+        .split(/[,，、\n]/)
+        .map(s => s.trim())
+        .filter(Boolean);
+      if (wbEditingEntryId) {
+        await api.updateWorldbookEntry(wbEditingEntryId, {
+          comment: wbComment.trim(),
+          keys: keysArr,
+          content: wbContent,
+          constant: wbConstant,
+          order: wbOrder,
+          saveId: currentSave?.id,
+        });
+        const freshReg = await api.getDiyRegistry();
+        onRegistryUpdated(freshReg);
+        showToast(`✅ 已更新 DLC 世界书条目「${wbComment.trim()}」`);
+      } else {
+        await api.createWorldbookEntry({
+          comment: wbComment.trim(),
+          keys: keysArr,
+          content: wbContent,
+          constant: wbConstant,
+          enabled: true,
+          order: wbOrder,
+          saveId: currentSave?.id,
+        });
+        await loadWbCustomEntries();
+        showToast(`✅ 已新增 DLC 世界书条目「${wbComment.trim()}」`);
+      }
+      setWbDlcModalOpen(false);
+    } catch (err: any) {
+      showToast(`保存失败：${err?.message || err}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
       {/* Top Banner & Mode Switch */}
-      <div className="card" style={{ padding: 14, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-        <div>
-          <strong style={{ fontSize: 15 }}>🧩 DIY / DLC 扩展创意工坊</strong>
-          <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
-            新增或导入的角色与宝可梦会自动同步至 <strong>世界书动态注入 · 小手机通讯录 · 图鉴 · 回合制战斗引擎</strong>，支持一键开关与单文件分享。
+      <div className="card" style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <strong style={{ fontSize: 15.5 }}>🧩 DIY / DLC 扩展创意工坊</strong>
+              <span className="tag-badge" style={{ fontSize: 11, color: enabledDlcCount > 0 ? 'var(--success)' : 'var(--text-muted)' }}>
+                已启用 {enabledDlcCount} / {totalDlcCount} 项扩展内容
+              </span>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3 }}>
+              统一管理所有 DLC 角色、宝可梦、招式、特性、道具与自定义世界书设定；启用后自动同步至 <strong>世界书动态注入 · 洛托姆手机通讯录 · 图鉴 · 回合制战斗引擎</strong>。
+            </div>
           </div>
+          {totalDlcCount > 0 && (
+            <button
+              type="button"
+              className={`btn ${allDlcEnabled ? 'btn-gold' : 'btn-primary'}`}
+              style={{ fontSize: 12, padding: '6px 12px', fontWeight: 800 }}
+              disabled={busy}
+              onClick={() => void handleToggleAllDlc(!allDlcEnabled)}
+            >
+              {allDlcEnabled ? '🟢 全部 DLC 运行中（点此一键暂停）' : '⚪ 一键启用全部 DLC'}
+            </button>
+          )}
         </div>
         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           <button
@@ -460,6 +708,14 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
             onClick={() => setSubTab('items')}
           >
             🎒 道具 ({itemsList.length})
+          </button>
+          <button
+            type="button"
+            className={`btn ${subTab === 'worldbook_dlc' ? 'btn-primary' : ''}`}
+            style={{ fontSize: 12, padding: '5px 10px' }}
+            onClick={() => setSubTab('worldbook_dlc')}
+          >
+            <BookMarked size={13} /> 世界书 DLC ({wbCustomEntries.length})
           </button>
           <button
             type="button"
@@ -600,11 +856,11 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 8 }}>
                 <div>
                   <label style={{ fontSize: 11, fontWeight: 700 }}>角色姓名 *</label>
-                  <input className="input" value={charDraft.name || ''} onChange={e => setCharDraft({ ...charDraft, name: e.target.value })} placeholder="例如：天宫心" />
+                  <input className="input" value={charDraft.name || ''} onChange={e => setCharDraft({ ...charDraft, name: e.target.value })} placeholder="例如：小黄 / 原创训练家" />
                 </div>
                 <div>
                   <label style={{ fontSize: 11, fontWeight: 700 }}>身份 / 职业称号</label>
-                  <input className="input" value={charDraft.title || ''} onChange={e => setCharDraft({ ...charDraft, title: e.target.value })} placeholder="纯水系旅行训练家 / 实况主" />
+                  <input className="input" value={charDraft.title || ''} onChange={e => setCharDraft({ ...charDraft, title: e.target.value })} placeholder="常青之森旅行训练家 / 道馆学徒" />
                 </div>
                 <div>
                   <label style={{ fontSize: 11, fontWeight: 700 }}>常驻地区</label>
@@ -612,7 +868,7 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
                 </div>
                 <div>
                   <label style={{ fontSize: 11, fontWeight: 700 }}>别名 / 昵称（逗号分隔）</label>
-                  <input className="input" value={charAliasesText} onChange={e => setCharAliasesText(e.target.value)} placeholder="阿喵喵, あまみゃ" />
+                  <input className="input" value={charAliasesText} onChange={e => setCharAliasesText(e.target.value)} placeholder="常青少女, 小黄" />
                 </div>
                 <div>
                   <label style={{ fontSize: 11, fontWeight: 700 }}>活跃城镇（逗号分隔）</label>
@@ -1785,6 +2041,227 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* ==================== TAB 5B: WORLDBOOK DLC LORE ENTRIES (7 TEMPLATES) ==================== */}
+      {subTab === 'worldbook_dlc' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div className="card" style={{ padding: 12, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              按 7 大标准 DLC 模板与推荐排序插入位（Order）新建世界书设定条目（适合扩展<strong>新地区、组织势力、世界机制</strong>或纯文本设定），也可在此统一开关所有已挂载的 DLC / DIY 世界书条目：
+            </div>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {DLC_WORLDBOOK_TEMPLATES.map(cat => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  className="btn"
+                  style={{ padding: '4px 10px', fontSize: 11.5 }}
+                  title={`推荐插入位 Order：${cat.orderRange}（默认填入 ${cat.recommendedOrder}）`}
+                  onClick={() => openCreateWbDlc(cat.id)}
+                >
+                  <Plus size={12} /> {cat.label} <span style={{ fontSize: 10, opacity: 0.7 }}>Order {cat.recommendedOrder}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {wbCustomEntries.length === 0 ? (
+            <div className="card" style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)', fontSize: 13 }}>
+              暂无自定义世界书 DLC 条目。点击上方任意分类模板按钮，或在「角色 / 宝可梦 / 招式 / 特性 / 道具」分页创建扩展内容！
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {wbCustomEntries.map(entry => (
+                <div
+                  key={entry.id}
+                  className="card"
+                  style={{
+                    padding: '10px 14px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                    opacity: entry.effectiveEnabled ? 1 : 0.62,
+                  }}
+                >
+                  <div style={{ flex: 1, minWidth: 220 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <strong style={{ fontSize: 13.5 }}>{entry.comment}</strong>
+                      <span className="tag-badge" style={{ fontSize: 10.5 }}>Order {entry.order}</span>
+                      <span className="tag-badge" style={{ fontSize: 10.5, color: entry.triggerMode === 'constant' ? 'var(--accent)' : 'var(--gold)' }}>
+                        {entry.triggerMode === 'constant' ? '🔵 蓝灯常驻' : `⚡ 关键词 (${entry.keys.length})`}
+                      </span>
+                      <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>{entry.cleanedChars} 字</span>
+                    </div>
+                    {entry.keys.length > 0 && (
+                      <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 3 }}>
+                        触发词：{entry.keys.slice(0, 8).join(' / ')}{entry.keys.length > 8 ? ' …' : ''}
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <button
+                      type="button"
+                      className={`btn ${entry.effectiveEnabled ? 'btn-primary' : ''}`}
+                      style={{ fontSize: 11.5, padding: '4px 10px' }}
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await api.updateWorldbookEntry(entry.id, {
+                            enabled: !entry.effectiveEnabled,
+                            saveId: currentSave?.id,
+                          });
+                          const freshReg = await api.getDiyRegistry();
+                          onRegistryUpdated(freshReg);
+                          showToast(`${!entry.effectiveEnabled ? '已启用' : '已禁用'}「${entry.comment}」`);
+                        } catch (err: any) {
+                          showToast(`操作失败：${err?.message || err}`);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      {entry.effectiveEnabled ? '已启用' : '已禁用'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ fontSize: 11.5, padding: '4px 9px' }}
+                      onClick={() => openEditWbDlc(entry)}
+                    >
+                      <Edit3 size={12} /> 编辑
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      style={{ fontSize: 11.5, padding: '4px 9px' }}
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        try {
+                          await api.deleteOrRevertWorldbookEntry(entry.id, currentSave?.id);
+                          const freshReg = await api.getDiyRegistry();
+                          onRegistryUpdated(freshReg);
+                          showToast(`已删除「${entry.comment}」`);
+                        } catch (err: any) {
+                          showToast(`删除失败：${err?.message || err}`);
+                        } finally {
+                          setBusy(false);
+                        }
+                      }}
+                    >
+                      <Trash2 size={12} /> 删除
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Worldbook DLC Entry Create / Edit Modal */}
+      {wbDlcModalOpen && (
+        <div className="modal-backdrop" style={{ zIndex: 1100 }} onClick={() => setWbDlcModalOpen(false)}>
+          <form
+            className="modal-panel"
+            style={{ width: 'min(640px, 94vw)', display: 'flex', flexDirection: 'column', gap: 12 }}
+            onClick={e => e.stopPropagation()}
+            onSubmit={handleSaveWbDlc}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <strong style={{ fontSize: 15 }}>{wbEditingEntryId ? '✏️ 编辑 DLC 世界书条目' : '🧩 新增 DLC 世界书条目'}</strong>
+              <button type="button" className="btn" style={{ padding: '4px 9px', fontSize: 12 }} onClick={() => setWbDlcModalOpen(false)}>
+                关闭
+              </button>
+            </div>
+            {!wbEditingEntryId && (
+              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+                {DLC_WORLDBOOK_TEMPLATES.map(cat => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    className={`btn ${wbCatId === cat.id ? 'btn-primary' : ''}`}
+                    style={{ padding: '3px 8px', fontSize: 11.5 }}
+                    onClick={() => {
+                      setWbCatId(cat.id);
+                      setWbComment(prev => `${cat.prefix} ${prev.replace(/^【DLC[^】]+】\s*/, '')}`);
+                      setWbOrder(cat.recommendedOrder);
+                      setWbConstant(cat.defaultConstant);
+                      if (!wbContent.trim() || DLC_WORLDBOOK_TEMPLATES.some(c => c.template.trim() === wbContent.trim())) {
+                        setWbContent(cat.template);
+                      }
+                      if (!wbKeys.trim() || DLC_WORLDBOOK_TEMPLATES.some(c => c.sampleKeys === wbKeys.trim())) {
+                        setWbKeys(cat.sampleKeys);
+                      }
+                    }}
+                  >
+                    {cat.label} ({cat.orderRange})
+                  </button>
+                ))}
+              </div>
+            )}
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 130px', gap: 10 }}>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>条目标题 *</label>
+                <input
+                  className="input"
+                  value={wbComment}
+                  onChange={e => setWbComment(e.target.value)}
+                  placeholder="例如：【DLC地区】橘子群岛 / 【DLC角色】小黄"
+                  required
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>插入位 Order</label>
+                <input
+                  className="input"
+                  type="number"
+                  min={1}
+                  max={999}
+                  value={wbOrder}
+                  onChange={e => setWbOrder(Number(e.target.value) || 150)}
+                />
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: 10, alignItems: 'end' }}>
+              <div>
+                <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>触发关键词（逗号分隔）</label>
+                <input
+                  className="input"
+                  value={wbKeys}
+                  onChange={e => setWbKeys(e.target.value)}
+                  placeholder="例如：橘子群岛, 夏干岛, 南十字星"
+                />
+              </div>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, paddingBottom: 8 }}>
+                <input type="checkbox" checked={wbConstant} onChange={e => setWbConstant(e.target.checked)} />
+                🔵 蓝灯常驻
+              </label>
+            </div>
+            <div>
+              <label style={{ fontSize: 12, fontWeight: 700, display: 'block', marginBottom: 4 }}>条目设定正文 *</label>
+              <textarea
+                className="textarea"
+                rows={9}
+                value={wbContent}
+                onChange={e => setWbContent(e.target.value)}
+                required
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="btn" onClick={() => setWbDlcModalOpen(false)}>
+                取消
+              </button>
+              <button type="submit" className="btn btn-primary" disabled={busy}>
+                <Save size={14} /> 保存 DLC 条目
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

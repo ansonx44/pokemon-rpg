@@ -723,7 +723,7 @@ export const UiSettingsView: React.FC = () => {
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
               {(
                 [
-                  { mode: 'dual_track' as TmRuleMode, label: '双轨制（推荐）', hint: '核心/秘传TM永久复用；招式记录消耗1张并解锁德文商店蓝图复刻' },
+                  { mode: 'dual_track' as TmRuleMode, label: '双轨制（推荐）', hint: '核心/秘传TM永久复用；招式记录消耗1张并解锁友好商店蓝图复刻' },
                   { mode: 'infinite' as TmRuleMode, label: '全部无限复用', hint: '所有技能机与招式记录教学后均不消耗' },
                   { mode: 'consumable' as TmRuleMode, label: '全部单次消耗', hint: '硬核复古模式：教学即消耗1张（仍解锁商店复刻）' },
                 ]
@@ -751,8 +751,8 @@ export const UiSettingsView: React.FC = () => {
               {config.tmRuleMode === 'infinite'
                 ? '当前：所有技能机与招式记录均可无限次给队伍宝可梦使用。'
                 : config.tmRuleMode === 'consumable'
-                  ? '当前：使用任何技能机均消耗 1 张，同时自动登记至小手机德文商店支持 ₽3,000 蓝图复刻。'
-                  : '当前（推荐）：冲浪/十万伏特/地震/守住等经典核心技能机永久复用；其余招式记录单次消耗后自动解锁小手机德文商店 ₽3,000 复刻。'}
+                  ? '当前：使用任何技能机均消耗 1 张，同时自动登记至洛托姆手机友好商店支持 ₽3,000 蓝图复刻。'
+                  : '当前（推荐）：冲浪/十万伏特/地震/守住等经典核心技能机永久复用；其余招式记录单次消耗后自动解锁洛托姆手机友好商店 ₽3,000 复刻。'}
             </div>
           </div>
 
@@ -864,7 +864,7 @@ export const UiSettingsView: React.FC = () => {
           {/* Audio & Floating BGM Player Toggle Row */}
           <div className="ui-toggle-grid">
             <div className="ui-toggle-group">
-              <div className="ui-toggle-label">正文音乐播放器（洛托姆音乐盒）</div>
+              <div className="ui-toggle-label">正文音乐播放器（美洛耶塔 OST 音乐盒）</div>
               <div className="ui-seg-row">
                 <button
                   type="button"
@@ -963,7 +963,6 @@ export const UiSettingsView: React.FC = () => {
                     shiny={previewShiny}
                     back={previewBack}
                     size={46}
-                    zoom={usePixelSprite ? 1.38 : 1.05}
                   />
                   <span>{m.label}</span>
                 </div>
