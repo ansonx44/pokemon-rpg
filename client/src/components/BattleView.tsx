@@ -36,6 +36,8 @@ import { api } from '../api';
 import { useAppStore } from '../store';
 import { PokemonSprite } from './PokemonSprite';
 import { ItemIcon } from './ItemIcon';
+import { BattleMoveVfxCanvas } from './BattleMoveVfxCanvas';
+import { resolveMaxMovePreview, resolveZMovePreview } from '../../../shared/mechanics-catalog';
 import { sfx } from '../utils/sfx';
 
 const ALL_TYPES = Object.keys(TYPE_CN).filter(t => t !== 'Stellar');
@@ -163,13 +165,15 @@ export const BattleView: React.FC = () => {
       return;
     }
     const pSlots = battle.playerActiveSlots || [];
-    const firstAliveIdx = pSlots.findIndex(m => m && !m.fainted);
+    const firstPlayerOwnedAlive = pSlots.findIndex(m => m && !m.fainted && m.owner !== 'ally');
+    const firstAliveIdx =
+      firstPlayerOwnedAlive >= 0 ? firstPlayerOwnedAlive : pSlots.findIndex(m => m && !m.fainted);
     setDoublesCursor(firstAliveIdx === 1 ? 1 : 0);
     setDoublesPending([]);
     const oSlots = battle.opponentActiveSlots || [];
     const firstAliveFoe = oSlots.findIndex(m => m && !m.fainted);
     setDoublesTarget(firstAliveFoe >= 0 ? firstAliveFoe + 1 : 1);
-  }, [battle?.battleId, battle?.turn, battle?.awaitingForceSwitch]);
+  }, [battle?.battleId, battle?.turn, battle?.awaitingForceSwitch, battle?.allyAutoControl]);
 
   // Advance cinematic turn playback step by step + synchronized handheld SFX
   useEffect(() => {
@@ -177,8 +181,13 @@ export const BattleView: React.FC = () => {
     const step = playbackQueue[playbackIdx];
     if (step) {
       if (step.kind === 'move_announce') {
-        const sub = step.subText || '';
-        sfx.play(sub.includes('物理') ? 'move_physical' : sub.includes('变化') ? 'move_status' : 'move_special');
+        sfx.playMoveAnnounce({
+          moveType: step.moveType,
+          category: step.moveCategory,
+          isZMove: step.isZMove,
+          isMaxMove: step.isMaxMove,
+          statDirection: step.statDirection,
+        });
       } else if (step.kind === 'move_hit') {
         if (step.missed || step.effectiveness === 0) sfx.play('miss');
         else if (step.isCrit) sfx.play('hit_crit');
@@ -759,7 +768,15 @@ export const BattleView: React.FC = () => {
   const oSlots = isDoubles
     ? (isPlaying && displaySlots.opponent ? displaySlots.opponent : (battle.opponentActiveSlots || [oMon]))
     : [oMon];
+  const isTagBattle = Boolean(battle.allyName);
+  const isAllyAuto = Boolean(isTagBattle && battle.allyAutoControl !== false);
   const cmdMon = isDoubles ? (pSlots[doublesCursor] || pMon) : pMon;
+  const isOnlyAllyRemainingInAuto = Boolean(
+    isDoubles &&
+    isAllyAuto &&
+    !pSlots.some(m => m && !m.fainted && m.owner !== 'ally') &&
+    pSlots.some(m => m && !m.fainted && m.owner === 'ally'),
+  );
   const activeUids = new Set(pSlots.filter(m => m && !m.fainted).map(m => m.uid));
 
   const submitDoublesSlotAction = (slotAct: BattlePlayerSlotAction) => {
@@ -773,11 +790,14 @@ export const BattleView: React.FC = () => {
     setPhysicsPreset('none');
     setPhysicsText('');
     const nextList = [...doublesPending.filter(x => x.slot !== enrichedAct.slot), enrichedAct];
-    // Find if slot 1 still needs an order
+    // Find if the other slot still needs a manual player order (skip AI-controlled Tag Partner slots!)
     const otherSlot: 0 | 1 = enrichedAct.slot === 0 ? 1 : 0;
     const otherMon = pSlots[otherSlot];
+    const otherControlledByPartnerAi = Boolean(isAllyAuto && otherMon?.owner === 'ally');
     const otherNeedsOrder =
-      Boolean(otherMon && !otherMon.fainted) && !nextList.some(x => x.slot === otherSlot);
+      Boolean(otherMon && !otherMon.fainted) &&
+      !otherControlledByPartnerAi &&
+      !nextList.some(x => x.slot === otherSlot);
     if (otherNeedsOrder) {
       setDoublesPending(nextList);
       setDoublesCursor(otherSlot);
@@ -849,9 +869,41 @@ export const BattleView: React.FC = () => {
           <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
             <span className="tag-badge">第 {battle.turn} 回合</span>
             {isDoubles && (
-              <span className="tag-badge" style={{ background: 'var(--gold)', color: '#111', fontWeight: 900 }}>
-                ⚔️⚔️ 2v2 双打
+              <span
+                className="tag-badge"
+                style={{
+                  background: isTagBattle ? '#10b981' : 'var(--gold)',
+                  color: isTagBattle ? '#fff' : '#111',
+                  fontWeight: 900,
+                }}
+              >
+                {isTagBattle
+                  ? `🤝 组队双打：${battle.playerName} & ${battle.allyName}`
+                  : '⚔️⚔️ 2v2 双打'}
               </span>
+            )}
+            {isTagBattle && !battle.ended && (
+              <button
+                type="button"
+                className="btn"
+                disabled={busy || isPlaying}
+                style={{
+                  padding: '2px 8px',
+                  fontSize: 11,
+                  fontWeight: 800,
+                  borderColor: isAllyAuto ? '#10b981' : 'var(--gold)',
+                  color: isAllyAuto ? '#10b981' : 'var(--gold)',
+                }}
+                title="切换搭档训练家的指挥方式：AI 自主防误伤协同出招，或由你亲自统筹两个位置"
+                onClick={() =>
+                  void doAction({
+                    type: 'toggle_ally_control',
+                    allyAutoControl: !isAllyAuto,
+                  })
+                }
+              >
+                {isAllyAuto ? `🤖 ${battle.allyName}自主协同（点此接管）` : `🎮 亲自统筹指挥（点此交还AI）`}
+              </button>
             )}
             <span className="tag-badge">场地：{battle.field.nameCn}</span>
             {battle.opponentStyleLabel && (
@@ -916,12 +968,35 @@ export const BattleView: React.FC = () => {
           </div>
         </div>
 
+        {battle.tagRejectionNote && (
+          <div
+            className="card"
+            style={{
+              padding: '7px 11px',
+              fontSize: 11.5,
+              borderColor: 'var(--gold)',
+              background: 'rgba(245, 158, 11, 0.12)',
+              fontWeight: 700,
+            }}
+          >
+            {battle.tagRejectionNote}
+          </div>
+        )}
+
         {/* Aura Strip */}
         <div className="battle-aura-strip" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, fontSize: 11.5 }}>
           <div className="card" style={{ padding: '7px 10px' }}>
-            <strong style={{ color: 'var(--accent)' }}>
-              我方气场 {battle.playerAura ? `[${battle.playerAura.rank}级] ${battle.playerAura.title}` : '（暂未觉醒）'}
-            </strong>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+              <strong style={{ color: 'var(--accent)' }}>
+                我方气场 {battle.playerAura ? `[${battle.playerAura.rank}级] ${battle.playerAura.title}` : '（暂未觉醒）'}
+                {isTagBattle && battle.allyAura ? ` ｜ 🤝 ${battle.allyName}「${battle.allyAura.title}」` : ''}
+              </strong>
+              {isTagBattle && battle.lastAllyIntent && (
+                <span style={{ fontSize: 10.5, color: '#10b981', fontWeight: 700 }}>
+                  🤝 搭档协同：{battle.lastAllyIntent}
+                </span>
+              )}
+            </div>
             <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>
               {battle.playerAura?.description || '可在剧情中交由 AI 觉醒生成，或在「存档与档案」中随时装备'}
             </div>
@@ -946,15 +1021,51 @@ export const BattleView: React.FC = () => {
           className="battle-arena"
           ref={arenaRef}
           data-field={battle.field.id}
+          data-weather={
+            /晴|终结/.test(battle.weather || '') && battle.weather !== '晴朗'
+              ? 'sunny'
+              : /雨|始源/.test(battle.weather || '')
+                ? 'rain'
+                : /沙暴/.test(battle.weather || '')
+                  ? 'sand'
+                  : /雪|冰雹/.test(battle.weather || '')
+                    ? 'snow'
+                    : undefined
+          }
+          data-terrain={
+            /电气/.test(battle.terrain || '')
+              ? 'electric'
+              : /青草/.test(battle.terrain || '')
+                ? 'grassy'
+                : /薄雾/.test(battle.terrain || '')
+                  ? 'misty'
+                  : /精神/.test(battle.terrain || '')
+                    ? 'psychic'
+                    : undefined
+          }
           style={battle.field.accentColor ? ({ '--field-accent': battle.field.accentColor } as React.CSSProperties) : undefined}
         >
           <div className="arena-field-fx" aria-hidden="true" />
+          <div className="arena-terrain-fx" aria-hidden="true" />
+          <div className="arena-weather-fx" aria-hidden="true" />
+          <BattleMoveVfxCanvas
+            activeStep={activeStep || null}
+            arenaRef={arenaRef}
+            isDoubles={isDoubles}
+            durationMs={SPEED_MS[speed]}
+          />
           <div
             className="arena-field-banner"
             onClick={() => setFieldRulesExpanded(v => !v)}
             title={battle.field.description}
           >
             <span>{battle.field.icon || '🏟️'} {battle.field.nameCn}</span>
+            {battle.weather && battle.weather !== '晴朗' && (
+              <span style={{ color: '#fde047' }}>🌦️ {battle.weather}</span>
+            )}
+            {battle.terrain && battle.terrain !== '常规' && (
+              <span style={{ color: '#f9a8d4' }}>✨ {battle.terrain}</span>
+            )}
             {battle.targetInWater && <span style={{ color: '#7dd3fc' }}>🌊 水域</span>}
             {battle.isDarkOrCave && <span style={{ color: '#d8b4fe' }}>🌙 洞窟/暗处</span>}
             {fieldRulesExpanded && (
@@ -1048,7 +1159,9 @@ export const BattleView: React.FC = () => {
                 {pSlots.map((slotMon, sIdx) => {
                   const liveEntry = isPlaying ? displayHpByUid[slotMon.uid] : undefined;
                   const isSlotFainted = liveEntry ? Boolean(liveEntry.fainted || liveEntry.hp <= 0) : slotMon.fainted;
-                  const isCommanding = doublesCursor === sIdx && !isSlotFainted;
+                  const isAllySlot = slotMon.owner === 'ally';
+                  const isPartnerAiSlot = Boolean(isAllySlot && isAllyAuto && !isOnlyAllyRemainingInAuto);
+                  const isCommanding = doublesCursor === sIdx && !isSlotFainted && !isPartnerAiSlot;
                   const pendingAct = doublesPending.find(x => x.slot === sIdx);
                   const slotAnim =
                     activeStep?.kind === 'move_announce' && activeStep.actorUid === slotMon.uid
@@ -1065,15 +1178,23 @@ export const BattleView: React.FC = () => {
                       key={`ply_slot_${slotMon.uid}_${sIdx}`}
                       className="doubles-slot-card is-player"
                       onClick={() => {
-                        if (!isSlotFainted && !battle.awaitingForceSwitch) {
+                        if (!isSlotFainted && !battle.awaitingForceSwitch && !isPartnerAiSlot) {
                           sfx.play('click');
                           setDoublesCursor(sIdx as 0 | 1);
                         }
                       }}
                       style={{
-                        cursor: isSlotFainted ? 'default' : 'pointer',
-                        border: isCommanding ? '2px solid var(--accent)' : '1px solid var(--border-color)',
-                        background: isCommanding ? 'rgba(59,130,246,0.12)' : 'rgba(0,0,0,0.06)',
+                        cursor: isSlotFainted || isPartnerAiSlot ? 'default' : 'pointer',
+                        border: isCommanding
+                          ? '2px solid var(--accent)'
+                          : isAllySlot
+                            ? '1.5px solid #10b981'
+                            : '1px solid var(--border-color)',
+                        background: isCommanding
+                          ? 'rgba(59,130,246,0.12)'
+                          : isAllySlot
+                            ? 'rgba(16,185,129,0.08)'
+                            : 'rgba(0,0,0,0.06)',
                         opacity: isSlotFainted ? 0.45 : 1,
                       }}
                     >
@@ -1104,10 +1225,22 @@ export const BattleView: React.FC = () => {
                         )}
                       </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 10, fontWeight: 800, color: isCommanding ? 'var(--accent)' : 'var(--text-muted)', marginBottom: 3, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                          我方{sIdx + 1}号 {isCommanding ? '⚡' : pendingAct ? '✓' : isSlotFainted ? '(倒)' : ''}
+                        <div
+                          style={{
+                            fontSize: 10,
+                            fontWeight: 800,
+                            color: isAllySlot ? '#10b981' : isCommanding ? 'var(--accent)' : 'var(--text-muted)',
+                            marginBottom: 3,
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                          }}
+                        >
+                          {isAllySlot
+                            ? `🤝 搭档·${slotMon.ownerName || battle.allyName} ${isPartnerAiSlot ? '🤖协同' : isCommanding ? '⚡' : isSlotFainted ? '(倒)' : ''}`
+                            : `我方${sIdx + 1}号 ${isCommanding ? '⚡' : pendingAct ? '✓' : isSlotFainted ? '(倒)' : ''}`}
                         </div>
-                        {renderMonHud(slotMon, '我方', 'player', true)}
+                        {renderMonHud(slotMon, isAllySlot ? (slotMon.ownerName || '搭档') : '我方', 'player', true)}
                       </div>
                     </div>
                   );
@@ -1572,14 +1705,14 @@ export const BattleView: React.FC = () => {
                     const reqItems = { none: '', mega: 'Mega手镯/钥石', dynamax: '极巨腕带', zmove: 'Z强力手环', tera: '太晶珠' };
                     const unlocked = getUnlockedMechanicsFromBag(battle.bagItems);
                     const hasDevice = mech === 'none' ? true : unlocked[mech];
+                    const hasActiveForm = cmdMon.isMega || cmdMon.isDynamax || Boolean(cmdMon.terastallized);
                     const disabled =
                       isPlaying ||
                       (mech !== 'none' &&
                         (!hasDevice ||
                           !canUseMechanic ||
-                          (mech === 'mega' && pMon.isMega) ||
-                          (mech === 'dynamax' && pMon.isDynamax) ||
-                          (mech === 'tera' && Boolean(pMon.terastallized))));
+                          ((mech === 'mega' || mech === 'dynamax' || mech === 'tera') && hasActiveForm) ||
+                          (mech === 'zmove' && (cmdMon.usedZMove || cmdMon.isDynamax))));
                     return (
                       <button
                         key={mech}
@@ -1588,7 +1721,9 @@ export const BattleView: React.FC = () => {
                         disabled={disabled}
                         title={
                           hasDevice
-                            ? labels[mech]
+                            ? hasActiveForm && (mech === 'mega' || mech === 'dynamax' || mech === 'tera')
+                              ? `${cmdMon.nameCn} 已激活形态变身，同一宝可梦不可叠加多种形态机制`
+                              : labels[mech]
                             : `未持有【${reqItems[mech]}】：按冒险规则，需在旅途中完成机制指引委托或击败野外异变宝可梦获得！`
                         }
                         onClick={() => setSelectedMechanic(mech)}
@@ -1765,24 +1900,51 @@ export const BattleView: React.FC = () => {
                 {isDoubles && (
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', padding: '6px 10px', borderRadius: 'var(--radius-sm)', background: 'rgba(59,130,246,0.1)', border: '1px solid var(--accent)', fontSize: 12 }}>
                     <div>
-                      <strong>⚡ 正在指挥我方 {doublesCursor + 1}号位：{cmdMon.nameCn}</strong>
+                      <strong>
+                        {cmdMon.owner === 'ally'
+                          ? `🤝 正在指挥搭档【${cmdMon.ownerName || battle.allyName}】的：${cmdMon.nameCn}`
+                          : `⚡ 正在指挥我方 ${doublesCursor + 1}号位：${cmdMon.nameCn}`}
+                      </strong>
                       <span style={{ marginLeft: 8, color: 'var(--text-secondary)' }}>
                         → 攻击目标：<strong>对手 {doublesTarget}号位（{oSlots[doublesTarget - 1]?.nameCn || '对手'}）</strong>（点击上方敌方卡片切换目标）
                       </span>
+                      {isAllyAuto && !isOnlyAllyRemainingInAuto && (
+                        <span style={{ marginLeft: 8, color: '#10b981', fontWeight: 700 }}>
+                          · 🤖 搭档【{battle.allyName}】将自动协同出招
+                        </span>
+                      )}
                     </div>
-                    {doublesPending.length > 0 && (
-                      <button
-                        type="button"
-                        className="btn"
-                        style={{ padding: '2px 8px', fontSize: 11 }}
-                        onClick={() => {
-                          setDoublesPending([]);
-                          setDoublesCursor(0);
-                        }}
-                      >
-                        重选 1号位
-                      </button>
-                    )}
+                    <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                      {isOnlyAllyRemainingInAuto && (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          disabled={busy || isPlaying}
+                          style={{ padding: '3px 10px', fontSize: 11.5 }}
+                          onClick={() =>
+                            void doAction({
+                              type: 'doubles_turn',
+                              slotActions: [],
+                            })
+                          }
+                        >
+                          🤝 让 {battle.allyName} 自动执行本回合
+                        </button>
+                      )}
+                      {doublesPending.length > 0 && (
+                        <button
+                          type="button"
+                          className="btn"
+                          style={{ padding: '2px 8px', fontSize: 11 }}
+                          onClick={() => {
+                            setDoublesPending([]);
+                            setDoublesCursor(0);
+                          }}
+                        >
+                          重选 1号位
+                        </button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -1833,8 +1995,41 @@ export const BattleView: React.FC = () => {
                       cmdMon.lockedMoveState.kind !== 'recharge' &&
                       !mv.disabled,
                     );
+                    const zPreview =
+                      selectedMechanic === 'zmove' && !cmdMon.isDynamax && !isLockedChoice
+                        ? resolveZMovePreview({
+                            speciesId: cmdMon.speciesId,
+                            moveId: mv.id,
+                            moveNameCn: mv.nameCn,
+                            moveType: mv.type,
+                            category: mv.category,
+                            basePower: mv.basePower,
+                          })
+                        : null;
+                    const maxPreview =
+                      (cmdMon.isDynamax || selectedMechanic === 'dynamax') && !zPreview && !isLockedChoice
+                        ? resolveMaxMovePreview({
+                            speciesId: cmdMon.speciesId,
+                            moveType: mv.type,
+                            category: mv.category,
+                            basePower: mv.basePower,
+                          })
+                        : null;
+                    const displayMoveName = zPreview
+                      ? `✨ ${zPreview.nameCn}`
+                      : maxPreview
+                        ? `⚡ ${maxPreview.nameCn}`
+                        : mv.nameCn;
+                    const displayType = maxPreview?.isMaxGuard ? 'Normal' : mv.type;
+                    const displayTypeCn = maxPreview?.isMaxGuard ? '一般' : mv.typeCn;
+                    const displayPower = zPreview
+                      ? zPreview.zPower || '—'
+                      : maxPreview
+                        ? maxPreview.maxPower || '—'
+                        : mv.basePower || '—';
+                    const displayAccText = zPreview || maxPreview ? '必中' : mv.accuracy === true ? '必中' : `${mv.accuracy}%`;
                     const effBadge =
-                      mv.effectiveness === undefined
+                      maxPreview?.isMaxGuard || mv.effectiveness === undefined
                         ? null
                         : mv.effectiveness === 0
                           ? { text: '无效 ×0', bg: '#475569' }
@@ -1850,6 +2045,13 @@ export const BattleView: React.FC = () => {
                       <button
                         key={mv.id + idx}
                         className={`move-btn ${isLockedChoice ? 'is-locked-move' : ''}`}
+                        style={
+                          zPreview
+                            ? { borderColor: '#facc15', background: 'rgba(250, 204, 21, 0.12)' }
+                            : maxPreview
+                              ? { borderColor: '#f43f5e', background: 'rgba(244, 63, 94, 0.12)' }
+                              : undefined
+                        }
                         disabled={busy || isPlaying || mv.disabled}
                         onClick={() => {
                           if (isDoubles) {
@@ -1878,11 +2080,11 @@ export const BattleView: React.FC = () => {
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                           <span style={{ fontWeight: 900, fontSize: 14 }}>
                             {isLockedChoice ? '🔒 续发：' : ''}
-                            {mv.nameCn}
+                            {displayMoveName}
                           </span>
                           <div style={{ display: 'flex', gap: 4 }}>
-                            <span className="type-pill" style={{ background: TYPE_COLORS[mv.type] || '#64748b' }}>
-                              {mv.typeCn}
+                            <span className="type-pill" style={{ background: TYPE_COLORS[displayType] || '#64748b' }}>
+                              {displayTypeCn}
                             </span>
                             <span className="tag-badge" style={{ fontSize: 10.5 }}>
                               {mv.categoryCn}
@@ -1897,13 +2099,16 @@ export const BattleView: React.FC = () => {
                             )}
                           </div>
                         </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                          <span>
-                            威力 {mv.basePower || '—'} · 命中 {mv.accuracy === true ? '必中' : `${mv.accuracy}%`}
-                            {mv.stab ? ' · 本系' : ''}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11.5, color: 'var(--text-secondary)', gap: 4 }}>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {zPreview
+                              ? zPreview.effectSummaryCn
+                              : maxPreview
+                                ? maxPreview.effectSummaryCn
+                                : `威力 ${displayPower} · 命中 ${displayAccText}${mv.stab ? ' · 本系' : ''}`}
                           </span>
                           {effBadge && (
-                            <span className="type-pill" style={{ background: effBadge.bg, fontSize: 10.5 }}>
+                            <span className="type-pill" style={{ background: effBadge.bg, fontSize: 10.5, flexShrink: 0 }}>
                               {effBadge.text}
                             </span>
                           )}
@@ -1919,16 +2124,32 @@ export const BattleView: React.FC = () => {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: 8 }}>
                 {battle.playerBench.map((mon, idx) => {
                   const isCurrent = isDoubles ? activeUids.has(mon.uid) : mon.uid === pMon.uid;
+                  const targetSlotForSwitch =
+                    battle.awaitingForceSwitch && battle.awaitingForceSwitchSlots?.length
+                      ? battle.awaitingForceSwitchSlots[0]
+                      : doublesCursor;
+                  const expectedOwner: 'player' | 'ally' =
+                    isTagBattle && (targetSlotForSwitch === 1 || pSlots[targetSlotForSwitch]?.owner === 'ally')
+                      ? 'ally'
+                      : 'player';
+                  const monOwner: 'player' | 'ally' = mon.owner === 'ally' ? 'ally' : 'player';
+                  const isCrossTrainerLocked = Boolean(isTagBattle && monOwner !== expectedOwner);
                   return (
                     <button
                       key={mon.uid}
                       className="btn"
-                      style={{ justifyContent: 'flex-start', padding: 10, textAlign: 'left' }}
+                      style={{
+                        justifyContent: 'flex-start',
+                        padding: 10,
+                        textAlign: 'left',
+                        borderColor: monOwner === 'ally' ? 'rgba(16,185,129,0.5)' : undefined,
+                      }}
                       disabled={
                         busy ||
                         isPlaying ||
                         mon.fainted ||
                         isCurrent ||
+                        isCrossTrainerLocked ||
                         (isDoubles &&
                           !battle.awaitingForceSwitch &&
                           Boolean(cmdMon.lockedMoveState || cmdMon.trapped))
@@ -1951,12 +2172,25 @@ export const BattleView: React.FC = () => {
                     >
                       <PokemonSprite speciesId={mon.speciesId} num={mon.speciesNum} shiny={mon.shiny} pixel={isPixel} size={42} />
                       <div style={{ flex: 1 }}>
-                        <div style={{ fontWeight: 800, fontSize: 13, display: 'flex', alignItems: 'center', gap: 4 }}>
+                        <div style={{ fontWeight: 800, fontSize: 13, display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
                           <ItemIcon itemId={mon.ballId || 'pokeball'} size={14} />
                           <span>{mon.nameCn} {isCurrent ? '(场上)' : mon.fainted ? '(濒死)' : ''}</span>
+                          {isTagBattle && (
+                            <span
+                              className="tag-badge"
+                              style={{
+                                fontSize: 10,
+                                padding: '0 5px',
+                                color: monOwner === 'ally' ? '#10b981' : 'var(--accent)',
+                              }}
+                            >
+                              {monOwner === 'ally' ? `🤝 ${mon.ownerName || battle.allyName}` : '我方'}
+                            </span>
+                          )}
                         </div>
                         <div style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
                           Lv.{mon.level} · HP {mon.hp}/{mon.maxHp}
+                          {isCrossTrainerLocked && !isCurrent && !mon.fainted ? ' · 归属另一训练家' : ''}
                         </div>
                       </div>
                     </button>

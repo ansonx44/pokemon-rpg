@@ -38,6 +38,7 @@ import {
   getTypeEffectiveness,
   getUnlockedMechanicsFromBag,
   normalizeBagItemKey,
+  resolveDynamicFieldSpec,
 } from '../../shared/constants';
 import { store } from '../data/store';
 import { diyRegistry } from '../data/diy-registry';
@@ -152,10 +153,33 @@ import {
   resolveSpeciesCatchRate,
 } from './pokeball-rules';
 import { findAnyBadgeOrMedalById } from '../../shared/badges';
+import {
+  resolveMaxMovePreview,
+  resolveZMovePreview,
+  type ResolvedMaxMovePreview,
+  type ResolvedZMovePreview,
+} from '../../shared/mechanics-catalog';
+
+interface TurnMechanicMoveOverride {
+  origMoveId: string;
+  displayNameCn: string;
+  moveType: string;
+  category: 'Physical' | 'Special' | 'Status';
+  basePower: number;
+  isZMove?: boolean;
+  isMaxMove?: boolean;
+  isMaxGuard?: boolean;
+  suppressMoveAnnounce?: boolean;
+  afterEffectApplied?: boolean;
+  zPreview?: ResolvedZMovePreview;
+  maxPreview?: ResolvedMaxMovePreview;
+}
 
 interface MonMeta {
   uid: string;
   source: PokemonInstance;
+  owner: 'player' | 'ally';
+  ownerName: string;
   isDiySpecies?: boolean;
   diyBaseStats?: StatsBlock;
   diyTypes?: string[];
@@ -169,6 +193,8 @@ interface MonMeta {
   isDynamax: boolean;
   dynamaxTurnsLeft: number;
   terastallized: string;
+  originalTypes: string[];
+  activeMaxGuardThisTurn?: boolean;
   usedZMove: boolean;
   bondUsed: boolean;
   activeBond?: BondCommandType;
@@ -458,6 +484,11 @@ export class ModdedPokemonBattle {
   private consecutiveOpponentSwitches = 0;
   private lastOpponentMoveId = '';
   private lastOpponentIntent = '';
+  private isTagBattle = false;
+  private allyAutoControl = true;
+  private lastAllyIntent = '';
+  private allyUidSet = new Set<string>();
+  private turnMechanicOverrides = new Map<SimPokemon, TurnMechanicMoveOverride>();
   private playerIntelByUid = new Map<string, ObservedMonIntel>();
   private playerPhysicsPatternCounts: Record<string, number> = {};
   private enemyTactics: EnemyTacticMove[] = [];
@@ -480,7 +511,7 @@ export class ModdedPokemonBattle {
     if (config.kind !== 'wild' && config.kind !== 'boss_legendary') {
       this.config.canCatch = false;
     }
-    this.field = DYNAMIC_FIELDS[config.fieldId] || DYNAMIC_FIELDS.standard;
+    this.field = resolveDynamicFieldSpec(config.fieldId);
     this.playerVitality = config.playerVitality;
     this.bagItems = consolidateBagRecord(config.bagItems || {});
     this.enemyTactics = Array.isArray(config.enemyTactics)
@@ -491,13 +522,38 @@ export class ModdedPokemonBattle {
     // Alive party Pokémon lead in their original order; fainted members stay on the bench at 0 HP (revivable via Revive!).
     const alivePlayerTeam = config.playerTeam.filter(p => p.currentHp === undefined || p.currentHp > 0);
     const faintedPlayerTeam = config.playerTeam.filter(p => p.currentHp !== undefined && p.currentHp <= 0);
-    const orderedPlayerTeam =
-      alivePlayerTeam.length > 0 ? [...alivePlayerTeam, ...faintedPlayerTeam] : [...config.playerTeam];
+    const aliveAllyTeam = (config.allyTeam || []).filter(p => p.currentHp === undefined || p.currentHp > 0);
 
-    // Use authentic 2v2 doubles when requested and both sides have >= 2 ALIVE Pokémon
+    this.isTagBattle = Boolean(
+      config.format === 'doubles' &&
+      config.allyName &&
+      aliveAllyTeam.length >= 1 &&
+      alivePlayerTeam.length >= 1 &&
+      config.opponentTeam.length >= 2,
+    );
+    this.allyAutoControl = config.allyAutoControl !== false;
+
+    let orderedPlayerTeam: PokemonInstance[];
+    if (this.isTagBattle) {
+      // Canonical Multi-Battle / Tag Battle rule: up to 3 Pokémon from Player (Slot 0 lead) + up to 3 from Ally (Slot 1 lead)
+      const pSquad = alivePlayerTeam.slice(0, 3);
+      const aSquad = aliveAllyTeam.slice(0, 3);
+      for (const am of aSquad) {
+        this.allyUidSet.add(am.uid);
+      }
+      orderedPlayerTeam = [pSquad[0], aSquad[0], ...pSquad.slice(1), ...aSquad.slice(1)];
+    } else {
+      orderedPlayerTeam =
+        alivePlayerTeam.length > 0 ? [...alivePlayerTeam, ...faintedPlayerTeam] : [...config.playerTeam];
+    }
+
+    // Use authentic 2v2 doubles when requested and both sides have >= 2 ALIVE Pokémon (in Tag Battle: 1 player + 1 ally >= 2!)
+    const totalAliveOurSide = this.isTagBattle
+      ? orderedPlayerTeam.length
+      : alivePlayerTeam.length;
     const wantsDoubles =
       config.format === 'doubles' &&
-      alivePlayerTeam.length >= 2 &&
+      totalAliveOurSide >= 2 &&
       config.opponentTeam.length >= 2;
     this.effectiveFormat = wantsDoubles ? 'doubles' : 'singles';
 
@@ -511,7 +567,10 @@ export class ModdedPokemonBattle {
     const p1Sets = orderedPlayerTeam.map(p => this.toShowdownSet(p));
     const p2Sets = config.opponentTeam.map(p => this.toShowdownSet(p));
 
-    this.battle.setPlayer('p1', { name: config.playerName || '训练家', team: Teams.pack(p1Sets) });
+    const p1SideDisplayName = this.isTagBattle
+      ? `${config.playerName || '训练家'} & ${config.allyName}`
+      : config.playerName || '训练家';
+    this.battle.setPlayer('p1', { name: p1SideDisplayName, team: Teams.pack(p1Sets) });
     this.battle.setPlayer('p2', { name: config.opponentName || '对手', team: Teams.pack(p2Sets) });
 
     // Attach metadata & apply partner stats + boss HPx2 + aura stat multipliers
@@ -537,35 +596,50 @@ export class ModdedPokemonBattle {
     // Consume initial Showdown logs & emit intro logs
     this.simLogCursor = this.battle.log.length;
 
-    const formatTag = wantsDoubles ? '【2v2 双打对战】' : '';
+    if (config.tagRejectionNote) {
+      this.pushLog('system', config.tagRejectionNote);
+    }
+
+    const formatTag = this.isTagBattle
+      ? `【🤝 搭档组队 2v2 双打（我方：${config.playerName} & ${config.allyName}）】`
+      : wantsDoubles
+        ? '【2v2 双打对战】'
+        : '';
     const titleText = config.kind === 'wild'
-      ? `${formatTag}野生的 ${p2Act ? this.displayName(p2Act) : '宝可梦'} 跳了出来！`
+      ? `${formatTag}野生的 ${p2Actives.length >= 2 ? p2Actives.map(x => this.displayName(x)).join(' 与 ') : p2Act ? this.displayName(p2Act) : '宝可梦'} 跳了出来！`
       : `${formatTag}${config.opponentTitle ? config.opponentTitle + ' ' : ''}${config.opponentName} 发起了宝可梦对战！`;
     this.pushLog('system', titleText);
     this.pushLog('field', `【场地】${this.field.nameCn}：${this.field.rules.join('；')}`);
 
     // Auto-activate natural terrain / weather for the 12 new dynamic fields
     try {
-      if (this.field.naturalTerrain) {
-        this.battle.field.setTerrain(this.field.naturalTerrain);
+      const fieldSrc = p1Actives[0] || p2Actives[0];
+      if (this.field.naturalTerrain && fieldSrc) {
+        this.battle.field.setTerrain(this.field.naturalTerrain, fieldSrc);
       }
-      if (this.field.naturalWeather) {
-        this.battle.field.setWeather(this.field.naturalWeather);
+      if (this.field.naturalWeather && fieldSrc) {
+        this.battle.field.setWeather(this.field.naturalWeather.toLowerCase() as any, fieldSrc);
       }
     } catch {}
 
     // Emit & apply entry auras for all starting actives
     this.emitAuraIntro('我方', [config.playerAura]);
+    if (this.isTagBattle && config.allyAura) {
+      this.emitAuraIntro(`搭档·${config.allyName}`, [config.allyAura]);
+    }
     this.emitAuraIntro('敌方', [config.opponentAura, config.opponentBossAura]);
     for (const act of p1Actives) {
-      this.applyEntryHooks(act, this.battle.p1, this.battle.p2, [config.playerAura], false);
+      const actMeta = this.metaBySim.get(act);
+      const actAuras =
+        actMeta?.owner === 'ally' ? [config.allyAura || config.playerAura] : [config.playerAura];
+      this.applyEntryHooks(act, this.battle.p1, this.battle.p2, actAuras, false);
     }
     for (const act of p2Actives) {
       this.applyEntryHooks(act, this.battle.p2, this.battle.p1, [config.opponentAura, config.opponentBossAura], false);
     }
     this.syncTrackedHpFromBattle();
 
-    // Emit opening entry animation steps (Wild leaps in; Trainer/Player releases from matching Poké Ball!)
+    // Emit opening entry animation steps (Wild leaps in; Trainer/Player/Ally releases from matching Poké Ball!)
     const isWildFoe = config.kind === 'wild' || config.kind === 'boss_legendary';
     for (let sIdx = 0; sIdx < p2Actives.length; sIdx++) {
       const foeAct = p2Actives[sIdx];
@@ -590,6 +664,10 @@ export class ModdedPokemonBattle {
       const allyMeta = this.metaBySim.get(allyAct);
       const allyBall = normalizePokeballId(allyMeta?.source.ballId || 'pokeball');
       const allyView = this.toActiveMonView(allyAct, this.battle.p1.pokemon.indexOf(allyAct), p2Actives[0]);
+      const isAllyNpcMon = allyMeta?.owner === 'ally';
+      if (isAllyNpcMon) {
+        this.pushLog('system', `🤝 搭档 ${allyMeta!.ownerName} 派出了 ${this.displayName(allyAct)}！`);
+      }
       this.pushStep({
         kind: 'switch',
         actorSide: 'player',
@@ -598,7 +676,9 @@ export class ModdedPokemonBattle {
         isWildEntry: false,
         ballId: allyBall,
         switchedMon: allyView,
-        bannerText: `去吧！${this.displayName(allyAct)}！`,
+        bannerText: isAllyNpcMon
+          ? `🤝 ${allyMeta!.ownerName} 派出了 ${this.displayName(allyAct)}！`
+          : `去吧！${this.displayName(allyAct)}！`,
       });
     }
   }
@@ -691,9 +771,20 @@ export class ModdedPokemonBattle {
       const diyAbility = src.abilityId ? diyRegistry.getAbilityEntry(src.abilityId) : undefined;
       const diyItem = src.itemId ? diyRegistry.getItemEntry(src.itemId) : undefined;
 
+      const isAllyNpc = side.id === 'p1' && this.allyUidSet.has(src.uid);
+      const owner: 'player' | 'ally' = isAllyNpc ? 'ally' : 'player';
+      const ownerName =
+        side.id === 'p1'
+          ? isAllyNpc
+            ? this.config.allyName || '搭档'
+            : this.config.playerName || '训练家'
+          : this.config.opponentName || '对手';
+
       const meta: MonMeta = {
         uid: src.uid,
         source: src,
+        owner,
+        ownerName,
         isDiySpecies: Boolean(diyEntry),
         diyBaseStats: diyEntry ? { ...diyEntry.baseStats } : undefined,
         diyTypes: diyEntry ? [...diyEntry.types] : undefined,
@@ -707,6 +798,7 @@ export class ModdedPokemonBattle {
         isDynamax: false,
         dynamaxTurnsLeft: 0,
         terastallized: '',
+        originalTypes: diyEntry && diyEntry.types.length > 0 ? [...diyEntry.types] : [...simMon.types],
         usedZMove: false,
         bondUsed: false,
         firstTurnOnField: i === 0,
@@ -719,7 +811,11 @@ export class ModdedPokemonBattle {
         breakBallBonus: 0,
       };
       this.metaBySim.set(simMon, meta);
-      this.recomputeModdedStats(simMon, meta, activeAuras, true);
+      const monAuras =
+        meta.owner === 'ally'
+          ? getEffectiveAuras([this.config.allyAura || this.config.playerAura])
+          : activeAuras;
+      this.recomputeModdedStats(simMon, meta, monAuras, true);
 
       // Restore persistent HP/status (including truly fainted 0-HP bench Pokémon!)
       if (src.currentHp !== undefined && src.currentHp <= 0 && side.active.indexOf(simMon) < 0) {
@@ -976,11 +1072,18 @@ export class ModdedPokemonBattle {
     const actorSlotTag = (side.active.indexOf(mon) === 1 ? 1 : 0) as 0 | 1;
 
     if (mechanic === 'mega') {
-      if (meta.isMega) return null;
-      // Look for official Mega form in @pkmn/sim Dex
+      if (meta.isMega || meta.isDynamax || meta.terastallized) {
+        this.pushLog('system', `${this.displayName(mon)} 已激活其他形态机制，无法叠加超级进化！`);
+        return null;
+      }
       const baseId = this.battle.dex.toID(mon.species.baseSpecies);
-      const candidates = [`${baseId}mega`, `${baseId}megax`, `${baseId}megay`];
-      const officialMega = candidates.map(c => this.battle.dex.species.get(c)).find(s => s.exists);
+      const heldId = this.battle.dex.toID(mon.item || meta.source.itemId || '');
+      const prefersY =
+        heldId.endsWith('itey') || (!heldId.endsWith('itex') && mon.storedStats.spa > mon.storedStats.atk);
+      const orderedCandidates = prefersY
+        ? [`${baseId}mega`, `${baseId}megay`, `${baseId}megax`]
+        : [`${baseId}mega`, `${baseId}megax`, `${baseId}megay`];
+      const officialMega = orderedCandidates.map(c => this.battle.dex.species.get(c)).find(s => s.exists);
 
       meta.isMega = true;
       if (isP1) {
@@ -993,6 +1096,7 @@ export class ModdedPokemonBattle {
 
       if (officialMega) {
         mon.formeChange(officialMega, null, true);
+        meta.originalTypes = [...mon.types];
         if (officialMega.abilities['0']) {
           mon.setAbility(officialMega.abilities['0']);
         }
@@ -1011,9 +1115,12 @@ export class ModdedPokemonBattle {
           bannerText: `${freeBond ? '羁绊超级进化' : '超级进化'}！${this.displayName(mon)} → ${cn}`,
           subText: `特性变更：${store.getAbilityCn(mon.ability)} · 战力全面解放`,
         });
+        try {
+          this.battle.singleEvent('Start', mon.getAbility(), mon.abilityState, mon);
+          this.drainSimLogs();
+        } catch {}
         this.highlights.push(`${this.displayName(mon)} 发动超级进化`);
       } else {
-        // Unofficial Universal Mega!
         const spec = meta.source.unofficialMegaSpec || buildUnofficialMegaSpec(
           store.findSpecies(mon.species.id)?.nameCn || mon.name,
           [...mon.types],
@@ -1038,22 +1145,33 @@ export class ModdedPokemonBattle {
           bannerText: `${freeBond ? '羁绊全民Mega' : '全民超级进化'}！${spec.nameCn} 觉醒！`,
           subText: `种族值 +100 叠加 · 当前特性：${finalAbCn}`,
         });
+        try {
+          this.battle.singleEvent('Start', mon.getAbility(), mon.abilityState, mon);
+          this.drainSimLogs();
+        } catch {}
         this.highlights.push(`${this.displayName(mon)} 觉醒全民 Mega 形态`);
       }
       return 'mega';
     }
 
     if (mechanic === 'dynamax') {
-      if (meta.isDynamax) return null;
+      if (meta.isDynamax || meta.isMega || meta.terastallized) {
+        this.pushLog('system', `${this.displayName(mon)} 已激活其他形态机制，无法叠加极巨化！`);
+        return null;
+      }
       meta.isDynamax = true;
       meta.dynamaxTurnsLeft = 3;
+      const vols = ((mon as any).volatiles || {}) as Record<string, any>;
+      for (const vk of ['disable', 'encore', 'taunt', 'torment', 'flinch', 'choicelock']) {
+        delete vols[vk];
+      }
       if (isP1) this.playerMechanicsUsed++;
       else this.opponentMechanicsUsed++;
       this.recomputeModdedStats(mon, meta, auras, false);
       const mechEntry = `${this.displayName(mon)}·极巨化`;
       if (isP1) this.playerMechanicsLog.push(mechEntry);
       else this.opponentMechanicsLog.push(mechEntry);
-      this.pushLog('mechanic', `【极巨化】暗红伽勒尔能量席卷全场！${this.displayName(mon)} 巨大化，HP 临时翻倍（持续 3 回合）！`);
+      this.pushLog('mechanic', `【极巨化】暗红伽勒尔能量席卷全场！${this.displayName(mon)} 巨大化，HP 翻倍并转化为全套极巨招式（持续 3 回合，免疫畏缩与强制吹飞）！`);
       this.pushStep({
         kind: 'mechanic',
         actorSide: isP1 ? 'player' : 'opponent',
@@ -1065,24 +1183,30 @@ export class ModdedPokemonBattle {
         opponentMaxHp: !isP1 ? mon.maxhp : undefined,
         switchedMon: this.toActiveMonView(mon, side.pokemon.indexOf(mon), (isP1 ? this.battle.p2 : this.battle.p1).active[0]),
         bannerText: `极巨化发动！${this.displayName(mon)} 体型暴涨！`,
-        subText: `HP 临时 ×2（${mon.hp}/${mon.maxhp}），招式威力 ×1.3，持续 3 回合`,
+        subText: `HP ×2（${mon.hp}/${mon.maxhp}）· 招式升华为极巨招式/极巨防壁 · 持续 3 回合`,
       });
       this.highlights.push(`${this.displayName(mon)} 发动极巨化`);
       return 'dynamax';
     }
 
     if (mechanic === 'tera') {
-      if (meta.terastallized) return null;
+      if (meta.terastallized || meta.isMega || meta.isDynamax) {
+        this.pushLog('system', `${this.displayName(mon)} 已激活其他形态机制，无法叠加太晶化！`);
+        return null;
+      }
       const chosenType = teraType && TYPE_CN[teraType] ? teraType : (meta.source.teraType || mon.types[0] || 'Normal');
+      meta.originalTypes = [...mon.types];
       meta.terastallized = chosenType;
       mon.terastallized = chosenType;
-      mon.setType(chosenType);
+      if (chosenType !== 'Stellar') {
+        mon.setType(chosenType);
+      }
       if (isP1) this.playerMechanicsUsed++;
       else this.opponentMechanicsUsed++;
       const mechEntry = `${this.displayName(mon)}·太晶化（${TYPE_CN[chosenType] || chosenType}）`;
       if (isP1) this.playerMechanicsLog.push(mechEntry);
       else this.opponentMechanicsLog.push(mechEntry);
-      this.pushLog('mechanic', `【太晶化】璀璨结晶覆盖全身！${this.displayName(mon)} 太晶化为【${TYPE_CN[chosenType] || chosenType}】属性！`);
+      this.pushLog('mechanic', `【太晶化】璀璨太晶宝石绽放！${this.displayName(mon)} 太晶化为【${TYPE_CN[chosenType] || chosenType}】属性（保留原属性 1.5x 本系，同属性太晶 2.0x 本系，低威力太晶招式保底 60 威力）！`);
       this.pushStep({
         kind: 'mechanic',
         actorSide: isP1 ? 'player' : 'opponent',
@@ -1091,28 +1215,33 @@ export class ModdedPokemonBattle {
         mechanicTeraType: chosenType,
         switchedMon: this.toActiveMonView(mon, side.pokemon.indexOf(mon), (isP1 ? this.battle.p2 : this.battle.p1).active[0]),
         bannerText: `太晶化！${this.displayName(mon)} 转化为【${TYPE_CN[chosenType] || chosenType}】属性！`,
-        subText: `防御属性切换为${TYPE_CN[chosenType] || chosenType}，同系招式 STAB 提升至最高 ×2.0`,
+        subText: `防御面切换为单${TYPE_CN[chosenType] || chosenType}属性 · 保留原属性 STAB · 同系太晶 STAB ×2.0`,
       });
       this.highlights.push(`${this.displayName(mon)} 太晶化为${TYPE_CN[chosenType] || chosenType}属性`);
       return 'tera';
     }
 
     if (mechanic === 'zmove') {
-      if (meta.usedZMove) return null;
+      if (meta.usedZMove || meta.isDynamax) {
+        if (meta.isDynamax) {
+          this.pushLog('system', '极巨化状态下无法同时发动 Z 招式！');
+        }
+        return null;
+      }
       meta.usedZMove = true;
       if (isP1) this.playerMechanicsUsed++;
       else this.opponentMechanicsUsed++;
       const mechEntry = `${this.displayName(mon)}·Z招式`;
       if (isP1) this.playerMechanicsLog.push(mechEntry);
       else this.opponentMechanicsLog.push(mechEntry);
-      this.pushLog('mechanic', `【Z招式】训练家与 ${this.displayName(mon)} 的全力姿态共振！本回合招式升华为必中 Z 招式！`);
+      this.pushLog('mechanic', `【Z力量共鸣】全力姿势光芒贯注全身！${this.displayName(mon)} 即将释放必中 Z 招式！`);
       this.pushStep({
         kind: 'mechanic',
         actorSide: isP1 ? 'player' : 'opponent',
         targetSlot: actorSlotTag,
         mechanicType: 'zmove',
-        bannerText: `Z 招式全力共鸣！${this.displayName(mon)} 蓄力爆发！`,
-        subText: `本回合招式威力大幅跃升（×1.65 攻防乘区爆发）`,
+        bannerText: `Z 力量全力共鸣！${this.displayName(mon)} 气势解放！`,
+        subText: `攻击招式转化为必中属性/专属 Z 招式（穿透守住25%）｜变化招式附加 Z-强化效果`,
       });
       this.highlights.push(`${this.displayName(mon)} 释放全力 Z 招式`);
       return 'zmove';
@@ -1229,9 +1358,30 @@ export class ModdedPokemonBattle {
 
   /** Execute one full player action + opponent AI response (with optional resolved PhysicsVerdict) */
   public submitAction(action: BattlePlayerAction, physicsVerdict?: PhysicsVerdict | null): BattleSnapshot {
+    if (action.type === 'toggle_ally_control') {
+      this.currentTurnSteps = [];
+      if (this.isTagBattle && !this.ended) {
+        this.allyAutoControl =
+          typeof action.allyAutoControl === 'boolean' ? action.allyAutoControl : !this.allyAutoControl;
+        this.pushLog(
+          'system',
+          this.allyAutoControl
+            ? `🤖 已切换为【搭档自主协同】：${this.config.allyName} 将根据战场局势自动配合你的指令出招与换人！`
+            : `🎮 已切换为【亲自统筹指挥】：你可以同时为 ${this.config.allyName} 的宝可梦手动选择招式或搭档替补！`,
+        );
+      }
+      return this.getSnapshot();
+    }
     if (this.ended) return this.getSnapshot();
     this.currentTurnSteps = [];
     this.turnTempFlags = { p1Z: false, p2Z: false, p1Physics: null, p2Physics: null };
+    this.turnMechanicOverrides.clear();
+    for (const side of [this.battle.p1, this.battle.p2]) {
+      for (const mon of side.pokemon) {
+        const m = this.metaBySim.get(mon);
+        if (m) m.activeMaxGuardThisTurn = false;
+      }
+    }
 
     const p1 = this.battle.p1;
     const p2 = this.battle.p2;
@@ -1681,8 +1831,8 @@ export class ModdedPokemonBattle {
       });
     }
 
-    // Temporary pre-turn stat boosts for Z-Move / Dynamax / Bond 'now' / Misty first-turn speed
-    const tempRestore = this.applyPreTurnModifiers(p1Act, p2Act, playerZBoost, oppZBoost);
+    // Temporary pre-turn stat boosts for Z-Move / Dynamax / Tera / Bond 'now' / Misty first-turn speed
+    const tempRestore = this.applyPreTurnModifiers(p1Act, p2Act, playerZBoost, oppZBoost, playerChoice, oppChoice);
 
     // Run authentic @pkmn/sim turn!
     const p1PreActive = p1.active[0];
@@ -1941,11 +2091,448 @@ export class ModdedPokemonBattle {
     }
   }
 
+  /** Temporarily swap a SimPokemon's moveSlot + activeRequest move entry for 1 turn (Z-Move / Max Move / Max Guard / Tera Blast) */
+  private swapTempMoveSlotForTurn(
+    mon: SimPokemon,
+    slotIdx: number,
+    newMoveId: string,
+    restores: (() => void)[],
+  ) {
+    if (slotIdx < 0 || slotIdx >= mon.moveSlots.length) return;
+    const dexMv = this.battle.dex.moves.get(newMoveId);
+    if (!dexMv.exists) return;
+    const origSlot = { ...mon.moveSlots[slotIdx] };
+    mon.moveSlots[slotIdx] = {
+      ...origSlot,
+      move: dexMv.name,
+      id: dexMv.id,
+      target: dexMv.target,
+      disabled: false,
+    };
+    const activeIdx = mon.side.active.indexOf(mon);
+    const reqActiveSlot = (mon.side.activeRequest as any)?.active?.[activeIdx];
+    const reqMoveObj = reqActiveSlot?.moves?.[slotIdx];
+    const origReqMove = reqMoveObj ? { ...reqMoveObj } : null;
+    if (reqMoveObj) {
+      reqMoveObj.move = dexMv.name;
+      reqMoveObj.id = dexMv.id;
+      reqMoveObj.target = dexMv.target;
+      reqMoveObj.disabled = false;
+    }
+    restores.push(() => {
+      mon.moveSlots[slotIdx] = {
+        ...origSlot,
+        pp: Math.max(0, origSlot.pp - 1),
+      };
+      if (reqMoveObj && origReqMove) {
+        Object.assign(reqMoveObj, origReqMove);
+      }
+    });
+  }
+
+  /** Pick a single-target 100%-accurate no-side-effect proxy move that is NEVER immune against `targetMon` */
+  private pickSureHitSingleTurnProxyMove(
+    category: 'Physical' | 'Special',
+    targetMon?: SimPokemon,
+  ): { id: string; basePower: number; type: string } {
+    if (category === 'Physical') {
+      // Smart Strike (Steel, 70 BP, accuracy: true) has 0 type immunities across all 18 Pokémon types!
+      return { id: 'smartstrike', basePower: 70, type: 'Steel' };
+    }
+    const targetAb = (targetMon?.ability || '').toLowerCase();
+    const targetTypes = targetMon?.types || ['Normal'];
+    // Magical Leaf (Grass, 60 BP, accuracy: true) has 0 type immunities unless target has Sap Sipper!
+    if (targetAb !== 'sapsipper' && getTypeEffectiveness('Grass', targetTypes) > 0) {
+      return { id: 'magicalleaf', basePower: 60, type: 'Grass' };
+    }
+    // Fallback to Aura Sphere (Fighting, 80 BP, accuracy: true) when not Ghost/Bulletproof
+    if (targetAb !== 'bulletproof' && getTypeEffectiveness('Fighting', targetTypes) > 0) {
+      return { id: 'aurasphere', basePower: 80, type: 'Fighting' };
+    }
+    // Fallback to Shock Wave (Electric, 60 BP, accuracy: true)
+    return { id: 'shockwave', basePower: 60, type: 'Electric' };
+  }
+
+  /**
+   * Apply authentic Gen 7 Z-Moves (Z-Attack conversion + Z-Status pre-boosts + Exclusive Z-Moves),
+   * Gen 8 Max Moves / Max Guard, and Gen 9 Terastallization STAB / Tera Blast rules for one actor!
+   */
+  private applyActorMechanicPreTurnRules(params: {
+    act: SimPokemon;
+    meta: MonMeta;
+    foe?: SimPokemon;
+    chosenSlotIdx: number;
+    isZ: boolean;
+    boostTemp: (mon: SimPokemon | undefined, factor: number, speedFactor?: number) => void;
+    restores: (() => void)[];
+  }) {
+    const { act, meta, foe, chosenSlotIdx, isZ, boostTemp, restores } = params;
+    if (chosenSlotIdx < 0 || chosenSlotIdx >= act.moveSlots.length) return;
+
+    const rawSlot = act.moveSlots[chosenSlotIdx];
+    const diyMove = meta.diyMovesBySlot?.[chosenSlotIdx] || meta.diyMovesByProxy?.[rawSlot.id];
+    const dexMove = this.battle.dex.moves.get(rawSlot.id);
+    const rawMoveId = diyMove?.id || dexMove.id;
+    const rawNameCn = diyMove?.nameCn || store.getMoveCn(dexMove.id);
+    let effMoveType = diyMove?.type || dexMove.type || 'Normal';
+    let effCategory: 'Physical' | 'Special' | 'Status' = (diyMove?.category || dexMove.category || 'Physical') as any;
+    const rawBp = diyMove ? diyMove.basePower : dexMove.basePower || 0;
+
+    // Gen 9 Tera Blast (`terablast`): changes type to Terastallized type and uses higher of effective Atk / SpA!
+    if (rawMoveId === 'terablast' && meta.terastallized) {
+      effMoveType = meta.terastallized === 'Stellar' ? (meta.originalTypes[0] || 'Normal') : meta.terastallized;
+      const effAtk = act.storedStats.atk * stageMultiplier(act.boosts.atk);
+      const effSpa = act.storedStats.spa * stageMultiplier(act.boosts.spa);
+      effCategory = effAtk > effSpa ? 'Physical' : 'Special';
+    }
+
+    const computeTrueStab = (mType: string): number => {
+      const hasOrig = meta.originalTypes.includes(mType);
+      const hasTera = Boolean(meta.terastallized && meta.terastallized === mType);
+      const isAdapt = act.ability === 'adaptability';
+      if (hasOrig && hasTera) return isAdapt ? 2.25 : 2.0;
+      if (hasOrig || hasTera) return isAdapt ? 2.0 : 1.5;
+      return 1.0;
+    };
+
+    const foeMeta = foe ? this.metaBySim.get(foe) : undefined;
+    const foeDefTypes = foe
+      ? foeMeta?.terastallized && foeMeta.terastallized !== 'Stellar'
+        ? [foeMeta.terastallized]
+        : foe.types
+      : ['Normal'];
+
+    // ==================== 1. GEN 7 Z-MOVE ====================
+    if (isZ) {
+      const zSpec = resolveZMovePreview({
+        speciesId: meta.source.speciesId,
+        moveId: rawMoveId,
+        moveNameCn: rawNameCn,
+        moveType: effMoveType,
+        category: effCategory,
+        basePower: rawBp,
+      });
+
+      const isP1 = act.side.id === 'p1';
+      const actorSide: 'player' | 'opponent' = isP1 ? 'player' : 'opponent';
+      const actorSlotIdx = (act.side.active.indexOf(act) === 1 ? 1 : 0) as 0 | 1;
+
+      if (zSpec.category === 'Status') {
+        // Exclusive Eevee Extreme Evoboost!
+        if (zSpec.exclusiveAfterEffect === 'eevee_evoboost_2') {
+          this.battle.boost({ atk: 2, def: 2, spa: 2, spd: 2, spe: 2 }, act, act);
+          const msg = `🌈【专属Z招式 · 九彩升华齐聚顶】九系进化光辉齐聚！${this.displayName(act)} 的攻、防、特攻、特防、速度全部大幅提升了 +2 阶！`;
+          this.pushLog('mechanic', msg);
+          this.pushStep({
+            kind: 'move_announce',
+            actorSide,
+            actorSlot: actorSlotIdx,
+            actorUid: meta.source.uid,
+            moveId: rawMoveId,
+            moveNameCn: zSpec.nameCn,
+            moveType: 'Normal',
+            moveCategory: 'Status',
+            isZMove: true,
+            statDirection: 'up',
+            bannerText: `${this.displayName(act)} 释放了专属Z招式【${zSpec.nameCn}】！`,
+            subText: '攻击 · 防御 · 特攻 · 特防 · 速度 全能力 +2 阶！',
+          });
+          this.turnMechanicOverrides.set(act, {
+            origMoveId: rawMoveId,
+            displayNameCn: zSpec.nameCn,
+            moveType: 'Normal',
+            category: 'Status',
+            basePower: 0,
+            isZMove: true,
+            suppressMoveAnnounce: true,
+            zPreview: zSpec,
+          });
+          this.swapTempMoveSlotForTurn(act, chosenSlotIdx, 'splash', restores);
+          return;
+        }
+
+        // Standard Gen 7 Z-Status pre-move power bonus!
+        const zSt = zSpec.zStatusEffect;
+        if (zSt) {
+          if (zSt.kind === 'heal_full') {
+            act.hp = act.maxhp;
+            this.trackedHpByUid[meta.source.uid] = { hp: act.hp, maxHp: act.maxhp, fainted: false };
+            if (actorSlotIdx === 0) {
+              if (isP1) this.trackedHp.p1 = act.hp;
+              else this.trackedHp.p2 = act.hp;
+            }
+            this.pushLog('mechanic', `✨【${zSpec.nameCn}】Z力量涌入体内，${this.displayName(act)} 在行动前完全恢复了全部 HP！`);
+          } else if (zSt.kind === 'clear_negative') {
+            this.clearNegativeBoosts(act);
+            this.pushLog('mechanic', `✨【${zSpec.nameCn}】Z力量洗净了负面干扰，${this.displayName(act)} 下降的能力全部复原了！`);
+          } else if ((zSt.kind === 'omni_plus_one' || zSt.kind === 'boost') && zSt.boosts) {
+            this.battle.boost(zSt.boosts as any, act, act);
+            this.pushLog('mechanic', `✨【${zSpec.nameCn}】${zSt.descCn}`);
+          } else if (zSt.kind === 'crit_focus') {
+            act.addVolatile('focusenergy' as any);
+            this.pushLog('mechanic', `✨【${zSpec.nameCn}】${this.displayName(act)} 进入聚气状态，击中要害率大幅提升！`);
+          }
+        }
+        this.turnMechanicOverrides.set(act, {
+          origMoveId: rawMoveId,
+          displayNameCn: zSpec.nameCn,
+          moveType: effMoveType,
+          category: 'Status',
+          basePower: 0,
+          isZMove: true,
+          zPreview: zSpec,
+        });
+        return;
+      }
+
+      // Attacking Z-Move: guaranteed hit, single-turn (no charge/recharge/recoil), authentic Z-Power!
+      const trueEff = foe ? getTypeEffectiveness(zSpec.type, foeDefTypes) : 1;
+      this.turnMechanicOverrides.set(act, {
+        origMoveId: rawMoveId,
+        displayNameCn: zSpec.nameCn,
+        moveType: zSpec.type,
+        category: zSpec.category,
+        basePower: zSpec.zPower,
+        isZMove: true,
+        zPreview: zSpec,
+      });
+
+      if (zSpec.exclusiveAfterEffect === 'high_crit') {
+        act.addVolatile('focusenergy' as any);
+      }
+
+      if (trueEff > 0) {
+        const proxy = this.pickSureHitSingleTurnProxyMove(zSpec.category, foe);
+        this.swapTempMoveSlotForTurn(act, chosenSlotIdx, proxy.id, restores);
+        const proxyStab = act.hasType(proxy.type) ? (act.ability === 'adaptability' ? 2.0 : 1.5) : 1.0;
+        const proxyEff = Math.max(0.25, foe ? getTypeEffectiveness(proxy.type, foeDefTypes) : 1);
+        const trueStab = computeTrueStab(zSpec.type);
+        const scaleRatio = Math.min(8, Math.max(0.2, (zSpec.zPower / proxy.basePower) * (trueStab / proxyStab) * (trueEff / proxyEff)));
+        boostTemp(act, scaleRatio, 1);
+      }
+      return;
+    }
+
+    // ==================== 2. GEN 8 DYNAMAX / MAX MOVES ====================
+    if (meta.isDynamax) {
+      // Dynamax passive immunity to Flinch & Disable/Taunt/Encore
+      const vols = ((act as any).volatiles || {}) as Record<string, any>;
+      delete vols['flinch'];
+
+      const maxSpec = resolveMaxMovePreview({
+        speciesId: meta.source.speciesId,
+        moveType: effMoveType,
+        category: effCategory,
+        basePower: rawBp,
+      });
+
+      if (maxSpec.isMaxGuard) {
+        meta.activeMaxGuardThisTurn = true;
+        this.turnMechanicOverrides.set(act, {
+          origMoveId: rawMoveId,
+          displayNameCn: '极巨防壁',
+          moveType: 'Normal',
+          category: 'Status',
+          basePower: 0,
+          isMaxMove: true,
+          isMaxGuard: true,
+          maxPreview: maxSpec,
+        });
+        this.swapTempMoveSlotForTurn(act, chosenSlotIdx, 'protect', restores);
+        return;
+      }
+
+      const trueEff = foe ? getTypeEffectiveness(maxSpec.type, foeDefTypes) : 1;
+      this.turnMechanicOverrides.set(act, {
+        origMoveId: rawMoveId,
+        displayNameCn: maxSpec.nameCn,
+        moveType: maxSpec.type,
+        category: maxSpec.category,
+        basePower: maxSpec.maxPower,
+        isMaxMove: true,
+        maxPreview: maxSpec,
+      });
+
+      if (trueEff > 0) {
+        const proxy = this.pickSureHitSingleTurnProxyMove(
+          maxSpec.category === 'Special' ? 'Special' : 'Physical',
+          foe,
+        );
+        this.swapTempMoveSlotForTurn(act, chosenSlotIdx, proxy.id, restores);
+        const proxyStab = act.hasType(proxy.type) ? (act.ability === 'adaptability' ? 2.0 : 1.5) : 1.0;
+        const proxyEff = Math.max(0.25, foe ? getTypeEffectiveness(proxy.type, foeDefTypes) : 1);
+        const trueStab = computeTrueStab(maxSpec.type);
+        const scaleRatio = Math.min(8, Math.max(0.2, (maxSpec.maxPower / proxy.basePower) * (trueStab / proxyStab) * (trueEff / proxyEff)));
+        boostTemp(act, scaleRatio, 1);
+      }
+      return;
+    }
+
+    // ==================== 3. GEN 9 TERASTALLIZATION STAB & TERA BLAST ====================
+    if (meta.terastallized && effCategory !== 'Status') {
+      if (rawMoveId === 'terablast') {
+        this.turnMechanicOverrides.set(act, {
+          origMoveId: rawMoveId,
+          displayNameCn: `太晶爆发·${TYPE_CN[effMoveType] || effMoveType}`,
+          moveType: effMoveType,
+          category: effCategory,
+          basePower: 80,
+        });
+        const trueEff = foe ? getTypeEffectiveness(effMoveType, foeDefTypes) : 1;
+        if (trueEff > 0) {
+          const proxy = this.pickSureHitSingleTurnProxyMove(effCategory, foe);
+          this.swapTempMoveSlotForTurn(act, chosenSlotIdx, proxy.id, restores);
+          const proxyStab = act.hasType(proxy.type) ? (act.ability === 'adaptability' ? 2.0 : 1.5) : 1.0;
+          const proxyEff = Math.max(0.25, foe ? getTypeEffectiveness(proxy.type, foeDefTypes) : 1);
+          const trueStab = computeTrueStab(effMoveType);
+          const scaleRatio = Math.min(6, Math.max(0.2, (80 / proxy.basePower) * (trueStab / proxyStab) * (trueEff / proxyEff)));
+          boostTemp(act, scaleRatio, 1);
+        }
+        return;
+      }
+
+      // Compensate Showdown's single-type `setType` so original STAB (1.5x), matching Tera STAB (2.0x / 2.25x Adaptability),
+      // and <60 BP Tera-type floor (60 BP) match canonical Gen 9 rules!
+      const hasOrig = meta.originalTypes.includes(effMoveType);
+      const matchesTera = meta.terastallized === effMoveType || meta.terastallized === 'Stellar';
+      const isAdapt = act.ability === 'adaptability';
+      let teraFactor = 1.0;
+
+      if (hasOrig && !matchesTera && !act.hasType(effMoveType)) {
+        // Retained original STAB!
+        teraFactor *= 1.5;
+      } else if (hasOrig && matchesTera && act.hasType(effMoveType)) {
+        // Upgrade Showdown's 1.5x (or 2.0x Adaptability) to 2.0x (or 2.25x Adaptability)!
+        teraFactor *= isAdapt ? 2.25 / 2.0 : 2.0 / 1.5;
+      }
+
+      // Gen 9 <60 BP Tera-type floor (excludes priority > 0 and multi-hit moves)
+      if (
+        matchesTera &&
+        rawBp > 0 &&
+        rawBp < 60 &&
+        (dexMove.priority || 0) <= 0 &&
+        !dexMove.multihit
+      ) {
+        teraFactor *= 60 / rawBp;
+      }
+
+      if (Math.abs(teraFactor - 1) > 0.01) {
+        boostTemp(act, teraFactor, 1);
+      }
+    }
+  }
+
+  /** Trigger post-hit Exclusive Z-Move secondary effects & Gen 8 Max Move / G-Max battlefield effects */
+  private applyMechanicMoveAfterEffects(
+    atkMon: SimPokemon | undefined,
+    defMon: SimPokemon | undefined,
+    override: TurnMechanicMoveOverride | undefined,
+  ) {
+    if (!atkMon || !override || override.afterEffectApplied || atkMon.fainted) return;
+    override.afterEffectApplied = true;
+    const ownSide = atkMon.side;
+    const foeSide = ownSide.id === 'p1' ? this.battle.p2 : this.battle.p1;
+    const ownLabel = ownSide.id === 'p1' ? '我方' : '敌方';
+    const foeLabel = ownSide.id === 'p1' ? '敌方' : '我方';
+
+    // Exclusive Z-Move after-effects
+    if (override.isZMove && override.zPreview?.exclusiveAfterEffect) {
+      const eff = override.zPreview.exclusiveAfterEffect;
+      if (eff === 'paralyze_target' && defMon && !defMon.fainted && !defMon.status) {
+        if (defMon.trySetStatus('par', atkMon)) {
+          this.pushLog('status', `⚡【驾雷驭电戏冲浪】高压电浪余波使 ${this.displayName(defMon)} 陷入了麻痹！`);
+        }
+      } else if (eff === 'psychic_terrain') {
+        this.battle.field.setTerrain('psychicterrain' as any, atkMon);
+        this.pushLog('field', `🔮【起源超新星大爆炸】浩瀚精神能量铺满地面，展开了【精神场地】！`);
+      } else if (eff === 'clear_terrain' && this.battle.field.terrain) {
+        this.battle.field.clearTerrain();
+        this.pushLog('field', `🪨【狼啸石牙飓风暴】狂暴岩刃彻底粉碎了场上的领域场地！`);
+      } else if (eff === 'omni_boost_1') {
+        this.battle.boost({ atk: 1, def: 1, spa: 1, spd: 1, spe: 1 }, atkMon, atkMon);
+        this.pushLog('mechanic', `🔥【炽魂热舞烈音爆】战舞轰鸣！${this.displayName(atkMon)} 的攻、防、特攻、特防、速度全能力提升了 +1 阶！`);
+      } else if (eff === 'tapu_75_percent_current_hp' && defMon && !defMon.fainted && defMon.hp > 1) {
+        const targetRemain = Math.max(1, Math.floor(defMon.hp * 0.25));
+        if (defMon.hp > targetRemain) {
+          defMon.hp = targetRemain;
+          const dMeta = this.metaBySim.get(defMon);
+          if (dMeta) {
+            this.trackedHpByUid[dMeta.source.uid] = { hp: defMon.hp, maxHp: defMon.maxhp, fainted: false };
+          }
+          if (defMon === this.battle.p1.active[0]) this.trackedHp.p1 = defMon.hp;
+          if (defMon === this.battle.p2.active[0]) this.trackedHp.p2 = defMon.hp;
+          this.pushLog('mechanic', `🗿【巨人卫士·阿罗拉】守护神巨像重锤大地，将 ${this.displayName(defMon)} 的剩余体力削减了 75%！`);
+        }
+      }
+    }
+
+    // Gen 8 Max Move & G-Max Move battlefield after-effects
+    if (override.isMaxMove && !override.isMaxGuard && override.maxPreview) {
+      const mp = override.maxPreview;
+      if (mp.isGmax && mp.gmaxSpec) {
+        const gk = mp.gmaxSpec.gmaxBonusKind;
+        if (gk === 'aurora_veil' && !ownSide.sideConditions['auroraveil']) {
+          ownSide.addSideCondition('auroraveil' as any);
+          this.pushLog('field', `❄️【${mp.nameCn}】极光垂落，为${ownLabel}铺开了【极光幕】！`);
+        } else if (gk === 'stealth_rock' && !foeSide.sideConditions['stealthrock']) {
+          foeSide.addSideCondition('stealthrock' as any);
+          this.pushLog('field', `🪨【${mp.nameCn}】飞溅的岩块悬浮在${foeLabel}周围，布下了【隐形岩】！`);
+        } else if (gk === 'paralyze_foes') {
+          for (const f of foeSide.active) {
+            if (f && !f.fainted && !f.status) {
+              if (f.trySetStatus('par', atkMon)) {
+                this.pushLog('status', `⚡【${mp.nameCn}】万雷奔涌使 ${this.displayName(f)} 陷入了麻痹！`);
+              }
+            }
+          }
+        } else if (gk === 'crit_focus') {
+          for (const a of ownSide.active) {
+            if (a && !a.fainted) a.addVolatile('focusenergy' as any);
+          }
+          this.pushLog('status', `🥊【${mp.nameCn}】${ownLabel}全员斗志沸腾，击中要害率大幅提升！`);
+        } else if (gk === 'wildfire_dot' && defMon && !defMon.fainted && defMon.hp > 1) {
+          const splashDmg = Math.max(1, Math.floor(defMon.maxhp / 6));
+          defMon.hp = Math.max(1, defMon.hp - splashDmg);
+          const dMeta = this.metaBySim.get(defMon);
+          if (dMeta) this.trackedHpByUid[dMeta.source.uid] = { hp: defMon.hp, maxHp: defMon.maxhp, fainted: false };
+          if (defMon === this.battle.p1.active[0]) this.trackedHp.p1 = defMon.hp;
+          if (defMon === this.battle.p2.active[0]) this.trackedHp.p2 = defMon.hp;
+          this.pushLog('damage', `🔥【${mp.nameCn}】超极巨元素余波席卷，额外对 ${this.displayName(defMon)} 造成了 ${splashDmg} 点追伤！`);
+        }
+      }
+
+      const fs = mp.fieldSpec;
+      if (fs && !mp.isGmax) {
+        if (fs.effectKind === 'weather' && fs.weatherId) {
+          const wId = fs.weatherId.toLowerCase();
+          this.battle.field.setWeather(wId as any, atkMon);
+          this.pushLog('field', `🌩️【${mp.nameCn}】极巨能量改写天象，天气变为【${WEATHER_CN[fs.weatherId] || fs.weatherId}】！`);
+        } else if (fs.effectKind === 'terrain' && fs.terrainId) {
+          this.battle.field.setTerrain(fs.terrainId as any, atkMon);
+          this.pushLog('field', `✨【${mp.nameCn}】极巨能量浸润大地，展开了【${TERRAIN_CN[fs.terrainId] || fs.terrainId}】！`);
+        } else if (fs.effectKind === 'ally_boost' && fs.stat) {
+          for (const a of ownSide.active) {
+            if (a && !a.fainted) this.battle.boost({ [fs.stat]: 1 } as any, a, atkMon);
+          }
+          this.pushLog('status', `⬆️【${mp.nameCn}】极巨余波鼓舞了${ownLabel}全员（${EV_STAT_LABEL_CN[fs.stat]} +1 阶）！`);
+        } else if (fs.effectKind === 'foe_unboost' && fs.stat) {
+          for (const f of foeSide.active) {
+            if (f && !f.fainted) this.battle.boost({ [fs.stat]: -1 } as any, f, atkMon);
+          }
+          this.pushLog('status', `⬇️【${mp.nameCn}】极巨威压削弱了${foeLabel}全员（${EV_STAT_LABEL_CN[fs.stat]} -1 阶）！`);
+        }
+      }
+    }
+  }
+
   private applyPreTurnModifiers(
     p1Act: SimPokemon | undefined,
     p2Act: SimPokemon | undefined,
     p1Z: boolean,
     p2Z: boolean,
+    p1Choice?: string,
+    p2Choice?: string,
   ): () => void {
     const restores: (() => void)[] = [];
 
@@ -1954,9 +2541,9 @@ export class ModdedPokemonBattle {
       const origAtk = mon.storedStats.atk;
       const origSpa = mon.storedStats.spa;
       const origSpe = mon.storedStats.spe;
-      mon.storedStats.atk = Math.round(origAtk * factor);
-      mon.storedStats.spa = Math.round(origSpa * factor);
-      mon.storedStats.spe = Math.round(origSpe * speedFactor);
+      mon.storedStats.atk = Math.max(1, Math.round(origAtk * factor));
+      mon.storedStats.spa = Math.max(1, Math.round(origSpa * factor));
+      mon.storedStats.spe = Math.max(1, Math.round(origSpe * speedFactor));
       restores.push(() => {
         mon.storedStats.atk = origAtk;
         mon.storedStats.spa = origSpa;
@@ -1967,12 +2554,33 @@ export class ModdedPokemonBattle {
     const p1Meta = p1Act ? this.metaBySim.get(p1Act) : undefined;
     const p2Meta = p2Act ? this.metaBySim.get(p2Act) : undefined;
 
-    // Z-Move burst (x1.65 offensive output) or Dynamax burst (x1.3)
-    if (p1Z) boostTemp(p1Act, 1.65);
-    else if (p1Meta?.isDynamax) boostTemp(p1Act, 1.3);
+    const parseChoiceSlot = (ch?: string): number => {
+      const m = String(ch || '').match(/^move\s+(\d+)/i);
+      return m ? Number(m[1]) - 1 : -1;
+    };
 
-    if (p2Z) boostTemp(p2Act, 1.65);
-    else if (p2Meta?.isDynamax) boostTemp(p2Act, 1.3);
+    if (p1Act && p1Meta) {
+      this.applyActorMechanicPreTurnRules({
+        act: p1Act,
+        meta: p1Meta,
+        foe: p2Act,
+        chosenSlotIdx: parseChoiceSlot(p1Choice),
+        isZ: p1Z,
+        boostTemp,
+        restores,
+      });
+    }
+    if (p2Act && p2Meta) {
+      this.applyActorMechanicPreTurnRules({
+        act: p2Act,
+        meta: p2Meta,
+        foe: p1Act,
+        chosenSlotIdx: parseChoiceSlot(p2Choice),
+        isZ: p2Z,
+        boostTemp,
+        restores,
+      });
+    }
 
     // Bond 'now' -> guaranteed first + crit-like x1.5 burst
     if (p1Meta?.activeBond === 'now') {
@@ -3837,6 +4445,11 @@ export class ModdedPokemonBattle {
       categoryCn: string;
       basePower: number;
       accuracyText: string;
+      isSpreadMove?: boolean;
+      isZMove?: boolean;
+      isMaxMove?: boolean;
+      isMaxGuard?: boolean;
+      mechanicOverride?: TurnMechanicMoveOverride;
       isCrit: boolean;
       effectiveness: number;
       immune: boolean;
@@ -3874,18 +4487,23 @@ export class ModdedPokemonBattle {
         const dexMove = this.battle.dex.moves.get(parts[3]);
         const rawMoveId = dexMove.id || parts[3].toLowerCase().replace(/[^a-z0-9]/g, '');
         const atkMeta = attackerMon ? this.metaBySim.get(attackerMon) : undefined;
-        const diyMove = atkMeta?.diyMovesByProxy?.[rawMoveId];
-        const moveId = diyMove?.id || rawMoveId;
-        const moveCn = diyMove?.nameCn || store.getMoveCn(rawMoveId);
-        const moveType = diyMove?.type || dexMove.type || 'Normal';
+        const mechOv = attackerMon ? this.turnMechanicOverrides.get(attackerMon) : undefined;
+        const diyMove = !mechOv ? atkMeta?.diyMovesByProxy?.[rawMoveId] : undefined;
+        const moveId = mechOv?.origMoveId || diyMove?.id || rawMoveId;
+        const moveCn = mechOv?.displayNameCn || diyMove?.nameCn || store.getMoveCn(rawMoveId);
+        const moveType = mechOv?.moveType || diyMove?.type || dexMove.type || 'Normal';
         const moveTypeCn = TYPE_CN[moveType] || moveType;
-        const category = diyMove?.category || dexMove.category || 'Physical';
+        const category = mechOv?.category || diyMove?.category || dexMove.category || 'Physical';
         const categoryCn =
-          diyMove
+          mechOv || diyMove
             ? (category === 'Physical' ? '物理' : category === 'Special' ? '特殊' : '变化')
             : store.movesById[rawMoveId]?.categoryCn || (category === 'Physical' ? '物理' : category === 'Special' ? '特殊' : '变化');
-        const moveBasePower = diyMove ? diyMove.basePower : (dexMove.basePower || 0);
-        const moveAcc = diyMove ? diyMove.accuracy : dexMove.accuracy;
+        const moveBasePower = mechOv ? mechOv.basePower : diyMove ? diyMove.basePower : (dexMove.basePower || 0);
+        const moveAcc = mechOv?.isZMove || mechOv?.isMaxMove ? true : diyMove ? diyMove.accuracy : dexMove.accuracy;
+        const isSpreadMove =
+          !mechOv?.isZMove &&
+          !mechOv?.isMaxMove &&
+          (dexMove.target === 'allAdjacentFoes' || dexMove.target === 'allAdjacent');
         const defMeta = defenderMon ? this.metaBySim.get(defenderMon) : undefined;
         const defEffTypes = defenderMon
           ? (defMeta?.terastallized && defMeta.terastallized !== 'Stellar' ? [defMeta.terastallized] : defenderMon.types)
@@ -3909,6 +4527,11 @@ export class ModdedPokemonBattle {
           categoryCn,
           basePower: moveBasePower,
           accuracyText: moveAcc === true ? '必中' : `${moveAcc}%`,
+          isSpreadMove,
+          isZMove: mechOv?.isZMove,
+          isMaxMove: mechOv?.isMaxMove,
+          isMaxGuard: mechOv?.isMaxGuard,
+          mechanicOverride: mechOv,
           isCrit: false,
           effectiveness: eff,
           immune: false,
@@ -3922,23 +4545,49 @@ export class ModdedPokemonBattle {
         const nextLine = slice[i + 1] || '';
         const isPrepareNext = nextLine.startsWith('|-prepare|');
         const isFailNext = nextLine.startsWith('|-fail|');
-        this.pushLog('move', `${actor} 使出了【${moveCn}】！`);
-        if (!isPrepareNext) {
-          this.pushStep({
-            kind: 'move_announce',
-            actorSide,
-            actorSlot: actorSlotIdx,
-            targetSide: isP1 ? 'opponent' : 'player',
-            actorUid: attackerUid,
-            targetUid: defenderUid,
-            semiInvulnerable: isFailNext ? undefined : 'clear',
-            playerHp: this.trackedHp.p1,
-            playerMaxHp: this.trackedHp.p1Max,
-            opponentHp: this.trackedHp.p2,
-            opponentMaxHp: this.trackedHp.p2Max,
-            bannerText: `${actor} 使出了【${moveCn}】！`,
-            subText: `${moveTypeCn}属性 · ${categoryCn}${moveBasePower ? ` · 威力 ${moveBasePower}` : ''}`,
-          });
+        if (!mechOv?.suppressMoveAnnounce) {
+          const verb = mechOv?.isZMove
+            ? '释放了全力 Z 招式'
+            : mechOv?.isMaxGuard
+              ? '展开了'
+              : mechOv?.isMaxMove
+                ? '发动了极巨招式'
+                : '使出了';
+          this.pushLog('move', `${actor} ${verb}【${moveCn}】！`);
+          if (!isPrepareNext) {
+            const origDex = this.battle.dex.moves.get(moveId);
+            const selfBoostVals = origDex.boosts ? Object.values(origDex.boosts) : [];
+            const statDirection: 'up' | 'down' | undefined =
+              category === 'Status' && selfBoostVals.length > 0
+                ? selfBoostVals.some(v => (v || 0) > 0)
+                  ? 'up'
+                  : 'down'
+                : undefined;
+            this.pushStep({
+              kind: 'move_announce',
+              actorSide,
+              actorSlot: actorSlotIdx,
+              targetSide: isP1 ? 'opponent' : 'player',
+              actorUid: attackerUid,
+              targetUid: defenderUid,
+              moveId,
+              moveNameCn: moveCn,
+              moveType,
+              moveCategory: (category === 'Physical' || category === 'Special' || category === 'Status' ? category : 'Physical'),
+              movePower: moveBasePower,
+              isSpreadMove,
+              isZMove: mechOv?.isZMove,
+              isMaxMove: mechOv?.isMaxMove,
+              statDirection,
+              semiInvulnerable: isFailNext ? undefined : 'clear',
+              playerHp: this.trackedHp.p1,
+              playerMaxHp: this.trackedHp.p1Max,
+              opponentHp: this.trackedHp.p2,
+              opponentMaxHp: this.trackedHp.p2Max,
+              bannerText: `${actor} ${verb}【${moveCn}】！`,
+              subText: `${moveTypeCn}属性 · ${categoryCn}${moveBasePower ? ` · 威力 ${moveBasePower}` : ''}${moveAcc === true ? ' · 必中' : ''}`,
+            });
+          }
         }
       } else if (cmd === '-prepare') {
         const isP1 = (parts[2] || '').startsWith('p1');
@@ -4058,9 +4707,90 @@ export class ModdedPokemonBattle {
         const target = this.resolveSlotName(parts[2]);
         const effStr = parts[3] || '';
         if (/move:\s*(?:Protect|Detect|Spiky Shield|Baneful Bunker|King's Shield|Silk Trap|Burning Bulwark|Max Guard)/i.test(effStr)) {
-          const msg = `🛡️ ${target} 守住了自身，防下了攻击！`;
-          this.pushLog('status', msg);
-          this.pushStep({ kind: 'status', bannerText: msg });
+          const defSim = this.resolveSimMonFromToken(parts[2]);
+          const defMetaGuard = defSim ? this.metaBySim.get(defSim) : undefined;
+          const isMaxGuard = Boolean(defMetaGuard?.activeMaxGuardThisTurn || /Max Guard/i.test(effStr));
+          const isUrshifuBypass = Boolean(
+            activeMove?.isMaxMove &&
+            activeMove.mechanicOverride?.maxPreview?.isGmax &&
+            /夺命一击|流水连击/.test(activeMove.moveCn),
+          );
+
+          // Canonical Gen 7/8 rule: Z-Moves & Max Moves pierce regular Protect for 25% damage (Max Guard blocks 100% unless G-Max Urshifu!)
+          if (
+            activeMove &&
+            (activeMove.isZMove || activeMove.isMaxMove) &&
+            activeMove.basePower > 0 &&
+            defSim &&
+            !defSim.fainted &&
+            (!isMaxGuard || isUrshifuBypass) &&
+            activeMove.effectiveness > 0
+          ) {
+            const atkSim = activeMove.attackerMon;
+            const isSp = activeMove.category === 'Special';
+            const atkVal = atkSim
+              ? Math.max(1, Math.round((isSp ? atkSim.storedStats.spa : atkSim.storedStats.atk) * stageMultiplier(isSp ? atkSim.boosts.spa : atkSim.boosts.atk)))
+              : 100;
+            const defVal = Math.max(
+              1,
+              Math.round((isSp ? defSim.storedStats.spd : defSim.storedStats.def) * stageMultiplier(isSp ? defSim.boosts.spd : defSim.boosts.def)),
+            );
+            const lv = atkSim?.level || 50;
+            const stab = atkSim?.hasType(activeMove.moveType) ? 1.5 : 1.0;
+            const fullEst =
+              (((2 * lv) / 5 + 2) * activeMove.basePower * (atkVal / defVal)) / 50 * stab * activeMove.effectiveness;
+            const pierceMult = isUrshifuBypass ? 1.0 : 0.25;
+            const chipDmg = Math.max(1, Math.min(defSim.hp, Math.round(fullEst * pierceMult)));
+            const prevHp = defSim.hp;
+            defSim.hp = Math.max(0, defSim.hp - chipDmg);
+            const targetIsP1 = (parts[2] || '').startsWith('p1');
+            if (defMetaGuard) {
+              this.trackedHpByUid[defMetaGuard.source.uid] = {
+                hp: defSim.hp,
+                maxHp: defSim.maxhp,
+                fainted: defSim.hp <= 0,
+              };
+            }
+            if (defSim === (targetIsP1 ? this.battle.p1.active[0] : this.battle.p2.active[0])) {
+              if (targetIsP1) this.trackedHp.p1 = defSim.hp;
+              else this.trackedHp.p2 = defSim.hp;
+            }
+            if (defSim.hp <= 0) {
+              this.markFainted(defSim);
+            }
+            const pierceMsg = isUrshifuBypass
+              ? `💥 【${activeMove.moveCn}】无视防御架势直接击穿防壁，对 ${target} 造成了 ${chipDmg} 点全额伤害！`
+              : `💥 ${activeMove.isZMove ? 'Z招式' : '极巨招式'}【${activeMove.moveCn}】无法被守住完全挡下，穿透防线造成了 ${chipDmg} 点伤害（25%穿透）！`;
+            this.pushLog('damage', pierceMsg);
+            this.pushStep({
+              kind: 'move_hit',
+              actorSide: activeMove.attackerSide,
+              targetSide: targetIsP1 ? 'player' : 'opponent',
+              actorUid: activeMove.attackerUid,
+              targetUid: defMetaGuard?.source.uid,
+              moveId: activeMove.moveId,
+              moveNameCn: activeMove.moveCn,
+              moveType: activeMove.moveType,
+              moveCategory: activeMove.category as any,
+              movePower: activeMove.basePower,
+              isZMove: activeMove.isZMove,
+              isMaxMove: activeMove.isMaxMove,
+              damageAmount: chipDmg,
+              effectiveness: activeMove.effectiveness,
+              playerHp: this.trackedHp.p1,
+              playerMaxHp: this.trackedHp.p1Max,
+              opponentHp: this.trackedHp.p2,
+              opponentMaxHp: this.trackedHp.p2Max,
+              bannerText: pierceMsg,
+              subText: `HP ${prevHp} → ${defSim.hp}/${defSim.maxhp}`,
+            });
+            this.applyMechanicMoveAfterEffects(atkSim, defSim, activeMove.mechanicOverride);
+          } else {
+            const guardName = isMaxGuard ? '【极巨防壁】' : '守住防线';
+            const msg = `🛡️ ${target} 展开${guardName}，完全防下了攻击！`;
+            this.pushLog('status', msg);
+            this.pushStep({ kind: 'status', bannerText: msg });
+          }
         } else if (/confusion/i.test(effStr)) {
           this.pushLog('status', `${target} 处于混乱之中！`);
         } else if (/ability:\s*Suction Cups/i.test(effStr)) {
@@ -4231,10 +4961,10 @@ export class ModdedPokemonBattle {
             mults.push({ label: `场地·${this.field.nameCn}`, factor: `×${fieldTypeMult}` });
           }
           // Mechanics / Z / Dynamax / Bond / Aura
-          if ((activeMove.attackerSide === 'player' && this.turnTempFlags.p1Z) || (activeMove.attackerSide === 'opponent' && this.turnTempFlags.p2Z)) {
-            mults.push({ label: 'Z招式爆发', factor: '×1.65' });
-          } else if (atkMeta?.isDynamax) {
-            mults.push({ label: '极巨化强化', factor: '×1.3' });
+          if (activeMove.isZMove) {
+            mults.push({ label: `Z招式·${activeMove.moveCn}`, factor: `威力${activeMove.basePower}`, detail: '必中 · 穿透守住25%' });
+          } else if (activeMove.isMaxMove) {
+            mults.push({ label: `极巨招式·${activeMove.moveCn}`, factor: `威力${activeMove.basePower}`, detail: '必中 · 附带全场极巨效果' });
           }
           if (atkMeta?.activeBond === 'now') {
             mults.push({ label: '羁绊·趁现在', factor: '×1.5', detail: '必先手要害增幅' });
@@ -4321,6 +5051,14 @@ export class ModdedPokemonBattle {
             targetSide,
             actorUid: activeMove.attackerUid,
             targetUid,
+            moveId: activeMove.moveId,
+            moveNameCn: activeMove.moveCn,
+            moveType: activeMove.moveType,
+            moveCategory: activeMove.category as any,
+            movePower: activeMove.basePower,
+            isSpreadMove: activeMove.isSpreadMove,
+            isZMove: activeMove.isZMove,
+            isMaxMove: activeMove.isMaxMove,
             playerHp: this.trackedHp.p1,
             playerMaxHp: this.trackedHp.p1Max,
             opponentHp: this.trackedHp.p2,
@@ -4332,6 +5070,7 @@ export class ModdedPokemonBattle {
             subText: `${report.atkStatLabel}${atkEff} vs ${report.defStatLabel}${defEff} · HP ${prevHp} → ${nextHp}/${maxHp}`,
             breakdown: report,
           });
+          this.applyMechanicMoveAfterEffects(atkMon, defMon, activeMove.mechanicOverride);
         } else {
           this.pushStep({
             kind: 'status',
@@ -4372,10 +5111,38 @@ export class ModdedPokemonBattle {
         this.pushLog('status', `${target} 的【${STATUS_CN[parts[3]] || parts[3]}】状态解除了！`);
       } else if (cmd === '-boost') {
         const target = this.resolveSlotName(parts[2]);
-        this.pushLog('status', `${target} 的 ${parts[3].toUpperCase()} 提升了 +${parts[4]} 阶！`);
+        const bSim = this.resolveSimMonFromToken(parts[2]);
+        const bUid = bSim ? this.metaBySim.get(bSim)?.source.uid : undefined;
+        const isP1Boost = (parts[2] || '').startsWith('p1');
+        const stLabel = EV_STAT_LABEL_CN[parts[3] as StatKey] || parts[3].toUpperCase();
+        const msg = `${target} 的 ${stLabel} 提升了 +${parts[4]} 阶！`;
+        this.pushLog('status', msg);
+        if (!activeMove) {
+          this.pushStep({
+            kind: 'status',
+            actorSide: isP1Boost ? 'player' : 'opponent',
+            actorUid: bUid,
+            statDirection: 'up',
+            bannerText: msg,
+          });
+        }
       } else if (cmd === '-unboost') {
         const target = this.resolveSlotName(parts[2]);
-        this.pushLog('status', `${target} 的 ${parts[3].toUpperCase()} 下降了 -${parts[4]} 阶！`);
+        const bSim = this.resolveSimMonFromToken(parts[2]);
+        const bUid = bSim ? this.metaBySim.get(bSim)?.source.uid : undefined;
+        const isP1Boost = (parts[2] || '').startsWith('p1');
+        const stLabel = EV_STAT_LABEL_CN[parts[3] as StatKey] || parts[3].toUpperCase();
+        const msg = `${target} 的 ${stLabel} 下降了 -${parts[4]} 阶！`;
+        this.pushLog('status', msg);
+        if (!activeMove) {
+          this.pushStep({
+            kind: 'status',
+            actorSide: isP1Boost ? 'player' : 'opponent',
+            actorUid: bUid,
+            statDirection: 'down',
+            bannerText: msg,
+          });
+        }
       } else if (cmd === '-ability') {
         const target = this.resolveSlotName(parts[2]);
         this.pushLog('status', `${target} 发动了特性【${store.getAbilityCn(parts[3])}】！`);
@@ -4442,7 +5209,9 @@ export class ModdedPokemonBattle {
           bannerText: isDrag
             ? `💨 强制换人！${monName} 被强行拖出了战场！`
             : isP1
-              ? `去吧！${monName}！`
+              ? (swMeta?.owner === 'ally'
+                  ? `🤝 ${swMeta.ownerName} 派出了 ${monName}！`
+                  : `去吧！${monName}！`)
               : isWildFoe
                 ? `野生的 ${monName.replace(/^对手的\s*/, '')} 冲了出来！`
                 : `${this.config.opponentName} 派出了 ${monName.replace(/^对手的\s*/, '')}！`,
@@ -4615,6 +5384,13 @@ export class ModdedPokemonBattle {
     this.checkBattleEnd();
     if (this.ended) return;
 
+    // Auto-resolve Tag Battle partner force-switches whenever no manual player switch choice is required
+    if (this.effectiveFormat === 'doubles') {
+      this.tryAutoResolveTagForceSwitch();
+      this.checkBattleEnd();
+      if (this.ended) return;
+    }
+
     // Dynamax turn countdown runs on EVERY completed turn (moves, items, ball breakouts, singles & doubles slot 0/1)
     const p1 = this.battle.p1;
     const p2 = this.battle.p2;
@@ -4663,7 +5439,7 @@ export class ModdedPokemonBattle {
 
     for (const ally of this.battle.p1.pokemon) {
       const meta = this.metaBySim.get(ally);
-      if (!meta || ally.fainted || ally.hp <= 0) continue;
+      if (!meta || meta.owner === 'ally' || ally.fainted || ally.hp <= 0) continue;
       const src = meta.source;
       const heldItemKey = normalizeBagItemKey(ally.item || src.itemId || '');
       const hasLuckyEgg = heldItemKey === 'luckyegg';
@@ -4904,14 +5680,29 @@ export class ModdedPokemonBattle {
       frz: '冰冻',
     };
 
-    const playerSurvivors = this.battle.p1.pokemon.map(p => ({
-      nameCn: this.displayName(p),
-      hp: Math.max(0, p.hp),
-      maxHp: p.maxhp,
-      level: p.level,
-      fainted: p.fainted || p.hp <= 0,
-      status: p.status ? statusCnMap[p.status] || String(p.status) : '',
-    }));
+    const playerSurvivors = this.battle.p1.pokemon
+      .filter(p => this.metaBySim.get(p)?.owner !== 'ally')
+      .map(p => ({
+        nameCn: this.displayName(p),
+        hp: Math.max(0, p.hp),
+        maxHp: p.maxhp,
+        level: p.level,
+        fainted: p.fainted || p.hp <= 0,
+        status: p.status ? statusCnMap[p.status] || String(p.status) : '',
+      }));
+
+    const allySurvivors = this.isTagBattle
+      ? this.battle.p1.pokemon
+          .filter(p => this.metaBySim.get(p)?.owner === 'ally')
+          .map(p => ({
+            nameCn: this.displayName(p),
+            hp: Math.max(0, p.hp),
+            maxHp: p.maxhp,
+            level: p.level,
+            fainted: p.fainted || p.hp <= 0,
+            status: p.status ? statusCnMap[p.status] || String(p.status) : '',
+          }))
+      : undefined;
 
     const opponentRoster = this.battle.p2.pokemon.map(p => {
       const m = this.metaBySim.get(p);
@@ -4995,7 +5786,11 @@ export class ModdedPokemonBattle {
         ? `【机制见闻指引】：对手在本战展现了玩家尚未持有的【${unseenMechHints.join(' / ')}】机制力量；战后交流时可让馆主/对手自然指点该机制装置在本地区或跨地区的获取线索（严禁直接白送进背包）。`
         : '';
 
-    const formatLabel = this.effectiveFormat === 'doubles' ? '2v2 双打' : '单打';
+    const formatLabel = this.isTagBattle
+      ? `🤝 搭档组队 2v2 双打（我方：${this.config.playerName} & 搭档【${this.config.allyName}】）`
+      : this.effectiveFormat === 'doubles'
+        ? '2v2 双打'
+        : '单打';
     const briefLines = [
       `[真实引擎战报] 对手：${this.config.opponentTitle ? this.config.opponentTitle + ' ' : ''}${this.config.opponentName}（${this.config.kind} · ${formatLabel}${this.config.opponentStyleLabel ? ` · ${this.config.opponentStyleLabel}` : ''}，场地：${this.field.nameCn}）`,
       `结果：${outcomeLabel}，历时 ${Math.max(1, this.battle.turn)} 回合${prizeMoney > 0 ? `，奖金 ₽${prizeMoney}` : ''}。`,
@@ -5003,7 +5798,10 @@ export class ModdedPokemonBattle {
       mechanicUnlockGuidanceLine,
       caughtSummaryLine,
       `对手阵容实况：${opponentRoster.map(s => `${s.shiny ? '✨闪光' : ''}${s.nameCn}(Lv.${s.level} ${s.caught ? '已收服' : s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`}${!s.caught && !s.fainted && s.status ? `·${s.status}` : ''})`).join('、')}。`,
-      `我方阵容实况：${playerSurvivors.map(s => `${s.nameCn}(Lv.${s.level} ${s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`}${!s.fainted && s.status ? `·${s.status}` : ''})`).join('、')}。`,
+      `我方（${this.config.playerName}）阵容实况：${playerSurvivors.map(s => `${s.nameCn}(Lv.${s.level} ${s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`}${!s.fainted && s.status ? `·${s.status}` : ''})`).join('、')}。`,
+      allySurvivors && allySurvivors.length > 0
+        ? `同行搭档（${this.config.allyName}）阵容实况：${allySurvivors.map(s => `${s.nameCn}(Lv.${s.level} ${s.fainted ? '濒死' : `${s.hp}/${s.maxHp}`}${!s.fainted && s.status ? `·${s.status}` : ''})`).join('、')}（注：搭档宝可梦归属于 ${this.config.allyName}，严禁写入玩家队伍）。`
+        : '',
       mechanicsSummaryLine,
       this.pendingExpGains.filter(g => g.newLevel > g.oldLevel).length > 0
         ? `升级成长：${this.pendingExpGains.filter(g => g.newLevel > g.oldLevel).map(g => `${g.nameCn} Lv.${g.oldLevel}→${g.newLevel}${g.evolvedTo ? `(可进化:${g.evolvedTo})` : ''}${g.learnedMoves && g.learnedMoves.length > 0 ? `(领悟新招式入库:${g.learnedMoves.map(m => store.getMoveCn(m)).join('·')})` : ''}`).join('、')}。`
@@ -5026,6 +5824,9 @@ export class ModdedPokemonBattle {
       canCatch: Boolean(this.config.canCatch),
       caughtPokemon: this.caughtPokemon,
       caughtPokemonList: this.caughtList.length > 0 ? [...this.caughtList] : undefined,
+      allyName: this.isTagBattle ? this.config.allyName : undefined,
+      allyTitle: this.isTagBattle ? this.config.allyTitle : undefined,
+      allySurvivors,
       playerSurvivors,
       opponentRoster,
       usedMechanics,
@@ -5037,8 +5838,51 @@ export class ModdedPokemonBattle {
     };
   }
 
+  private getRawDoublesForceSwitchFlags(): boolean[] {
+    if (this.ended) return [];
+    const p1 = this.battle.p1;
+    const reqFs = (p1.activeRequest as any)?.forceSwitch;
+    if (Array.isArray(reqFs) && reqFs.some(Boolean)) {
+      return reqFs.map(Boolean);
+    }
+    if (this.effectiveFormat === 'doubles') {
+      const activeSet = new Set(p1.active.filter(Boolean));
+      const hasBench = p1.pokemon.some(p => p && !p.fainted && p.hp > 0 && !activeSet.has(p));
+      if (hasBench) {
+        const flags = [0, 1].map(idx => {
+          const act = p1.active[idx];
+          return Boolean(!act || act.fainted || act.hp <= 0);
+        });
+        if (flags.some(Boolean)) return flags;
+      }
+    }
+    return [];
+  }
+
   private getAwaitingForceSwitchSlots(): number[] {
     if (this.ended) return [];
+    if (this.effectiveFormat === 'doubles') {
+      const flags = this.getRawDoublesForceSwitchFlags();
+      if (flags.length === 0) return [];
+      const slots: number[] = [];
+      for (let i = 0; i < flags.length; i++) {
+        if (!flags[i]) continue;
+        if (this.isTagBattle && this.allyAutoControl) {
+          // In Tag Auto-Control mode, ONLY pause for player UI choice if a player-owned slot fainted AND player still has bench mons!
+          const curMon = this.battle.p1.active[i];
+          const curOwner = curMon ? this.metaBySim.get(curMon)?.owner : i === 0 ? 'player' : 'ally';
+          const activeSet = new Set(this.battle.p1.active.filter(Boolean));
+          const hasPlayerBench = this.battle.p1.pokemon.some(
+            p => p && !p.fainted && p.hp > 0 && !activeSet.has(p) && this.metaBySim.get(p)?.owner !== 'ally',
+          );
+          if (curOwner === 'ally' || !hasPlayerBench) {
+            continue;
+          }
+        }
+        slots.push(i);
+      }
+      return slots;
+    }
     const reqFs = (this.battle.p1.activeRequest as any)?.forceSwitch;
     if (Array.isArray(reqFs)) {
       const slots: number[] = [];
@@ -5056,6 +5900,339 @@ export class ModdedPokemonBattle {
     return [];
   }
 
+  /** Pick the best available bench Pokémon index for a Tag Battle slot, strictly respecting owner priority */
+  private pickBestTagBenchIndex(desiredOwner: 'player' | 'ally', usedBench: Set<number>): number | undefined {
+    const p1 = this.battle.p1;
+    const p2 = this.battle.p2;
+    const activeSet = new Set(p1.active.filter(Boolean));
+    const candidates = p1.pokemon
+      .map((m, idx) => ({ m, idx, owner: this.metaBySim.get(m)?.owner || 'player' }))
+      .filter(x => x.m && !x.m.fainted && x.m.hp > 0 && !activeSet.has(x.m) && !usedBench.has(x.idx));
+
+    if (candidates.length === 0) return undefined;
+    const sameOwner = candidates.filter(c => c.owner === desiredOwner);
+    const pool = sameOwner.length > 0 ? sameOwner : candidates;
+    const aliveFoes = p2.active.filter((f): f is SimPokemon => Boolean(f && !f.fainted && f.hp > 0));
+
+    let bestIdx = pool[0].idx;
+    let bestScore = -9999;
+    for (const cand of pool) {
+      let sc = (cand.m.hp / Math.max(1, cand.m.maxhp)) * 30;
+      for (const foe of aliveFoes) {
+        for (const ms of cand.m.moveSlots) {
+          const mv = this.battle.dex.moves.get(ms.id);
+          if (mv.category !== 'Status') {
+            sc = Math.max(sc, (mv.basePower || 60) * getTypeEffectiveness(mv.type, foe.types));
+          }
+        }
+      }
+      if (sc > bestScore) {
+        bestScore = sc;
+        bestIdx = cand.idx;
+      }
+    }
+    return bestIdx;
+  }
+
+  private performManualDoublesSlotSwap(slotIdx: 0 | 1, benchIdx: number) {
+    const p1 = this.battle.p1;
+    const p2 = this.battle.p2;
+    const target = p1.pokemon[benchIdx];
+    if (!target || target.fainted || target.hp <= 0) return;
+    let switchedViaActions = false;
+    try {
+      switchedViaActions = Boolean((this.battle as any).actions?.switchIn?.(target, slotIdx));
+    } catch {
+      switchedViaActions = false;
+    }
+    if (switchedViaActions) {
+      this.drainSimLogs();
+    }
+    if (p1.active[slotIdx] !== target) {
+      const prevAct = p1.active[slotIdx];
+      const oldIdx = prevAct ? p1.pokemon.indexOf(prevAct) : slotIdx;
+      const newIdx = p1.pokemon.indexOf(target);
+      if (prevAct) prevAct.isActive = false;
+      if (oldIdx >= 0 && newIdx >= 0 && oldIdx !== newIdx) {
+        p1.pokemon[oldIdx] = target;
+        p1.pokemon[newIdx] = prevAct!;
+        target.position = oldIdx;
+        if (prevAct) prevAct.position = newIdx;
+      } else {
+        target.position = slotIdx;
+      }
+      p1.active[slotIdx] = target;
+      target.isActive = true;
+      const tMeta = this.metaBySim.get(target);
+      const tBall = normalizePokeballId(tMeta?.source.ballId || 'pokeball');
+      const isAlly = tMeta?.owner === 'ally';
+      const banner = isAlly
+        ? `🤝 ${tMeta!.ownerName} 派出了 ${this.displayName(target)}！`
+        : `去吧！${this.displayName(target)}！`;
+      this.pushLog('system', banner);
+      if (tMeta) {
+        this.trackedHpByUid[tMeta.source.uid] = { hp: target.hp, maxHp: target.maxhp, fainted: false };
+      }
+      this.pushStep({
+        kind: 'switch',
+        actorSide: 'player',
+        actorSlot: slotIdx,
+        actorUid: tMeta?.source.uid,
+        isWildEntry: false,
+        ballId: tBall,
+        switchedMon: this.toActiveMonView(target, p1.pokemon.indexOf(target), p2.active[0]),
+        bannerText: banner,
+      });
+    }
+  }
+
+  /**
+   * When only the AI-controlled Tag Partner's slot fainted (or player's 3 mons are all KO'd and ally covers),
+   * immediately resolve the switch without pausing for player input!
+   */
+  private tryAutoResolveTagForceSwitch() {
+    if (!this.isTagBattle || !this.allyAutoControl || this.ended) return;
+    const flags = this.getRawDoublesForceSwitchFlags();
+    if (flags.length === 0) return;
+
+    // If any slot still requires manual player selection, wait for player UI
+    if (this.getAwaitingForceSwitchSlots().length > 0) return;
+
+    const p1 = this.battle.p1;
+    const p2 = this.battle.p2;
+    const usedBench = new Set<number>();
+    const cmds: string[] = [];
+    const manualPairs: { slot: 0 | 1; pickIdx: number }[] = [];
+
+    for (let slot = 0; slot < Math.max(2, flags.length); slot++) {
+      if (!flags[slot]) {
+        cmds.push('pass');
+        continue;
+      }
+      const desiredOwner: 'player' | 'ally' = slot === 1 ? 'ally' : 'player';
+      const pickIdx = this.pickBestTagBenchIndex(desiredOwner, usedBench);
+      if (pickIdx !== undefined) {
+        usedBench.add(pickIdx);
+        cmds.push(`switch ${pickIdx + 1}`);
+        manualPairs.push({ slot: (slot === 1 ? 1 : 0) as 0 | 1, pickIdx });
+      } else {
+        cmds.push('pass');
+      }
+    }
+
+    const reqFs = (p1.activeRequest as any)?.forceSwitch;
+    if (Array.isArray(reqFs) && reqFs.some(Boolean)) {
+      if (!this.battle.choose('p1', cmds.join(', '))) {
+        this.battle.choose('p1', 'default');
+      }
+      this.drainSimLogs();
+    } else {
+      for (const mp of manualPairs) {
+        this.performManualDoublesSlotSwap(mp.slot, mp.pickIdx);
+      }
+    }
+
+    for (const act of p1.active) {
+      if (act && !act.fainted) {
+        const m = this.metaBySim.get(act);
+        if (m && !m.participated) {
+          m.participated = true;
+          m.firstTurnOnField = true;
+          const auras =
+            m.owner === 'ally'
+              ? getEffectiveAuras([this.config.allyAura || this.config.playerAura])
+              : this.getSideAuras(p1);
+          this.applyEntryHooks(act, p1, p2, auras, true);
+        }
+      }
+    }
+    this.autoOpponentDoublesForceSwitch();
+  }
+
+  /** Cooperative Tag Partner AI for Slot 1 (or any ally-owned active mon): zero friendly-fire, smart focus & support */
+  private buildAllyPartnerSlotChoice(
+    allyMon: SimPokemon,
+    slotIdx: number,
+    playerSlotAct?: BattlePlayerSlotAction,
+  ): { moveIndex: number; target: number; intentLabel: string } {
+    const p1 = this.battle.p1;
+    const p2 = this.battle.p2;
+    const partnerSlotIdx = 1 - slotIdx;
+    const partnerMon = p1.active[partnerSlotIdx];
+    const partnerAlive = Boolean(partnerMon && !partnerMon.fainted && partnerMon.hp > 0);
+    const partnerUsingProtect = (() => {
+      if (!partnerAlive || !partnerMon || !playerSlotAct || playerSlotAct.type !== 'move') return false;
+      const pMvId = partnerMon.moveSlots[playerSlotAct.moveIndex ?? 0]?.id || '';
+      return pMvId === 'protect' || pMvId === 'detect' || pMvId === 'kingsshield' || pMvId === 'spikyshield';
+    })();
+
+    const aliveFoes = p2.active
+      .map((m, idx) => ({ mon: m, slotNum: idx + 1 }))
+      .filter((x): x is { mon: SimPokemon; slotNum: number } => Boolean(x.mon && !x.mon.fainted && x.mon.hp > 0));
+
+    if (aliveFoes.length === 0) {
+      return { moveIndex: 0, target: 1, intentLabel: `${this.displayName(allyMon)}:待命` };
+    }
+
+    const isPartnerImmuneToType = (moveType: string): boolean => {
+      if (!partnerAlive || !partnerMon || partnerUsingProtect) return true;
+      const ab = (partnerMon.ability || '').toLowerCase();
+      if (ab === 'telepathy') return true;
+      if (moveType === 'Ground' && (ab === 'levitate' || partnerMon.hasType('Flying'))) return true;
+      if (moveType === 'Water' && (ab === 'waterabsorb' || ab === 'stormdrain' || ab === 'dryskin')) return true;
+      if (moveType === 'Electric' && (ab === 'voltabsorb' || ab === 'lightningrod' || ab === 'motordrive')) return true;
+      if (moveType === 'Fire' && (ab === 'flashfire' || ab === 'wellbakedbody')) return true;
+      if (moveType === 'Grass' && ab === 'sapsipper') return true;
+      return getTypeEffectiveness(moveType, partnerMon.types) === 0;
+    };
+
+    // Estimate whether player's chosen attack is already likely to KO its target
+    const playerLikelyKoSlotNum = (() => {
+      if (!partnerAlive || !partnerMon || !playerSlotAct || playerSlotAct.type !== 'move') return -1;
+      const pMs = partnerMon.moveSlots[playerSlotAct.moveIndex ?? 0];
+      if (!pMs) return -1;
+      const pMv = this.battle.dex.moves.get(pMs.id);
+      if (pMv.category === 'Status') return -1;
+      const tNum = playerSlotAct.target && playerSlotAct.target > 0 ? playerSlotAct.target : 1;
+      const foe = p2.active[tNum - 1];
+      if (!foe || foe.fainted) return -1;
+      const eff = getTypeEffectiveness(pMv.type, foe.types);
+      const stab = partnerMon.hasType(pMv.type) ? 1.5 : 1;
+      const roughRatio = ((pMv.basePower || 60) * eff * stab) / 140;
+      return foe.hp / Math.max(1, foe.maxhp) <= Math.min(0.45, roughRatio * 0.42) ? tNum : -1;
+    })();
+
+    let bestScore = -99999;
+    let bestMoveIdx = 0;
+    let bestTarget = aliveFoes[0].slotNum;
+    let bestLabel = '';
+
+    for (let mIdx = 0; mIdx < allyMon.moveSlots.length; mIdx++) {
+      const ms = allyMon.moveSlots[mIdx];
+      if (!ms || ms.disabled || (ms.pp <= 0 && !this.config.allowNoPP)) continue;
+      const diyMove = this.metaBySim.get(allyMon)?.diyMovesBySlot?.[mIdx];
+      const mv = this.battle.dex.moves.get(ms.id);
+      const moveNameCn = diyMove?.nameCn || store.getMoveCn(ms.id);
+      const moveType = diyMove?.type || mv.type;
+      const moveCat = diyMove?.category || mv.category;
+      const moveBp = diyMove ? diyMove.basePower : mv.basePower || 0;
+
+      // Never self-destruct alongside player unless ally is below 15% HP AND partner is immune!
+      if ((mv.id === 'explosion' || mv.id === 'selfdestruct') && (!isPartnerImmuneToType(moveType) || allyMon.hp > allyMon.maxhp * 0.15)) {
+        continue;
+      }
+
+      if (moveCat === 'Status') {
+        let sc = -10;
+        let tgt = aliveFoes[0].slotNum;
+        const partnerTargetCode = -(partnerSlotIdx + 1);
+        if (mv.id === 'helpinghand' && partnerAlive && playerSlotAct?.type === 'move') {
+          sc = 112;
+          tgt = partnerTargetCode;
+        } else if (
+          (mv.id === 'healpulse' || mv.id === 'floralhealing') &&
+          partnerAlive &&
+          partnerMon!.hp < partnerMon!.maxhp * 0.55
+        ) {
+          sc = 135;
+          tgt = partnerTargetCode;
+        } else if (
+          mv.id === 'lifedew' &&
+          ((partnerAlive && partnerMon!.hp < partnerMon!.maxhp * 0.65) || allyMon.hp < allyMon.maxhp * 0.6)
+        ) {
+          sc = 120;
+        } else if (mv.id === 'tailwind' && !p1.sideConditions['tailwind']) {
+          sc = 108;
+        } else if ((mv.id === 'protect' || mv.id === 'detect') && allyMon.hp < allyMon.maxhp * 0.32) {
+          sc = 82;
+        } else if (mv.id === 'wideguard') {
+          sc = 58;
+        } else if (
+          (mv.id === 'thunderwave' || mv.id === 'willowisp' || mv.id === 'spore' || mv.id === 'sleeppowder') &&
+          aliveFoes.some(f => !f.mon.status)
+        ) {
+          const healthyFoe = aliveFoes.find(f => !f.mon.status)!;
+          const eff = getTypeEffectiveness(moveType, healthyFoe.mon.types);
+          if (eff > 0) {
+            sc = 88;
+            tgt = healthyFoe.slotNum;
+          }
+        } else if (mv.boosts && mv.target === 'self' && allyMon.hp > allyMon.maxhp * 0.72 && this.battle.turn <= 2) {
+          sc = 75;
+        }
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestMoveIdx = mIdx;
+          bestTarget = tgt;
+          bestLabel =
+            tgt < 0 && partnerMon
+              ? `${this.displayName(allyMon)} 支援 ${this.displayName(partnerMon)}（${moveNameCn}）`
+              : `${this.displayName(allyMon)} 施展【${moveNameCn}】`;
+        }
+        continue;
+      }
+
+      const isAllAdjacentFriendlyFire = mv.target === 'allAdjacent';
+      const isSpreadFoes = mv.target === 'allAdjacentFoes' || isAllAdjacentFriendlyFire;
+
+      if (isSpreadFoes) {
+        if (isAllAdjacentFriendlyFire && !isPartnerImmuneToType(moveType)) {
+          // Hard penalty against hitting the player's Pokémon with Earthquake/Surf/Discharge!
+          const ffScore = -500;
+          if (ffScore > bestScore) {
+            bestScore = ffScore;
+            bestMoveIdx = mIdx;
+            bestTarget = aliveFoes[0].slotNum;
+            bestLabel = `${this.displayName(allyMon)} → 全体（${moveNameCn}）`;
+          }
+          continue;
+        }
+        let totalSc = 0;
+        for (const f of aliveFoes) {
+          const eff = getTypeEffectiveness(moveType, f.mon.types);
+          const stab = allyMon.hasType(moveType) ? 1.5 : 1;
+          totalSc += (moveBp || 60) * eff * stab * (aliveFoes.length >= 2 ? 0.82 : 1);
+        }
+        if (mv.id === 'icywind' || mv.id === 'electroweb' || mv.id === 'snarl' || mv.id === 'rockslide') {
+          totalSc += 26; // Great doubles utility spread moves
+        }
+        if (totalSc > bestScore) {
+          bestScore = totalSc;
+          bestMoveIdx = mIdx;
+          bestTarget = aliveFoes[0].slotNum;
+          bestLabel = `${this.displayName(allyMon)} 压制敌方全体（${moveNameCn}）`;
+        }
+      } else {
+        for (const f of aliveFoes) {
+          const eff = getTypeEffectiveness(moveType, f.mon.types);
+          if (eff === 0) continue;
+          const stab = allyMon.hasType(moveType) ? 1.5 : 1;
+          let sc = (moveBp || 60) * eff * stab;
+          if ((mv.priority || 0) > 0 && f.mon.hp < f.mon.maxhp * 0.35) {
+            sc += 45; // Priority finish!
+          }
+          if (f.slotNum === playerLikelyKoSlotNum && aliveFoes.length >= 2) {
+            sc -= 55; // Avoid wasting overkill on a target player is already finishing off!
+          } else if (playerSlotAct?.target === f.slotNum && f.mon.hp > f.mon.maxhp * 0.45) {
+            sc += 22; // Focus-fire healthy threat together with player!
+          }
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestMoveIdx = mIdx;
+            bestTarget = f.slotNum;
+            bestLabel = `${this.displayName(allyMon)} → ${this.displayName(f.mon)}（${moveNameCn}）`;
+          }
+        }
+      }
+    }
+
+    return {
+      moveIndex: bestMoveIdx,
+      target: bestTarget,
+      intentLabel: bestLabel || `${this.displayName(allyMon)} 协同进攻`,
+    };
+  }
+
   private isAwaitingForceSwitch(): boolean {
     return this.getAwaitingForceSwitchSlots().length > 0;
   }
@@ -5065,23 +6242,32 @@ export class ModdedPokemonBattle {
     moveSlotIdx: number,
     desiredTarget?: number,
     ownSlotIdx = 0,
+    isZThisTurn = false,
   ): string {
     const slot = mon.moveSlots[moveSlotIdx];
     const mv = slot ? this.battle.dex.moves.get(slot.id) : null;
     const base = `move ${moveSlotIdx + 1}`;
-    if (!mv || !DOUBLES_NEEDS_TARGET.has(mv.target)) {
+    const meta = this.metaBySim.get(mon);
+    // Max Guard (Status move under Dynamax) targets self and MUST NOT append a target argument!
+    if (meta?.isDynamax && mv?.category === 'Status') {
+      return base;
+    }
+    const forceSingleFoeTarget = Boolean(
+      (isZThisTurn || meta?.isDynamax) && mv && mv.category !== 'Status',
+    );
+    if (!mv || (!DOUBLES_NEEDS_TARGET.has(mv.target) && !forceSingleFoeTarget)) {
       return base;
     }
     const partnerTarget = -(ownSlotIdx === 0 ? 2 : 1); // Showdown ally slot: -1 = slot 0, -2 = slot 1
     const selfTarget = -(ownSlotIdx + 1);
-    if (mv.target === 'adjacentAlly') {
+    if (!forceSingleFoeTarget && mv.target === 'adjacentAlly') {
       return `${base} ${partnerTarget}`;
     }
-    if (mv.target === 'adjacentAllyOrSelf') {
+    if (!forceSingleFoeTarget && mv.target === 'adjacentAllyOrSelf') {
       const t = desiredTarget && desiredTarget < 0 ? desiredTarget : selfTarget;
       return `${base} ${t}`;
     }
-    let tgt = desiredTarget && desiredTarget !== 0 ? desiredTarget : 1;
+    let tgt = desiredTarget && desiredTarget > 0 ? desiredTarget : 1;
     // Auto-redirect to surviving foe slot if chosen positive foe target is already fainted/absent
     if (tgt > 0) {
       const foeSide = mon.side.id === 'p1' ? this.battle.p2 : this.battle.p1;
@@ -5188,6 +6374,7 @@ export class ModdedPokemonBattle {
       }
 
       // Allow ace mechanic trigger on slot 0/1 once available
+      let slotUsedZ = false;
       const monMeta = this.metaBySim.get(mon);
       if (
         monMeta?.source.isPartner &&
@@ -5196,17 +6383,28 @@ export class ModdedPokemonBattle {
         !monMeta.isDynamax &&
         !monMeta.terastallized
       ) {
+        const pref = this.config.opponentPreferredMechanic;
         const baseId = this.battle.dex.toID(mon.species.baseSpecies);
         const hasMega = [`${baseId}mega`, `${baseId}megax`, `${baseId}megay`].some(c => this.battle.dex.species.get(c).exists);
-        if (hasMega) {
+        if (pref === 'dynamax') {
+          this.triggerMechanic(p2, mon, 'dynamax');
+        } else if (pref === 'zmove' && !monMeta.usedZMove) {
+          if (this.triggerMechanic(p2, mon, 'zmove') === 'zmove') {
+            usedZ = true;
+            slotUsedZ = true;
+          }
+        } else if (hasMega && pref !== 'tera') {
           this.triggerMechanic(p2, mon, 'mega');
         } else if (this.battle.turn >= 2) {
           const tRes = this.triggerMechanic(p2, mon, 'tera', monMeta.source.teraType);
-          if (tRes === 'zmove') usedZ = true;
+          if (tRes === 'zmove') {
+            usedZ = true;
+            slotUsedZ = true;
+          }
         }
       }
 
-      parts.push(this.formatDoublesMoveCmd(mon, bestMoveIdx, bestTarget, slot));
+      parts.push(this.formatDoublesMoveCmd(mon, bestMoveIdx, bestTarget, slot, slotUsedZ));
       if (bestLabel) intents.push(bestLabel);
     }
 
@@ -5257,9 +6455,11 @@ export class ModdedPokemonBattle {
     // 1. Handle Doubles Force-Switch
     const fsSlots = this.getAwaitingForceSwitchSlots();
     if (fsSlots.length > 0) {
-      const reqFs: boolean[] = (p1.activeRequest as any)?.forceSwitch || [true, false];
+      const rawFlags = this.getRawDoublesForceSwitchFlags();
+      const reqFs: boolean[] = rawFlags.length > 0 ? rawFlags : [true, false];
       const usedBench = new Set<number>();
       const cmds: string[] = [];
+      const manualPairs: { slot: 0 | 1; pickIdx: number }[] = [];
       const activeSet = new Set(p1.active.filter(Boolean));
       const availableBench = p1.pokemon
         .map((m, idx) => ({ m, idx }))
@@ -5271,35 +6471,65 @@ export class ModdedPokemonBattle {
           cmds.push('pass');
           continue;
         }
+        const desiredOwner: 'player' | 'ally' =
+          this.isTagBattle && slot === 1 ? 'ally' : 'player';
         const explicitSlotAct = action.slotActions?.find(sa => sa.slot === slot && sa.type === 'switch');
         let pickIdx =
           explicitSlotAct?.switchIndex !== undefined
             ? explicitSlotAct.switchIndex
             : slot === fsSlots[0] && typeof action.switchIndex === 'number'
               ? action.switchIndex
-              : availableBench.find(idx => !usedBench.has(idx));
+              : this.isTagBattle
+                ? this.pickBestTagBenchIndex(desiredOwner, usedBench)
+                : availableBench.find(idx => !usedBench.has(idx));
+
+        // Guard against accidentally picking an ally-owned bench Pokémon for player's slot while player still has bench mons!
+        if (this.isTagBattle && pickIdx !== undefined) {
+          const pickedMon = p1.pokemon[pickIdx];
+          const pickedOwner = pickedMon ? this.metaBySim.get(pickedMon)?.owner : 'player';
+          const hasMatchingOwnerBench = availableBench.some(
+            idx => !usedBench.has(idx) && (this.metaBySim.get(p1.pokemon[idx])?.owner || 'player') === desiredOwner,
+          );
+          if (pickedOwner !== desiredOwner && hasMatchingOwnerBench) {
+            pickIdx = this.pickBestTagBenchIndex(desiredOwner, usedBench);
+          }
+        }
+
         if (pickIdx !== undefined && !usedBench.has(pickIdx) && availableBench.includes(pickIdx)) {
           usedBench.add(pickIdx);
           cmds.push(`switch ${pickIdx + 1}`);
+          manualPairs.push({ slot: (slot === 1 ? 1 : 0) as 0 | 1, pickIdx });
         } else {
           cmds.push('pass');
         }
       }
-      if (!this.battle.choose('p1', cmds.join(', '))) {
-        this.battle.choose('p1', 'default');
+      const simReqFs = (p1.activeRequest as any)?.forceSwitch;
+      if (Array.isArray(simReqFs) && simReqFs.some(Boolean)) {
+        if (!this.battle.choose('p1', cmds.join(', '))) {
+          this.battle.choose('p1', 'default');
+        }
+        this.drainSimLogs();
+      } else {
+        for (const mp of manualPairs) {
+          this.performManualDoublesSlotSwap(mp.slot, mp.pickIdx);
+        }
       }
-      this.drainSimLogs();
       for (const act of p1.active) {
         if (act && !act.fainted) {
           const m = this.metaBySim.get(act);
           if (m && !m.participated) {
             m.participated = true;
             m.firstTurnOnField = true;
-            this.applyEntryHooks(act, p1, p2, this.getSideAuras(p1), true);
+            const auras =
+              m.owner === 'ally'
+                ? getEffectiveAuras([this.config.allyAura || this.config.playerAura])
+                : this.getSideAuras(p1);
+            this.applyEntryHooks(act, p1, p2, auras, true);
           }
         }
       }
       this.autoOpponentDoublesForceSwitch();
+      this.tryAutoResolveTagForceSwitch();
       this.checkBattleEnd();
       return this.getSnapshot();
     }
@@ -5330,35 +6560,73 @@ export class ModdedPokemonBattle {
     let playerZBoost = false;
 
     const p1ActiveReq = (p1.activeRequest as any)?.active || [];
+    const allyIntents: string[] = [];
+    const playerPrimarySlotAct: BattlePlayerSlotAction | undefined =
+      action.slotActions?.find(x => x.slot === 0) ||
+      (action.type === 'move' || action.type === 'switch'
+        ? {
+            slot: 0,
+            type: action.type,
+            moveIndex: action.moveIndex,
+            switchIndex: action.switchIndex,
+            target: action.target,
+            mechanic: action.mechanic,
+            teraType: action.teraType,
+          }
+        : undefined);
+
     for (let slot = 0; slot < p1.active.length; slot++) {
       const mon = p1.active[slot];
       if (!mon || mon.fainted || mon.hp <= 0 || !p1ActiveReq[slot]) {
         p1Cmds.push('pass');
         continue;
       }
+      const monMeta = this.metaBySim.get(mon);
+      const isAllyControlledByAi = Boolean(this.isTagBattle && this.allyAutoControl && monMeta?.owner === 'ally');
       const slotLock = this.getMonLockAndSemiState(mon);
       if (slotLock.lockedMoveState) {
         p1MovesBySlot[slot] = slotLock.lockedMoveState.moveId;
         p1Cmds.push('move 1');
+        if (isAllyControlledByAi) {
+          allyIntents.push(`${this.displayName(mon)}:续发【${slotLock.lockedMoveState.moveCn}】`);
+        }
         continue;
       }
-      const sa: BattlePlayerSlotAction | undefined =
+      let sa: BattlePlayerSlotAction | undefined =
         action.slotActions?.find(x => x.slot === slot) ||
-        (slot === 0 && (action.type === 'move' || action.type === 'switch')
-          ? {
-              slot: 0,
-              type: action.type,
-              moveIndex: action.moveIndex,
-              switchIndex: action.switchIndex,
-              target: action.target,
-              mechanic: action.mechanic,
-              teraType: action.teraType,
-            }
-          : undefined);
+        (slot === 0 ? playerPrimarySlotAct : undefined);
+
+      // Cooperative Tag Partner AI automatically drives ally-owned slots when no manual override is supplied!
+      if (!sa && isAllyControlledByAi) {
+        const aiPick = this.buildAllyPartnerSlotChoice(mon, slot, playerPrimarySlotAct);
+        allyIntents.push(aiPick.intentLabel);
+        sa = {
+          slot,
+          type: 'move',
+          moveIndex: aiPick.moveIndex,
+          target: aiPick.target,
+        };
+      }
 
       if (sa?.type === 'switch' && typeof sa.switchIndex === 'number' && !usedSwitchTargets.has(sa.switchIndex)) {
-        usedSwitchTargets.add(sa.switchIndex);
-        p1Cmds.push(`switch ${sa.switchIndex + 1}`);
+        const switchCand = p1.pokemon[sa.switchIndex];
+        const candOwner = switchCand ? this.metaBySim.get(switchCand)?.owner || 'player' : 'player';
+        const slotOwner = monMeta?.owner || (slot === 1 && this.isTagBattle ? 'ally' : 'player');
+        if (this.isTagBattle && candOwner !== slotOwner) {
+          // Block cross-trainer voluntary switching (cannot pull partner's reserve into player's own command slot!)
+          const fallbackPick = this.pickBestTagBenchIndex(slotOwner, usedSwitchTargets);
+          if (fallbackPick !== undefined) {
+            usedSwitchTargets.add(fallbackPick);
+            p1Cmds.push(`switch ${fallbackPick + 1}`);
+          } else {
+            const mIdx = 0;
+            p1MovesBySlot[slot] = mon.moveSlots[mIdx]?.id;
+            p1Cmds.push(this.formatDoublesMoveCmd(mon, mIdx, 1, slot));
+          }
+        } else {
+          usedSwitchTargets.add(sa.switchIndex);
+          p1Cmds.push(`switch ${sa.switchIndex + 1}`);
+        }
       } else if (sa?.type === 'pass') {
         p1Cmds.push('pass');
       } else {
@@ -5373,8 +6641,12 @@ export class ModdedPokemonBattle {
         p1MovesBySlot[slot] = mon.moveSlots[mIdx]?.id;
         const aliveFoeSlot = p2.active.findIndex(f => f && !f.fainted && f.hp > 0);
         const defaultTgt = aliveFoeSlot >= 0 ? aliveFoeSlot + 1 : 1;
-        p1Cmds.push(this.formatDoublesMoveCmd(mon, mIdx, sa?.target || defaultTgt, slot));
+        p1Cmds.push(this.formatDoublesMoveCmd(mon, mIdx, sa?.target || defaultTgt, slot, p1ZSlots.has(slot)));
       }
+    }
+    if (allyIntents.length > 0) {
+      this.lastAllyIntent = allyIntents.join(' ｜ ');
+      this.pushLog('system', `🤝 【搭档协同 · ${this.config.allyName}】${this.lastAllyIntent}`);
     }
 
     const p2MovesBySlot: (string | undefined)[] = oppDoubles.choice.split(',').map((part, sIdx) => {
@@ -5542,8 +6814,17 @@ export class ModdedPokemonBattle {
         const meta = this.metaBySim.get(act);
         if (!meta) continue;
 
-        if (isZSlot(slot)) boostTemp(act, 1.65);
-        else if (meta.isDynamax) boostTemp(act, 1.3);
+        const chosenMoveId = moveIds[slot];
+        const chosenSlotIdx = chosenMoveId ? act.moveSlots.findIndex(ms => ms.id === chosenMoveId) : -1;
+        this.applyActorMechanicPreTurnRules({
+          act,
+          meta,
+          foe: anyFoe,
+          chosenSlotIdx,
+          isZ: isZSlot(slot),
+          boostTemp,
+          restores,
+        });
         if (
           ownSide === this.battle.p1 &&
           this.turnTempFlags.p1Physics?.succeeded &&
@@ -5553,7 +6834,6 @@ export class ModdedPokemonBattle {
           boostTemp(act, this.turnTempFlags.p1Physics.damageMultiplier);
         }
 
-        const chosenMoveId = moveIds[slot];
         const diyMove = chosenMoveId ? meta.diyMovesByProxy?.[chosenMoveId] : undefined;
         const mv = chosenMoveId ? Dex.moves.get(chosenMoveId) : null;
         const effMoveType = diyMove?.type || mv?.type || 'Normal';
@@ -5698,6 +6978,8 @@ export class ModdedPokemonBattle {
     return {
       slot,
       uid: meta.uid,
+      owner: mon.side?.id === 'p1' ? meta.owner : undefined,
+      ownerName: mon.side?.id === 'p1' ? meta.ownerName : undefined,
       speciesId: meta.isDiySpecies ? meta.source.speciesId : mon.species.id,
       speciesNum: meta.isDiySpecies ? (meta.source.speciesNum || 9001) : (mon.species.num || store.findSpecies(mon.species.id)?.num || 25),
       catchRate: resolveSpeciesCatchRate(
@@ -5767,6 +7049,7 @@ export class ModdedPokemonBattle {
       canBondEvolve: (() => {
         if (
           mon.side?.id !== 'p1' ||
+          meta.owner === 'ally' ||
           meta.bondUsed ||
           mon.fainted ||
           mon.hp <= 0 ||
@@ -5827,6 +7110,12 @@ export class ModdedPokemonBattle {
       playerMechanicsUsed: this.playerMechanicsUsed,
       playerMechanicsLimit: this.config.playerMechanicsLimit,
       playerAura: this.config.playerAura,
+      allyName: this.isTagBattle ? this.config.allyName : undefined,
+      allyTitle: this.isTagBattle ? this.config.allyTitle : undefined,
+      allyAura: this.isTagBattle ? this.config.allyAura : undefined,
+      allyAutoControl: this.isTagBattle ? this.allyAutoControl : undefined,
+      lastAllyIntent: this.isTagBattle && this.lastAllyIntent ? this.lastAllyIntent : undefined,
+      tagRejectionNote: this.config.tagRejectionNote || undefined,
       playerActive: this.toActiveMonView(p1Act, p1.pokemon.indexOf(p1Act), p2Act),
       playerActiveSlots: p1ActiveSlots,
       playerBench: p1.pokemon.map((m, i) => this.toActiveMonView(m, i, p2Act)),

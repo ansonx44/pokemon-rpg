@@ -70,6 +70,11 @@ import {
   buildOfficialTrainerBattleSetup,
   computeTrimmedPartyLevel,
 } from './battle/trainer-builder';
+import {
+  buildAllyTrainerBattleSetup,
+  ensureDuoOpponentTeamForTag,
+  evaluateTagBattleEligibility,
+} from './battle/tag-battle';
 import { store } from './data/store';
 import { diyRegistry, parseSillyTavernWorldbookEntries } from './data/diy-registry';
 import { ModdedPokemonBattle, activeBattles, calculatePokemonStatsSummary } from './battle/modded-engine';
@@ -5430,6 +5435,61 @@ app.post('/api/battle/start', async (req, res) => {
       config.ownedSpeciesNums = Array.from(ownedNums);
     }
 
+    // Tag Battle / Multi-Battle Anti-Abuse Gatekeeper & 4-Tier Partner Roster Builder
+    const requestedAllyName = String(req.body?.allyName ?? config.allyName ?? '').trim();
+    if (requestedAllyName && !customConfig) {
+      const refPlayerLv = computeTrimmedPartyLevel(config.playerTeam);
+      config.opponentTeam = ensureDuoOpponentTeamForTag({
+        kind: config.kind,
+        opponentName: config.opponentName,
+        opponentTitle: config.opponentTitle,
+        isMultiOpponent: Boolean(req.body?.isMultiOpponent),
+        opponentTeam: config.opponentTeam,
+        referenceLevel: refPlayerLv,
+      });
+
+      const alivePlayerMons = config.playerTeam.filter(p => (p.currentHp ?? p.maxHp ?? 1) > 0).length;
+      const eligibility = evaluateTagBattleEligibility({
+        allyName: requestedAllyName,
+        playerName: config.playerName,
+        opponentName: config.opponentName,
+        opponentTrainerId: config.opponentTrainerId,
+        kind: config.kind,
+        fullPower: Boolean(req.body?.fullPower || config.fullPower),
+        isOfficialDutyDefense: Boolean(req.body?.isOfficialDutyDefense || config.isOfficialDutyDefense),
+        alivePlayerCount: alivePlayerMons,
+        opponentTeamCount: config.opponentTeam.length,
+      });
+
+      if (eligibility.allowed && eligibility.normalizedAllyName) {
+        const builtAlly = buildAllyTrainerBattleSetup(eligibility.normalizedAllyName, save, {
+          playerParty: config.playerTeam,
+          playerCommandLevel: config.playerCommandLevel,
+          overrideTitle: req.body?.allyTitle ? String(req.body.allyTitle).trim() : undefined,
+          overrideSpeciesIds: Array.isArray(req.body?.allySpeciesIds) ? req.body.allySpeciesIds : undefined,
+        });
+        config.format = 'doubles';
+        config.allyName = builtAlly.allyName;
+        config.allyTitle = builtAlly.allyTitle;
+        config.allyTeam = builtAlly.allyTeam;
+        config.allyAura = builtAlly.allyAura;
+        config.allyAutoControl =
+          typeof req.body?.allyAutoControl === 'boolean' ? req.body.allyAutoControl : true;
+      } else {
+        // Strictly reject invalid Tag Battle (e.g. 2v1 bullying a single Pokémon or official 1v1 gym trial)
+        config.allyName = undefined;
+        config.allyTitle = undefined;
+        config.allyTeam = undefined;
+        config.allyAura = undefined;
+        if (config.opponentTeam.length < 2 || alivePlayerMons < 2) {
+          config.format = 'singles';
+        }
+        if (eligibility.rejectionReason) {
+          config.tagRejectionNote = eligibility.rejectionReason;
+        }
+      }
+    }
+
     // Pre-battle generation of opponent signature tactics scaled by opponent tier (uses Battle Judge AI if enabled, else local tier pool)
     if (
       (!config.enemyTactics || config.enemyTactics.length === 0) &&
@@ -5563,6 +5623,7 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
       const validStatuses = new Set(['', 'par', 'brn', 'psn', 'tox', 'slp', 'frz']);
 
       for (const bMon of snap.playerBench) {
+        if (bMon.owner === 'ally') continue; // Strictly isolate Tag Partner NPC Pokémon from player's save party!
         const target = nextState.party.find(p => p.uid === bMon.uid);
         if (target) {
           target.level = bMon.level;
@@ -5684,6 +5745,11 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
       const caughtSet = new Set<number>(save.caughtSpecies || []);
       for (const opp of [snap.opponentActive, ...(snap.opponentBench || [])]) {
         if (opp?.speciesNum && opp.speciesNum > 0) seenSet.add(opp.speciesNum);
+      }
+      for (const benchMon of snap.playerBench || []) {
+        if (benchMon?.owner === 'ally' && benchMon.speciesNum && benchMon.speciesNum > 0) {
+          seenSet.add(benchMon.speciesNum);
+        }
       }
       for (const own of [...nextState.party, ...nextState.box]) {
         if (own?.speciesNum && own.speciesNum > 0) {

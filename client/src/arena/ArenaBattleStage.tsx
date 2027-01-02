@@ -40,6 +40,8 @@ import type {
 } from '@shared/types';
 import { PokemonSprite } from '../components/PokemonSprite';
 import { ItemIcon } from '../components/ItemIcon';
+import { BattleMoveVfxCanvas } from '../components/BattleMoveVfxCanvas';
+import { resolveMaxMovePreview, resolveZMovePreview } from '../../../shared/mechanics-catalog';
 import { arenaApi, type ArenaMetaResponse } from './arena-api';
 import { sfx } from '../utils/sfx';
 
@@ -188,8 +190,13 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
     const step = playbackQueue[playbackIdx];
     if (step) {
       if (step.kind === 'move_announce') {
-        const sub = step.subText || '';
-        sfx.play(sub.includes('物理') ? 'move_physical' : sub.includes('变化') ? 'move_status' : 'move_special');
+        sfx.playMoveAnnounce({
+          moveType: step.moveType,
+          category: step.moveCategory,
+          isZMove: step.isZMove,
+          isMaxMove: step.isMaxMove,
+          statDirection: step.statDirection,
+        });
       } else if (step.kind === 'move_hit') {
         if (step.missed || step.effectiveness === 0) sfx.play('miss');
         else if (step.isCrit) sfx.play('hit_crit');
@@ -1252,15 +1259,51 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
           className="battle-arena"
           ref={arenaRef}
           data-field={battle.field.id}
+          data-weather={
+            /晴|终结/.test(battle.weather || '') && battle.weather !== '晴朗'
+              ? 'sunny'
+              : /雨|始源/.test(battle.weather || '')
+                ? 'rain'
+                : /沙暴/.test(battle.weather || '')
+                  ? 'sand'
+                  : /雪|冰雹/.test(battle.weather || '')
+                    ? 'snow'
+                    : undefined
+          }
+          data-terrain={
+            /电气/.test(battle.terrain || '')
+              ? 'electric'
+              : /青草/.test(battle.terrain || '')
+                ? 'grassy'
+                : /薄雾/.test(battle.terrain || '')
+                  ? 'misty'
+                  : /精神/.test(battle.terrain || '')
+                    ? 'psychic'
+                    : undefined
+          }
           style={battle.field.accentColor ? ({ '--field-accent': battle.field.accentColor } as React.CSSProperties) : undefined}
         >
           <div className="arena-field-fx" aria-hidden="true" />
+          <div className="arena-terrain-fx" aria-hidden="true" />
+          <div className="arena-weather-fx" aria-hidden="true" />
+          <BattleMoveVfxCanvas
+            activeStep={activeStep || null}
+            arenaRef={arenaRef}
+            isDoubles={isDoubles}
+            durationMs={SPEED_MS[speed]}
+          />
           <div
             className="arena-field-banner"
             onClick={() => setFieldRulesExpanded(v => !v)}
             title={battle.field.description}
           >
             <span>{battle.field.icon || '🏟️'} {battle.field.nameCn}</span>
+            {battle.weather && battle.weather !== '晴朗' && (
+              <span style={{ color: '#fde047' }}>🌦️ {battle.weather}</span>
+            )}
+            {battle.terrain && battle.terrain !== '常规' && (
+              <span style={{ color: '#f9a8d4' }}>✨ {battle.terrain}</span>
+            )}
             {battle.targetInWater && <span style={{ color: '#7dd3fc' }}>🌊 水域</span>}
             {battle.isDarkOrCave && <span style={{ color: '#d8b4fe' }}>🌙 洞窟/暗处</span>}
             {fieldRulesExpanded && (
@@ -1532,13 +1575,19 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                   {(['mega', 'zmove', 'dynamax', 'tera'] as const).map(mech => {
                     const labels = { mega: 'Mega', zmove: 'Z招式', dynamax: '极巨化', tera: '太晶化' };
                     const active = selectedMechanic === mech;
+                    const hasActiveForm = cmdMon.isMega || cmdMon.isDynamax || Boolean(cmdMon.terastallized);
+                    const mechDisabled =
+                      !canUseMech ||
+                      isPlaying ||
+                      ((mech === 'mega' || mech === 'dynamax' || mech === 'tera') && hasActiveForm) ||
+                      (mech === 'zmove' && (cmdMon.usedZMove || cmdMon.isDynamax));
                     return (
                       <button
                         key={mech}
                         type="button"
                         className={`btn ${active ? 'btn-gold' : ''}`}
                         style={{ padding: '4px 9px', fontSize: 11.5 }}
-                        disabled={!canUseMech || isPlaying}
+                        disabled={mechDisabled}
                         onClick={() => setSelectedMechanic(active ? 'none' : mech)}
                       >
                         <Sparkles size={12} /> {labels[mech]}
@@ -1694,6 +1743,33 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                       cmdMon.lockedMoveState.kind !== 'recharge' &&
                       !mv.disabled,
                     );
+                    const zPreview =
+                      selectedMechanic === 'zmove' && !cmdMon.isDynamax && !isLockedChoice
+                        ? resolveZMovePreview({
+                            speciesId: cmdMon.speciesId,
+                            moveId: mv.id,
+                            moveNameCn: mv.nameCn,
+                            moveType: mv.type,
+                            category: mv.category,
+                            basePower: mv.basePower,
+                          })
+                        : null;
+                    const maxPreview =
+                      (cmdMon.isDynamax || selectedMechanic === 'dynamax') && !zPreview && !isLockedChoice
+                        ? resolveMaxMovePreview({
+                            speciesId: cmdMon.speciesId,
+                            moveType: mv.type,
+                            category: mv.category,
+                            basePower: mv.basePower,
+                          })
+                        : null;
+                    const displayMoveName = zPreview
+                      ? `✨ ${zPreview.nameCn}`
+                      : maxPreview
+                        ? `⚡ ${maxPreview.nameCn}`
+                        : mv.nameCn;
+                    const displayType = maxPreview?.isMaxGuard ? 'Normal' : mv.type;
+                    const displayTypeCn = maxPreview?.isMaxGuard ? '一般' : mv.typeCn;
                     const eff = mv.effectiveness ?? 1;
                     const effColor = eff >= 2 ? '#22c55e' : eff === 0 ? '#ef4444' : eff < 1 ? '#f59e0b' : 'var(--text-secondary)';
                     return (
@@ -1702,7 +1778,18 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                         type="button"
                         className={`move-btn ${isLockedChoice ? 'is-locked-move' : ''}`}
                         disabled={busy || isPlaying || mv.disabled}
-                        style={{ borderColor: TYPE_COLORS[mv.type] || 'var(--border-color)' }}
+                        style={{
+                          borderColor: zPreview
+                            ? '#facc15'
+                            : maxPreview
+                              ? '#f43f5e'
+                              : TYPE_COLORS[mv.type] || 'var(--border-color)',
+                          background: zPreview
+                            ? 'rgba(250, 204, 21, 0.12)'
+                            : maxPreview
+                              ? 'rgba(244, 63, 94, 0.12)'
+                              : undefined,
+                        }}
                         onClick={() => {
                           if (isDoubles) {
                             submitDoublesSlotAction({
@@ -1728,16 +1815,22 @@ export const ArenaBattleStage: React.FC<ArenaBattleStageProps> = ({
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%' }}>
                           <strong style={{ fontSize: 14 }}>
                             {isLockedChoice ? '🔒 续发：' : ''}
-                            {mv.nameCn}
+                            {displayMoveName}
                           </strong>
-                          <span className="type-pill" style={{ background: TYPE_COLORS[mv.type] || '#64748b' }}>
-                            {mv.typeCn}
+                          <span className="type-pill" style={{ background: TYPE_COLORS[displayType] || '#64748b' }}>
+                            {displayTypeCn}
                           </span>
                         </div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', fontSize: 11.5, color: 'var(--text-secondary)' }}>
-                          <span>{mv.categoryCn} · 威力 {mv.basePower || '-'} · 命中 {mv.accuracy === true ? '必中' : `${mv.accuracy}%`}</span>
-                          <span style={{ color: effColor, fontWeight: 800 }}>
-                            {mv.category === 'Status' ? '变化' : `${mv.effectiveness}×`}
+                        <div style={{ display: 'flex', justifyContent: 'space-between', width: '100%', fontSize: 11.5, color: 'var(--text-secondary)', gap: 4 }}>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                            {zPreview
+                              ? zPreview.effectSummaryCn
+                              : maxPreview
+                                ? maxPreview.effectSummaryCn
+                                : `${mv.categoryCn} · 威力 ${mv.basePower || '-'} · 命中 ${mv.accuracy === true ? '必中' : `${mv.accuracy}%`}`}
+                          </span>
+                          <span style={{ color: effColor, fontWeight: 800, flexShrink: 0 }}>
+                            {maxPreview?.isMaxGuard || mv.category === 'Status' ? '变化' : `${mv.effectiveness}×`}
                           </span>
                         </div>
                       </button>

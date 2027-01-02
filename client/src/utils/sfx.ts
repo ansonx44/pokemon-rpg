@@ -352,6 +352,105 @@ class SfxEngine {
         break;
     }
   }
+
+  /** Gen 4 DS handheld-inspired elemental move & stat-stream SFX synthesizer */
+  playMoveAnnounce(params: {
+    moveType?: string;
+    category?: 'Physical' | 'Special' | 'Status' | string;
+    isZMove?: boolean;
+    isMaxMove?: boolean;
+    statDirection?: 'up' | 'down';
+  }) {
+    if (!this.enabled || this.volume <= 0.005) return;
+    if (params.isZMove || params.isMaxMove) {
+      this.scheduleTones([
+        { freq: 294, endFreq: 587, start: 0, dur: 0.11, type: 'sawtooth', gain: 0.22 },
+        { freq: 587, endFreq: 1175, start: 0.09, dur: 0.18, type: 'square', gain: 0.24 },
+      ]);
+    }
+    if (params.statDirection === 'up') {
+      // Classic Gen 4 shimmering upward stat-rise arpeggio
+      this.scheduleTones([
+        { freq: 440, endFreq: 523, start: 0.02, dur: 0.06, type: 'triangle', gain: 0.18 },
+        { freq: 554, endFreq: 659, start: 0.08, dur: 0.06, type: 'triangle', gain: 0.19 },
+        { freq: 659, endFreq: 880, start: 0.14, dur: 0.07, type: 'triangle', gain: 0.2 },
+        { freq: 880, endFreq: 1175, start: 0.21, dur: 0.12, type: 'sine', gain: 0.22 },
+      ]);
+      return;
+    }
+    if (params.statDirection === 'down') {
+      this.scheduleTones([
+        { freq: 698, endFreq: 587, start: 0.02, dur: 0.07, type: 'triangle', gain: 0.18 },
+        { freq: 523, endFreq: 392, start: 0.09, dur: 0.08, type: 'triangle', gain: 0.18 },
+        { freq: 392, endFreq: 247, start: 0.17, dur: 0.13, type: 'sawtooth', gain: 0.18 },
+      ]);
+      return;
+    }
+
+    switch (params.moveType) {
+      case 'Fire':
+        this.scheduleNoiseBurst(0.24, 0, 0.28, 720);
+        this.scheduleTones([{ freq: 220, endFreq: 480, start: 0, dur: 0.2, type: 'sawtooth', gain: 0.18 }]);
+        break;
+      case 'Water':
+        this.scheduleTones([
+          { freq: 520, endFreq: 880, start: 0, dur: 0.07, type: 'sine', gain: 0.2 },
+          { freq: 680, endFreq: 1120, start: 0.06, dur: 0.08, type: 'sine', gain: 0.2 },
+          { freq: 480, endFreq: 960, start: 0.13, dur: 0.09, type: 'triangle', gain: 0.18 },
+        ]);
+        break;
+      case 'Electric':
+        this.scheduleNoiseBurst(0.16, 0, 0.22, 2400);
+        this.scheduleTones([
+          { freq: 1320, endFreq: 620, start: 0, dur: 0.05, type: 'square', gain: 0.22 },
+          { freq: 1680, endFreq: 740, start: 0.05, dur: 0.06, type: 'square', gain: 0.24 },
+          { freq: 1480, endFreq: 420, start: 0.11, dur: 0.08, type: 'sawtooth', gain: 0.22 },
+        ]);
+        break;
+      case 'Ice':
+        this.scheduleTones([
+          { freq: 1568, endFreq: 2093, start: 0, dur: 0.07, type: 'sine', gain: 0.2 },
+          { freq: 1976, endFreq: 2637, start: 0.06, dur: 0.09, type: 'triangle', gain: 0.2 },
+        ]);
+        break;
+      case 'Grass':
+        this.scheduleNoiseBurst(0.13, 0, 0.16, 1800);
+        this.scheduleTones([
+          { freq: 659, endFreq: 1046, start: 0.02, dur: 0.11, type: 'triangle', gain: 0.18 },
+        ]);
+        break;
+      case 'Psychic':
+      case 'Ghost':
+      case 'Fairy':
+        this.scheduleTones([
+          { freq: 622, endFreq: 932, start: 0, dur: 0.09, type: 'sine', gain: 0.19 },
+          { freq: 932, endFreq: 740, start: 0.08, dur: 0.09, type: 'sine', gain: 0.19 },
+          { freq: 830, endFreq: 1244, start: 0.16, dur: 0.11, type: 'triangle', gain: 0.18 },
+        ]);
+        break;
+      case 'Ground':
+      case 'Rock':
+        this.scheduleNoiseBurst(0.24, 0, 0.32, 380);
+        this.scheduleTones([{ freq: 150, endFreq: 68, start: 0, dur: 0.22, type: 'sawtooth', gain: 0.25 }]);
+        break;
+      case 'Dragon':
+      case 'Steel':
+        this.scheduleTones([
+          { freq: 370, endFreq: 980, start: 0, dur: 0.14, type: 'sawtooth', gain: 0.22 },
+          { freq: 740, endFreq: 1480, start: 0.06, dur: 0.15, type: 'triangle', gain: 0.18 },
+        ]);
+        break;
+      default:
+        this.play(
+          params.category === 'Status'
+            ? 'move_status'
+            : params.category === 'Special'
+              ? 'move_special'
+              : 'move_physical',
+        );
+        break;
+    }
+  }
 }
 
 export const sfx = new SfxEngine();

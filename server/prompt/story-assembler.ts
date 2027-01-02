@@ -820,7 +820,8 @@ export function buildDynamicEngineDivisionContent(
   const lines: string[] = [
     '【独立前端核心职责分工（最高优先级，覆盖一切旧版酒馆战斗手算规则）】：',
     '1. 宝可梦对战数值（六维/伤害/克制/气场/神兽护盾/捕获率/经验升级/努力值）、附近野生宝可梦生态雷达与剧情 BGM 配乐均已由本地程序脚本全权接管！严禁手算战斗伤害/HP，严禁输出旧版⚔️战斗判定框或 Step A~G，也无需输出 `<bgm>` 标签或 `nearbyPokemon` 字段。',
-    '2. 进入宝可梦对战（野外遭遇/训练家/馆主/天王/冠军/反派/神兽挑战）时，停在双方派出宝可梦的对峙瞬间，在正文最末尾（思考区之外）输出 `<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","opponentName":"对手名","opponentTitle":"称号","fieldId":"standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street|rocky_cave|open_ocean|lake_river|scorching_desert|flower_meadow|power_plant|toxic_swamp|haunted_manor|electric_leyline|verdant_sanctuary|misty_springs|psychic_observatory|blizzard_peak|sky_pillar|dragon_sanctum|magnetic_foundry|sakura_dojo|abyssal_trench|distortion_rift|grand_stadium","fullPower":false,"targetInWater":false,"isDarkOrCave":false,"speciesIds":["pikachu"],"levels":[18],"reason":"开战缘由"}</battle_trigger>`（常规道馆考核设 `"fullPower":false`；馆主全力再战/大会/危机决战设 `"fullPower":true`；仅对手在水中/水面时 `targetInWater:true`；仅洞窟/暗处/夜晚时 `isDarkOrCave:true`）。',
+    '2. 进入宝可梦对战（野外遭遇/训练家/馆主/天王/冠军/反派/神兽挑战）时，停在双方派出宝可梦的对峙瞬间，在正文最末尾（思考区之外）输出 `<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","format":"singles|doubles","opponentName":"对手名","opponentTitle":"称号","allyName":"仅在合法2v2组队双打时填同行训练家名，否则省略","fieldId":"standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street|rocky_cave|open_ocean|lake_river|scorching_desert|flower_meadow|power_plant|toxic_swamp|haunted_manor|electric_leyline|verdant_sanctuary|misty_springs|psychic_observatory|blizzard_peak|sky_pillar|dragon_sanctum|magnetic_foundry|sakura_dojo|abyssal_trench|distortion_rift|grand_stadium","fullPower":false,"targetInWater":false,"isDarkOrCave":false,"speciesIds":["pikachu"],"levels":[18],"reason":"开战缘由"}</battle_trigger>`（常规道馆考核设 `"fullPower":false`；馆主全力再战/大会/危机决战设 `"fullPower":true`；仅对手在水中/水面时 `targetInWater:true`；仅洞窟/暗处/夜晚时 `isDarkOrCave:true`）。',
+    '   - 【🤝 搭档组队双打防滥用铁律】：**严禁因为身边有同行旅伴，就把每场战斗都写成双打，更严禁两人组队去二打一围攻单只宝可梦！** 常规单只野生遭遇、1v1 训练家/劲敌单挑、正式道馆/四天王个人资格考核，必须保持 `"format":"singles"` 且**不填** `allyName`（旅伴仅在场边观战）。**仅当**在场确有同行人类训练家，且同时满足【①敌方为双人/多人组合（如反派二人组“银河队手下 阿波 & 米拉”，`speciesIds` 至少填 2 只）、②野生宝可梦复数群袭（`speciesIds` ≥ 2），或③玩家本轮明确提出与同伴联手迎战多只宝可梦的对手】时，才允许设 `"format":"doubles","allyName":"同行训练家姓名"`！',
   ];
 
   if (needPostBattleRule) {
@@ -1356,7 +1357,7 @@ export function buildStoryPromptMessages(
 
   // 8. High-attention post-history <battle_trigger> anchor so lightweight models (Hydrogen/Flash/DeepSeek) never forget to hand off battles
   const battleAnchor =
-    '【开战交接锚点】：若本回合进入宝可梦对战（野外遭遇/训练家/道馆/天王/冠军/反派/神兽挑战），请停在双方派出宝可梦的对峙瞬间，严禁自行文字打完，务必在正文最末尾（思考区之外）输出 `<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","opponentName":"对手名","opponentTitle":"称号","fieldId":"standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street|rocky_cave|open_ocean|lake_river|scorching_desert|flower_meadow|power_plant|toxic_swamp|haunted_manor|electric_leyline|verdant_sanctuary|misty_springs|psychic_observatory|blizzard_peak|sky_pillar|dragon_sanctum|magnetic_foundry|sakura_dojo|abyssal_trench|distortion_rift|grand_stadium","fullPower":false,"targetInWater":false,"isDarkOrCave":false,"speciesIds":["pikachu"],"levels":[15],"reason":"开战缘由"}</battle_trigger>`（常规道馆考核设 `"fullPower":false`，馆主全力再战/大会/危机战设 `"fullPower":true`；仅在对手真正在水中/水面时设 `targetInWater:true`；仅在洞窟/室内暗处/夜晚时设 `isDarkOrCave:true`）。';
+    '【开战交接锚点】：若本回合进入宝可梦对战（野外遭遇/训练家/道馆/天王/冠军/反派/神兽挑战），请停在双方派出宝可梦的对峙瞬间，严禁自行文字打完，务必在正文最末尾（思考区之外）输出 `<battle_trigger>{"kind":"wild|trainer|gym|e4|champion|boss_legendary","format":"singles|doubles","opponentName":"对手名","opponentTitle":"称号","allyName":"仅在敌方≥2只且与在场同伴联手组队双打时填写，否则勿填","fieldId":"standard|dense_forest|wind_valley|ice_rink|flooded_cave|volcanic_crater|ancient_ruins|urban_street|rocky_cave|open_ocean|lake_river|scorching_desert|flower_meadow|power_plant|toxic_swamp|haunted_manor|electric_leyline|verdant_sanctuary|misty_springs|psychic_observatory|blizzard_peak|sky_pillar|dragon_sanctum|magnetic_foundry|sakura_dojo|abyssal_trench|distortion_rift|grand_stadium","fullPower":false,"targetInWater":false,"isDarkOrCave":false,"speciesIds":["pikachu"],"levels":[15],"reason":"开战缘由"}</battle_trigger>`（⚠️组队双打铁律：平时有旅伴同行时默认仍为个人 1v1 `singles` 不填 `allyName`；严禁两人围攻单只宝可梦，严禁在正式 1v1 道馆考核拉同伴助战；仅当敌方为双人组合/复数宝可梦群袭 `speciesIds`≥2 或玩家明确要求与同伴联手对抗复数敌方时，才设 `"format":"doubles","allyName":"搭档名"`）。';
   const finalTail = messages[messages.length - 1];
   if (finalTail && finalTail.role === 'system') {
     finalTail.content = `${finalTail.content}\n\n${battleAnchor}`;
@@ -1781,6 +1782,10 @@ function salvageTruncatedBattleJson(raw: string): Record<string, any> | undefine
   if (opponentName) out.opponentName = opponentName;
   const opponentTitle = pickStr(['opponentTitle', 'title']);
   if (opponentTitle) out.opponentTitle = opponentTitle;
+  const allyName = pickStr(['allyName', 'ally', 'partnerTrainer', 'tagPartner']);
+  if (allyName) out.allyName = allyName;
+  const allyTitle = pickStr(['allyTitle']);
+  if (allyTitle) out.allyTitle = allyTitle;
   const fieldId = pickStr(['fieldId', 'field', 'terrain']);
   if (fieldId) out.fieldId = fieldId;
   const auraId = pickStr(['auraId']);
@@ -1823,6 +1828,13 @@ function normalizeBattleTrigger(rawObj: any): PendingBattleTrigger | undefined {
 
   const rawOpponent = String(rawObj.opponentName ?? rawObj.opponent ?? rawObj.enemy ?? rawObj.trainer ?? rawObj.name ?? '').trim();
   const rawTitle = String(rawObj.opponentTitle ?? rawObj.title ?? '').trim() || undefined;
+  const rawAllyStr = String(rawObj.allyName ?? rawObj.ally ?? rawObj.partnerTrainer ?? rawObj.tagPartner ?? '').trim();
+  const rawAllyName =
+    rawAllyStr &&
+    !/^(?:无|none|null|仅在|搭档名|同行训练家)/i.test(rawAllyStr)
+      ? rawAllyStr
+      : undefined;
+  const rawAllyTitle = String(rawObj.allyTitle ?? '').trim() || undefined;
   const rawReason = String(rawObj.reason ?? rawObj.desc ?? rawObj.message ?? '').trim() || undefined;
   const rawField = String(rawObj.fieldId ?? rawObj.field ?? rawObj.terrain ?? '').trim() || undefined;
   const rawAura = String(rawObj.auraId ?? '').trim() || undefined;
@@ -1901,12 +1913,28 @@ function normalizeBattleTrigger(rawObj: any): PendingBattleTrigger | undefined {
   };
   const targetInWater = parseOptBool(rawObj.targetInWater ?? rawObj.inWater);
   const isDarkOrCave = parseOptBool(rawObj.isDarkOrCave ?? rawObj.inCave ?? rawObj.isDark);
+  const fullPower = parseOptBool(rawObj.fullPower);
+  const isMultiOpponent = parseOptBool(rawObj.isMultiOpponent);
+
+  let allySpeciesIds: string[] | undefined;
+  if (Array.isArray(rawObj.allySpeciesIds)) {
+    const mapped = rawObj.allySpeciesIds
+      .map((x: any) => String(x || '').trim())
+      .filter(Boolean)
+      .map((x: string) => store.findSpecies(x)?.id || x);
+    if (mapped.length > 0) allySpeciesIds = mapped.slice(0, 3);
+  }
 
   return {
     kind,
-    format,
+    format: format || (rawAllyName ? 'doubles' : undefined),
     opponentName,
     opponentTitle: rawTitle,
+    ...(rawAllyName ? { allyName: rawAllyName } : {}),
+    ...(rawAllyTitle ? { allyTitle: rawAllyTitle } : {}),
+    ...(allySpeciesIds ? { allySpeciesIds } : {}),
+    ...(isMultiOpponent !== undefined ? { isMultiOpponent } : {}),
+    ...(fullPower !== undefined ? { fullPower } : {}),
     fieldId: rawField as PendingBattleTrigger['fieldId'],
     ...(targetInWater !== undefined ? { targetInWater } : {}),
     ...(isDarkOrCave !== undefined ? { isDarkOrCave } : {}),
@@ -2004,10 +2032,66 @@ export function inferFallbackBattleTriggerFromProse(
     '未检测到 AI 的 <battle_trigger> 标签，已从本楼剧情自动识别对手（可直接开战或点击调整对手）';
   const region = save.state.environment?.region || '';
 
+  // Strict Dual-Condition Helper for Prose-Inferred Tag Partner:
+  // NEVER auto-attaches a companion in 1v1 or single-wild battles! Requires BOTH explicit joint-combat cues AND multi-enemy cues.
+  const inferStrictTagPartner = (enemyName: string, enemyMonCount: number, isOfficialSolo: boolean): string | undefined => {
+    if (isOfficialSolo) return undefined;
+    const hasJointCue =
+      /(?:并肩(?:作战|迎战|对敌)|联手(?:迎战|对敌|出战)|一同(?:派出|抛出|迎战)|一齐抛出|背靠背|组队双打|也(?:取出|摸出|抛出|扔出)了.{0,8}精灵球)/.test(
+        tail,
+      );
+    const hasMultiFoeCue =
+      enemyMonCount >= 2 ||
+      /[&＆与和、]/.test(enemyName) ||
+      /(?:两人|二人|双人|双打|手下们|一左一右|两只|三只|群袭|一齐扑)/.test(tail);
+    if (!hasJointCue || !hasMultiFoeCue) return undefined;
+
+    const playerName = (save.state.trainer?.name || '').trim();
+    const candidateNames = new Set<string>();
+    for (const k of Object.keys(save.state.relationships || {})) {
+      if (k && k.length >= 2) candidateNames.add(k.trim());
+    }
+    for (const ch of diyRegistry.listEnabledCharacters()) {
+      if (ch.name && ch.name.length >= 2) candidateNames.add(ch.name.trim());
+    }
+    for (const wb of store.getWorldbookOverrides().customEntries || []) {
+      if (wb.enabled === false) continue;
+      const m = wb.comment?.match(/】\s*([^\s（(]+)/);
+      if (m && m[1] && m[1].length >= 2) candidateNames.add(m[1].trim());
+    }
+    let bestAlly: string | undefined;
+    let bestIdx = -1;
+    for (const nm of candidateNames) {
+      if (!nm || nm === playerName || nm === enemyName || enemyName.includes(nm)) continue;
+      if (store.speciesByCn.has(nm)) continue;
+      const idx = tail.lastIndexOf(nm);
+      if (idx > bestIdx) {
+        bestIdx = idx;
+        bestAlly = nm;
+      }
+    }
+    return bestAlly;
+  };
+
+  const villainOrMobCueMatch = tail.match(
+    /(火箭队手下|火箭队干部|火箭队|银河队手下|银河队干部|银河队|水舰队|熔岩队|等离子队|闪焰队|骷髅队|呐喊队|天星队|短裤小子|捕虫少年|精英训练家|盗猎者|黑衣人)/,
+  );
+  const isCharacterActingAsFriendlyCompanion = (charName: string): boolean => {
+    const hasFriendlyRelation = Boolean(save.state.relationships?.[charName]);
+    if (!hasFriendlyRelation && !villainOrMobCueMatch) return false;
+    if (villainOrMobCueMatch) return true;
+    const esc = charName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const sidelineOrAllyRe = new RegExp(
+      `(?:${esc}.{0,14}(?:观战|加油|掠阵|站在.{0,6}旁|并肩|联手)|(?:与|和|同)${esc}.{0,10}(?:并肩|联手|一同))`,
+    );
+    return sidelineOrAllyRe.test(tail);
+  };
+
   // Priority A: Canonical official trainer (Gym Leader / E4 / Champion / Frontier Brain)
   const regionShort = region.replace(/地区$/g, '');
   const matchedOfficial: { profile: (typeof OFFICIAL_TRAINER_ROSTER)[number]; pos: number; sameRegion: boolean }[] = [];
   for (const prof of OFFICIAL_TRAINER_ROSTER) {
+    if (isCharacterActingAsFriendlyCompanion(prof.name)) continue;
     const names = [prof.name, ...(prof.aliases || [])].filter(n => n && n.length >= 2);
     let bestPos = -1;
     for (const nm of names) {
@@ -2035,10 +2119,11 @@ export function inferFallbackBattleTriggerFromProse(
     };
   }
 
-  // Priority B: Enabled DLC / DIY characters
+  // Priority B: Enabled DLC / DIY characters (skip if acting as player's companion against another trainer/villain!)
   const enabledDiy = diyRegistry.listEnabledCharacters();
   for (const ch of enabledDiy) {
     if (ch.name && ch.name.length >= 2 && tail.includes(ch.name)) {
+      if (isCharacterActingAsFriendlyCompanion(ch.name)) continue;
       return {
         kind: 'trainer',
         opponentName: ch.name,
@@ -2082,9 +2167,12 @@ export function inferFallbackBattleTriggerFromProse(
       : 10;
 
   if (trainerCueMatch) {
+    const oppLabel = trainerCueMatch[1];
+    const inferredAlly = inferStrictTagPartner(oppLabel, topSpecies.length, oppLabel === '馆主');
     return {
       kind: 'trainer',
-      opponentName: trainerCueMatch[1],
+      ...(inferredAlly ? { format: 'doubles' as const, allyName: inferredAlly, isMultiOpponent: true } : {}),
+      opponentName: oppLabel,
       opponentTitle: '剧情遭遇训练家',
       speciesIds: topSpecies.length > 0 ? topSpecies.map(s => s.id) : undefined,
       levels: topSpecies.length > 0 ? topSpecies.map(() => avgLv) : undefined,
@@ -2099,6 +2187,20 @@ export function inferFallbackBattleTriggerFromProse(
       n => n.speciesId === first.id || n.nameCn === first.nameCn,
     );
     const lv = nearbyHit?.level || Math.max(2, avgLv - 1);
+    const inferredWildAlly = topSpecies.length >= 2 ? inferStrictTagPartner(`野生${first.nameCn}`, topSpecies.length, false) : undefined;
+    if (inferredWildAlly && topSpecies.length >= 2) {
+      return {
+        kind: 'wild',
+        format: 'doubles',
+        allyName: inferredWildAlly,
+        opponentName: `野生${topSpecies.map(s => s.nameCn).join(' & ')}`,
+        opponentTitle: '野生群战遭遇',
+        speciesIds: topSpecies.map(s => s.id),
+        levels: topSpecies.map(() => lv),
+        reason: fallbackReason,
+        inferred: true,
+      };
+    }
     return {
       kind: 'wild',
       opponentName: `野生${first.nameCn}`,

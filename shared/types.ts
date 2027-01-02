@@ -870,6 +870,13 @@ export interface BattleConfig {
   playerTeam: PokemonInstance[];
   playerAura?: AuraSpec | null;
   playerMechanicsLimit: number;
+  /** Optional Tag Battle / Multi-Battle NPC partner (3 player mons + 3 ally mons in 2v2 Doubles) */
+  allyName?: string;
+  allyTitle?: string;
+  allyTeam?: PokemonInstance[];
+  allyAura?: AuraSpec | null;
+  allyAutoControl?: boolean;
+  tagRejectionNote?: string;
   opponentName: string;
   opponentTitle: string;
   opponentTactic: string;
@@ -902,6 +909,8 @@ export interface BattleConfig {
 export interface ActiveMonView {
   slot: number;
   uid: string;
+  owner?: 'player' | 'ally';
+  ownerName?: string;
   speciesId: string;
   speciesNum: number;
   catchRate?: number;
@@ -1080,6 +1089,16 @@ export interface BattleTurnStep {
   ballPhase?: 'throw' | 'absorb' | 'shake' | 'caught' | 'breakout';
   mechanicType?: 'mega' | 'dynamax' | 'tera' | 'zmove' | 'dynamax_end';
   mechanicTeraType?: string;
+  /** Rich move animation metadata for Gen 4 style VFX stage */
+  moveId?: string;
+  moveNameCn?: string;
+  moveType?: string;
+  moveCategory?: 'Physical' | 'Special' | 'Status';
+  movePower?: number;
+  isSpreadMove?: boolean;
+  isZMove?: boolean;
+  isMaxMove?: boolean;
+  statDirection?: 'up' | 'down';
   effectiveness?: number;
   isCrit?: boolean;
   missed?: boolean;
@@ -1123,6 +1142,9 @@ export interface BattleSummary {
     postCatchHappiness?: number;
   };
   caughtPokemonList?: NonNullable<BattleSummary['caughtPokemon']>[];
+  allyName?: string;
+  allyTitle?: string;
+  allySurvivors?: { nameCn: string; hp: number; maxHp: number; level: number; fainted: boolean; status?: string }[];
   playerSurvivors: { nameCn: string; hp: number; maxHp: number; level: number; fainted: boolean; status?: string }[];
   opponentRoster?: {
     speciesId?: string;
@@ -1180,6 +1202,12 @@ export interface BattleSnapshot {
   playerMechanicsUsed: number;
   playerMechanicsLimit: number;
   playerAura?: AuraSpec | null;
+  allyName?: string;
+  allyTitle?: string;
+  allyAura?: AuraSpec | null;
+  allyAutoControl?: boolean;
+  lastAllyIntent?: string;
+  tagRejectionNote?: string;
   playerActive: ActiveMonView;
   playerActiveSlots?: ActiveMonView[];
   playerBench: ActiveMonView[];
@@ -1232,7 +1260,16 @@ export interface BattlePlayerSlotAction {
 }
 
 export interface BattlePlayerAction {
-  type: 'move' | 'switch' | 'ball' | 'item' | 'run' | 'doubles_turn' | 'shift_switch' | 'shift_keep';
+  type:
+    | 'move'
+    | 'switch'
+    | 'ball'
+    | 'item'
+    | 'run'
+    | 'doubles_turn'
+    | 'shift_switch'
+    | 'shift_keep'
+    | 'toggle_ally_control';
   moveIndex?: number; // 0..3
   switchIndex?: number; // 0..5 in playerTeam
   target?: number;
@@ -1245,6 +1282,7 @@ export interface BattlePlayerAction {
   itemId?: string;
   targetSlot?: number;
   slotActions?: BattlePlayerSlotAction[];
+  allyAutoControl?: boolean;
 }
 
 export interface StoryActionOption {
@@ -1313,6 +1351,10 @@ export interface PendingBattleTrigger {
   format?: 'singles' | 'doubles';
   opponentName: string;
   opponentTitle?: string;
+  allyName?: string;
+  allyTitle?: string;
+  allySpeciesIds?: string[];
+  isMultiOpponent?: boolean;
   fieldId?: DynamicFieldId;
   targetInWater?: boolean;
   isDarkOrCave?: boolean;

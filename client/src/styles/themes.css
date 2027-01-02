@@ -1273,9 +1273,26 @@ body {
   animation: fieldDriftUp 10s linear infinite;
 }
 
+.battle-arena[data-field="standard"] {
+  --field-accent: #64748b;
+  background: linear-gradient(180deg, #0f172a 0%, #1e293b 47%, #334155 53%, #1e293b 100%);
+}
+.battle-arena[data-field="standard"] .arena-field-fx {
+  background-image:
+    radial-gradient(ellipse 260px 46px at 50% 78%, rgba(148, 163, 184, 0.16) 0, transparent 72%),
+    radial-gradient(ellipse 220px 38px at 50% 34%, rgba(148, 163, 184, 0.12) 0, transparent 72%);
+}
+
 .battle-arena[data-field="urban_street"] {
   --field-accent: #94a3b8;
   background: linear-gradient(180deg, #1e3a5f 0%, #475569 47%, #64748b 53%, #334155 100%);
+}
+.battle-arena[data-field="urban_street"] .arena-field-fx {
+  background-image:
+    radial-gradient(circle 18px at 18% 18%, rgba(254, 240, 138, 0.26) 0, transparent 75%),
+    radial-gradient(circle 16px at 82% 20%, rgba(254, 240, 138, 0.24) 0, transparent 75%),
+    repeating-linear-gradient(90deg, transparent 0 44px, rgba(226, 232, 240, 0.08) 44px 46px);
+  animation: fieldPulseGlow 4.5s ease-in-out infinite;
 }
 
 .battle-arena[data-field="open_ocean"] {
@@ -1365,6 +1382,309 @@ body {
     radial-gradient(circle 6px at 74% 38%, rgba(129, 140, 248, 0.45) 0, transparent 70%);
   background-size: 180px 180px, 220px 220px;
   animation: fieldDriftUp 12s linear infinite;
+}
+
+/* === 12 Additional Canonical Battle Fields (All 28 Fields 100% Covered!) === */
+.battle-arena[data-field="electric_leyline"] {
+  --field-accent: #facc15;
+  background: linear-gradient(180deg, #171304 0%, #3f2e05 46%, #713f12 53%, #1c1917 100%);
+}
+.battle-arena[data-field="electric_leyline"] .arena-field-fx {
+  background-image:
+    radial-gradient(circle 3px at 24% 72%, rgba(254, 240, 138, 0.92) 0 100%, transparent 100%),
+    repeating-linear-gradient(60deg, transparent 0 34px, rgba(250, 204, 21, 0.22) 34px 36px, transparent 36px 72px);
+  background-size: 130px 130px, 200% 100%;
+  animation: fieldDriftUp 5.5s linear infinite;
+}
+
+.battle-arena[data-field="verdant_sanctuary"] {
+  --field-accent: #4ade80;
+  background: linear-gradient(180deg, #062819 0%, #115e38 46%, #16a34a 53%, #064e2b 100%);
+}
+.battle-arena[data-field="verdant_sanctuary"] .arena-field-fx {
+  background-image:
+    radial-gradient(circle 4px at 28% 76%, rgba(187, 247, 208, 0.9) 0 100%, transparent 100%),
+    radial-gradient(circle 3px at 72% 42%, rgba(254, 240, 138, 0.78) 0 100%, transparent 100%);
+  background-size: 130px 130px, 175px 175px;
+  animation: fieldDriftUp 8s linear infinite;
+}
+
+.battle-arena[data-field="misty_springs"] {
+  --field-accent: #f9a8d4;
+  background: linear-gradient(180deg, #2e1036 0%, #581c68 45%, #831843 53%, #3b0764 100%);
+}
+.battle-arena[data-field="misty_springs"] .arena-field-fx {
+  background-image:
+    radial-gradient(ellipse 140px 32px at 28% 66%, rgba(251, 207, 232, 0.36) 0, transparent 72%),
+    radial-gradient(ellipse 160px 36px at 74% 48%, rgba(233, 213, 255, 0.32) 0, transparent 72%);
+  animation: fieldPulseGlow 3.6s ease-in-out infinite;
+}
+
+.battle-arena[data-field="psychic_observatory"] {
+  --field-accent: #e879f9;
+  background: linear-gradient(180deg, #09041a 0%, #1e1042 46%, #4c1d95 54%, #170b36 100%);
+}
+.battle-arena[data-field="psychic_observatory"] .arena-field-fx {
+  background-image:
+    radial-gradient(circle 2.5px at 20% 24%, rgba(253, 244, 255, 0.92) 0 100%, transparent 100%),
+    radial-gradient(circle 3px at 76% 32%, rgba(232, 121, 249, 0.85) 0 100%, transparent 100%),
+    radial-gradient(ellipse 180px 44px at 50% 68%, rgba(192, 132, 252, 0.24) 0, transparent 70%);
+  background-size: 140px 140px, 190px 190px, 100% 100%;
+  animation: fieldDriftUp 11s linear infinite;
+}
+
+.battle-arena[data-field="blizzard_peak"] {
+  --field-accent: #38bdf8;
+  background: linear-gradient(180deg, #0c1f38 0%, #1e3a5f 45%, #cbd5e1 54%, #64748b 100%);
+}
+.battle-arena[data-field="blizzard_peak"] .arena-field-fx {
+  background-image:
+    radial-gradient(circle 3.5px at 22% 20%, rgba(255, 255, 255, 0.95) 0 100%, transparent 100%),
+    radial-gradient(circle 2.5px at 68% 48%, rgba(186, 230, 253, 0.9) 0 100%, transparent 100%),
+    repeating-linear-gradient(-18deg, transparent 0 32px, rgba(255, 255, 255, 0.16) 32px 34px);
+  background-size: 100px 100px, 145px 145px, 200% 100%;
+  animation: fieldDriftDown 4.2s linear infinite;
+}
+
+.battle-arena[data-field="sky_pillar"] {
+  --field-accent: #60a5fa;
+  background: linear-gradient(180deg, #03152e 0%, #075985 46%, #38bdf8 53%, #1e3a8a 100%);
+}
+.battle-arena[data-field="sky_pillar"] .arena-field-fx {
+  background-image:
+    radial-gradient(ellipse 160px 30px at 25% 32%, rgba(224, 242, 254, 0.34) 0, transparent 70%),
+    radial-gradient(ellipse 180px 34px at 78% 68%, rgba(186, 230, 253, 0.28) 0, transparent 70%);
+  background-size: 200% 100%;
+  animation: fieldDriftRight 7.5s linear infinite;
+}
+
+.battle-arena[data-field="dragon_sanctum"] {
+  --field-accent: #6366f1;
+  background: linear-gradient(180deg, #0c0a24 0%, #1e1b4b 45%, #431407 54%, #1e1b4b 100%);
+}
+.battle-arena[data-field="dragon_sanctum"] .arena-field-fx {
+  background-image:
+    radial-gradient(circle 3.5px at 26% 74%, rgba(129, 140, 248, 0.88) 0 100%, transparent 100%),
+    radial-gradient(circle 3px at 74% 58%, rgba(251, 146, 60, 0.82) 0 100%, transparent 100%);
+  background-size: 145px 145px, 185px 185px;
+  animation: fieldDriftUp 7.5s linear infinite;
+}
+
+.battle-arena[data-field="magnetic_foundry"] {
+  --field-accent: #94a3b8;
+  background: linear-gradient(180deg, #0f172a 0%, #334155 46%, #7c2d12 53%, #1e293b 100%);
+}
+.battle-arena[data-field="magnetic_foundry"] .arena-field-fx {
+  background-image:
+    linear-gradient(90deg, rgba(148, 163, 184, 0.18) 1px, transparent 1px),
+    radial-gradient(circle 2.5px at 42% 78%, rgba(251, 146, 60, 0.85) 0 100%, transparent 100%);
+  background-size: 44px 44px, 135px 135px;
+  animation: fieldDriftUp 6.5s linear infinite;
+}
+
+.battle-arena[data-field="sakura_dojo"] {
+  --field-accent: #fb7185;
+  background: linear-gradient(180deg, #2a121f 0%, #5c243a 46%, #78350f 53%, #451a03 100%);
+}
+.battle-arena[data-field="sakura_dojo"] .arena-field-fx {
+  background-image:
+    radial-gradient(ellipse 5px 3px at 24% 22%, rgba(253, 164, 175, 0.92) 0 100%, transparent 100%),
+    radial-gradient(ellipse 4px 2.5px at 72% 46%, rgba(251, 113, 133, 0.85) 0 100%, transparent 100%);
+  background-size: 135px 135px, 175px 175px;
+  animation: fieldDriftDown 7.5s linear infinite;
+}
+
+.battle-arena[data-field="abyssal_trench"] {
+  --field-accent: #1d4ed8;
+  background: linear-gradient(180deg, #020617 0%, #081d42 46%, #0c4a6e 54%, #020617 100%);
+}
+.battle-arena[data-field="abyssal_trench"] .arena-field-fx {
+  background-image:
+    radial-gradient(circle 4px at 30% 82%, rgba(56, 189, 248, 0.78) 0 100%, transparent 100%),
+    radial-gradient(circle 5px at 76% 64%, rgba(45, 212, 191, 0.65) 0, transparent 75%);
+  background-size: 145px 145px, 210px 210px;
+  animation: fieldDriftUp 9s linear infinite;
+}
+
+.battle-arena[data-field="distortion_rift"] {
+  --field-accent: #c084fc;
+  background: linear-gradient(145deg, #070312 0%, #2e1065 38%, #4c0519 64%, #090418 100%);
+}
+.battle-arena[data-field="distortion_rift"] .arena-field-fx {
+  background-image:
+    repeating-radial-gradient(circle at 50% 50%, transparent 0 28px, rgba(192, 132, 252, 0.16) 28px 30px),
+    radial-gradient(circle 3.5px at 26% 36%, rgba(244, 114, 182, 0.85) 0 100%, transparent 100%);
+  background-size: 100% 100%, 155px 155px;
+  animation: fieldPulseGlow 3.2s ease-in-out infinite;
+}
+
+.battle-arena[data-field="grand_stadium"] {
+  --field-accent: #f59e0b;
+  background: linear-gradient(180deg, #0f172a 0%, #1e3a8a 45%, #15803d 52%, #166534 100%);
+}
+.battle-arena[data-field="grand_stadium"] .arena-field-fx {
+  background-image:
+    conic-gradient(from 165deg at 18% 0%, transparent 0deg, rgba(254, 240, 138, 0.24) 14deg, transparent 28deg),
+    conic-gradient(from 165deg at 82% 0%, transparent 0deg, rgba(254, 240, 138, 0.24) 14deg, transparent 28deg),
+    repeating-linear-gradient(90deg, transparent 0 60px, rgba(255, 255, 255, 0.08) 60px 62px);
+  animation: fieldPulseGlow 3s ease-in-out infinite;
+}
+
+/* ==================== LIVE WEATHER & 4-TERRAIN STAGE LAYERS ==================== */
+.arena-weather-fx,
+.arena-terrain-fx {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.arena-terrain-fx { z-index: 1; }
+.arena-weather-fx { z-index: 2; }
+
+.battle-arena[data-weather="sunny"] .arena-weather-fx {
+  background:
+    radial-gradient(circle 160px at 86% 8%, rgba(254, 240, 138, 0.45), rgba(251, 146, 60, 0.2) 55%, transparent 75%),
+    linear-gradient(135deg, transparent 35%, rgba(253, 224, 71, 0.12) 50%, transparent 65%);
+  animation: fieldPulseGlow 3.2s ease-in-out infinite;
+}
+
+.battle-arena[data-weather="rain"] .arena-weather-fx {
+  background-image: repeating-linear-gradient(
+    108deg,
+    transparent 0 18px,
+    rgba(125, 211, 252, 0.36) 18px 19.5px,
+    transparent 19.5px 40px
+  );
+  background-size: 140px 140px;
+  animation: fieldDriftDown 0.65s linear infinite;
+}
+
+.battle-arena[data-weather="sand"] .arena-weather-fx {
+  background-image:
+    repeating-linear-gradient(-10deg, transparent 0 16px, rgba(251, 191, 36, 0.26) 16px 18px, transparent 18px 38px),
+    radial-gradient(circle 2px at 30% 45%, rgba(254, 243, 199, 0.65) 0 100%, transparent 100%);
+  background-size: 200% 100%, 90px 90px;
+  animation: fieldDriftRight 1.4s linear infinite;
+}
+
+.battle-arena[data-weather="snow"] .arena-weather-fx {
+  background-image:
+    radial-gradient(circle 3.5px at 20% 15%, rgba(255, 255, 255, 0.92) 0 100%, transparent 100%),
+    radial-gradient(circle 2.5px at 65% 50%, rgba(224, 242, 254, 0.88) 0 100%, transparent 100%);
+  background-size: 105px 105px, 150px 150px;
+  animation: fieldDriftDown 3.4s linear infinite;
+}
+
+.battle-arena[data-terrain="electric"] .arena-terrain-fx {
+  background:
+    radial-gradient(ellipse 90% 34% at 50% 84%, rgba(250, 204, 21, 0.28), transparent 72%);
+  box-shadow: inset 0 -18px 36px rgba(250, 204, 21, 0.26);
+}
+
+.battle-arena[data-terrain="grassy"] .arena-terrain-fx {
+  background:
+    radial-gradient(ellipse 90% 36% at 50% 84%, rgba(74, 222, 128, 0.3), transparent 74%);
+  box-shadow: inset 0 -18px 36px rgba(34, 197, 94, 0.28);
+}
+
+.battle-arena[data-terrain="misty"] .arena-terrain-fx {
+  background:
+    radial-gradient(ellipse 92% 40% at 50% 82%, rgba(244, 114, 182, 0.3), transparent 75%);
+  box-shadow: inset 0 -22px 40px rgba(236, 72, 153, 0.25);
+}
+
+.battle-arena[data-terrain="psychic"] .arena-terrain-fx {
+  background:
+    radial-gradient(ellipse 90% 36% at 50% 84%, rgba(192, 132, 252, 0.32), transparent 74%);
+  box-shadow: inset 0 -20px 38px rgba(168, 85, 247, 0.3);
+}
+
+/* ==================== GEN 4 MOVE VFX CANVAS, SCREEN SHAKE & ELEMENTAL TINTS ==================== */
+.arena-move-vfx-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 7;
+  pointer-events: none;
+}
+
+@keyframes gen4ArenaShakeLight {
+  0%, 100% { transform: translate(0, 0); }
+  25% { transform: translate(-3px, 1px); }
+  75% { transform: translate(3px, -1px); }
+}
+@keyframes gen4ArenaShakeMedium {
+  0%, 100% { transform: translate(0, 0); }
+  20% { transform: translate(-6px, 2px); }
+  40% { transform: translate(6px, -3px); }
+  60% { transform: translate(-4px, 2px); }
+  80% { transform: translate(4px, -1px); }
+}
+@keyframes gen4ArenaShakeHeavy {
+  0%, 100% { transform: translate(0, 0); }
+  15% { transform: translate(-10px, 4px); }
+  30% { transform: translate(10px, -5px); }
+  45% { transform: translate(-8px, -3px); }
+  60% { transform: translate(8px, 4px); }
+  75% { transform: translate(-5px, 2px); }
+}
+
+.battle-arena[data-vfx-shake="light"] { animation: gen4ArenaShakeLight 0.28s ease-in-out; }
+.battle-arena[data-vfx-shake="medium"] { animation: gen4ArenaShakeMedium 0.38s ease-in-out; }
+.battle-arena[data-vfx-shake="heavy"] { animation: gen4ArenaShakeHeavy 0.48s ease-in-out; }
+
+@keyframes gen4ShockInvert {
+  0%, 100% { filter: none; }
+  20%, 60% { filter: invert(0.92) brightness(1.8) drop-shadow(0 0 16px #facc15); }
+  40%, 80% { filter: brightness(2.2) sepia(1) saturate(4) hue-rotate(8deg); }
+}
+@keyframes gen4BurnTint {
+  0%, 100% { filter: none; }
+  40% { filter: brightness(1.45) sepia(0.9) hue-rotate(-32deg) saturate(4) drop-shadow(0 0 16px #ef4444); }
+}
+@keyframes gen4FreezeTint {
+  0%, 100% { filter: none; }
+  45% { filter: brightness(1.6) hue-rotate(155deg) saturate(2.5) drop-shadow(0 0 16px #67e8f9); }
+}
+@keyframes gen4PoisonTint {
+  0%, 100% { filter: none; }
+  45% { filter: brightness(1.15) sepia(0.8) hue-rotate(245deg) saturate(3.5) drop-shadow(0 0 14px #a855f7); }
+}
+@keyframes gen4ShadowTint {
+  0%, 100% { filter: none; }
+  45% { filter: brightness(0.55) contrast(1.6) drop-shadow(0 0 18px #7c3aed); }
+}
+
+.battle-arena[data-vfx-tint="opponent_shock"] .arena-row:first-of-type .battle-sprite,
+.battle-arena[data-vfx-tint="opponent_shock"] .doubles-slot-card.is-opponent .battle-sprite,
+.battle-arena[data-vfx-tint="player_shock"] .arena-row.bottom .battle-sprite,
+.battle-arena[data-vfx-tint="player_shock"] .doubles-slot-card.is-player .battle-sprite {
+  animation: gen4ShockInvert 0.44s steps(2, end);
+}
+.battle-arena[data-vfx-tint="opponent_burn"] .arena-row:first-of-type .battle-sprite,
+.battle-arena[data-vfx-tint="opponent_burn"] .doubles-slot-card.is-opponent .battle-sprite,
+.battle-arena[data-vfx-tint="player_burn"] .arena-row.bottom .battle-sprite,
+.battle-arena[data-vfx-tint="player_burn"] .doubles-slot-card.is-player .battle-sprite {
+  animation: gen4BurnTint 0.45s ease-out;
+}
+.battle-arena[data-vfx-tint="opponent_freeze"] .arena-row:first-of-type .battle-sprite,
+.battle-arena[data-vfx-tint="opponent_freeze"] .doubles-slot-card.is-opponent .battle-sprite,
+.battle-arena[data-vfx-tint="player_freeze"] .arena-row.bottom .battle-sprite,
+.battle-arena[data-vfx-tint="player_freeze"] .doubles-slot-card.is-player .battle-sprite {
+  animation: gen4FreezeTint 0.48s ease-out;
+}
+.battle-arena[data-vfx-tint="opponent_poison"] .arena-row:first-of-type .battle-sprite,
+.battle-arena[data-vfx-tint="opponent_poison"] .doubles-slot-card.is-opponent .battle-sprite,
+.battle-arena[data-vfx-tint="player_poison"] .arena-row.bottom .battle-sprite,
+.battle-arena[data-vfx-tint="player_poison"] .doubles-slot-card.is-player .battle-sprite {
+  animation: gen4PoisonTint 0.48s ease-out;
+}
+.battle-arena[data-vfx-tint="opponent_shadow"] .arena-row:first-of-type .battle-sprite,
+.battle-arena[data-vfx-tint="opponent_shadow"] .doubles-slot-card.is-opponent .battle-sprite,
+.battle-arena[data-vfx-tint="player_shadow"] .arena-row.bottom .battle-sprite,
+.battle-arena[data-vfx-tint="player_shadow"] .doubles-slot-card.is-player .battle-sprite {
+  animation: gen4ShadowTint 0.48s ease-out;
 }
 
 .battle-arena[data-field]:not([data-field="standard"]) .sprite-stage-slot::before {
@@ -7522,13 +7842,48 @@ body {
   box-shadow: inset 0 26px 44px -28px rgba(251, 146, 60, 0.2);
 }
 
-/* Immersive Book-Reading Mode (Hide Right HUD, Center Comfortable Reading Column) */
+/* Immersive Book-Reading Mode (Hide Right HUD unless drawer opened, Center Comfortable Reading Column) */
 .story-layout.is-immersive {
   grid-template-columns: minmax(0, 1fr) !important;
 }
 
-.story-layout.is-immersive > .hud-sidebar {
+.story-layout.is-immersive > .hud-sidebar:not(.mobile-open) {
   display: none !important;
+}
+
+.story-layout.is-immersive .mobile-hud-toggle-btn {
+  display: inline-flex;
+}
+
+.story-layout.is-immersive > .mobile-hud-backdrop {
+  display: block;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.52);
+  z-index: 75;
+}
+
+.story-layout.is-immersive > .hud-sidebar.mobile-open {
+  display: flex !important;
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(90vw, 370px);
+  z-index: 80;
+  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.45);
+  padding-top: calc(10px + env(safe-area-inset-top, 0px));
+  padding-bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+}
+
+.story-layout.is-immersive > .hud-sidebar.mobile-open .mobile-hud-drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-color);
+  margin-bottom: 4px;
+  flex-shrink: 0;
 }
 
 .story-layout.is-immersive .story-feed {

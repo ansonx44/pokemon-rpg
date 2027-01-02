@@ -381,8 +381,12 @@ export const useAppStore = create<AppStore>((set, get) => ({
 
   startQuickBattle: async payload => {
     const saveId = get().currentSave?.id;
-    const snap = await api.startBattle({ saveId, ...payload });
-    set({ battle: snap, tab: 'battle' });
+    try {
+      const snap = await api.startBattle({ saveId, ...payload });
+      set({ battle: snap, tab: 'battle' });
+    } catch (err: any) {
+      get().showToast(`无法进入战斗：${err?.message || String(err)}`);
+    }
   },
 
   runIllustrationForMessage: async (saveId, messageId, opts) => {

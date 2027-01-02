@@ -623,6 +623,36 @@ export const DYNAMIC_FIELDS: Record<string, DynamicFieldSpec> = {
   },
 };
 
+const FIELD_ALIAS_MAP: Record<string, DynamicFieldId> = {
+  ultra_wormhole: 'distortion_rift',
+  distortion_world: 'distortion_rift',
+  dojo_ring: 'sakura_dojo',
+  bamboo_grove: 'sakura_dojo',
+  sakura_shrine: 'sakura_dojo',
+  contest_stage: 'grand_stadium',
+  stadium: 'grand_stadium',
+  library_hall: 'psychic_observatory',
+  starlight_observatory: 'psychic_observatory',
+  snow_peak: 'blizzard_peak',
+  cyber_lab: 'magnetic_foundry',
+  tera_crystal: 'ancient_ruins',
+  deep_sea: 'abyssal_trench',
+};
+
+/** Normalize any canonical, alias, or Chinese field identifier into a valid DynamicFieldSpec */
+export function resolveDynamicFieldSpec(rawFieldId?: string): DynamicFieldSpec {
+  const clean = String(rawFieldId || '').trim();
+  if (!clean) return DYNAMIC_FIELDS.standard;
+  const lower = clean.toLowerCase();
+  if (DYNAMIC_FIELDS[lower]) return DYNAMIC_FIELDS[lower];
+  const aliasId = FIELD_ALIAS_MAP[lower];
+  if (aliasId && DYNAMIC_FIELDS[aliasId]) return DYNAMIC_FIELDS[aliasId];
+  for (const spec of Object.values(DYNAMIC_FIELDS)) {
+    if (spec.nameCn === clean || clean.includes(spec.nameCn)) return spec;
+  }
+  return DYNAMIC_FIELDS.standard;
+}
+
 export const BUILTIN_AURAS: AuraSpec[] = [
   // === 14 Rookie Starter C-Rank Auras (Strictly C-Rank: 1 single hook ≈ ×1.2, NO ② stat multipliers!) ===
   {

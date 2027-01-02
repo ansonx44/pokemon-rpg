@@ -573,6 +573,7 @@ export const StoryView: React.FC = () => {
     format: 'singles' | 'doubles';
     opponentName: string;
     opponentTitle: string;
+    allyName: string;
     speciesText: string;
     level: number;
     fieldId: DynamicFieldId;
@@ -583,6 +584,7 @@ export const StoryView: React.FC = () => {
     format: 'singles',
     opponentName: '',
     opponentTitle: '',
+    allyName: '',
     speciesText: '',
     level: 10,
     fieldId: 'standard',
@@ -595,11 +597,13 @@ export const StoryView: React.FC = () => {
       partyLevels.length > 0
         ? Math.max(3, Math.round(partyLevels.reduce((a, b) => a + b, 0) / partyLevels.length))
         : 10;
+    const prefillAlly = prefill?.allyName?.trim() || '';
     setManualBattleDraft({
       kind: prefill?.kind || 'wild',
-      format: prefill?.format === 'doubles' ? 'doubles' : 'singles',
+      format: prefill?.format === 'doubles' || Boolean(prefillAlly) ? 'doubles' : 'singles',
       opponentName: prefill?.opponentName || '',
       opponentTitle: prefill?.opponentTitle || '',
+      allyName: prefillAlly,
       speciesText: Array.isArray(prefill?.speciesIds) ? prefill!.speciesIds!.join(', ') : '',
       level: Array.isArray(prefill?.levels) && prefill!.levels![0] ? prefill!.levels![0] : avgLv,
       fieldId: prefill?.fieldId || currentSave?.state.environment?.fieldId || 'standard',
@@ -656,6 +660,32 @@ export const StoryView: React.FC = () => {
   }, []);
 
   const isInActiveBattle = Boolean(battle && !battle.ended);
+  const [battleStarting, setBattleStarting] = useState(false);
+
+  const launchBattle = useCallback(
+    async (payload: Parameters<typeof startQuickBattle>[0]) => {
+      if (battleStarting) return;
+      setMobileHudOpen(false);
+      setReadingMenuOpen(false);
+      setManualBattleOpen(false);
+      setMapModalOpen(false);
+      setPhoneModalOpen(false);
+      setBattleStarting(true);
+      try {
+        await startQuickBattle(payload);
+      } finally {
+        setBattleStarting(false);
+      }
+    },
+    [battleStarting, startQuickBattle],
+  );
+
+  useEffect(() => {
+    if (isInActiveBattle) {
+      setMobileHudOpen(false);
+      setReadingMenuOpen(false);
+    }
+  }, [isInActiveBattle]);
 
   const extractTmMoveLabel = (bagKey: string): string => {
     const m = bagKey.trim().match(/^(?:技能机|招式学习器|招式记录|TM\d*|TR\d*)\s*[·・:：\-_\s]+(.+)$/i);
@@ -1742,6 +1772,22 @@ export const StoryView: React.FC = () => {
                 {m.battleTrigger.opponentTitle ? `${m.battleTrigger.opponentTitle} ` : ''}
                 {m.battleTrigger.opponentName}
               </div>
+              {m.battleTrigger.allyName && (
+                <div style={{ marginTop: 4, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span
+                    className="tag-badge"
+                    style={{
+                      background: 'rgba(16, 185, 129, 0.16)',
+                      borderColor: 'var(--success)',
+                      color: 'var(--success)',
+                      fontWeight: 800,
+                      fontSize: 11.5,
+                    }}
+                  >
+                    🤝 搭档组队 2v2 双打：与【{m.battleTrigger.allyName}】并肩作战
+                  </span>
+                </div>
+              )}
               <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 3 }}>
                 {isBattleResolved
                   ? '战斗已结束，已屏蔽重复开战入口以防误触。'
@@ -1765,14 +1811,23 @@ export const StoryView: React.FC = () => {
               </button>
               <button
                 className="btn btn-danger"
-                disabled={streaming}
+                disabled={streaming || battleStarting}
                 onClick={() => {
                   sfx.play('battle_start');
-                  startQuickBattle({
+                  void launchBattle({
                     kind: m.battleTrigger!.kind,
                     format: m.battleTrigger!.format,
                     opponentName: m.battleTrigger!.opponentName,
                     opponentTitle: m.battleTrigger!.opponentTitle,
+                    ...(m.battleTrigger!.allyName ? { allyName: m.battleTrigger!.allyName } : {}),
+                    ...(m.battleTrigger!.allyTitle ? { allyTitle: m.battleTrigger!.allyTitle } : {}),
+                    ...(m.battleTrigger!.allySpeciesIds ? { allySpeciesIds: m.battleTrigger!.allySpeciesIds } : {}),
+                    ...(typeof m.battleTrigger!.isMultiOpponent === 'boolean'
+                      ? { isMultiOpponent: m.battleTrigger!.isMultiOpponent }
+                      : {}),
+                    ...(typeof m.battleTrigger!.fullPower === 'boolean'
+                      ? { fullPower: m.battleTrigger!.fullPower }
+                      : {}),
                     fieldId: m.battleTrigger!.fieldId,
                     ...(typeof m.battleTrigger!.targetInWater === 'boolean'
                       ? { targetInWater: m.battleTrigger!.targetInWater }
@@ -1786,7 +1841,7 @@ export const StoryView: React.FC = () => {
                   });
                 }}
               >
-                <Swords size={15} /> 进入战斗！
+                <Swords size={15} /> {battleStarting ? '正在进入战斗…' : '进入战斗！'}
               </button>
             </div>
             )}
@@ -1859,6 +1914,32 @@ export const StoryView: React.FC = () => {
               {formattedDateTime && <span className="story-immersive-time">· {formattedDateTime}</span>}
             </button>
             <div className="story-immersive-actions">
+              {isInActiveBattle ? (
+                <button
+                  type="button"
+                  className="btn btn-danger"
+                  style={{ padding: '3px 8px', fontSize: 11.5, fontWeight: 800 }}
+                  title="当前有进行中的回合制战斗，点击立即返回战场"
+                  onClick={() => {
+                    sfx.play('click');
+                    setMobileHudOpen(false);
+                    setReadingMenuOpen(false);
+                    setTab('battle');
+                  }}
+                >
+                  <Swords size={11} /> 返回战斗
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn"
+                  style={{ padding: '3px 8px', fontSize: 11.5 }}
+                  title="随时手动发起一场回合制宝可梦对战"
+                  onClick={() => openManualBattleModal()}
+                >
+                  <Swords size={11} color="var(--danger)" /> 开战
+                </button>
+              )}
               <button
                 type="button"
                 className="btn"
@@ -2930,7 +3011,7 @@ export const StoryView: React.FC = () => {
                         onClick={() => {
                           const ch = duty.pendingChallenger!;
                           sfx.play('battle_start');
-                          void startQuickBattle({
+                          void launchBattle({
                             kind: duty.role === 'champion' ? 'champion' : duty.role === 'elite_four' ? 'elite' : 'gym',
                             opponentName: ch.name,
                             opponentTitle: ch.title,
@@ -3870,7 +3951,7 @@ export const StoryView: React.FC = () => {
                               title="发起劲敌切磋（按当前徽章进度动态生成劲敌成长队伍）"
                               onClick={() => {
                                 sfx.play('battle_start');
-                                void startQuickBattle({
+                                void launchBattle({
                                   kind: 'rival',
                                   opponentName: npc,
                                   opponentTitle: rival.title || '宿命劲敌',
@@ -4023,7 +4104,7 @@ export const StoryView: React.FC = () => {
                               onClick={() => {
                                 setMobileHudOpen(false);
                                 sfx.play('battle_start');
-                                void startQuickBattle({
+                                void launchBattle({
                                   presetBattle: 'wild',
                                   kind: 'wild',
                                   shiny: mon.shiny,
@@ -5657,6 +5738,82 @@ export const StoryView: React.FC = () => {
               />
             </label>
 
+            <div
+              style={{
+                padding: '9px 10px',
+                borderRadius: 8,
+                border: '1px solid var(--border-color)',
+                background: manualBattleDraft.allyName.trim()
+                  ? 'rgba(16, 185, 129, 0.10)'
+                  : 'rgba(128, 128, 128, 0.06)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 6,
+              }}
+            >
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                <span style={{ fontWeight: 700, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span>🤝 同行训练家组队双打（可选 · 我方3只+搭档3只）</span>
+                  {manualBattleDraft.allyName.trim() && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '1px 7px', fontSize: 11 }}
+                      onClick={() => setManualBattleDraft(d => ({ ...d, allyName: '', format: 'singles' }))}
+                    >
+                      ✕ 改为独自迎战
+                    </button>
+                  )}
+                </span>
+                <input
+                  className="input"
+                  placeholder="留空=独自迎战；输入同行搭档训练家名（自动读取DLC/世界书/原作角色阵容）"
+                  value={manualBattleDraft.allyName}
+                  onChange={e => {
+                    const val = e.target.value;
+                    setManualBattleDraft(d => ({
+                      ...d,
+                      allyName: val,
+                      format: val.trim() ? 'doubles' : d.format,
+                    }));
+                  }}
+                />
+              </label>
+              {Object.keys(state.relationships || {}).length > 0 && (
+                <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <span style={{ fontSize: 11, color: 'var(--text-secondary)' }}>快捷点选结识伙伴：</span>
+                  {Object.keys(state.relationships || {})
+                    .filter(nm => nm && nm.trim() !== manualBattleDraft.opponentName.trim())
+                    .slice(0, 10)
+                    .map(nm => {
+                      const active = manualBattleDraft.allyName.trim() === nm;
+                      return (
+                        <button
+                          key={nm}
+                          type="button"
+                          className={`btn ${active ? 'btn-primary' : ''}`}
+                          style={{ padding: '2px 8px', fontSize: 11 }}
+                          onClick={() =>
+                            setManualBattleDraft(d => ({
+                              ...d,
+                              allyName: active ? '' : nm,
+                              format: active ? 'singles' : 'doubles',
+                            }))
+                          }
+                        >
+                          🤝 {nm}
+                        </button>
+                      );
+                    })}
+                </div>
+              )}
+              {manualBattleDraft.allyName.trim() && (
+                <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+                  ⚖️ 公平组队判定：需敌方 ≥2 只宝可梦（面对单只野生宝可梦或正式 1v1 道馆资格战将自动按公平准则转为单打，禁止二打一）。
+                </div>
+              )}
+            </div>
+
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
                 <span style={{ fontWeight: 700 }}>参考等级（1–100）</span>
@@ -5772,11 +5929,14 @@ export const StoryView: React.FC = () => {
                   const lv = Math.max(1, Math.min(100, Math.round(manualBattleDraft.level || 10)));
                   sfx.play('battle_start');
                   setManualBattleOpen(false);
-                  void startQuickBattle({
+                  void launchBattle({
                     kind: manualBattleDraft.kind,
-                    format: manualBattleDraft.format,
+                    format: manualBattleDraft.allyName.trim() ? 'doubles' : manualBattleDraft.format,
                     opponentName: manualBattleDraft.opponentName.trim() || undefined,
                     opponentTitle: manualBattleDraft.opponentTitle.trim() || undefined,
+                    ...(manualBattleDraft.allyName.trim()
+                      ? { allyName: manualBattleDraft.allyName.trim() }
+                      : {}),
                     speciesIds: parsedSpecies.length > 0 ? parsedSpecies : undefined,
                     levels: parsedSpecies.length > 0 ? parsedSpecies.map(() => lv) : undefined,
                     fieldId: manualBattleDraft.fieldId,
