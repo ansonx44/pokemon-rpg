@@ -271,14 +271,16 @@ export async function generateNextStoryChapterSummary(
     },
   ];
 
+  const useStream = Boolean(aiCfg.stream);
   const result = await generateWithAi(
     {
       ...aiCfg,
-      stream: false,
+      stream: useStream,
       temperature: 0.35,
-      maxTokens: Math.max(1536, Math.min(4096, aiCfg.maxTokens || 2048)),
+      maxTokens: Math.max(2048, Math.min(65536, aiCfg.maxTokens || 8192)),
     },
     messages,
+    useStream ? { onText: () => {} } : undefined,
   );
 
   const parsed = parseSummaryResponse(result.text, fromTurn, toTurn);

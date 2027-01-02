@@ -1,6 +1,7 @@
 import type {
   AuraSpec,
   BattleAiDifficulty,
+  BattleDifficultyMode,
   BattlePlayerAction,
   BattleSnapshot,
   DynamicFieldSpec,
@@ -10,7 +11,7 @@ import type {
   PokedexSpecies,
   PokemonInstance,
 } from '@shared/types';
-import type { BattleAiDifficultySpec } from '@shared/constants';
+import type { BattleAiDifficultySpec, BattleDifficultyModeSpec } from '@shared/constants';
 
 export interface ArenaOfficialTrainerMeta {
   id: string;
@@ -35,6 +36,7 @@ export interface ArenaOfficialTrainerMeta {
 
 export interface ArenaMetaResponse {
   difficulties: BattleAiDifficultySpec[];
+  difficultyModes?: BattleDifficultyModeSpec[];
   auras: AuraSpec[];
   fields: DynamicFieldSpec[];
   natures: { id: string; label: string }[];
@@ -159,6 +161,11 @@ export const arenaApi = {
     req<BattleSnapshot>(`/api/arena/battle/${encodeURIComponent(battleId)}/difficulty`, {
       method: 'PUT',
       body: JSON.stringify({ difficulty }),
+    }),
+  setBattleDifficultyMode: (battleId: string, difficultyMode: BattleDifficultyMode) =>
+    req<BattleSnapshot>(`/api/arena/battle/${encodeURIComponent(battleId)}/difficulty`, {
+      method: 'PUT',
+      body: JSON.stringify({ difficultyMode }),
     }),
   closeBattle: (battleId: string) =>
     req<{ ok: boolean }>(`/api/arena/battle/${encodeURIComponent(battleId)}/close`, { method: 'POST' }),

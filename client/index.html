@@ -2,7 +2,16 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" id="app-viewport-meta" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <script>
+      // Only enable viewport-fit=cover on iOS Safari/PWA for notch/home-indicator safe areas.
+      // On Android WebView 140+ (Capacitor 9 / Android 15-16 Edge-to-Edge), omitting viewport-fit=cover forces
+      // Capacitor's native SystemBars plugin to apply hard DecorView padding above 3-button navigation bars!
+      if (/iPad|iPhone|iPod/.test(navigator.userAgent) && !/Android/i.test(navigator.userAgent)) {
+        var vp = document.getElementById('app-viewport-meta');
+        if (vp) vp.setAttribute('content', vp.getAttribute('content') + ', viewport-fit=cover');
+      }
+    </script>
     <meta name="theme-color" content="#0f172a" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />

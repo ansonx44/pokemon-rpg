@@ -60,6 +60,41 @@ export interface OfficialTrainerMonSpec {
   nature?: string;
 }
 
+export interface OfficialTrainerStageSpec {
+  /** Stage title shown in battle HUD (e.g. "神秘绿发青年 · 唐草镇初遇") */
+  title: string;
+  /** Matched when encounter reference level <= maxRefLevel */
+  maxRefLevel: number;
+  /** Fixed canonical ace level for this encounter stage */
+  aceLevel: number;
+  /** Fixed canonical team used by this character at this story stage */
+  team: OfficialTrainerMonSpec[];
+  /** Stage aura rank override (default 'C' for <=20, 'B' otherwise) */
+  auraRank?: 'C' | 'B' | 'A';
+  /** Whether gimmick mechanics are unlocked at this stage (default false) */
+  allowMechanic?: boolean;
+}
+
+export type TrainerRoleClass =
+  | 'gym_leader'
+  | 'e4'
+  | 'champion'
+  | 'rival'
+  | 'staged_foe'
+  | 'villain_admin'
+  | 'villain_boss'
+  | 'elite_npc';
+
+export interface OfficialTrainerLegendaryVariant {
+  /** Regex pattern matched against speciesIds / opponentTitle / opponentTactic / reason to activate legendary-armed state */
+  keywordRegex: string;
+  title: string;
+  aceLevel: number;
+  auraId?: string;
+  auraTitle?: string;
+  aceMon: OfficialTrainerMonSpec;
+}
+
 export interface OfficialTrainerProfile {
   id: string;
   name: string;
@@ -68,6 +103,12 @@ export interface OfficialTrainerProfile {
   region: string;
   cityCn: string;
   kind: BattleKind;
+  /** Canonical world-power archetype controlling level matching vs fixed roster vs stage progression */
+  roleClass?: TrainerRoleClass;
+  /** Canonical fixed ace level when fighting at true main-roster power */
+  fixedAceLevel?: number;
+  /** Optional era-specific upper level cap for rival-like characters still in training (e.g. BW1 Iris capped at Lv.48) */
+  maxRivalLevelCap?: number;
   specialtyType: string;
   badgeId?: string;
   style: TrainerBattleStyleId;
@@ -78,6 +119,12 @@ export interface OfficialTrainerProfile {
   auraDesc?: string;
   mechanic: 'mega' | 'zmove' | 'dynamax' | 'tera' | 'none';
   teraType?: string;
+  /** Optional iconic signature moves famous for this specific Gym Leader / E4 / Champion (not every trainer has one) */
+  signatureMoves?: string[];
+  /** Canonical stage progression ONLY for rival-like staged antagonists such as N */
+  earlyStages?: OfficialTrainerStageSpec[];
+  /** Optional legendary-armed power jump (e.g. Maxie+Groudon, Archie+Kyogre, Giovanni+Mewtwo, Cyrus+Dialga/Palkia, N+Reshiram) */
+  legendaryVariant?: OfficialTrainerLegendaryVariant;
   team: OfficialTrainerMonSpec[];
 }
 
@@ -133,8 +180,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     fieldId: 'ancient_ruins',
     auraId: 'aura_brock',
     mechanic: 'mega',
+    signatureMoves: ['rocktomb', 'stealthrock'],
     team: [
-      m('golem', ['stealthrock', 'earthquake', 'stoneedge', 'explosion'], { early: 'geodude', earlyMoves: ['rockthrow', 'defensecurl', 'magnitude', 'tackle'], item: 'custapberry', nature: 'Adamant' }),
+      m('golem', ['stealthrock', 'earthquake', 'stoneedge', 'rocktomb'], { early: 'geodude', earlyMoves: ['rocktomb', 'rockthrow', 'defensecurl', 'magnitude'], item: 'custapberry', nature: 'Adamant' }),
       m('omastar', ['shellsmash', 'surf', 'icebeam', 'ancientpower'], { early: 'omanyte', earlyMoves: ['watergun', 'rollout', 'ancientpower', 'protect'], item: 'whiteherb', nature: 'Modest' }),
       m('kabutops', ['liquidation', 'stoneedge', 'aquajet', 'swordsdance'], { early: 'kabuto', earlyMoves: ['aquajet', 'rocktomb', 'mudshot', 'harden'], item: 'lifeorb', nature: 'Jolly' }),
       m('crobat', ['bravebird', 'crosspoison', 'uturn', 'roost'], { early: 'zubat', earlyMoves: ['wingattack', 'poisonfang', 'supersonic', 'bite'], item: 'blacksludge', nature: 'Jolly' }),
@@ -157,12 +205,13 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     fieldId: 'flooded_cave',
     auraId: 'aura_misty',
     mechanic: 'mega',
+    signatureMoves: ['waterpulse', 'hydropump'],
     team: [
-      m('golduck', ['scald', 'psychic', 'icebeam', 'calmmind'], { early: 'psyduck', earlyMoves: ['waterpulse', 'confusion', 'disable', 'zenheadbutt'], item: 'mysticwater', nature: 'Timid' }),
+      m('golduck', ['waterpulse', 'psychic', 'icebeam', 'calmmind'], { early: 'psyduck', earlyMoves: ['waterpulse', 'confusion', 'disable', 'zenheadbutt'], item: 'mysticwater', nature: 'Timid' }),
       m('politoed', ['scald', 'icebeam', 'encore', 'protect'], { early: 'poliwag', earlyMoves: ['bubblebeam', 'hypnosis', 'mudshot', 'raindance'], ability: 'drizzle', item: 'damprock', nature: 'Bold' }),
       m('corsola', ['scald', 'powergem', 'recover', 'stealthrock'], { early: 'corsola', earlyMoves: ['bubblebeam', 'ancientpower', 'recover', 'refresh'], item: 'rockyhelmet', nature: 'Bold' }),
       m('lapras', ['surf', 'freezedry', 'thunderbolt', 'iceshard'], { early: 'seel', earlyMoves: ['icywind', 'waterpulse', 'encore', 'headbutt'], item: 'leftovers', nature: 'Modest' }),
-      m('starmie', ['hydropump', 'psychic', 'icebeam', 'thunderbolt'], { early: 'staryu', earlyMoves: ['waterpulse', 'swift', 'recover', 'psybeam'], item: 'lifeorb', nature: 'Timid' }),
+      m('starmie', ['hydropump', 'waterpulse', 'psychic', 'icebeam'], { early: 'staryu', earlyMoves: ['waterpulse', 'swift', 'recover', 'psybeam'], item: 'lifeorb', nature: 'Timid' }),
       m('gyarados', ['waterfall', 'dragondance', 'crunch', 'icefang'], { early: 'starmie', earlyMoves: ['waterpulse', 'psybeam', 'recover', 'swift'], ace: true, item: 'mysticwater', mega: 'gyaradosite', nature: 'Jolly' }),
     ],
   },
@@ -182,6 +231,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '雷霆闪电战',
     auraDesc: '电属性先制与高速攻势充满压迫感，善于借电流麻痹打乱敌阵节奏。',
     mechanic: 'zmove',
+    signatureMoves: ['thunderbolt', 'voltswitch'],
     team: [
       m('electrode', ['voltswitch', 'thunderbolt', 'taunt', 'explosion'], { early: 'voltorb', earlyMoves: ['spark', 'sonicboom', 'lightscreen', 'rollout'], item: 'focussash', nature: 'Timid' }),
       m('magneton', ['thunderbolt', 'flashcannon', 'voltswitch', 'triattack'], { early: 'magnemite', earlyMoves: ['shockwave', 'mirrorshot', 'thunderwave', 'supersonic'], item: 'eviolite', nature: 'Modest' }),
@@ -253,6 +303,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '念力支配领域',
     auraDesc: '超能力波纹笼罩全场，先读与精神系特攻威力惊人。',
     mechanic: 'mega',
+    signatureMoves: ['psychic', 'calmmind'],
     team: [
       m('mrmime', ['psychic', 'dazzlinggleam', 'reflect', 'lightscreen'], { early: 'mrmime', earlyMoves: ['psybeam', 'encore', 'reflect', 'lightscreen'], item: 'lightclay', nature: 'Timid' }),
       m('espeon', ['psychic', 'dazzlinggleam', 'shadowball', 'calmmind'], { early: 'kadabra', earlyMoves: ['psybeam', 'recover', 'reflect', 'disable'], ability: 'magicbounce', item: 'leftovers', nature: 'Timid' }),
@@ -277,21 +328,24 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '红莲灼热问答',
     auraDesc: '火山炽焰滚滚升腾，火系招式在烈日下爆发惊人灼烧力。',
     mechanic: 'mega',
+    signatureMoves: ['fireblast'],
     team: [
-      m('ninetales', ['flamethrower', 'solarbeam', 'willowisp', 'nastyplot'], { early: 'vulpix', earlyMoves: ['incinerate', 'willowisp', 'confuseray', 'quickattack'], ability: 'drought', item: 'heatrock', nature: 'Timid' }),
+      m('ninetales', ['fireblast', 'solarbeam', 'willowisp', 'nastyplot'], { early: 'vulpix', earlyMoves: ['incinerate', 'willowisp', 'confuseray', 'quickattack'], ability: 'drought', item: 'heatrock', nature: 'Timid' }),
       m('rapidash', ['flareblitz', 'highhorsepower', 'wildcharge', 'morningsun'], { early: 'ponyta', earlyMoves: ['flamecharge', 'stomp', 'takedown', 'agility'], item: 'charcoal', nature: 'Jolly' }),
-      m('magmortar', ['fireblast', 'thunderbolt', 'focusblast', 'scorchingsands'], { early: 'magmar', earlyMoves: ['flameburst', 'feintattack', 'confuseray', 'firepunch'], item: 'lifeorb', nature: 'Modest' }),
-      m('arcanine', ['flareblitz', 'extremespeed', 'closecombat', 'wildcharge'], { early: 'growlithe', earlyMoves: ['flamewheel', 'bite', 'helpinghand', 'firefang'], ace: true, ability: 'intimidate', item: 'charcoal', nature: 'Adamant' }),
+      m('magmortar', ['fireblast', 'thunderbolt', 'focusblast', 'scorchingsands'], { early: 'magmar', earlyMoves: ['fireblast', 'flameburst', 'feintattack', 'confuseray'], item: 'lifeorb', nature: 'Modest' }),
+      m('arcanine', ['flareblitz', 'fireblast', 'extremespeed', 'wildcharge'], { early: 'growlithe', earlyMoves: ['fireblast', 'flamewheel', 'bite', 'firefang'], ace: true, ability: 'intimidate', item: 'charcoal', nature: 'Naive' }),
     ],
   },
   {
     id: 'gym_kanto_giovanni',
     name: '坂木',
-    aliases: ['Giovanni', '常青馆主', '常青道馆馆主', '火箭队首领'],
+    aliases: ['Giovanni', '常青馆主', '常青道馆馆主', '常青坂木'],
     title: '常青道馆馆主 · 大地支配者',
     region: '关都',
     cityCn: '常青市',
     kind: 'gym',
+    roleClass: 'gym_leader',
+    fixedAceLevel: 58,
     specialtyType: 'Ground',
     badgeId: 'guandu_8',
     style: 'hyper_offense',
@@ -300,6 +354,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '大地霸权',
     auraDesc: '绝对实力与冷酷压迫感主宰战场，地面系强攻令对手无处立足。',
     mechanic: 'mega',
+    signatureMoves: ['earthquake'],
     team: [
       m('dugtrio', ['earthquake', 'stoneedge', 'suckerpunch', 'stealthrock'], { early: 'diglett', earlyMoves: ['bulldoze', 'suckerpunch', 'sandattack', 'slash'], item: 'focussash', nature: 'Jolly' }),
       m('nidoking', ['earthpower', 'sludgewave', 'icebeam', 'thunderbolt'], { early: 'nidorino', earlyMoves: ['bulldoze', 'poisonjab', 'doublekick', 'focusenergy'], ability: 'sheerforce', item: 'lifeorb', nature: 'Timid' }),
@@ -312,11 +367,13 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
   {
     id: 'champ_kanto_blue',
     name: '青绿',
-    aliases: ['Blue', 'Green', '大木青绿', '常青道馆青绿'],
-    title: '关都传奇训练家 · 常青道馆馆主',
+    aliases: ['Blue', 'Green', '大木青绿', '常青道馆青绿', '小茂'],
+    title: '关都劲敌 · 常青道馆馆主',
     region: '关都',
     cityCn: '常青市',
     kind: 'champion',
+    roleClass: 'rival',
+    fixedAceLevel: 72,
     specialtyType: 'Normal',
     badgeId: 'guandu_8',
     style: 'pivot_balance',
@@ -349,12 +406,13 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     fieldId: 'ice_rink',
     auraId: 'aura_lorelei',
     mechanic: 'mega',
+    signatureMoves: ['blizzard'],
     team: [
-      m('dewgong', ['surf', 'icebeam', 'encore', 'protect'], { item: 'leftovers', nature: 'Calm' }),
+      m('dewgong', ['surf', 'blizzard', 'encore', 'protect'], { item: 'leftovers', nature: 'Calm' }),
       m('cloyster', ['shellsmash', 'iciclespear', 'rockblast', 'iceshard'], { ability: 'skilllink', item: 'whiteherb', nature: 'Jolly' }),
       m('slowbro', ['scald', 'psychic', 'icebeam', 'slackoff'], { item: 'rockyhelmet', nature: 'Bold' }),
       m('jynx', ['blizzard', 'psychic', 'lovelykiss', 'nastyplot'], { item: 'focussash', nature: 'Timid' }),
-      m('lapras', ['freezedry', 'hydropump', 'thunderbolt', 'iceshard'], { ace: true, item: 'assaultvest', nature: 'Modest' }),
+      m('lapras', ['blizzard', 'freezedry', 'hydropump', 'thunderbolt'], { ace: true, item: 'assaultvest', nature: 'Modest' }),
     ],
   },
   {
@@ -372,12 +430,13 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     fieldId: 'standard',
     auraId: 'aura_bruno',
     mechanic: 'mega',
+    signatureMoves: ['dynamicpunch', 'crosschop'],
     team: [
       m('steelix', ['stealthrock', 'earthquake', 'ironhead', 'rockslide'], { item: 'leftovers', nature: 'Impish' }),
       m('hitmonchan', ['drainpunch', 'icepunch', 'thunderpunch', 'machpunch'], { item: 'assaultvest', nature: 'Adamant' }),
-      m('hitmonlee', ['closecombat', 'knockoff', 'stoneedge', 'fakeout'], { item: 'lifeorb', nature: 'Jolly' }),
+      m('hitmonlee', ['crosschop', 'knockoff', 'stoneedge', 'fakeout'], { item: 'lifeorb', nature: 'Jolly' }),
       m('hitmontop', ['closecombat', 'tripleaxel', 'rapidspin', 'suckerpunch'], { ability: 'intimidate', item: 'rockyhelmet', nature: 'Adamant' }),
-      m('machamp', ['dynamicpunch', 'stoneedge', 'bulletpunch', 'bulkup'], { ace: true, ability: 'noguard', item: 'sitrusberry', nature: 'Adamant' }),
+      m('machamp', ['dynamicpunch', 'crosschop', 'stoneedge', 'bulletpunch'], { ace: true, ability: 'noguard', item: 'sitrusberry', nature: 'Adamant' }),
     ],
   },
   {
@@ -396,22 +455,25 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '幽影诅咒',
     auraDesc: '诡谲鬼火与催眠令敌军寸步难行，幽灵系暗袭防不胜防。',
     mechanic: 'mega',
+    signatureMoves: ['hypnosis', 'hex'],
     team: [
       m('arbok', ['gunkshot', 'earthquake', 'glare', 'coil'], { ability: 'intimidate', item: 'blacksludge', nature: 'Adamant' }),
       m('crobat', ['bravebird', 'crosspoison', 'uturn', 'taunt'], { item: 'heavydutyboots', nature: 'Jolly' }),
-      m('mismagius', ['shadowball', 'mysticalfire', 'dazzlinggleam', 'willowisp'], { item: 'leftovers', nature: 'Timid' }),
+      m('mismagius', ['hex', 'shadowball', 'mysticalfire', 'willowisp'], { item: 'leftovers', nature: 'Timid' }),
       m('marowakalola', ['poltergeist', 'flareblitz', 'bonemerang', 'willowisp'], { item: 'thickclub', nature: 'Adamant' }),
-      m('gengar', ['shadowball', 'sludgewave', 'focusblast', 'nastyplot'], { ace: true, item: 'focussash', mega: 'gengarite', nature: 'Timid' }),
+      m('gengar', ['shadowball', 'sludgewave', 'hypnosis', 'hex'], { ace: true, item: 'focussash', mega: 'gengarite', nature: 'Timid' }),
     ],
   },
   {
     id: 'champ_kanto_lance',
     name: '渡',
-    aliases: ['Lance', '御龙渡', '关都冠军渡', '城都冠军渡', '龙系天王渡'],
+    aliases: ['Lance', '御龙渡', '关都冠军渡', '城都冠军渡', '龙系天王渡', '阿渡'],
     title: '石英联盟冠军 · 龙之使者',
     region: '关都',
     cityCn: '石英高原',
     kind: 'champion',
+    roleClass: 'champion',
+    fixedAceLevel: 72,
     specialtyType: 'Dragon',
     badgeId: 'champ_kanto',
     style: 'setup_sweep',
@@ -419,13 +481,14 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     fieldId: 'wind_valley',
     auraId: 'aura_lance',
     mechanic: 'mega',
+    signatureMoves: ['hyperbeam'],
     team: [
-      m('gyarados', ['waterfall', 'dragondance', 'bounce', 'crunch'], { ability: 'intimidate', item: 'leftovers', nature: 'Jolly' }),
-      m('aerodactyl', ['stoneedge', 'dualwingbeat', 'earthquake', 'stealthrock'], { item: 'focussash', nature: 'Jolly' }),
-      m('charizard', ['fireblast', 'airslash', 'dragonpulse', 'roost'], { item: 'heavydutyboots', mega: 'charizarditex', nature: 'Timid' }),
-      m('kingdra', ['hydropump', 'dracometeor', 'icebeam', 'flipturn'], { item: 'choicespecs', nature: 'Modest' }),
-      m('hydreigon', ['darkpulse', 'dracometeor', 'flamethrower', 'uturn'], { item: 'lifeorb', nature: 'Timid' }),
-      m('dragonite', ['dragondance', 'extremespeed', 'outrage', 'earthquake'], { ace: true, ability: 'multiscale', item: 'heavydutyboots', nature: 'Adamant' }),
+      m('gyarados', ['waterfall', 'dragondance', 'hyperbeam', 'crunch'], { ability: 'intimidate', item: 'leftovers', nature: 'Jolly' }),
+      m('aerodactyl', ['stoneedge', 'dualwingbeat', 'hyperbeam', 'stealthrock'], { item: 'focussash', nature: 'Jolly' }),
+      m('charizard', ['fireblast', 'airslash', 'dragonpulse', 'hyperbeam'], { item: 'heavydutyboots', mega: 'charizarditex', nature: 'Timid' }),
+      m('kingdra', ['hydropump', 'dracometeor', 'icebeam', 'hyperbeam'], { item: 'choicespecs', nature: 'Modest' }),
+      m('hydreigon', ['darkpulse', 'dracometeor', 'flamethrower', 'hyperbeam'], { item: 'lifeorb', nature: 'Timid' }),
+      m('dragonite', ['dragondance', 'extremespeed', 'outrage', 'hyperbeam'], { ace: true, ability: 'multiscale', item: 'heavydutyboots', nature: 'Naive' }),
     ],
   },
   {
@@ -444,13 +507,14 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '沉默传说意志',
     auraDesc: '立于白银山巅的绝对战意，全队招式命中与爆发皆如教科书般冷峻致命。',
     mechanic: 'mega',
+    signatureMoves: ['volttackle', 'blastburn', 'frenzyplant', 'hydrocannon'],
     team: [
       m('pikachu', ['volttackle', 'ironhead', 'irontail', 'quickattack'], { item: 'lightball', nature: 'Hasty' }),
       m('espeon', ['psychic', 'dazzlinggleam', 'shadowball', 'morningsun'], { ability: 'magicbounce', item: 'leftovers', nature: 'Timid' }),
       m('snorlax', ['bodyslam', 'earthquake', 'crunch', 'curse'], { ability: 'thickfat', item: 'leftovers', nature: 'Careful' }),
-      m('venusaur', ['gigadrain', 'sludgebomb', 'earthpower', 'sleeppowder'], { item: 'blacksludge', nature: 'Modest' }),
-      m('blastoise', ['hydropump', 'icebeam', 'aurasphere', 'shellsmash'], { item: 'whiteherb', nature: 'Modest' }),
-      m('charizard', ['flareblitz', 'dragonclaw', 'earthquake', 'dragondance'], { ace: true, item: 'charcoal', mega: 'charizarditex', nature: 'Jolly' }),
+      m('venusaur', ['frenzyplant', 'gigadrain', 'sludgebomb', 'sleeppowder'], { item: 'blacksludge', nature: 'Modest' }),
+      m('blastoise', ['hydrocannon', 'hydropump', 'icebeam', 'shellsmash'], { item: 'whiteherb', nature: 'Modest' }),
+      m('charizard', ['flareblitz', 'blastburn', 'dragonclaw', 'dragondance'], { ace: true, item: 'charcoal', mega: 'charizarditex', nature: 'Naive' }),
     ],
   },
 
@@ -519,11 +583,12 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '满金元气风暴',
     auraDesc: '看似俏皮却暗藏令人绝望的续航与滚雪球连续压制力。',
     mechanic: 'none',
+    signatureMoves: ['rollout', 'attract', 'milkdrink'],
     team: [
       m('clefable', ['moonblast', 'flamethrower', 'calmmind', 'softboiled'], { early: 'clefairy', earlyMoves: ['metronome', 'doubleslap', 'encore', 'mimic'], item: 'leftovers', nature: 'Bold' }),
       m('wigglytuff', ['hypervoice', 'dazzlinggleam', 'icebeam', 'stealthrock'], { early: 'jigglypuff', earlyMoves: ['sing', 'disarmingvoice', 'rollout', 'pound'], item: 'sitrusberry', nature: 'Modest' }),
       m('blissey', ['seismictoss', 'softboiled', 'toxic', 'flamethrower'], { early: 'aipom', earlyMoves: ['fakeout', 'swift', 'sandattack', 'astonish'], item: 'leftovers', nature: 'Bold' }),
-      m('miltank', ['bodyslam', 'rollout', 'milkdrink', 'earthquake'], { early: 'miltank', earlyMoves: ['stomp', 'rollout', 'milkdrink', 'attract'], ace: true, ability: 'scrappy', item: 'leftovers', nature: 'Impish' }),
+      m('miltank', ['bodyslam', 'rollout', 'milkdrink', 'attract'], { early: 'miltank', earlyMoves: ['stomp', 'rollout', 'milkdrink', 'attract'], ace: true, ability: 'scrappy', item: 'leftovers', nature: 'Impish' }),
     ],
   },
   {
@@ -542,6 +607,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '烧焦塔灵视',
     auraDesc: '洞见幽冥的灵力洞察，幽灵系暗袭与异常状态防不胜防。',
     mechanic: 'mega',
+    signatureMoves: ['shadowball', 'hypnosis'],
     team: [
       m('drifblim', ['shadowball', 'willowisp', 'strengthsap', 'thunderbolt'], { early: 'gastly', earlyMoves: ['nightshade', 'curse', 'meanlook', 'lick'], item: 'sitrusberry', nature: 'Timid' }),
       m('mismagius', ['shadowball', 'dazzlinggleam', 'mysticalfire', 'nastyplot'], { early: 'haunter', earlyMoves: ['shadowball', 'hypnosis', 'curse', 'meanlook'], item: 'lifeorb', nature: 'Timid' }),
@@ -565,11 +631,12 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '瀑布铁拳',
     auraDesc: '千锤百炼的格斗意志，重拳出击势大力沉。',
     mechanic: 'none',
+    signatureMoves: ['focuspunch'],
     team: [
-      m('primeape', ['closecombat', 'uturn', 'stoneedge', 'icepunch'], { early: 'primeape', earlyMoves: ['karatechop', 'leer', 'rockslide', 'focuspunch'], item: 'choicescarf', nature: 'Jolly' }),
+      m('primeape', ['closecombat', 'uturn', 'stoneedge', 'focuspunch'], { early: 'primeape', earlyMoves: ['karatechop', 'leer', 'rockslide', 'focuspunch'], item: 'choicescarf', nature: 'Jolly' }),
       m('hitmontop', ['closecombat', 'tripleaxel', 'suckerpunch', 'bulletpunch'], { early: 'machoke', earlyMoves: ['revenge', 'rocktomb', 'bulkup', 'lowsweep'], ability: 'intimidate', item: 'assaultvest', nature: 'Adamant' }),
-      m('breloom', ['spore', 'machpunch', 'bulletseed', 'rocktomb'], { early: 'poliwhirl', earlyMoves: ['hypnosis', 'bubblebeam', 'bodyslam', 'bellydrum'], ability: 'technician', item: 'focussash', nature: 'Jolly' }),
-      m('poliwrath', ['liquidation', 'drainpunch', 'icepunch', 'bulkup'], { early: 'poliwrath', earlyMoves: ['surf', 'focuspunch', 'hypnosis', 'bodyslam'], ace: true, item: 'sitrusberry', nature: 'Adamant' }),
+      m('breloom', ['spore', 'focuspunch', 'machpunch', 'bulletseed'], { early: 'poliwhirl', earlyMoves: ['hypnosis', 'bubblebeam', 'bodyslam', 'focuspunch'], ability: 'technician', item: 'focussash', nature: 'Jolly' }),
+      m('poliwrath', ['liquidation', 'focuspunch', 'hypnosis', 'icepunch'], { early: 'poliwrath', earlyMoves: ['surf', 'focuspunch', 'hypnosis', 'bodyslam'], ace: true, item: 'sitrusberry', nature: 'Adamant' }),
     ],
   },
   {
@@ -588,11 +655,12 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '浅葱铁壁守护',
     auraDesc: '温婉却坚不可摧的钢铁防线，物理攻势难以撼动分毫。',
     mechanic: 'mega',
+    signatureMoves: ['irontail'],
     team: [
       m('magnezone', ['thunderbolt', 'flashcannon', 'voltswitch', 'bodypress'], { early: 'magnemite', earlyMoves: ['thunderbolt', 'sonicboom', 'thunderwave', 'supersonic'], item: 'assaultvest', nature: 'Modest' }),
       m('skarmory', ['bravebird', 'bodypress', 'roost', 'stealthrock'], { early: 'magnemite', earlyMoves: ['shockwave', 'mirrorshot', 'thunderwave', 'lightscreen'], item: 'rockyhelmet', nature: 'Impish' }),
       m('empoleon', ['surf', 'flashcannon', 'icebeam', 'roost'], { early: 'lairon', earlyMoves: ['ironhead', 'rockslide', 'protect', 'metalburst'], item: 'leftovers', nature: 'Calm' }),
-      m('steelix', ['ironhead', 'earthquake', 'stoneedge', 'curse'], { early: 'steelix', earlyMoves: ['irontail', 'rockthrow', 'screech', 'sandstorm'], ace: true, item: 'leftovers', mega: 'steelixite', nature: 'Impish' }),
+      m('steelix', ['irontail', 'earthquake', 'stoneedge', 'curse'], { early: 'steelix', earlyMoves: ['irontail', 'rockthrow', 'screech', 'sandstorm'], ace: true, item: 'leftovers', mega: 'steelixite', nature: 'Impish' }),
     ],
   },
   {
@@ -634,6 +702,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '龙穴威仪',
     auraDesc: '御龙一族的骄傲气魄，龙与水系狂潮汹涌而至。',
     mechanic: 'mega',
+    signatureMoves: ['dracometeor', 'dragonpulse'],
     team: [
       m('gyarados', ['waterfall', 'dragondance', 'icefang', 'earthquake'], { early: 'gyarados', earlyMoves: ['aquatail', 'dragonrage', 'bite', 'twister'], ability: 'intimidate', item: 'leftovers', nature: 'Jolly' }),
       m('dragonair', ['dragonpulse', 'thunderwave', 'icebeam', 'extremespeed'], { early: 'dragonair', earlyMoves: ['dragonpulse', 'thunderwave', 'aquatail', 'slam'], item: 'eviolite', nature: 'Modest' }),
@@ -709,11 +778,12 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '学院岩石阵',
     auraDesc: '教科书般的岩系控速与防守反击。',
     mechanic: 'none',
+    signatureMoves: ['rocktomb'],
     team: [
-      m('golem', ['earthquake', 'stoneedge', 'stealthrock', 'rockblast'], { early: 'geodude', earlyMoves: ['rocktomb', 'defensecurl', 'tackle', 'rockpolish'], item: 'sitrusberry', nature: 'Adamant' }),
-      m('armaldo', ['xscissor', 'stoneedge', 'aquajet', 'rapidspin'], { early: 'anorith', earlyMoves: ['rocktomb', 'furycutter', 'watergun', 'metalclaw'], item: 'assaultvest', nature: 'Adamant' }),
+      m('golem', ['earthquake', 'rocktomb', 'stealthrock', 'rockblast'], { early: 'geodude', earlyMoves: ['rocktomb', 'defensecurl', 'tackle', 'rockpolish'], item: 'sitrusberry', nature: 'Adamant' }),
+      m('armaldo', ['xscissor', 'rocktomb', 'aquajet', 'rapidspin'], { early: 'anorith', earlyMoves: ['rocktomb', 'furycutter', 'watergun', 'metalclaw'], item: 'assaultvest', nature: 'Adamant' }),
       m('cradily', ['gigadrain', 'powergem', 'recover', 'toxic'], { early: 'lileep', earlyMoves: ['ancientpower', 'megadrain', 'confuseray', 'ingrain'], item: 'leftovers', nature: 'Calm' }),
-      m('probopass', ['powergem', 'flashcannon', 'earthpower', 'thunderwave'], { early: 'nosepass', earlyMoves: ['rocktomb', 'block', 'harden', 'tackle'], ace: true, item: 'leftovers', nature: 'Bold' }),
+      m('probopass', ['powergem', 'rocktomb', 'flashcannon', 'thunderwave'], { early: 'nosepass', earlyMoves: ['rocktomb', 'block', 'harden', 'tackle'], ace: true, item: 'leftovers', nature: 'Bold' }),
     ],
   },
   {
@@ -778,6 +848,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '釜炎过热爆发',
     auraDesc: '烈日高照的灼热攻势，第一波过热爆发力极其惊人。',
     mechanic: 'none',
+    signatureMoves: ['overheat'],
     team: [
       m('camerupt', ['earthpower', 'fireblast', 'stealthrock', 'yawn'], { early: 'numel', earlyMoves: ['overheat', 'magnitude', 'sunnyday', 'takedown'], item: 'leftovers', nature: 'Quiet' }),
       m('magcargo', ['shellsmash', 'flamethrower', 'earthpower', 'ancientpower'], { early: 'slugma', earlyMoves: ['overheat', 'smog', 'lightscreen', 'sunnyday'], item: 'whiteherb', nature: 'Modest' }),
@@ -801,12 +872,13 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '绝对力量本源',
     auraDesc: '纯粹而沉稳的一般系重火力压制，正面交锋不容半点松懈。',
     mechanic: 'mega',
+    signatureMoves: ['facade', 'gigaimpact'],
     team: [
       m('linoone', ['bellydrum', 'extremespeed', 'shadowclaw', 'stompingtantrum'], { early: 'linoone', earlyMoves: ['slash', 'headbutt', 'bellydrum', 'covet'], item: 'sitrusberry', nature: 'Adamant' }),
       m('spinda', ['dizzypunch', 'suckerpunch', 'encore', 'teeterdance'], { early: 'spinda', earlyMoves: ['teeterdance', 'psybeam', 'facade', 'encore'], item: 'focussash', nature: 'Jolly' }),
       m('zangoose', ['facade', 'closecombat', 'knockoff', 'quickattack'], { early: 'vigoroth', earlyMoves: ['slash', 'facade', 'encore', 'feintattack'], ability: 'toxicboost', item: 'toxicorb', nature: 'Jolly' }),
-      m('kangaskhan', ['fakeout', 'doubleedge', 'earthquake', 'suckerpunch'], { early: 'vigoroth', earlyMoves: ['slash', 'counter', 'encore', 'facade'], item: 'silkscarf', mega: 'kangaskhanite', nature: 'Jolly' }),
-      m('slaking', ['gigaimpact', 'earthquake', 'shadowclaw', 'icepunch'], { early: 'slaking', earlyMoves: ['facade', 'yawn', 'feintattack', 'counter'], ace: true, item: 'choiceband', nature: 'Adamant' }),
+      m('kangaskhan', ['fakeout', 'facade', 'earthquake', 'suckerpunch'], { early: 'vigoroth', earlyMoves: ['slash', 'counter', 'encore', 'facade'], item: 'silkscarf', mega: 'kangaskhanite', nature: 'Jolly' }),
+      m('slaking', ['gigaimpact', 'facade', 'earthquake', 'shadowclaw'], { early: 'slaking', earlyMoves: ['facade', 'yawn', 'feintattack', 'counter'], ace: true, item: 'choiceband', nature: 'Adamant' }),
     ],
   },
   {
@@ -858,11 +930,13 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
   {
     id: 'gym_hoenn_wallace',
     name: '米可利',
-    aliases: ['Wallace', '亚当', 'Juan', '琉璃馆主', '琉璃道馆馆主', '丰缘冠军米可利'],
-    title: '琉璃道馆馆主 · 水之艺术家',
+    aliases: ['Wallace', '亚当', 'Juan', '琉璃馆主', '琉璃道馆馆主', '代理冠军米可利'],
+    title: '琉璃道馆馆主 · 水之艺术家（准冠军）',
     region: '丰缘',
     cityCn: '琉璃市',
     kind: 'gym',
+    roleClass: 'gym_leader',
+    fixedAceLevel: 72,
     specialtyType: 'Water',
     badgeId: 'fengyuan_8',
     style: 'status_stall',
@@ -967,6 +1041,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '苍海龙威',
     auraDesc: '乘风破浪的群龙威压，龙舞成型瞬间撕裂阵线。',
     mechanic: 'mega',
+    signatureMoves: ['dracometeor'],
     team: [
       m('altaria', ['dracometeor', 'moonblast', 'flamethrower', 'roost'], { item: 'leftovers', nature: 'Modest' }),
       m('kingdra', ['hydropump', 'dracometeor', 'icebeam', 'flipturn'], { item: 'choicespecs', nature: 'Modest' }),
@@ -983,6 +1058,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '丰缘',
     cityCn: '彩幽市',
     kind: 'champion',
+    roleClass: 'champion',
+    fixedAceLevel: 73,
     specialtyType: 'Steel',
     badgeId: 'champ_hoenn',
     style: 'trick_bulky',
@@ -991,8 +1068,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '钢之结晶霸气',
     auraDesc: '兼具绅士从容与绝对压迫感的钢岩王者阵地，巨金怪一锤定音。',
     mechanic: 'mega',
+    signatureMoves: ['meteormash', 'steelwing'],
     team: [
-      m('skarmory', ['stealthrock', 'spikes', 'bravebird', 'roost'], { item: 'rockyhelmet', nature: 'Impish' }),
+      m('skarmory', ['stealthrock', 'spikes', 'steelwing', 'roost'], { item: 'rockyhelmet', nature: 'Impish' }),
       m('claydol', ['earthpower', 'psychic', 'reflect', 'lightscreen'], { item: 'lightclay', nature: 'Bold' }),
       m('cradily', ['gigadrain', 'powergem', 'recover', 'toxic'], { item: 'leftovers', nature: 'Calm' }),
       m('armaldo', ['xscissor', 'stoneedge', 'earthquake', 'aquajet'], { item: 'assaultvest', nature: 'Adamant' }),
@@ -1020,6 +1098,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '黑金矿脉重击',
     auraDesc: '刚猛直率的岩系爆破攻势，双刃头槌威力惊人。',
     mechanic: 'none',
+    signatureMoves: ['stealthrock', 'headsmash'],
     team: [
       m('golem', ['stealthrock', 'earthquake', 'stoneedge', 'explosion'], { early: 'geodude', earlyMoves: ['rockthrow', 'stealthrock', 'defensecurl', 'tackle'], item: 'custapberry', nature: 'Adamant' }),
       m('steelix', ['ironhead', 'earthquake', 'rockslide', 'curse'], { early: 'onix', earlyMoves: ['stealthrock', 'rockthrow', 'screech', 'bind'], item: 'leftovers', nature: 'Impish' }),
@@ -1135,6 +1214,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '水脉重装防御',
     auraDesc: '钟爱极致防御的硬派钢系老将，金属爆炸令盲目强攻者自食其果。',
     mechanic: 'mega',
+    signatureMoves: ['metalburst'],
     team: [
       m('bronzong', ['stealthrock', 'gyroball', 'earthquake', 'hypnosis'], { early: 'bronzor', earlyMoves: ['gyroball', 'confuseray', 'hypnosis', 'extrasensory'], item: 'leftovers', nature: 'Relaxed' }),
       m('steelix', ['ironhead', 'earthquake', 'stoneedge', 'curse'], { early: 'steelix', earlyMoves: ['flashcannon', 'icefang', 'sandstorm', 'bind'], item: 'leftovers', mega: 'steelixite', nature: 'Impish' }),
@@ -1292,20 +1372,23 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '神奥',
     cityCn: '宝可梦联盟',
     kind: 'champion',
+    roleClass: 'champion',
+    fixedAceLevel: 74,
     specialtyType: 'Dragon',
     badgeId: 'champ_sinnoh',
     style: 'setup_sweep',
-    tacticCn: '无死角全能联防 + 美纳斯/花岩怪消耗铺路 + 烈咬陆鲨剑舞毁灭推队',
+    tacticCn: '无死角全能联防 + 美纳斯/花岩怪消耗铺路 + 烈咬陆鲨流星群与剑舞毁灭推队',
     fieldId: 'ancient_ruins',
     auraId: 'aura_cynthia',
     mechanic: 'mega',
+    signatureMoves: ['dracometeor', 'aurasphere'],
     team: [
       m('spiritomb', ['darkpulse', 'willowisp', 'suckerpunch', 'painsplit'], { item: 'leftovers', nature: 'Bold' }),
       m('roserade', ['leafstorm', 'sludgebomb', 'dazzlinggleam', 'sleeppowder'], { item: 'lifeorb', nature: 'Timid' }),
       m('togekiss', ['airslash', 'dazzlinggleam', 'aurasphere', 'roost'], { ability: 'serenegrace', item: 'leftovers', nature: 'Timid' }),
       m('lucario', ['aurasphere', 'flashcannon', 'dragonpulse', 'nastyplot'], { item: 'focussash', nature: 'Timid' }),
       m('milotic', ['scald', 'icebeam', 'recover', 'mirrorcoat'], { ability: 'marvelscale', item: 'flameorb', nature: 'Bold' }),
-      m('garchomp', ['earthquake', 'outrage', 'poisonjab', 'swordsdance'], { ace: true, item: 'yacheberry', mega: 'garchompite', nature: 'Jolly' }),
+      m('garchomp', ['earthquake', 'dracometeor', 'dragonrush', 'swordsdance'], { ace: true, item: 'yacheberry', mega: 'garchompite', nature: 'Naive' }),
     ],
   },
 
@@ -1351,6 +1434,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '七宝逆袭反击',
     auraDesc: '沉稳的考古学者气场，一旦队友倒下便以双倍报仇雷霆反扑。',
     mechanic: 'none',
+    signatureMoves: ['retaliate'],
     team: [
       m('watchog', ['hypnosis', 'superfang', 'retaliate', 'crunch'], { early: 'watchog', earlyMoves: ['retaliate', 'hypnosis', 'crunch', 'leer'], item: 'focussash', nature: 'Jolly' }),
       m('cinccino', ['tailslap', 'rockblast', 'bulletseed', 'uturn'], { early: 'herdier', earlyMoves: ['retaliate', 'takedown', 'bite', 'leer'], ability: 'skilllink', item: 'kingsrock', nature: 'Jolly' }),
@@ -1419,6 +1503,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '霓虹聚光疾电',
     auraDesc: '如T台走秀般眩目的伏特替换高速轮转，令对手抓不住衣角。',
     mechanic: 'none',
+    signatureMoves: ['voltswitch'],
     team: [
       m('emolga', ['voltswitch', 'airslash', 'encore', 'roost'], { early: 'emolga', earlyMoves: ['voltswitch', 'aerialace', 'quickattack', 'pursuit'], item: 'heavydutyboots', nature: 'Timid' }),
       m('galvantula', ['stickyweb', 'thunder', 'bugbuzz', 'voltswitch'], { early: 'flaaffy', earlyMoves: ['voltswitch', 'takedown', 'thunderwave', 'cottonspore'], ability: 'compoundeyes', item: 'focussash', nature: 'Timid' }),
@@ -1638,36 +1723,51 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
   {
     id: 'champ_unova_iris',
     name: '艾莉丝',
-    aliases: ['Iris', '合众冠军艾莉丝', '双龙艾莉丝'],
-    title: '合众联盟冠军 · 龙之少女',
+    aliases: ['Iris', '双龙艾莉丝', '双龙道馆艾莉丝'],
+    title: '双龙市修行中的龙之少女',
     region: '合众',
-    cityCn: '宝可梦联盟',
-    kind: 'champion',
+    cityCn: '双龙市',
+    kind: 'trainer',
+    roleClass: 'rival',
+    fixedAceLevel: 48,
+    maxRivalLevelCap: 48,
     specialtyType: 'Dragon',
-    badgeId: 'champ_unova',
+    badgeId: 'hezhong_8',
     style: 'setup_sweep',
-    tacticCn: '三首恶龙全打击面压迫 + 气势披带双斧战龙龙舞收割',
-    fieldId: 'ancient_ruins',
-    auraTitle: '龙心共鸣',
-    auraDesc: '与龙宝可梦心意合一的野生直觉，爆发力直逼巅峰冠军。',
+    tacticCn: '导电飞鼠游击扰乱 + 幼龙搭档龙舞突进（BW1 修行成长阶段）',
+    fieldId: 'dense_forest',
+    auraTitle: '龙心初鸣',
+    auraDesc: '与幼龙心意相通的野生直觉，仍在旅途与双龙道馆修行成长中的龙之少女。',
     mechanic: 'none',
+    signatureMoves: ['dragonclaw', 'dragondance'],
     team: [
-      m('hydreigon', ['dracometeor', 'darkpulse', 'flamethrower', 'earthpower'], { item: 'lifeorb', nature: 'Timid' }),
-      m('druddigon', ['outrage', 'earthquake', 'firepunch', 'suckerpunch'], { item: 'rockyhelmet', nature: 'Adamant' }),
-      m('aggron', ['heavyslam', 'stoneedge', 'earthquake', 'autotomize'], { item: 'weaknesspolicy', nature: 'Adamant' }),
-      m('archeops', ['acrobatics', 'stoneedge', 'earthquake', 'uturn'], { item: 'sitrusberry', nature: 'Jolly' }),
-      m('lapras', ['surf', 'icebeam', 'thunderbolt', 'sing'], { item: 'leftovers', nature: 'Modest' }),
-      m('haxorus', ['dragondance', 'outrage', 'earthquake', 'ironhead'], { ace: true, ability: 'moldbreaker', item: 'focussash', nature: 'Jolly' }),
+      m('emolga', ['voltswitch', 'acrobatics', 'spark', 'attract'], { item: 'sitrusberry', nature: 'Jolly' }),
+      m('excadrill', ['drillrun', 'metalclaw', 'rockslide', 'honeclaws'], {
+        early: 'drilbur',
+        earlyMoves: ['dig', 'metalclaw', 'furySwipes', 'honeclaws'],
+        nature: 'Jolly',
+      }),
+      m('druddigon', ['dragonclaw', 'crunch', 'chipaway', 'revenge'], { item: 'rockyhelmet', nature: 'Adamant' }),
+      m('haxorus', ['dragondance', 'dragonclaw', 'assurance', 'slash'], {
+        early: 'axew',
+        earlyMoves: ['dualchop', 'dragonrage', 'assurance', ' dragondance'.trim()],
+        ace: true,
+        ability: 'moldbreaker',
+        item: 'persimberry',
+        nature: 'Jolly',
+      }),
     ],
   },
   {
     id: 'champ_unova_alder',
     name: '阿戴克',
     aliases: ['Alder', '合众冠军阿戴克'],
-    title: '合众前冠军 · 游历贤者',
+    title: '合众联盟冠军 · 游历贤者',
     region: '合众',
     cityCn: '宝可梦联盟',
     kind: 'champion',
+    roleClass: 'champion',
+    fixedAceLevel: 71,
     specialtyType: 'Bug',
     badgeId: 'champ_unova',
     style: 'setup_sweep',
@@ -1676,6 +1776,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '炽阳蝶舞',
     auraDesc: '阅尽沧桑的王者之风，火神蛾蝶舞起舞宛如太阳降临。',
     mechanic: 'none',
+    signatureMoves: ['quiverdance', 'fierydance'],
     team: [
       m('accelgor', ['bugbuzz', 'focusblast', 'energyball', 'spikes'], { item: 'focussash', nature: 'Timid' }),
       m('bouffalant', ['headcharge', 'earthquake', 'megahorn', 'stoneedge'], { item: 'assaultvest', nature: 'Adamant' }),
@@ -1749,11 +1850,12 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '娑罗羁绊共鸣',
     auraDesc: '澎湃的超级进化波导共鸣，高速格斗攻势势如破竹。',
     mechanic: 'mega',
+    signatureMoves: ['poweruppunch'],
     team: [
       m('mienshao', ['fakeout', 'highjumpkick', 'uturn', 'knockoff'], { early: 'mienfoo', earlyMoves: ['fakeout', 'poweruppunch', 'doubleslap', 'swift'], item: 'lifeorb', nature: 'Jolly' }),
       m('machamp', ['dynamicpunch', 'knockoff', 'bulletpunch', 'stoneedge'], { early: 'machoke', earlyMoves: ['poweruppunch', 'rocktomb', 'leer', 'lowsweep'], ability: 'noguard', item: 'assaultvest', nature: 'Adamant' }),
       m('hawlucha', ['acrobatics', 'closecombat', 'swordsdance', 'encore'], { early: 'hawlucha', earlyMoves: ['flyingpress', 'poweruppunch', 'honeclaws', 'encore'], item: 'sitrusberry', nature: 'Jolly' }),
-      m('lucario', ['closecombat', 'meteormash', 'extremespeed', 'swordsdance'], { early: 'lucario', earlyMoves: ['poweruppunch', 'bonerush', 'metalclaw', 'feint'], ace: true, item: 'blackbelt', mega: 'lucarionite', nature: 'Jolly' }),
+      m('lucario', ['closecombat', 'poweruppunch', 'meteormash', 'extremespeed'], { early: 'lucario', earlyMoves: ['poweruppunch', 'bonerush', 'metalclaw', 'feint'], ace: true, item: 'blackbelt', mega: 'lucarionite', nature: 'Jolly' }),
     ],
   },
   {
@@ -1975,13 +2077,14 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '星光女王殿堂',
     auraDesc: '优雅与爆发兼备的冠军级指挥，Mega沙奈朵一鸣惊人。',
     mechanic: 'mega',
+    signatureMoves: ['moonblast', 'hypervoice'],
     team: [
       m('hawlucha', ['acrobatics', 'closecombat', 'swordsdance', 'poisonjab'], { item: 'sitrusberry', nature: 'Jolly' }),
       m('tyrantrum', ['headsmash', 'dragonclaw', 'earthquake', 'crunch'], { item: 'choicescarf', nature: 'Jolly' }),
       m('aurorus', ['freezedry', 'earthpower', 'thunderbolt', 'reflect'], { item: 'lightclay', nature: 'Modest' }),
       m('gourgeist', ['poltergeist', 'seedbomb', 'willowisp', 'shadowsneak'], { item: 'leftovers', nature: 'Impish' }),
       m('goodra', ['dracometeor', 'flamethrower', 'muddywater', 'sludgebomb'], { item: 'assaultvest', nature: 'Modest' }),
-      m('gardevoir', ['hypervoice', 'psychic', 'mysticalfire', 'calmmind'], { ace: true, item: 'leftovers', mega: 'gardevoirite', nature: 'Timid' }),
+      m('gardevoir', ['hypervoice', 'moonblast', 'psychic', 'mysticalfire'], { ace: true, item: 'leftovers', mega: 'gardevoirite', nature: 'Timid' }),
     ],
   },
 
@@ -2295,6 +2398,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '阿罗拉全力热情',
     auraDesc: '倾尽全力的热忱招式研究家，全队联防与Z爆发极具统治力。',
     mechanic: 'zmove',
+    signatureMoves: ['darkestlariat', 'stealthrock'],
     team: [
       m('lycanroc', ['stealthrock', 'stoneedge', 'accelerock', 'closecombat'], { item: 'focussash', nature: 'Jolly' }),
       m('ninetalesalola', ['blizzard', 'moonblast', 'auroraveil', 'freezedry'], { ability: 'snowwarning', item: 'lightclay', nature: 'Timid' }),
@@ -2507,6 +2611,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '尖钉不屈摇滚',
     auraDesc: '拒绝一切花哨加持，靠扎实反击与恶系游击打出纯正硬派战魂。',
     mechanic: 'none',
+    signatureMoves: ['obstruct'],
     team: [
       m('scrafty', ['drainpunch', 'knockoff', 'dragondance', 'icepunch'], { early: 'scrafty', earlyMoves: ['fakeout', 'payback', 'brickbreak', 'sandattack'], ability: 'intimidate', item: 'sitrusberry', nature: 'Adamant' }),
       m('malamar', ['superpower', 'knockoff', 'psychocut', 'rest'], { early: 'malamar', earlyMoves: ['nightslash', 'psychocut', 'payback', 'foulplay'], ability: 'contrary', item: 'leftovers', nature: 'Careful' }),
@@ -2530,6 +2635,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '拳关狂沙龙息',
     auraDesc: '以多变天气掌控全局的伽勒尔顶级馆主，铝钢龙火力全开。',
     mechanic: 'dynamax',
+    signatureMoves: ['dracometeor', 'breakingswipe'],
     team: [
       m('gigalith', ['stealthrock', 'stoneedge', 'earthquake', 'explosion'], { early: 'gigalith', earlyMoves: ['rockblast', 'sandstorm', 'stealthrock', 'bodypress'], ability: 'sandstream', item: 'smoothrock', nature: 'Adamant' }),
       m('flygon', ['earthquake', 'dragonclaw', 'uturn', 'stoneedge'], { early: 'flygon', earlyMoves: ['crunch', 'steelwing', 'thunderpunch', 'breakingswipe'], item: 'choicescarf', nature: 'Jolly' }),
@@ -2553,6 +2659,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '无败王者时刻',
     auraDesc: '宫门竞技场山呼海啸的王者气场，每只主力皆具备极高爆发与补盲。',
     mechanic: 'dynamax',
+    signatureMoves: ['fireblast'],
     team: [
       m('aegislash', ['shadowball', 'flashcannon', 'kingsshield', 'shadowsneak'], { item: 'leftovers', nature: 'Quiet' }),
       m('dragapult', ['dracometeor', 'shadowball', 'flamethrower', 'uturn'], { item: 'choicespecs', nature: 'Timid' }),
@@ -2631,6 +2738,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraDesc: '全网直播的高能电击节奏，电太晶漂浮梦妖魔堪称克星陷阱。',
     mechanic: 'tera',
     teraType: 'Electric',
+    signatureMoves: ['chargebeam', 'voltswitch'],
     team: [
       m('kilowattrel', ['thunderbolt', 'hurricane', 'voltswitch', 'roost'], { early: 'wattrel', earlyMoves: ['spark', 'pluck', 'quickattack', 'growl'], item: 'heavydutyboots', nature: 'Timid' }),
       m('bellibolt', ['paraboliccharge', 'muddywater', 'slackoff', 'voltswitch'], { early: 'bellibolt', earlyMoves: ['spark', 'watergun', 'slackoff', 'mudslap'], item: 'leftovers', nature: 'Modest' }),
@@ -2679,6 +2787,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraDesc: '不搞花里胡哨，每一步都是精准务实的本系高威力输出。',
     mechanic: 'tera',
     teraType: 'Normal',
+    signatureMoves: ['facade'],
     team: [
       m('komala', ['bodyslam', 'woodhammer', 'earthquake', 'uturn'], { early: 'komala', earlyMoves: ['slam', 'suckerpunch', 'yawn', 'rapidspin'], item: 'assaultvest', nature: 'Adamant' }),
       m('dudunsparce', ['hyperdrill', 'boomburst', 'earthpower', 'roost'], { early: 'dudunsparce', earlyMoves: ['hyperdrill', 'glare', 'drillrun', 'roost'], item: 'leftovers', nature: 'Modest' }),
@@ -2800,6 +2909,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraDesc: '纯真笑容背后蕴含惊人破坏力的钢铁大锤。',
     mechanic: 'tera',
     teraType: 'Steel',
+    signatureMoves: ['gigatonhammer'],
     team: [
       m('copperajah', ['heavyslam', 'highhorsepower', 'playrough', 'stealthrock'], { item: 'assaultvest', nature: 'Adamant' }),
       m('magnezone', ['thunderbolt', 'flashcannon', 'voltswitch', 'triattack'], { item: 'choicespecs', nature: 'Modest' }),
@@ -2825,6 +2935,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraDesc: '感性而炽热的龙之怒火，戟脊龙正面势不可挡。',
     mechanic: 'tera',
     teraType: 'Dragon',
+    signatureMoves: ['glaiverush'],
     team: [
       m('noivern', ['dracometeor', 'airslash', 'flamethrower', 'uturn'], { item: 'choicespecs', nature: 'Timid' }),
       m('haxorus', ['outrage', 'earthquake', 'ironhead', 'dragondance'], { ability: 'moldbreaker', item: 'focussash', nature: 'Jolly' }),
@@ -2841,6 +2952,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '帕底亚',
     cityCn: '宝可梦联盟',
     kind: 'champion',
+    roleClass: 'champion',
+    fixedAceLevel: 71,
     specialtyType: 'Rock',
     badgeId: 'champ_paldea',
     style: 'status_stall',
@@ -2850,8 +2963,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraDesc: '步步为营的毒菱与残局压制，岩太晶晶光花与仆刀将军收尾致命。',
     mechanic: 'tera',
     teraType: 'Rock',
+    signatureMoves: ['mortalspin', 'kowtowcleave'],
     team: [
-      m('glimmora', ['powergem', 'sludgewave', 'earthpower', 'stealthrock'], { ability: 'toxicdebris', item: 'focussash', nature: 'Timid' }),
+      m('glimmora', ['mortalspin', 'powergem', 'sludgewave', 'earthpower'], { ability: 'toxicdebris', item: 'focussash', nature: 'Timid' }),
       m('espathra', ['luminacrash', 'dazzlinggleam', 'shadowball', 'protect'], { ability: 'speedboost', item: 'lifeorb', nature: 'Timid' }),
       m('chesnaught', ['woodhammer', 'bodypress', 'spikyshield', 'spikes'], { item: 'rockyhelmet', nature: 'Impish' }),
       m('avalugg', ['avalanche', 'bodypress', 'recover', 'earthquake'], { item: 'heavydutyboots', nature: 'Impish' }),
@@ -2862,27 +2976,62 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
   {
     id: 'rival_paldea_nemona',
     name: '妮莫',
-    aliases: ['Nemona', '战斗狂妮莫', '帕底亚冠军妮莫'],
-    title: '帕底亚冠军级劲敌 · 战斗狂',
+    aliases: ['Nemona', '战斗狂妮莫', '帕底亚冠军妮莫', '学生会长妮莫'],
+    title: '帕底亚最年轻冠军级 · 战斗狂会长',
     region: '帕底亚',
     cityCn: '桌台市',
     kind: 'champion',
+    roleClass: 'rival',
+    fixedAceLevel: 74,
     specialtyType: 'Electric',
     badgeId: 'champ_paldea',
     style: 'hyper_offense',
-    tacticCn: '纯粹热血的全攻手对轰 + 巴布土拨复生祈祷/电光双击',
+    tacticCn: '满级冠军意识 · 平时开新队同级陪练，解放全力时展现凌驾首席冠军的全攻风暴',
     fieldId: 'standard',
     auraTitle: '果实之战狂热',
-    auraDesc: '无比纯粹炽热的对战激情，攻势凶猛绝不拖泥带水。',
+    auraDesc: '货真价实的冠军级对战天才，纯粹炽热的战斗狂气令全队攻势凌厉无匹。',
     mechanic: 'tera',
     teraType: 'Electric',
+    signatureMoves: ['doubleshock', 'flowertrick'],
     team: [
-      m('lycanroc', ['stoneedge', 'accelerock', 'drillrun', 'stealthrock'], { item: 'focussash', nature: 'Jolly' }),
-      m('goodra', ['dracometeor', 'flamethrower', 'muddywater', 'sludgebomb'], { item: 'assaultvest', nature: 'Modest' }),
-      m('dudunsparce', ['hyperdrill', 'glare', 'roost', 'earthpower'], { item: 'leftovers', nature: 'Careful' }),
-      m('orthworm', ['irondefense', 'bodypress', 'ironhead', 'shedtail'], { ability: 'eartheater', item: 'sitrusberry', nature: 'Impish' }),
-      m('meowscarada', ['flowertrick', 'knockoff', 'playrough', 'uturn'], { ability: 'protean', item: 'lifeorb', nature: 'Jolly' }),
-      m('pawmot', ['doubleshock', 'closecombat', 'icepunch', 'machpunch'], { ace: true, item: 'expertbelt', nature: 'Jolly' }),
+      m('lycanroc', ['stoneedge', 'accelerock', 'drillrun', 'stealthrock'], {
+        early: 'rockruff',
+        earlyMoves: ['rockthrow', 'bite', 'accelerock', 'howl'],
+        item: 'focussash',
+        nature: 'Jolly',
+      }),
+      m('goodra', ['dracometeor', 'flamethrower', 'muddywater', 'sludgebomb'], {
+        early: 'goomy',
+        earlyMoves: ['dragonbreath', 'waterpulse', 'absorb', 'protect'],
+        item: 'assaultvest',
+        nature: 'Modest',
+      }),
+      m('kommoo', ['clangingscales', 'closecombat', 'clangoroussoul', 'flashcannon'], {
+        early: 'jangmoo',
+        earlyMoves: ['dragonclaw', 'brickbreak', 'headbutt', 'workup'],
+        item: 'throatSpray',
+        nature: 'Naive',
+      }),
+      m('dusknoir', ['poltergeist', 'earthquake', 'icepunch', 'shadowsneak'], {
+        early: 'duskull',
+        earlyMoves: ['shadowsneak', 'nightshade', 'willowisp', 'payback'],
+        item: 'leftovers',
+        nature: 'Adamant',
+      }),
+      m('meowscarada', ['flowertrick', 'knockoff', 'playrough', 'uturn'], {
+        early: 'sprigatito',
+        earlyMoves: ['leafage', 'bite', 'quickattack', 'honeclaws'],
+        ability: 'protean',
+        item: 'lifeorb',
+        nature: 'Jolly',
+      }),
+      m('pawmot', ['doubleshock', 'closecombat', 'icepunch', 'machpunch'], {
+        early: 'pawmi',
+        earlyMoves: ['thundershock', 'nuzzle', 'quickattack', 'dig'],
+        ace: true,
+        item: 'expertbelt',
+        nature: 'Jolly',
+      }),
     ],
   },
 
@@ -2994,6 +3143,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '关都',
     cityCn: '各地巡回',
     kind: 'trainer',
+    roleClass: 'rival',
     specialtyType: 'Poison',
     style: 'trick_bulky',
     tacticCn: '果然翁双倍奉还/镜面反射奇袭 + 谜拟丘画皮剑舞偷袭',
@@ -3015,7 +3165,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     title: '火箭队变装干部',
     region: '城都',
     cityCn: '满金广播塔',
-    kind: 'gym',
+    kind: 'e4',
+    roleClass: 'villain_admin',
+    fixedAceLevel: 56,
     specialtyType: 'Poison',
     style: 'status_stall',
     tacticCn: '双弹瓦斯剧毒烟幕阵 + 大爆炸绝命换子',
@@ -3026,7 +3178,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     team: [
       m('raticate', ['superfang', 'crunch', 'suckerpunch', 'uturn'], { ability: 'guts', item: 'flameorb', nature: 'Jolly' }),
       m('golbat', ['bravebird', 'sludgebomb', 'confuseray', 'roost'], { item: 'eviolite', nature: 'Jolly' }),
-      m('weezing', ['sludgebomb', 'willowisp', 'toxicspikes', 'explosion'], { early: 'koffing', ace: true, item: 'blacksludge', nature: 'Bold' }),
+      m('muk', ['gunkshot', 'knockoff', 'shadowsneak', 'toxicspikes'], { item: 'blacksludge', nature: 'Careful' }),
+      m('weezing', ['sludgebomb', 'willowisp', 'toxicspikes', 'explosion'], { ace: true, item: 'blacksludge', nature: 'Bold' }),
     ],
   },
   {
@@ -3036,7 +3189,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     title: '火箭队铁腕干部',
     region: '城都',
     cityCn: '呆呆兽之井',
-    kind: 'gym',
+    kind: 'e4',
+    roleClass: 'villain_admin',
+    fixedAceLevel: 57,
     specialtyType: 'Flying',
     style: 'hyper_offense',
     tacticCn: '叉字蝠与黑暗鸦高速恶毒奇袭，出手冷酷无情',
@@ -3046,8 +3201,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     mechanic: 'none',
     team: [
       m('weezing', ['sludgebomb', 'flamethrower', 'willowisp', 'painsplit'], { item: 'blacksludge', nature: 'Bold' }),
-      m('honchkrow', ['bravebird', 'suckerpunch', 'nightslash', 'heatwave'], { early: 'murkrow', item: 'scopelens', nature: 'Adamant' }),
-      m('crobat', ['bravebird', 'crosspoison', 'uturn', 'taunt'], { early: 'golbat', ace: true, item: 'lifeorb', nature: 'Jolly' }),
+      m('arbok', ['gunkshot', 'crunch', 'earthquake', 'glare'], { ability: 'intimidate', item: 'sitrusberry', nature: 'Adamant' }),
+      m('honchkrow', ['bravebird', 'suckerpunch', 'nightslash', 'heatwave'], { item: 'scopelens', nature: 'Adamant' }),
+      m('crobat', ['bravebird', 'crosspoison', 'uturn', 'taunt'], { ace: true, item: 'lifeorb', nature: 'Jolly' }),
     ],
   },
   {
@@ -3057,7 +3213,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     title: '熔岩队重装干部',
     region: '丰缘',
     cityCn: '熔岩队基地',
-    kind: 'gym',
+    kind: 'e4',
+    roleClass: 'villain_admin',
+    fixedAceLevel: 57,
     specialtyType: 'Fire',
     style: 'trick_bulky',
     tacticCn: '煤炭龟大晴天岩钉 + 喷火驼与双弹瓦斯厚重阵地轰炸',
@@ -3069,7 +3227,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
       m('torkoal', ['lavaplume', 'earthpower', 'stealthrock', 'yawn'], { ability: 'drought', item: 'heatrock', nature: 'Bold' }),
       m('weezing', ['sludgebomb', 'flamethrower', 'willowisp', 'haze'], { item: 'blacksludge', nature: 'Bold' }),
       m('mightyena', ['crunch', 'firefang', 'suckerpunch', 'roar'], { ability: 'intimidate', item: 'sitrusberry', nature: 'Impish' }),
-      m('camerupt', ['eruption', 'earthpower', 'ancientpower', 'protect'], { early: 'numel', ace: true, item: 'leftovers', nature: 'Quiet' }),
+      m('camerupt', ['eruption', 'earthpower', 'ancientpower', 'protect'], { ace: true, item: 'leftovers', nature: 'Quiet' }),
     ],
   },
   {
@@ -3079,7 +3237,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     title: '海洋队猛将干部',
     region: '丰缘',
     cityCn: '海洋队基地',
-    kind: 'gym',
+    kind: 'e4',
+    roleClass: 'villain_admin',
+    fixedAceLevel: 57,
     specialtyType: 'Water',
     style: 'hyper_offense',
     tacticCn: '雨天蛮力强拆 + 巨牙鲨高速水流裂破正面碾压',
@@ -3088,9 +3248,10 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraDesc: '崇尚纯粹肌肉与豪快正面碰撞的水恶狂潮。',
     mechanic: 'none',
     team: [
-      m('golbat', ['bravebird', 'poisonfang', 'uturn', 'raindance'], { item: 'damprock', nature: 'Jolly' }),
+      m('crobat', ['bravebird', 'poisonfang', 'uturn', 'raindance'], { item: 'damprock', nature: 'Jolly' }),
+      m('mightyena', ['crunch', 'icefang', 'suckerpunch', 'playrough'], { ability: 'intimidate', item: 'sitrusberry', nature: 'Jolly' }),
       m('gyarados', ['waterfall', 'crunch', 'icefang', 'dragondance'], { ability: 'intimidate', item: 'wacanberry', nature: 'Jolly' }),
-      m('sharpedo', ['liquidation', 'crunch', 'icefang', 'aquajet'], { early: 'carvanha', ace: true, ability: 'speedboost', item: 'lifeorb', nature: 'Adamant' }),
+      m('sharpedo', ['liquidation', 'crunch', 'icefang', 'aquajet'], { ace: true, ability: 'speedboost', item: 'lifeorb', nature: 'Adamant' }),
     ],
   },
   {
@@ -3100,7 +3261,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     title: '骷髅队大姐头',
     region: '阿罗拉',
     cityCn: '魄镇',
-    kind: 'gym',
+    kind: 'e4',
+    roleClass: 'villain_admin',
+    fixedAceLevel: 57,
     specialtyType: 'Poison',
     style: 'setup_sweep',
     tacticCn: '耿鬼催眠消耗 + 焰后蜥腐蚀剧毒与诡计高速烈焰收割',
@@ -3123,6 +3286,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '伽勒尔',
     cityCn: '拳关能源工厂',
     kind: 'champion',
+    roleClass: 'villain_boss',
+    fixedAceLevel: 69,
     specialtyType: 'Steel',
     style: 'trick_bulky',
     tacticCn: '纯钢重装军团阵地压进 + 超极巨化大王铜象极巨钢铁铺钉强化',
@@ -3146,6 +3311,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '城都',
     cityCn: '若叶镇',
     kind: 'e4',
+    roleClass: 'rival',
     specialtyType: 'Dark',
     style: 'hyper_offense',
     tacticCn: '玛狃拉+叉字蝠极速抢攻 + 大力鳄强行龙之舞推队',
@@ -3214,6 +3380,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '神奥',
     cityCn: '迷幻洞窟',
     kind: 'gym',
+    roleClass: 'rival',
     specialtyType: 'Psychic',
     style: 'hyper_offense',
     tacticCn: '胡地+自爆磁怪+多边兽Z纯特攻高火力炮台速推',
@@ -3232,10 +3399,11 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     id: 'rival_unova_hugh',
     name: '修',
     aliases: ['阿修', 'Hugh', '桧扇市修'],
-    title: '桧扇市义愤劲敌',
+    title: '合众义愤劲敌',
     region: '合众',
-    cityCn: '桧扇市',
+    cityCn: '算木镇',
     kind: 'e4',
+    roleClass: 'rival',
     specialtyType: 'Normal',
     style: 'hyper_offense',
     tacticCn: '高傲雉鸡+沙漠蜻蜓+爆炸头水牛一往无前的怒火强攻',
@@ -3259,6 +3427,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '阿罗拉',
     cityCn: '利利小镇',
     kind: 'e4',
+    roleClass: 'rival',
     specialtyType: 'Psychic',
     style: 'weather_terrain',
     tacticCn: '阿罗拉雷丘电气场地冲浪之尾极速电超轰炸 + 狙射树枭Z招式',
@@ -3282,6 +3451,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '伽勒尔',
     cityCn: '舞姿镇',
     kind: 'e4',
+    roleClass: 'rival',
     specialtyType: 'Fairy',
     style: 'setup_sweep',
     tacticCn: '魔法镜布莉姆温戏法空间冥想反制 + 伽勒尔烈焰马高速妖精超能压场',
@@ -3305,6 +3475,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '帕底亚',
     cityCn: '灯塔实验室',
     kind: 'e4',
+    roleClass: 'rival',
     specialtyType: 'Dark',
     style: 'trick_bulky',
     tacticCn: '贪心栗鼠/盐石巨灵超强耐久消耗 + 恶太晶獒教父报恩反击深情压轴',
@@ -3330,6 +3501,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '帕底亚',
     cityCn: '北上乡翠绿镇',
     kind: 'e4',
+    roleClass: 'rival',
     specialtyType: 'Grass',
     style: 'pivot_balance',
     tacticCn: '九尾威吓美纳斯联防 + 来悲粗茶刷茶炮恢复压场',
@@ -3440,6 +3612,40 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
   },
 
   {
+    id: 'villain_rocket_giovanni',
+    name: '坂木',
+    aliases: ['火箭队坂木', '坂木老大', '火箭队首领', '火箭队首领坂木', '火箭队老大'],
+    title: '火箭队首领 · 黑暗大地帝王',
+    region: '关都',
+    cityCn: '火箭队本部',
+    kind: 'champion',
+    roleClass: 'villain_boss',
+    fixedAceLevel: 72,
+    specialtyType: 'Ground',
+    style: 'hyper_offense',
+    tacticCn: '六满编重装大地黑帮军团无情碾压（常态实力持平阿渡；解放超梦时凌驾阿渡）',
+    fieldId: 'urban_street',
+    auraTitle: '火箭队绝对统帅',
+    auraDesc: '地下黑帮霸主的恐怖气场，重装地面强攻与致命突袭令人窒息。',
+    mechanic: 'mega',
+    signatureMoves: ['earthquake'],
+    legendaryVariant: {
+      keywordRegex: '超梦|mewtwo|装甲超梦|彩虹',
+      title: '火箭队总帅 · 超梦统御者',
+      aceLevel: 78,
+      auraId: 'aura_mewtwo',
+      aceMon: m('mewtwo', ['psystrike', 'aurasphere', 'icebeam', 'shadowball'], { ace: true, item: 'lifeorb', mega: 'mewtwonitey', nature: 'Timid' }),
+    },
+    team: [
+      m('dugtrio', ['earthquake', 'stoneedge', 'suckerpunch', 'stealthrock'], { ability: 'arenatrap', item: 'focussash', nature: 'Jolly' }),
+      m('persian', ['fakeout', 'doubleedge', 'knockoff', 'uturn'], { ability: 'technician', item: 'silkscarf', nature: 'Jolly' }),
+      m('nidoking', ['earthpower', 'sludgewave', 'icebeam', 'thunderbolt'], { ability: 'sheerforce', item: 'lifeorb', nature: 'Timid' }),
+      m('nidoqueen', ['earthpower', 'sludgewave', 'flamethrower', 'toxicspikes'], { ability: 'sheerforce', item: 'blacksludge', nature: 'Modest' }),
+      m('rhyperior', ['earthquake', 'stoneedge', 'megahorn', 'icepunch'], { ability: 'solidrock', item: 'assaultvest', nature: 'Adamant' }),
+      m('kangaskhan', ['fakeout', 'doubleedge', 'earthquake', 'suckerpunch'], { ace: true, item: 'sitrusberry', mega: 'kangaskhanite', nature: 'Jolly' }),
+    ],
+  },
+  {
     id: 'villain_rr_giovanni',
     name: '彩虹坂木',
     aliases: ['异世界坂木', '彩虹火箭队坂木', '坂木老大(彩虹)', 'Rainbow Giovanni'],
@@ -3447,6 +3653,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '关都',
     cityCn: '彩虹火箭队城堡',
     kind: 'champion',
+    roleClass: 'villain_boss',
+    fixedAceLevel: 78,
     specialtyType: 'Psychic',
     style: 'hyper_offense',
     tacticCn: '沙暴地面重装推进 + 压轴超级超梦Y毁灭性精神强念清场',
@@ -3470,6 +3678,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '城都',
     cityCn: '满金广播塔',
     kind: 'e4',
+    roleClass: 'villain_admin',
+    fixedAceLevel: 61,
     specialtyType: 'Dark',
     style: 'hyper_offense',
     tacticCn: '黑鲁加诡计恶火速攻 + 双弹瓦斯毒雾自爆压血线',
@@ -3478,10 +3688,10 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraDesc: '果断狠辣的速攻压迫，黑鲁加对残血目标毫不留情。',
     mechanic: 'mega',
     team: [
-      m('golbat', ['bravebird', 'poisonfang', 'uturn', 'taunt'], { early: 'zubat', item: 'eviolite', nature: 'Jolly' }),
-      m('weezing', ['sludgebomb', 'willowisp', 'flamethrower', 'explosion'], { early: 'koffing', item: 'blacksludge', nature: 'Bold' }),
+      m('golbat', ['bravebird', 'poisonfang', 'uturn', 'taunt'], { item: 'eviolite', nature: 'Jolly' }),
+      m('weezing', ['sludgebomb', 'willowisp', 'flamethrower', 'explosion'], { item: 'blacksludge', nature: 'Bold' }),
       m('arbok', ['gunkshot', 'crunch', 'earthquake', 'glare'], { ability: 'intimidate', item: 'sitrusberry', nature: 'Adamant' }),
-      m('houndoom', ['darkpulse', 'flamethrower', 'sludgebomb', 'nastyplot'], { early: 'houndour', ace: true, item: 'focussash', mega: 'houndoominite', nature: 'Timid' }),
+      m('houndoom', ['darkpulse', 'flamethrower', 'sludgebomb', 'nastyplot'], { ace: true, item: 'focussash', mega: 'houndoominite', nature: 'Timid' }),
     ],
   },
   {
@@ -3491,7 +3701,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     title: '火箭队女干部',
     region: '城都',
     cityCn: '火箭队基地',
-    kind: 'gym',
+    kind: 'e4',
+    roleClass: 'villain_admin',
+    fixedAceLevel: 58,
     specialtyType: 'Poison',
     style: 'status_stall',
     tacticCn: '阿柏怪大蛇瞪眼麻痹 + 霸王花催眠吸取与黑暗鸦干扰',
@@ -3501,8 +3713,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     mechanic: 'none',
     team: [
       m('arbok', ['poisonjab', 'crunch', 'glare', 'coil'], { ability: 'intimidate', item: 'blacksludge', nature: 'Careful' }),
-      m('honchkrow', ['bravebird', 'suckerpunch', 'nightslash', 'heatwave'], { early: 'murkrow', item: 'scopelens', nature: 'Adamant' }),
-      m('vileplume', ['gigadrain', 'sludgebomb', 'sleeppowder', 'strengthsap'], { early: 'gloom', ace: true, item: 'leftovers', nature: 'Bold' }),
+      m('murkrow', ['foulplay', 'thunderwave', 'taunt', 'roost'], { ability: 'prankster', item: 'eviolite', nature: 'Calm' }),
+      m('honchkrow', ['bravebird', 'suckerpunch', 'nightslash', 'heatwave'], { item: 'scopelens', nature: 'Adamant' }),
+      m('vileplume', ['gigadrain', 'sludgebomb', 'sleeppowder', 'strengthsap'], { ace: true, item: 'leftovers', nature: 'Bold' }),
     ],
   },
   {
@@ -3513,6 +3726,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '丰缘',
     cityCn: '烟突山',
     kind: 'e4',
+    roleClass: 'villain_boss',
+    fixedAceLevel: 68,
     specialtyType: 'Fire',
     style: 'weather_terrain',
     tacticCn: '大晴天旱灾增幅 + 超级喷火驼强力大地与喷火重炮轰击',
@@ -3520,10 +3735,18 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '断崖灼陆野望',
     auraDesc: '极端理性的熔岩统帅，晴天之下火与地面攻势极具毁灭性。',
     mechanic: 'mega',
+    legendaryVariant: {
+      keywordRegex: '固拉多|groudon|红色宝珠|朱红宝珠|不会飞|原始回归',
+      title: '熔岩队首领 · 终结大地唤醒者',
+      aceLevel: 77,
+      auraTitle: '终结之地焦土灾变',
+      aceMon: m('groudon', ['precipiceblades', 'firepunch', 'stoneedge', 'swordsdance'], { ace: true, item: 'redorb', mega: 'redorb', nature: 'Adamant' }),
+    },
     team: [
       m('mightyena', ['crunch', 'playrough', 'suckerpunch', 'taunt'], { ability: 'intimidate', item: 'sitrusberry', nature: 'Jolly' }),
       m('crobat', ['bravebird', 'crosspoison', 'uturn', 'superfang'], { item: 'heavydutyboots', nature: 'Jolly' }),
       m('weezing', ['sludgebomb', 'overheat', 'willowisp', 'toxicspikes'], { ability: 'levitate', item: 'blacksludge', nature: 'Modest' }),
+      m('claydol', ['earthpower', 'psychic', 'stealthrock', 'lightscreen'], { item: 'lightclay', nature: 'Bold' }),
       m('torkoal', ['lavaplume', 'earthpower', 'stealthrock', 'solarbeam'], { ability: 'drought', item: 'heatrock', nature: 'Bold' }),
       m('camerupt', ['fireblast', 'earthpower', 'ancientpower', 'yawn'], { ace: true, ability: 'solidrock', item: 'leftovers', mega: 'cameruptite', nature: 'Quiet' }),
     ],
@@ -3535,7 +3758,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     title: '熔岩队高级干部',
     region: '丰缘',
     cityCn: '送神山',
-    kind: 'gym',
+    kind: 'e4',
+    roleClass: 'villain_admin',
+    fixedAceLevel: 58,
     specialtyType: 'Fire',
     style: 'hyper_offense',
     tacticCn: '锁定分析高速猛攻 + 喷火驼大地之力精准爆破',
@@ -3545,8 +3770,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     mechanic: 'mega',
     team: [
       m('ninetales', ['flamethrower', 'solarbeam', 'nastyplot', 'willowisp'], { ability: 'drought', item: 'heatrock', nature: 'Timid' }),
+      m('golbat', ['bravebird', 'poisonfang', 'uturn', 'confuseray'], { item: 'eviolite', nature: 'Jolly' }),
       m('mightyena', ['crunch', 'firefang', 'suckerpunch', 'playrough'], { ability: 'intimidate', item: 'lifeorb', nature: 'Jolly' }),
-      m('camerupt', ['flamethrower', 'earthpower', 'flashcannon', 'stealthrock'], { early: 'numel', ace: true, item: 'shucaberry', mega: 'cameruptite', nature: 'Modest' }),
+      m('camerupt', ['flamethrower', 'earthpower', 'flashcannon', 'stealthrock'], { ace: true, item: 'shucaberry', mega: 'cameruptite', nature: 'Modest' }),
     ],
   },
   {
@@ -3557,6 +3783,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '丰缘',
     cityCn: '海底洞窟',
     kind: 'e4',
+    roleClass: 'villain_boss',
+    fixedAceLevel: 68,
     specialtyType: 'Water',
     style: 'weather_terrain',
     tacticCn: '暴雨海潮席卷 + 超级巨牙鲨加速守住后强力下颚撕裂防线',
@@ -3564,10 +3792,18 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraTitle: '根源海啸豪情',
     auraDesc: '豪迈狂暴的海洋霸主，暴雨之下水与恶系攻势如怒涛拍岸。',
     mechanic: 'mega',
+    legendaryVariant: {
+      keywordRegex: '盖欧卡|kyogre|蓝色宝珠|靛蓝宝珠|肥鱼|原始回归',
+      title: '海洋队首领 · 始源怒海唤醒者',
+      aceLevel: 77,
+      auraTitle: '始源之海洪流灾变',
+      aceMon: m('kyogre', ['originpulse', 'icebeam', 'thunder', 'calmmind'], { ace: true, item: 'blueorb', mega: 'blueorb', nature: 'Modest' }),
+    },
     team: [
       m('mightyena', ['crunch', 'icefang', 'suckerpunch', 'swagger'], { ability: 'intimidate', item: 'sitrusberry', nature: 'Jolly' }),
       m('crobat', ['bravebird', 'crosspoison', 'tailwind', 'uturn'], { item: 'focussash', nature: 'Jolly' }),
       m('pelipper', ['surf', 'hurricane', 'uturn', 'roost'], { ability: 'drizzle', item: 'damprock', nature: 'Bold' }),
+      m('tentacruel', ['scald', 'sludgebomb', 'rapidspin', 'toxicspikes'], { item: 'blacksludge', nature: 'Timid' }),
       m('muk', ['gunkshot', 'knockoff', 'iceshard', 'drainpunch'], { item: 'assaultvest', nature: 'Adamant' }),
       m('sharpedo', ['liquidation', 'crunch', 'psychicfangs', 'protect'], { ace: true, ability: 'speedboost', item: 'lifeorb', mega: 'sharpedonite', nature: 'Adamant' }),
     ],
@@ -3579,7 +3815,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     title: '海洋队智囊女干部',
     region: '丰缘',
     cityCn: '气象研究所',
-    kind: 'gym',
+    kind: 'e4',
+    roleClass: 'villain_admin',
+    fixedAceLevel: 58,
     specialtyType: 'Water',
     style: 'pivot_balance',
     tacticCn: '降雨掩护 + 毒刺水母/巨牙鲨攻守交替游击',
@@ -3589,8 +3827,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     mechanic: 'none',
     team: [
       m('pelipper', ['scald', 'hurricane', 'roost', 'uturn'], { ability: 'drizzle', item: 'damprock', nature: 'Bold' }),
+      m('mightyena', ['crunch', 'playrough', 'suckerpunch', 'yawn'], { ability: 'intimidate', item: 'sitrusberry', nature: 'Jolly' }),
       m('tentacruel', ['scald', 'sludgebomb', 'rapidspin', 'toxicspikes'], { item: 'blacksludge', nature: 'Timid' }),
-      m('sharpedo', ['liquidation', 'crunch', 'icefang', 'aquajet'], { early: 'carvanha', ace: true, ability: 'speedboost', item: 'lifeorb', nature: 'Jolly' }),
+      m('sharpedo', ['liquidation', 'crunch', 'icefang', 'aquajet'], { ace: true, ability: 'speedboost', item: 'lifeorb', nature: 'Jolly' }),
     ],
   },
   {
@@ -3601,13 +3840,22 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '神奥',
     cityCn: '枪之柱',
     kind: 'champion',
+    roleClass: 'villain_boss',
+    fixedAceLevel: 74,
     specialtyType: 'Dark',
     style: 'hyper_offense',
-    tacticCn: '零感情全高速暴击强攻：玛狃拉+乌鸦头头+暴鲤龙+叉字蝠无情碾压',
+    tacticCn: '零感情全高速暴击强攻：玛狃拉+乌鸦头头+暴鲤龙+叉字蝠无情碾压（常态实力持平竹兰）',
     fieldId: 'distortion_rift',
     auraTitle: '无心宇宙寂灭',
     auraDesc: '摒弃情感的绝对理性强攻，全队高速高爆发直击要害。',
     mechanic: 'mega',
+    legendaryVariant: {
+      keywordRegex: '帝牙卢卡|帕路奇亚|dialga|palkia|红色锁链',
+      title: '银河队总帅 · 时空锁链支配者',
+      aceLevel: 78,
+      auraTitle: '红色锁链新宇宙',
+      aceMon: m('dialga', ['roaroftime', 'flashcannon', 'earthpower', 'stealthrock'], { ace: true, item: 'adamantorb', nature: 'Modest' }),
+    },
     team: [
       m('houndoom', ['flamethrower', 'darkpulse', 'willowisp', 'nastyplot'], { item: 'focussash', nature: 'Timid' }),
       m('honchkrow', ['bravebird', 'nightslash', 'suckerpunch', 'heatwave'], { ability: 'superluck', item: 'scopelens', nature: 'Adamant' }),
@@ -3624,7 +3872,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     title: '银河队三干部 · 伙星',
     region: '神奥',
     cityCn: '山谷发电厂',
-    kind: 'gym',
+    kind: 'e4',
+    roleClass: 'villain_admin',
+    fixedAceLevel: 57,
     specialtyType: 'Normal',
     style: 'hyper_offense',
     tacticCn: '击掌奇袭抢节奏 + 东施喵厚脂肪高速泰山压顶蛮横强压',
@@ -3633,8 +3883,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraDesc: '火爆急躁的抢攻流派，东施喵的速度与耐久远超外表。',
     mechanic: 'none',
     team: [
-      m('golbat', ['aircutter', 'poisonfang', 'confuseray', 'uturn'], { early: 'zubat', item: 'eviolite', nature: 'Jolly' }),
-      m('bronzor', ['gyroball', 'extrasensory', 'hypnosis', 'reflect'], { item: 'lightclay', nature: 'Relaxed' }),
+      m('yanmega', ['bugbuzz', 'airslash', 'ancientpower', 'protect'], { ability: 'speedboost', item: 'lifeorb', nature: 'Timid' }),
+      m('golbat', ['aircutter', 'poisonfang', 'confuseray', 'uturn'], { item: 'eviolite', nature: 'Jolly' }),
+      m('bronzong', ['gyroball', 'extrasensory', 'hypnosis', 'reflect'], { ability: 'levitate', item: 'lightclay', nature: 'Relaxed' }),
       m('purugly', ['bodyslam', 'knockoff', 'fakeout', 'uturn'], { ace: true, ability: 'thickfat', item: 'sitrusberry', nature: 'Jolly' }),
     ],
   },
@@ -3645,7 +3896,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     title: '银河队三干部 · 岁星',
     region: '神奥',
     cityCn: '银河百代大楼',
-    kind: 'gym',
+    kind: 'e4',
+    roleClass: 'villain_admin',
+    fixedAceLevel: 58,
     specialtyType: 'Poison',
     style: 'status_stall',
     tacticCn: '叉字蝠干扰 + 坦克臭鼬剧毒暗袭要害无弱点地面外强站场',
@@ -3654,7 +3907,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraDesc: '阴冷狡黠的毒恶压制，坦克臭鼬仅惧地面且暗算致命。',
     mechanic: 'none',
     team: [
-      m('golbat', ['sludgebomb', 'airslash', 'gigadrain', 'roost'], { early: 'zubat', item: 'blacksludge', nature: 'Timid' }),
+      m('tangrowth', ['gigadrain', 'knockoff', 'sludgebomb', 'sleeppowder'], { ability: 'regenerator', item: 'assaultvest', nature: 'Relaxed' }),
+      m('crobat', ['sludgebomb', 'bravebird', 'gigadrain', 'roost'], { item: 'blacksludge', nature: 'Jolly' }),
       m('sableye', ['knockoff', 'willowisp', 'recover', 'taunt'], { item: 'leftovers', nature: 'Impish' }),
       m('skuntank', ['nightslash', 'poisonjab', 'flamethrower', 'suckerpunch'], { ace: true, ability: 'aftermath', item: 'sitrusberry', nature: 'Adamant' }),
     ],
@@ -3666,7 +3920,9 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     title: '银河队三干部 · 镇星',
     region: '神奥',
     cityCn: '立志湖畔',
-    kind: 'gym',
+    kind: 'e4',
+    roleClass: 'villain_admin',
+    fixedAceLevel: 59,
     specialtyType: 'Poison',
     style: 'pivot_balance',
     tacticCn: '青铜钟双墙控场 + 毒骷蛙干燥皮肤联防剑舞突袭',
@@ -3675,7 +3931,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     auraDesc: '三干部中最冷静务实的指挥，毒骷蛙剑舞突袭一击致命。',
     mechanic: 'none',
     team: [
-      m('bronzong', ['gyroball', 'psychic', 'stealthrock', 'reflect'], { early: 'bronzor', ability: 'levitate', item: 'lightclay', nature: 'Relaxed' }),
+      m('alakazam', ['psychic', 'shadowball', 'focusblast', 'recover'], { item: 'focussash', nature: 'Timid' }),
+      m('bronzong', ['gyroball', 'psychic', 'stealthrock', 'reflect'], { ability: 'levitate', item: 'lightclay', nature: 'Relaxed' }),
       m('golbat', ['bravebird', 'crosspoison', 'uturn', 'defog'], { item: 'eviolite', nature: 'Jolly' }),
       m('toxicroak', ['drainpunch', 'gunkshot', 'suckerpunch', 'swordsdance'], { ace: true, ability: 'dryskin', item: 'blacksludge', nature: 'Jolly' }),
     ],
@@ -3688,6 +3945,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '合众',
     cityCn: 'N之城堡',
     kind: 'champion',
+    roleClass: 'villain_boss',
+    fixedAceLevel: 73,
     specialtyType: 'Dragon',
     style: 'hyper_offense',
     tacticCn: '死神棺剧毒木乃伊封特性 + 满配生命宝珠三首恶龙全打击面狂轰滥炸',
@@ -3707,24 +3966,80 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
   {
     id: 'villain_plasma_n',
     name: 'N',
-    aliases: ['等离子队之王N', '绿发青年N', 'Natural Harmonia Gropius'],
+    aliases: ['等离子队之王N', '等离子队N', '绿发青年N', 'N·哈尔莫尼亚', 'Natural Harmonia Gropius'],
     title: '等离子队之王 · 理想与真实之子',
     region: '合众',
     cityCn: 'N之城堡',
     kind: 'champion',
+    roleClass: 'staged_foe',
+    fixedAceLevel: 75,
     specialtyType: 'Dragon',
     style: 'setup_sweep',
-    tacticCn: '索罗亚克幻觉奇袭 + 齿轮怪换挡强化 + 始祖大鸟/双倍多多冰高爆发',
+    tacticCn: '索罗亚克幻觉奇袭 + 齿轮怪换挡强化 + 传说捷克罗姆/莱希拉姆王座决战（最终阶段凌驾合众双冠）',
     fieldId: 'ancient_ruins',
-    auraTitle: '倾听宝可梦心声',
-    auraDesc: '能听见宝可梦话语的纯粹共鸣，全队默契与爆发超乎寻常。',
+    auraTitle: '倾听宝可梦心声 · 黑白龙王',
+    auraDesc: '与合众建国传说之龙彻底共鸣的王，爆发力超越历代合众冠军。',
     mechanic: 'none',
+    signatureMoves: ['nightdaze', 'fusionbolt', 'fusionflare'],
+    legendaryVariant: {
+      keywordRegex: '莱希拉姆|reshiram|白阳|真实之龙',
+      title: '等离子队之王 · 真实白龙共鸣者',
+      aceLevel: 75,
+      aceMon: m('reshiram', ['blueflare', 'fusionflare', 'dracometeor', 'earthpower'], { ace: true, ability: 'turboblaze', item: 'lifeorb', nature: 'Timid' }),
+    },
+    earlyStages: [
+      {
+        title: '神秘绿发青年 · 唐草镇初遇',
+        maxRefLevel: 16,
+        aceLevel: 15,
+        auraRank: 'C',
+        team: [
+          m('purrloin', ['scratch', 'growl', 'assist', 'pursuit'], { ace: true }),
+        ],
+      },
+      {
+        title: '神秘绿发青年 · 七宝博物馆前',
+        maxRefLevel: 23,
+        aceLevel: 20,
+        auraRank: 'C',
+        team: [
+          m('pidove', ['gust', 'quickattack', 'leer', 'aircutter']),
+          m('tympole', ['bubblebeam', 'supersonic', 'round', 'mudshot']),
+          m('timburr', ['lowkick', 'rockthrow', 'focusenergy', 'bide'], { ace: true }),
+        ],
+      },
+      {
+        title: '等离子队年轻领袖 · 雷文游乐园摩天轮',
+        maxRefLevel: 33,
+        aceLevel: 30,
+        auraRank: 'B',
+        team: [
+          m('sandile', ['crunch', 'mudslap', 'embargo', 'swagger'], { ability: 'moxie' }),
+          m('darumaka', ['firepunch', 'headbutt', 'uproar', 'facade'], { ability: 'hustle' }),
+          m('scraggy', ['brickbreak', 'faintattack', 'swagger', 'headbutt'], { ability: 'shedskin' }),
+          m('sigilyph', ['psybeam', 'aircutter', 'tailwind', 'lightscreen'], { ace: true, ability: 'magicguard' }),
+        ],
+      },
+      {
+        title: '等离子队之王 · 电气石洞穴试炼',
+        maxRefLevel: 44,
+        aceLevel: 38,
+        auraRank: 'B',
+        team: [
+          m('boldore', ['rockslide', 'bulldoze', 'irondefense', 'stealthrock'], { ability: 'sturdy' }),
+          m('joltik', ['electroweb', 'bugbite', 'energyball', 'thunderwave']),
+          m('ferroseed', ['ironhead', 'gyroball', 'curse', 'leechseed']),
+          m('klink', ['geargrind', 'discharge', 'autotomize', 'mirrorshot'], { ace: true }),
+        ],
+      },
+    ],
     team: [
       m('carracosta', ['shellsmash', 'liquidation', 'stoneedge', 'aquajet'], { ability: 'sturdy', item: 'whiteherb', nature: 'Adamant' }),
       m('vanilluxe', ['blizzard', 'freezedry', 'flashcannon', 'auroraveil'], { ability: 'snowwarning', item: 'lightclay', nature: 'Timid' }),
       m('archeops', ['acrobatics', 'stoneedge', 'earthquake', 'uturn'], { item: 'sitrusberry', nature: 'Jolly' }),
       m('klinklang', ['shiftgear', 'geargrind', 'wildcharge', 'substitute'], { item: 'leftovers', nature: 'Adamant' }),
-      m('zoroark', ['nightdaze', 'flamethrower', 'focusblast', 'nastyplot'], { ace: true, item: 'focussash', nature: 'Timid' }),
+      m('zoroark', ['nightdaze', 'flamethrower', 'focusblast', 'nastyplot'], { item: 'focussash', nature: 'Timid' }),
+      m('zekrom', ['boltstrike', 'fusionbolt', 'outrage', 'earthpower'], { ace: true, ability: 'teravolt', item: 'lifeorb', nature: 'Naive' }),
     ],
   },
   {
@@ -3735,6 +4050,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '合众',
     cityCn: '等离子驱逐舰',
     kind: 'e4',
+    roleClass: 'villain_admin',
+    fixedAceLevel: 62,
     specialtyType: 'Steel',
     style: 'pivot_balance',
     tacticCn: '电磁波+伏特替换精密控速 + 齿轮怪换挡连击引出极致潜能',
@@ -3758,6 +4075,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '卡洛斯',
     cityCn: '闪焰队秘密基地',
     kind: 'champion',
+    roleClass: 'villain_boss',
+    fixedAceLevel: 72,
     specialtyType: 'Fire',
     style: 'setup_sweep',
     tacticCn: '火炎狮高速特攻压制 + 超级暴鲤龙破格龙之舞毁灭横扫',
@@ -3780,6 +4099,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '阿罗拉',
     cityCn: '魄镇',
     kind: 'e4',
+    roleClass: 'villain_boss',
+    fixedAceLevel: 66,
     specialtyType: 'Bug',
     style: 'hyper_offense',
     tacticCn: '具甲武者迎头一击先制重创 + 危险回避联防巨钳螳螂剑舞',
@@ -3803,6 +4124,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '阿罗拉',
     cityCn: '以太乐园',
     kind: 'champion',
+    roleClass: 'villain_boss',
+    fixedAceLevel: 69,
     specialtyType: 'Fairy',
     style: 'setup_sweep',
     tacticCn: '皮可西宇宙力量铁壁 + 美纳斯/裙儿小姐蝶舞强化华丽压制',
@@ -3826,6 +4149,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '帕底亚',
     cityCn: '橘子学院操场',
     kind: 'e4',
+    roleClass: 'villain_boss',
+    fixedAceLevel: 64,
     specialtyType: 'Fairy',
     style: 'pivot_balance',
     tacticCn: '六色伊布家族属性互补联防 + 妖精太晶仙子伊布巨声清场',
@@ -3851,6 +4176,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '洗翠',
     cityCn: '神都遗迹',
     kind: 'champion',
+    roleClass: 'villain_boss',
+    fixedAceLevel: 75,
     specialtyType: 'Dragon',
     style: 'setup_sweep',
     tacticCn: '花岩怪+波克基斯+洗翠风速狗+路卡利欧+烈咬陆鲨神话六满编无死角强推',
@@ -3902,6 +4229,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '关都',
     cityCn: '真新镇',
     kind: 'e4',
+    roleClass: 'rival',
     specialtyType: 'Grass',
     style: 'pivot_balance',
     tacticCn: '皮可西掩护 + 耿鬼/水伊布灵巧干扰 + 超级妙蛙花厚脂肪铁壁反击',
@@ -3925,6 +4253,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '丰缘',
     cityCn: '冠军之路花海',
     kind: 'e4',
+    roleClass: 'rival',
     specialtyType: 'Psychic',
     style: 'setup_sweep',
     tacticCn: '顺风磁怪掩护 + 超级艾路雷朵剑舞近身战一往无前',
@@ -3949,6 +4278,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '丰缘',
     cityCn: '未白镇',
     kind: 'gym',
+    roleClass: 'rival',
     specialtyType: 'Fire',
     style: 'setup_sweep',
     tacticCn: '大嘴鸥雨天掩护 + 斗笠菇孢子控场 + 超级火焰鸡加速横推',
@@ -3972,6 +4302,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '丰缘',
     cityCn: '未白镇',
     kind: 'gym',
+    roleClass: 'rival',
     specialtyType: 'Grass',
     style: 'hyper_offense',
     tacticCn: '森林蜥蜴/超级蜥蜴王极速飞叶风暴特攻突破 + 巨沼怪地震联防',
@@ -4017,6 +4348,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '神奥',
     cityCn: '双叶镇',
     kind: 'e4',
+    roleClass: 'rival',
     specialtyType: 'Water',
     style: 'hyper_offense',
     tacticCn: '姆克鹰威吓猛禽 + 赫拉克罗斯/卡比兽刚猛突破 + 帝王拿波攻防压轴',
@@ -4041,6 +4373,8 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '神奥',
     cityCn: '帷幕市',
     kind: 'champion',
+    roleClass: 'rival',
+    fixedAceLevel: 72,
     specialtyType: 'Electric',
     style: 'pivot_balance',
     tacticCn: '毒菱/换人精准试探联防 + 龙王蝎剧毒压制 + 电击魔兽电气引擎反打收割',
@@ -4065,6 +4399,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '神奥',
     cityCn: '双叶镇',
     kind: 'gym',
+    roleClass: 'rival',
     specialtyType: 'Water',
     style: 'pivot_balance',
     tacticCn: '波克基斯天恩巧攻 + 象牙猪先制冰砾 + 波加曼/帝王拿波华丽旋转反击',
@@ -4111,6 +4446,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '神奥',
     cityCn: '百代森林',
     kind: 'gym',
+    roleClass: 'rival',
     specialtyType: 'Normal',
     style: 'status_stall',
     tacticCn: '幸福蛋超高特防祈愿消耗 + 美纳斯/吼鲸王持久恢复阵线',
@@ -4133,6 +4469,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '合众',
     cityCn: '鹿子镇',
     kind: 'gym',
+    roleClass: 'rival',
     specialtyType: 'Fire',
     style: 'trick_bulky',
     tacticCn: '梦梦蚀催眠双墙 + 差不多娃娃再生力援护 + 炎武王重锤强攻',
@@ -4155,6 +4492,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '卡洛斯',
     cityCn: '密阿雷市',
     kind: 'e4',
+    roleClass: 'rival',
     specialtyType: 'Fairy',
     style: 'setup_sweep',
     tacticCn: '超能妙喵恶作剧之心双墙 + 仙子伊布/妖火红狐冥想与超级阿勃梭鲁剑舞',
@@ -4202,6 +4540,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '阿罗拉',
     cityCn: '拉纳基拉山',
     kind: 'e4',
+    roleClass: 'rival',
     specialtyType: 'Normal',
     style: 'pivot_balance',
     tacticCn: '叉字蝠/索罗亚克高速奇袭 + 鬃岩狼人Z招式 + 银伴战兽多属性变幻强攻',
@@ -4225,6 +4564,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '伽勒尔',
     cityCn: '尖钉镇',
     kind: 'e4',
+    roleClass: 'rival',
     specialtyType: 'Dark',
     style: 'pivot_balance',
     tacticCn: '莫鲁贝可气场轮变速奇袭 + 头巾混混威吓联防 + 长毛巨魔极巨恶霸压场',
@@ -4248,6 +4588,7 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     region: '伽勒尔',
     cityCn: '化朗镇',
     kind: 'e4',
+    roleClass: 'rival',
     specialtyType: 'Fighting',
     style: 'setup_sweep',
     tacticCn: '毛毛角羊棉花防守扑击铁壁 + 钢铠鸦联防 + 闪焰王牌自由者全属性狙击',
@@ -4267,10 +4608,12 @@ export const OFFICIAL_TRAINER_ROSTER: OfficialTrainerProfile[] = [
     id: 'rival_paldea_kieran',
     name: '乌栗',
     aliases: ['Kieran', '蓝莓冠军乌栗', '北上乡乌栗'],
-    title: '蓝莓联盟冠军 · 执念之龙果',
+    title: '北上乡劲敌 · 蓝莓联盟冠军',
     region: '帕底亚',
     cityCn: '蓝莓学园',
     kind: 'champion',
+    roleClass: 'rival',
+    fixedAceLevel: 73,
     specialtyType: 'Dragon',
     style: 'weather_terrain',
     tacticCn: '牛蛙君雨天威吓炽焰咆哮虎开路 + 快龙神速 + 格斗太晶蜜集大蛇糖浆炸弹反杀',
@@ -4297,14 +4640,34 @@ export function normalizeTrainerLookup(s?: string): string {
     .replace(/[\s·•・()（）\[\]【】《》「」『』\-_—]+/g, '');
 }
 
-/** Find canonical gym leader / E4 / champion / frontier brain profile by name, title, or city */
+/** Find canonical gym leader / E4 / champion / frontier brain / villain profile by name, title, or city */
 export function findOfficialTrainerProfile(
   opponentName?: string,
   opponentTitle?: string,
   locationName?: string,
+  requestedKind?: BattleKind | string,
 ): OfficialTrainerProfile | undefined {
   const candidates = [opponentName, opponentTitle].map(normalizeTrainerLookup).filter(Boolean);
   if (candidates.length === 0) return undefined;
+
+  const rawContext = `${opponentName || ''} ${opponentTitle || ''} ${locationName || ''}`;
+  const isRainbowGiovanni = /彩虹|异世界|rainbow/i.test(rawContext) && /坂木|giovanni/i.test(rawContext);
+  if (isRainbowGiovanni) {
+    return OFFICIAL_TRAINER_ROSTER.find(p => p.id === 'villain_rr_giovanni');
+  }
+  const mentionsGiovanni = candidates.some(c => c === '坂木' || c === 'giovanni' || c.includes('坂木'));
+  if (mentionsGiovanni) {
+    const isRocketBossContext =
+      /火箭队|首领|老大|总帅|西尔佛|基地|本部|超梦|野生原野|广播塔/i.test(rawContext) &&
+      requestedKind !== 'gym';
+    const isViridianGymContext =
+      requestedKind === 'gym' ||
+      (/常青道馆|常青馆主|绿色徽章|道馆挑战/.test(rawContext) && !/火箭队|基地|西尔佛|超梦/.test(rawContext));
+    if (isViridianGymContext && !isRocketBossContext) {
+      return OFFICIAL_TRAINER_ROSTER.find(p => p.id === 'gym_kanto_giovanni');
+    }
+    return OFFICIAL_TRAINER_ROSTER.find(p => p.id === 'villain_rocket_giovanni');
+  }
 
   // 1. Exact name or alias match
   for (const prof of OFFICIAL_TRAINER_ROSTER) {

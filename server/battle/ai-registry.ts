@@ -29,10 +29,10 @@ export interface BattleAiEngine {
 
 const BuiltinFairTacticalEngine: BattleAiEngine = {
   id: 'builtin_tactical_v2',
-  name: '内置 6 档公平暗牌战术引擎',
-  version: '2.1.0',
+  name: '内置 12 档身份生态与宿敌自适应战术引擎',
+  version: '3.0.0',
   kind: 'builtin',
-  description: '精确攻防伤害计算 + 特性免疫/变化技评估 + 2 层 Expectiminimax 对抗推演，严格零读指令与暗牌信息记忆。',
+  description: '覆盖 12 档对手生态原型（含精英野生霸主、一般训练家、强攻杂兵、异常高级杂兵、干部、记习惯成长型劲敌）与简单/一般/困难三档全局难度。',
   supportsDifficulties: [...BATTLE_AI_DIFFICULTY_ORDER],
   isAvailable: true,
   decideAction: ctx => decideModdedOpponentAction(ctx),

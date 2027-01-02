@@ -18,14 +18,16 @@ import {
 import {
   BAG_ITEM_CATALOG,
   BATTLE_AI_DIFFICULTY_META,
-  BATTLE_AI_DIFFICULTY_ORDER,
+  BATTLE_DIFFICULTY_MODE_META,
+  BATTLE_DIFFICULTY_MODE_ORDER,
   TYPE_CN,
   TYPE_COLORS,
   getUnlockedMechanicsFromBag,
+  normalizeBattleDifficultyMode,
 } from '@shared/constants';
 import type {
   ActiveMonView,
-  BattleAiDifficulty,
+  BattleDifficultyMode,
   BattlePlayerSlotAction,
   BattleTurnStep,
   BondCommandType,
@@ -433,11 +435,12 @@ export const BattleView: React.FC = () => {
 
   const renderMonHud = (mon: ActiveMonView, sideLabel: string, side: 'player' | 'opponent', useLiveDisplayHp = true) => {
     const uidEntry = useLiveDisplayHp && isPlaying ? displayHpByUid[mon.uid] : undefined;
-    const shownHp = uidEntry
+    const rawShownHp = uidEntry
       ? uidEntry.hp
       : useLiveDisplayHp
         ? (side === 'player' ? (displayHp.p1 ?? mon.hp) : (displayHp.p2 ?? mon.hp))
         : mon.hp;
+    const shownHp = Math.max(0, rawShownHp);
     const shownMax = uidEntry
       ? uidEntry.maxHp
       : useLiveDisplayHp
@@ -913,37 +916,46 @@ export const BattleView: React.FC = () => {
             )}
             <span className="tag-badge">我方机制：{battle.playerMechanicsLimit - battle.playerMechanicsUsed}/{battle.playerMechanicsLimit}</span>
             <span className="tag-badge">敌方机制：{battle.opponentMechanicsLimit - battle.opponentMechanicsUsed}/{battle.opponentMechanicsLimit}</span>
+            <span
+              className="tag-badge"
+              style={{
+                borderColor: BATTLE_AI_DIFFICULTY_META[battle.aiDifficulty]?.color || 'var(--accent)',
+                color: BATTLE_AI_DIFFICULTY_META[battle.aiDifficulty]?.color || 'var(--accent)',
+                fontWeight: 800,
+              }}
+              title={BATTLE_AI_DIFFICULTY_META[battle.aiDifficulty]?.summary || battle.aiDifficultyLabel}
+            >
+              🧠 {BATTLE_AI_DIFFICULTY_META[battle.aiDifficulty]?.shortLabel || battle.aiDifficultyLabel}
+            </span>
             <label
               style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11.5 }}
-              title={`引擎：${battle.aiEngineName || battle.aiEngineId || '内置战术引擎'}｜${BATTLE_AI_DIFFICULTY_META[battle.aiDifficulty]?.summary || '当前对手 AI 强度档位（支持战中实时切换对比）'}`}
+              title="切换全局对战难度模式（简单 / 一般 / 困难）"
             >
-              <span>🧠</span>
               <select
                 className="select"
                 style={{
-                  width: 126,
+                  width: 92,
                   padding: '2px 6px',
                   fontSize: 11.5,
                   fontWeight: 800,
-                  borderColor: BATTLE_AI_DIFFICULTY_META[battle.aiDifficulty]?.color || 'var(--accent)',
-                  color: BATTLE_AI_DIFFICULTY_META[battle.aiDifficulty]?.color || 'var(--accent)',
                 }}
-                value={battle.aiDifficulty || 'tactical'}
+                value={normalizeBattleDifficultyMode(battle.difficultyMode)}
                 disabled={busy || battle.ended}
                 onChange={async e => {
-                  const nextDiff = e.target.value as BattleAiDifficulty;
+                  const nextMode = e.target.value as BattleDifficultyMode;
                   try {
-                    const updated = await api.setBattleDifficulty(battle.battleId, nextDiff);
+                    const updated = await api.setBattleDifficultyMode(battle.battleId, nextMode);
                     setBattle(updated);
-                    showToast(`对手 AI 已实时切换为：${BATTLE_AI_DIFFICULTY_META[nextDiff].label}`);
+                    const mSpec = BATTLE_DIFFICULTY_MODE_META[nextMode];
+                    showToast(`对战难度已切换为：${mSpec.icon} ${mSpec.label}`);
                   } catch (err: any) {
-                    showToast(`切换 AI 强度失败：${err?.message || err}`);
+                    showToast(`切换难度失败：${err?.message || err}`);
                   }
                 }}
               >
-                {BATTLE_AI_DIFFICULTY_ORDER.map(id => (
-                  <option key={id} value={id}>
-                    {BATTLE_AI_DIFFICULTY_META[id].shortLabel}
+                {BATTLE_DIFFICULTY_MODE_ORDER.map(mId => (
+                  <option key={mId} value={mId}>
+                    {BATTLE_DIFFICULTY_MODE_META[mId].icon} {BATTLE_DIFFICULTY_MODE_META[mId].label}
                   </option>
                 ))}
               </select>

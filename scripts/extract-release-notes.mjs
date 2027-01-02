@@ -82,7 +82,7 @@ const fullMarkdown = [
   '### 💻 桌面端下载与更新（Windows 绿色免安装）',
   '- **已有玩家推荐直接原地更新**：点游戏顶栏 **「检查更新 → 一键原地更新」**，自动拉取轻量 `*-patch-*.zip` 热更包完成升级重启，存档与配置 100% 保留。',
   `- **\`PokemonRPG-${tag}-win-x64.zip\`**：完整正式版（AI 剧情冒险 + 回合制战斗 + 全图鉴 + 洛托姆小手机）。`,
-  `- **\`PokemonArena-Test-${tag}-win-x64.zip\`**：纯对战测试版（免 API Key，离线全图鉴配队 + 6 档公平暗牌 AI）。`,
+  `- **\`PokemonArena-Test-${tag}-win-x64.zip\`**：纯对战测试版（免 API Key，离线全图鉴配队 + 12 档身份生态与宿敌自适应 AI）。`,
   '',
   '### 📱 Android 手机离线独立版（APK）',
   `- **\`PokemonRPG-${tag}-android.apk\`**：纯离线独立安卓 App，自带全图鉴、世界书与 \`@pkmn/sim\` 单双打战斗引擎，支持直连 AI / NovelAI 生图。`,

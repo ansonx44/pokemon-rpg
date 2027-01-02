@@ -284,7 +284,10 @@ export function evaluateTagBattleEligibility(params: {
   allyName?: string;
   playerName?: string;
   opponentName?: string;
+  opponentTitle?: string;
   opponentTrainerId?: string;
+  isMultiOpponent?: boolean;
+  allowSoloTrainerTag?: boolean;
   kind: BattleKind;
   fullPower?: boolean;
   isOfficialDutyDefense?: boolean;
@@ -356,6 +359,19 @@ export function evaluateTagBattleEligibility(params: {
     return {
       allowed: false,
       rejectionReason: `⚖️【联盟考核准则】正式道馆/四天王/冠军资格战为训练家个人 1v1 试炼，禁止同伴代打助战！${cleanAlly} 已退至观众席为你加油。`,
+    };
+  }
+
+  // Rule 3: Regular 1v1 solo Trainer / Rival battles never auto-escalate into 2v1 Tag Battles just because a companion is traveling with you!
+  // Only duo/squad opponents (e.g. "银河队手下 阿波 & 米拉", "双子", `isMultiOpponent: true`) or explicit manual sandbox tag tests allow 2-trainer Tag Battle.
+  if (
+    params.kind === 'trainer' &&
+    !params.allowSoloTrainerTag &&
+    !isDuoOrSquadOpponent(params.opponentName, params.opponentTitle, params.isMultiOpponent)
+  ) {
+    return {
+      allowed: false,
+      rejectionReason: `⚖️【公平对决判定】面对单独迎战的训练家「${cleanOpponent || '对手'}」遵循 1v1 公平单挑礼仪！已自动保持单打，${cleanAlly} 在场边为你掠阵助威。`,
     };
   }
 

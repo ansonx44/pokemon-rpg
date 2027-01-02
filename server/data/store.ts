@@ -47,6 +47,7 @@ import {
   DEFAULT_SCENE_TOOL_CHANNEL_CONFIG,
   DEFAULT_SUMMARY_AI_CONFIG,
   isAiProviderConfigured,
+  normalizeBattleDifficultyMode,
 } from '../../shared/constants';
 
 export const ROOT_DIR = process.env.POKEMON_RPG_ROOT
@@ -622,7 +623,7 @@ class DataStore {
       customUi: raw.customUi || undefined,
       customUiSlots: Array.isArray(raw.customUiSlots) ? raw.customUiSlots : [],
       cheatMode: Boolean(raw.cheatMode),
-      battleAiMode: (raw.battleAiMode as BattleAiMode) || 'auto',
+      battleAiMode: normalizeBattleDifficultyMode(raw.battleAiMode),
       battleAiEngineId: String(raw.battleAiEngineId || 'builtin_tactical_v2'),
       activeProvider,
       ai: activeAi,
@@ -695,6 +696,14 @@ class DataStore {
       5,
       Math.min(60, Math.round(Number(nextSummaryRaw.batchTurns) || DEFAULT_SUMMARY_AI_CONFIG.batchTurns)),
     );
+    const nextSummaryMaxTokens = Math.max(
+      1024,
+      Math.min(65536, Math.round(Number(nextSummaryRaw.maxTokens) || DEFAULT_SUMMARY_AI_CONFIG.maxTokens || 8192)),
+    );
+    const nextSummaryDisableThinking =
+      nextSummaryRaw.disableThinking !== undefined
+        ? Boolean(nextSummaryRaw.disableThinking)
+        : Boolean(DEFAULT_SUMMARY_AI_CONFIG.disableThinking ?? true);
     const appearance = normalizeUiAppearance({
       theme: next.theme ?? cur.theme,
       themeMode: next.themeMode ?? cur.themeMode,
@@ -764,7 +773,7 @@ class DataStore {
       customUi: next.customUi !== undefined ? next.customUi : cur.customUi,
       customUiSlots: next.customUiSlots !== undefined ? next.customUiSlots : cur.customUiSlots || [],
       cheatMode: next.cheatMode ?? cur.cheatMode,
-      battleAiMode: next.battleAiMode ?? cur.battleAiMode ?? 'auto',
+      battleAiMode: normalizeBattleDifficultyMode(next.battleAiMode ?? cur.battleAiMode ?? 'normal'),
       battleAiEngineId: next.battleAiEngineId || cur.battleAiEngineId || 'builtin_tactical_v2',
       activeProvider,
       ai: { ...profiles[activeProvider], provider: activeProvider },
@@ -778,6 +787,8 @@ class DataStore {
         ...nextSummaryRaw,
         mode: nextSummaryMode,
         batchTurns: nextSummaryBatchTurns,
+        maxTokens: nextSummaryMaxTokens,
+        disableThinking: nextSummaryDisableThinking,
       },
       memoryRecallMode:
         next.memoryRecallMode === 'chronicle_only' || next.memoryRecallMode === 'hybrid_local'
@@ -831,35 +842,44 @@ class DataStore {
     const cfg = this.getConfig();
     const sumCfg = cfg.summaryAi || DEFAULT_SUMMARY_AI_CONFIG;
     if (sumCfg.mode === 'disabled') return null;
+    const sumMaxTokens = Math.max(
+      1024,
+      Math.min(65536, Math.round(Number(sumCfg.maxTokens) || DEFAULT_SUMMARY_AI_CONFIG.maxTokens || 8192)),
+    );
+    const disableThinking = sumCfg.disableThinking !== undefined ? Boolean(sumCfg.disableThinking) : true;
+    const applySummaryOverrides = (base: AiProviderConfig): AiProviderConfig => ({
+      ...base,
+      maxTokens: sumMaxTokens,
+      ...(disableThinking ? { reasoningEffort: 'none' as const, thinkingBudget: 0 } : {}),
+    });
+
     if (sumCfg.mode === 'follow_main') {
-      return isAiProviderConfigured(cfg.ai) ? cfg.ai : null;
+      return isAiProviderConfigured(cfg.ai) ? applySummaryOverrides(cfg.ai) : null;
     }
     if (sumCfg.mode === 'follow_judge') {
       const judge = this.getEffectiveJudgeAiConfig();
-      if (judge) return judge;
-      return isAiProviderConfigured(cfg.ai) ? cfg.ai : null;
+      if (judge) return applySummaryOverrides(judge);
+      return isAiProviderConfigured(cfg.ai) ? applySummaryOverrides(cfg.ai) : null;
     }
-    // 'separate' sub-LLM mode: supports standalone OpenAI-compatible override OR reusing saved provider profile
-    if (sumCfg.customBaseUrl?.trim() && sumCfg.customApiKey?.trim()) {
-      const customResolved: AiProviderConfig = {
+    // 'separate' sub-LLM mode: supports standalone OpenAI-compatible override (including passwordless local PG proxies) OR reusing saved provider profile
+    if (sumCfg.customBaseUrl?.trim()) {
+      const customResolved: AiProviderConfig = applySummaryOverrides({
         ...cfg.aiProfiles.openai,
         provider: 'openai',
         baseUrl: sumCfg.customBaseUrl.trim(),
-        apiKey: sumCfg.customApiKey.trim(),
+        apiKey: (sumCfg.customApiKey ?? '').trim(),
         model: sumCfg.model?.trim() || 'gemini-2.5-flash',
         temperature: 0.35,
-        maxTokens: 2048,
-      };
+      });
       return isAiProviderConfigured(customResolved) ? customResolved : null;
     }
     const baseProfile = cfg.aiProfiles[sumCfg.provider] || cfg.ai;
-    const resolved: AiProviderConfig = {
+    const resolved: AiProviderConfig = applySummaryOverrides({
       ...baseProfile,
       provider: sumCfg.provider,
       model: sumCfg.model?.trim() || baseProfile.model,
       temperature: 0.35,
-      maxTokens: 2048,
-    };
+    });
     return isAiProviderConfigured(resolved) ? resolved : null;
   }
 

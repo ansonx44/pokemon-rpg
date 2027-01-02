@@ -166,6 +166,10 @@ export interface SummaryAiConfig {
   customApiKey?: string;
   /** Automatically summarize every N uncovered older turns outside the raw sliding window (default: 15, range: 5..60) */
   batchTurns: number;
+  /** Max output tokens for the sub-LLM summary call (default: 8192, range: 1024..65536) */
+  maxTokens?: number;
+  /** Disable extended thinking/reasoning during summary rollup to prevent reasoning token exhaustion (default: true) */
+  disableThinking?: boolean;
 }
 
 export interface StoryChapterSummary {
@@ -854,9 +858,37 @@ export type TrainerBattleStyleId =
   | 'pivot_balance'
   | 'trick_bulky';
 
-export type BattleAiDifficulty = 'wild' | 'casual' | 'tactical' | 'gym' | 'e4' | 'champion';
+export type BattleAiDifficulty =
+  | 'wild'
+  | 'wild_elite'
+  | 'casual'
+  | 'regular'
+  | 'villain_grunt'
+  | 'villain_elite_grunt'
+  | 'tactical'
+  | 'gym'
+  | 'villain_admin'
+  | 'rival'
+  | 'e4'
+  | 'champion';
 
-export type BattleAiMode = 'auto' | BattleAiDifficulty;
+export type BattleDifficultyMode = 'easy' | 'normal' | 'hard';
+
+/** Global battle difficulty setting ('easy' | 'normal' | 'hard'; legacy values auto-migrate) */
+export type BattleAiMode = BattleDifficultyMode;
+
+/** Persistent tracker of the player's real battle habits so Rival AI can study and counter them */
+export interface PlayerBattleHabits {
+  totalTurns: number;
+  battlesRecorded: number;
+  rivalEncounters: number;
+  setupCount: number;
+  switchCount: number;
+  hazardStatusCount: number;
+  earlyMechanicCount: number;
+  priorityMoveCount: number;
+  moveTypeCounts: Record<string, number>;
+}
 
 export interface BattleConfig {
   kind: BattleKind;
@@ -883,6 +915,7 @@ export interface BattleConfig {
   opponentStyle?: TrainerBattleStyleId;
   opponentStyleLabel?: string;
   opponentPreferredMechanic?: 'mega' | 'zmove' | 'dynamax' | 'tera' | 'none';
+  opponentSignatureMoves?: string[];
   opponentTrainerId?: string;
   rewardBadgeId?: string;
   fullPower?: boolean;
@@ -900,6 +933,8 @@ export interface BattleConfig {
   canCatch: boolean;
   canRun: boolean;
   aiDifficulty: BattleAiDifficulty;
+  difficultyMode?: BattleDifficultyMode;
+  playerHabits?: PlayerBattleHabits | null;
   aiEngineId?: string; // Pluggable BattleAiEngine ID (defaults to 'builtin_tactical_v2')
   enableEnemyPhysics?: boolean;
   enemyTactics?: EnemyTacticMove[];
@@ -1179,6 +1214,7 @@ export interface BattleSummary {
   prizeMoney: number;
   highlights: string[];
   narrativeBrief: string;
+  playerHabitDelta?: Partial<PlayerBattleHabits>;
 }
 
 export interface BattleSnapshot {
@@ -1218,6 +1254,7 @@ export interface BattleSnapshot {
   opponentStyleLabel?: string;
   aiDifficulty: BattleAiDifficulty;
   aiDifficultyLabel: string;
+  difficultyMode?: BattleDifficultyMode;
   aiEngineId?: string;
   aiEngineName?: string;
   lastOpponentIntent?: string;
@@ -1416,6 +1453,7 @@ export interface TrainerStateSnapshot {
   bag: Record<string, number>;
   relationships: Record<string, { affinity: number; note?: string; updatedAtFloor?: number }>;
   rivals?: RivalEntry[];
+  playerBattleHabits?: PlayerBattleHabits;
   officialDuty?: OfficialTrainerDutyState;
   quests: {
     main: string;

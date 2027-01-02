@@ -7,6 +7,7 @@ import type {
   AuraSpec,
   BattleAiDifficulty,
   BattleAiMode,
+  BattleDifficultyMode,
   BattleKind,
   BattleStatKey,
   DynamicFieldId,
@@ -48,16 +49,45 @@ export const DEFAULT_SUMMARY_AI_CONFIG: SummaryAiConfig = {
   customBaseUrl: '',
   customApiKey: '',
   batchTurns: 15,
+  maxTokens: 8192,
+  disableThinking: true,
 };
 
-/** Check whether an AiProviderConfig has valid credentials configured */
+const OFFICIAL_DEFAULT_BASE_HOSTS = new Set([
+  'api.openai.com',
+  'generativelanguage.googleapis.com',
+  'api.anthropic.com',
+  'aiplatform.googleapis.com',
+]);
+
+function hasCustomProxyBaseUrl(baseUrl?: string): boolean {
+  const raw = (baseUrl || '').trim();
+  if (!raw) return false;
+  try {
+    const u = new URL(/^https?:\/\//i.test(raw) ? raw : `http://${raw}`);
+    const host = u.hostname.toLowerCase();
+    if (!host) return false;
+    if (OFFICIAL_DEFAULT_BASE_HOSTS.has(host) || host.endsWith('-aiplatform.googleapis.com')) {
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Check whether an AiProviderConfig has valid credentials configured (supports passwordless local/PG reverse proxies) */
 export function isAiProviderConfigured(ai?: Partial<AiProviderConfig> | null): boolean {
   if (!ai) return false;
   if (ai.provider === 'vertex') {
     if (ai.vertexAuthMode === 'serviceAccountJson') {
       return Boolean(ai.vertexServiceAccountJson && ai.vertexServiceAccountJson.trim().length > 20);
     }
-    return Boolean(ai.apiKey && ai.apiKey.trim().length > 4);
+    if (hasCustomProxyBaseUrl(ai.baseUrl)) return true;
+    return Boolean(ai.apiKey && ai.apiKey.trim().length >= 1);
+  }
+  if (hasCustomProxyBaseUrl(ai.baseUrl)) {
+    return true;
   }
   return Boolean(ai.apiKey && ai.apiKey.trim().length > 4);
 }
@@ -1816,9 +1846,15 @@ export interface BattleAiDifficultySpec {
 
 export const BATTLE_AI_DIFFICULTY_ORDER: BattleAiDifficulty[] = [
   'wild',
+  'wild_elite',
   'casual',
+  'regular',
+  'villain_grunt',
+  'villain_elite_grunt',
   'tactical',
   'gym',
+  'villain_admin',
+  'rival',
   'e4',
   'champion',
 ];
@@ -1827,71 +1863,164 @@ export const BATTLE_AI_DIFFICULTY_META: Record<BattleAiDifficulty, BattleAiDiffi
   wild: {
     id: 'wild',
     tier: 1,
-    label: 'Lv.1 野生本能',
-    shortLabel: 'Lv.1 野生',
+    label: '野生宝可梦',
+    shortLabel: '野生',
     color: '#22c55e',
-    summary: '凭直觉选招，偶有本能克制倾向；不主动换人、不开高级机制、不玩变化技套路。',
+    summary: '凭野外本能随机或按直觉克制出招；不换人、不开机制、极少用变化技套路。',
+  },
+  wild_elite: {
+    id: 'wild_elite',
+    tier: 2,
+    label: '精英野生 / 霸主',
+    shortLabel: '霸主/头目',
+    color: '#10b981',
+    summary: '霸主、头目、族群首领与野生传说个体：具备凶悍的领地威压本能，懂强化、控场、回复与弱点重击。',
   },
   casual: {
     id: 'casual',
-    tier: 2,
-    label: 'Lv.2 新手训练家',
-    shortLabel: 'Lv.2 新手',
+    tier: 3,
+    label: '新手训练家',
+    shortLabel: '新手',
     color: '#38bdf8',
-    summary: '懂基础克制与输出，但易贪大威力、偶有失误；极少换人与强化，机制随缘触发。',
+    summary: '初出茅庐的训练家：懂基础属性克制，但易贪大威力、偶有失误，极少主动联防换人。',
+  },
+  regular: {
+    id: 'regular',
+    tier: 4,
+    label: '一般训练家',
+    shortLabel: '一般训练家',
+    color: '#0ea5e9',
+    summary: '道路标准训练家：掌握常规属性克制、免疫规避与残血先制收割，偶用基础辅助技。',
+  },
+  villain_grunt: {
+    id: 'villain_grunt',
+    tier: 5,
+    label: '组织杂兵',
+    shortLabel: '组织杂兵',
+    color: '#64748b',
+    summary: '高于新手、低于精英，算力接近一般训练家但进攻性极强：厌恶保守退缩，偏爱强攻抢血、拍落与挑衅。',
+  },
+  villain_elite_grunt: {
+    id: 'villain_elite_grunt',
+    tier: 6,
+    label: '组织高级杂兵',
+    shortLabel: '高级杂兵',
+    color: '#8b5cf6',
+    summary: '算力匹敌精英训练家，进攻性更凶狠且极擅施加负面状态（剧毒/麻痹/灼伤/挑衅/拍落），挂上异常后穷追猛打。',
   },
   tactical: {
     id: 'tactical',
-    tier: 3,
-    label: 'Lv.3 精英战术',
-    shortLabel: 'Lv.3 精英',
+    tier: 7,
+    label: '精英训练家',
+    shortLabel: '精英训练家',
     color: '#a855f7',
-    summary: '精确计算攻防真伤与特性免疫，会抓斩杀线、用异常/回复/强化，重度劣势会联防换人。',
+    summary: '精确计算攻防真伤与特性免疫，会抓斩杀线、合理运用强化与回复，重度劣势会主动联防换人。',
   },
   gym: {
     id: 'gym',
-    tier: 4,
-    label: 'Lv.4 道馆主',
-    shortLabel: 'Lv.4 馆主',
+    tier: 8,
+    label: '道馆馆主',
+    shortLabel: '道馆馆主',
     color: '#f59e0b',
-    summary: '真伤+速度线+联防评估，能针对性开启 Mega / 防守太晶 / 斩杀 Z 招式与极巨化，懂控场撒钉。',
+    summary: '本系战术体系严密，精算速度线与联防节奏，懂得把核心机制留给王牌宝可梦关键翻盘。',
+  },
+  villain_admin: {
+    id: 'villain_admin',
+    tier: 9,
+    label: '组织干部',
+    shortLabel: '组织干部',
+    color: '#e11d48',
+    summary: '实力高于道馆馆主、次于四天王：2 层对抗推演结合狠辣干扰破盾、拍落控场与冷酷收割。',
+  },
+  rival: {
+    id: 'rival',
+    tier: 10,
+    label: '宿命劲敌（成长·习惯针对）',
+    shortLabel: '劲敌·针对',
+    color: '#ec4899',
+    summary: '随旅途等级与交手次数持续成长，并记录你的强化、换人、撒钉、早开机制与常用属性习惯进行针对反制！',
   },
   e4: {
     id: 'e4',
-    tier: 5,
-    label: 'Lv.5 四天王',
-    shortLabel: 'Lv.5 天王',
+    tier: 11,
+    label: '四天王 / 组织首领',
+    shortLabel: '天王/首领',
     color: '#f97316',
-    summary: '启用 2 层 Expectiminimax 对抗推演：会预判我方最高伤反击，精准保核联防、反制强化与抢节奏。',
+    summary: '完整 2 层 Expectiminimax 对抗推演：精准预判反击、保核联防、反制强化并把控终盘胜负手。',
   },
   champion: {
     id: 'champion',
-    tier: 6,
-    label: 'Lv.6 冠军 / 神兽大师',
-    shortLabel: 'Lv.6 冠军',
+    tier: 12,
+    label: '冠军 / 巅峰大师',
+    shortLabel: '冠军大师',
     color: '#ef4444',
-    summary: '全深度 2 层博弈搜索 + 极低失误率 + 气场/护盾/多机制协同调度，全面计算斩杀与读换反制。',
+    summary: '最高博弈深度 + 极低失误率 + 气场/护盾/多机制完美协同，全面精算斩杀线与读换双预判。',
   },
 };
 
+export interface BattleDifficultyModeSpec {
+  id: BattleDifficultyMode;
+  label: string;
+  shortLabel: string;
+  icon: string;
+  color: string;
+  summary: string;
+}
+
+export const BATTLE_DIFFICULTY_MODE_ORDER: BattleDifficultyMode[] = ['easy', 'normal', 'hard'];
+
+export const BATTLE_DIFFICULTY_MODE_META: Record<BattleDifficultyMode, BattleDifficultyModeSpec> = {
+  easy: {
+    id: 'easy',
+    label: '简单',
+    shortLabel: '简单',
+    icon: '🌱',
+    color: '#22c55e',
+    summary: '对手容错率更高，减少读换联防、恶意异常折磨与极限机制压制，适合轻松体验剧情与收集养成。',
+  },
+  normal: {
+    id: 'normal',
+    label: '一般',
+    shortLabel: '一般',
+    icon: '⚔️',
+    color: '#38bdf8',
+    summary: '标准推荐体验：12 类对手按各自生态与身份（霸主野怪/杂兵/高级杂兵/馆主/干部/记习惯劲敌/天王/冠军）精准展现战术特色。',
+  },
+  hard: {
+    id: 'hard',
+    label: '困难',
+    shortLabel: '困难',
+    icon: '🔥',
+    color: '#ef4444',
+    summary: '硬核试炼：全员失误率大幅降低，强化 2 层博弈推演、联防读换、速度线压制与宿敌针对力度。',
+  },
+};
+
+export function normalizeBattleDifficultyMode(raw?: string | null): BattleDifficultyMode {
+  const val = String(raw || '').trim().toLowerCase();
+  if (val === 'easy' || val === 'wild' || val === 'casual') return 'easy';
+  if (val === 'hard' || val === 'e4' || val === 'champion') return 'hard';
+  return 'normal';
+}
+
 export function resolveBattleAiDifficulty(
   kind: BattleKind,
-  globalMode?: BattleAiMode | null,
+  _globalMode?: BattleAiMode | string | null,
   explicit?: BattleAiDifficulty | null,
 ): BattleAiDifficulty {
   if (explicit && BATTLE_AI_DIFFICULTY_META[explicit]) return explicit;
-  if (globalMode && globalMode !== 'auto' && BATTLE_AI_DIFFICULTY_META[globalMode]) return globalMode;
   switch (kind) {
     case 'wild':
       return 'wild';
+    case 'boss_legendary':
+      return 'wild_elite';
     case 'trainer':
-      return 'casual';
+      return 'regular';
     case 'gym':
       return 'gym';
     case 'e4':
       return 'e4';
     case 'champion':
-    case 'boss_legendary':
       return 'champion';
     default:
       return 'tactical';

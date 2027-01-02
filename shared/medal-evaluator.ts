@@ -211,7 +211,7 @@ const EXPLICIT_MEDAL_RULES: Record<string, { unlockMode: MedalUnlockMode; condit
   champ_johto: { unlockMode: 'battle', conditionCn: '集齐城都 8 徽章后，于石英高原/白银山击败冠军渡或传说训练家赤红。' },
   champ_hoenn: { unlockMode: 'battle', conditionCn: '集齐丰缘 8 徽章后，于彩幽市击败丰缘四天王与冠军（大吾/米可利）。' },
   champ_sinnoh: { unlockMode: 'battle', conditionCn: '集齐神奥 8 徽章后，于宝可梦联盟击败神奥四天王与冠军竹兰。' },
-  champ_unova: { unlockMode: 'battle', conditionCn: '集齐合众 8 徽章后，于合众联盟击败四天王与冠军（艾莉丝/阿戴克）。' },
+  champ_unova: { unlockMode: 'battle', conditionCn: '集齐合众 8 徽章后，于合众联盟击败四天王与冠军阿戴克。' },
   champ_kalos: { unlockMode: 'battle', conditionCn: '集齐卡洛斯 8 徽章后，于卡洛斯联盟击败四天王与冠军卡露乃。' },
   champ_alola: { unlockMode: 'battle', conditionCn: '完成阿罗拉诸岛巡礼，于拉纳基拉山登顶成为初代阿罗拉冠军。' },
   champ_galar: { unlockMode: 'battle', conditionCn: '集齐伽勒尔 8 徽章并在宫门竞技场淘汰赛中击败无败冠军丹帝。' },

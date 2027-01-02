@@ -131,7 +131,7 @@ export const useAppStore = create<AppStore>((set, get) => ({
         ? 'zh-TW'
         : 'zh-CN',
     cheatMode: false,
-    battleAiMode: 'auto',
+    battleAiMode: 'normal',
     battleAiEngineId: 'builtin_tactical_v2',
     activeProvider: 'openai',
     ai: DEFAULT_AI_CONFIG,

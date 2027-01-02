@@ -51,6 +51,7 @@ import {
   getTypeEffectiveness,
   normalizeAuraSpec,
   normalizeBagItemKey,
+  normalizeBattleDifficultyMode,
   resolveBattleAiDifficulty,
   resolveTrainerAuras,
 } from '../shared/constants';
@@ -68,7 +69,9 @@ import { findOfficialTrainerProfile } from '../shared/trainers-roster';
 import {
   buildDynamicRivalBattleSetup,
   buildOfficialTrainerBattleSetup,
+  classifyOpponentAiArchetype,
   computeTrimmedPartyLevel,
+  mergePlayerBattleHabits,
 } from './battle/trainer-builder';
 import {
   buildAllyTrainerBattleSetup,
@@ -165,6 +168,7 @@ import {
   applyStatePatch,
   autoHealPartyFromStoryIfMatched,
   buildStoryPromptMessages,
+  compactSideEventsForPrompt,
   inferFallbackBattleTriggerFromProse,
   inspectWorldbookEntries,
   parseAiStoryOutput,
@@ -840,12 +844,16 @@ app.post('/api/ai/test', async (req, res) => {
     if (req.body?.ai) {
       store.saveConfig({ ai: req.body.ai, activeProvider: req.body.ai.provider });
     }
+    const useStream = Boolean(aiCfg.stream);
+    const activeThinkBudget = aiCfg.reasoningEffort && aiCfg.reasoningEffort !== 'none' ? Math.max(0, Number(aiCfg.thinkingBudget) || 2048) : 0;
+    const safeTestMaxTokens = Math.min(16384, Math.max(1024, activeThinkBudget + 1024));
     const result = await generateWithAi(
-      { ...aiCfg, stream: false, maxTokens: 128 },
+      { ...aiCfg, stream: useStream, maxTokens: safeTestMaxTokens },
       [
         { role: 'system', content: '你是宝可梦冒险测试助手，简短回复一句话即可。' },
         { role: 'user', content: '请用中文简短回复“连接成功”并喊一声皮卡丘的叫声。' },
       ],
+      useStream ? { onText: () => {} } : undefined,
     );
     res.json({ ok: true, reply: result.text, thought: result.thought });
   } catch (err: any) {
@@ -878,12 +886,16 @@ app.post('/api/ai/test-summary', async (req, res) => {
         error: '自动大总结子 LLM 当前处于「不启用」状态，或对应接口尚未填写有效 API Key / 凭证。',
       });
     }
+    const useStream = Boolean(eff.stream);
+    const activeThinkBudget = eff.reasoningEffort && eff.reasoningEffort !== 'none' ? Math.max(0, Number(eff.thinkingBudget) || 2048) : 0;
+    const safeTestMaxTokens = Math.min(16384, Math.max(1024, activeThinkBudget + 1024));
     const result = await generateWithAi(
-      { ...eff, stream: false, maxTokens: 128, temperature: 0.3 },
+      { ...eff, stream: useStream, maxTokens: safeTestMaxTokens, temperature: 0.3 },
       [
         { role: 'system', content: '你是宝可梦冒险编年史归档子模型测试助手，简短回复一句话即可。' },
         { role: 'user', content: '请用中文简短回复“编年史子模型连接就绪！”。' },
       ],
+      useStream ? { onText: () => {} } : undefined,
     );
     res.json({ ok: true, model: `${eff.provider}/${eff.model}`, reply: result.text });
   } catch (err: any) {
@@ -3669,7 +3681,14 @@ app.post('/api/saves/:id/organize-bag', async (req, res) => {
         try {
           const prompt = `请将下列宝可梦RPG背包中的非标准道具名，映射为标准官方中文道具名（若是技能机请写成"技能机·招式中文名"；若属于剧情专属信物/通行证而非标准道具，保留原名）。仅输出 JSON 对象 {"原名": "标准名"}：\n${JSON.stringify(unknownKeys)}`;
           const aiRes = await generateWithAi(
-            { ...subAi, stream: false, maxTokens: 400, temperature: 0.1 },
+            {
+              ...subAi,
+              stream: false,
+              reasoningEffort: 'none',
+              thinkingBudget: 0,
+              maxTokens: Math.max(2048, subAi.maxTokens || 2048),
+              temperature: 0.1,
+            },
             [{ role: 'user', content: prompt }],
           );
           const jsonMatch = aiRes.text.match(/\{[\s\S]*\}/);
@@ -4252,12 +4271,14 @@ app.post('/api/story/turn', async (req, res) => {
   const cfg = store.getConfig();
   const activePack = getPresetPack(cfg.activePresetId);
   const turnDiceSequence = generateTurnDiceSequence(12);
-  const sealedSideEvents: FloorSideEvent[] = (save.pendingSideEvents || []).map(ev => ({
-    id: ev.id,
-    kind: ev.kind,
-    summary: ev.summary,
-    timestamp: ev.timestamp,
-  }));
+  const sealedSideEvents: FloorSideEvent[] = compactSideEventsForPrompt(
+    (save.pendingSideEvents || []).map(ev => ({
+      id: ev.id,
+      kind: ev.kind,
+      summary: ev.summary,
+      timestamp: ev.timestamp,
+    })),
+  );
   const promptMessages = buildStoryPromptMessages(
     save,
     userInput.trim(),
@@ -5050,9 +5071,10 @@ app.post('/api/battle/start', async (req, res) => {
           ? req.body.enableEnemyPhysics
           : Boolean(appCfg.judgeAi?.enableEnemyPhysics);
       const explicitDiff = req.body?.aiDifficulty as BattleAiDifficulty | undefined;
-      const globalAiMode = appCfg.battleAiMode || 'auto';
+      const globalDifficultyMode = normalizeBattleDifficultyMode(req.body?.difficultyMode || appCfg.battleAiMode);
       const savedCommandLevel = save ? Math.max(0, Math.min(100, Number(save.state.trainer.commandLevel ?? DEFAULT_START_COMMAND_LEVEL))) : null;
       const baseLv = Math.max(12, ...playerTeam.map(p => p.level));
+      const partyTrimmedLvForAi = computeTrimmedPartyLevel(playerTeam);
       const requestedFormat: 'singles' | 'doubles' = req.body?.format === 'doubles' ? 'doubles' : 'singles';
 
       if (presetBattle === 'cynthia') {
@@ -5085,7 +5107,7 @@ app.post('/api/battle/start', async (req, res) => {
           fieldId: 'ancient_ruins',
           canCatch: false,
           canRun: false,
-          aiDifficulty: resolveBattleAiDifficulty('champion', globalAiMode, explicitDiff),
+          aiDifficulty: classifyOpponentAiArchetype({ kind: 'champion', explicitAiDifficulty: explicitDiff }),
           enableEnemyPhysics,
           bagItems: save?.state.bag || { fullrestore: 3, hyperpotion: 3 },
         };
@@ -5113,7 +5135,7 @@ app.post('/api/battle/start', async (req, res) => {
           fieldId: 'ancient_ruins',
           canCatch: true,
           canRun: true,
-          aiDifficulty: resolveBattleAiDifficulty('boss_legendary', globalAiMode, explicitDiff),
+          aiDifficulty: classifyOpponentAiArchetype({ kind: 'boss_legendary', explicitAiDifficulty: explicitDiff }),
           enableEnemyPhysics,
           bagItems: { ...(save?.state.bag || {}), ultraball: 10, masterball: 1, fullrestore: 5 },
         };
@@ -5149,7 +5171,13 @@ app.post('/api/battle/start', async (req, res) => {
           fieldId: req.body?.fieldId || save?.state.environment.fieldId || 'dense_forest',
           canCatch: true,
           canRun: true,
-          aiDifficulty: resolveBattleAiDifficulty('wild', globalAiMode, explicitDiff),
+          aiDifficulty: classifyOpponentAiArchetype({
+            kind: 'wild',
+            explicitAiDifficulty: explicitDiff,
+            opponentName: req.body?.opponentName,
+            opponentTitle: req.body?.opponentTitle,
+            playerPartyLevel: partyTrimmedLvForAi,
+          }),
           bagItems: save?.state.bag || { pokeball: 10, greatball: 5, ultraball: 3, quickball: 3, potion: 5 },
         };
       } else {
@@ -5171,9 +5199,15 @@ app.post('/api/battle/start', async (req, res) => {
               partnerTier: tm.isPartner ? 'elite' : 'none',
             }),
           );
-          const aiDiff: BattleAiDifficulty =
-            explicitDiff ||
-            (globalAiMode !== 'auto' ? globalAiMode : matchedDiyChar.aiDifficulty || resolveBattleAiDifficulty(battleKind, 'auto'));
+          const aiDiff: BattleAiDifficulty = classifyOpponentAiArchetype({
+            kind: battleKind,
+            explicitAiDifficulty: explicitDiff,
+            diyAiDifficulty: matchedDiyChar.aiDifficulty,
+            opponentName: matchedDiyChar.name,
+            opponentTitle: req.body?.opponentTitle || matchedDiyChar.title,
+            opponentTeam: diyTeam,
+            playerPartyLevel: partyTrimmedLvForAi,
+          });
           config = {
             kind: battleKind,
             format: requestedFormat,
@@ -5207,6 +5241,7 @@ app.post('/api/battle/start', async (req, res) => {
                 req.body?.opponentName,
                 req.body?.opponentTitle,
                 req.body?.locationName || save?.state.environment?.location,
+                req.body?.kind,
               )
             : undefined;
 
@@ -5215,15 +5250,68 @@ app.post('/api/battle/start', async (req, res) => {
           const regionalBadgeCount = badgeCase
             ? (badgeCase.byRegionCounts?.[matchedOfficial.region as keyof typeof badgeCase.byRegionCounts]?.owned ?? badgeCase.totalGymOwned)
             : undefined;
+          const partyTrimmedLv = computeTrimmedPartyLevel(playerTeam);
+          const rawReqKind = String(req.body?.kind || '').trim();
+          const locText = String(req.body?.locationName || save?.state.environment?.location || '');
+          const isFinalVenue = /联盟|四天王|冠军殿堂|石英高原|白银山|彩悠|神奥联盟|N之城堡|拉纳基拉|宫门竞技场|蓝莓学园/.test(locText);
+
+          let normalizedRequestedKind: BattleKind | undefined =
+            rawReqKind === 'rival'
+              ? 'trainer'
+              : (['wild', 'trainer', 'gym', 'e4', 'champion', 'boss_legendary'].includes(rawReqKind)
+                  ? (rawReqKind as BattleKind)
+                  : undefined);
+
+          const contextText = [
+            req.body?.opponentName || '',
+            req.body?.opponentTitle || '',
+            req.body?.opponentTactic || '',
+            req.body?.reason || '',
+            locText,
+          ].join(' ');
+
+          const nemonaTruePowerRequested =
+            matchedOfficial.id === 'rival_paldea_nemona' &&
+            /全力|真本事|真正实力|原本的队伍|原本的主力|冠军主力|压箱底|不放水|不留手|中央广场决战/.test(contextText);
+
+          // For staged antagonists (N) or level-matched Rivals outside final league/castle venues, normalize accidental 'champion'/'e4' trigger tags to 'trainer'
+          if (
+            !req.body?.isManualBattle &&
+            !req.body?.fullPower &&
+            !nemonaTruePowerRequested &&
+            (matchedOfficial.roleClass === 'staged_foe' || matchedOfficial.roleClass === 'rival') &&
+            normalizedRequestedKind !== 'gym' &&
+            !isFinalVenue
+          ) {
+            if (matchedOfficial.roleClass === 'staged_foe' && matchedOfficial.earlyStages?.length) {
+              const maxEarlyLv = Math.max(...matchedOfficial.earlyStages.map(s => s.maxRefLevel));
+              if (partyTrimmedLv <= maxEarlyLv && (regionalBadgeCount ?? 0) < 7) {
+                normalizedRequestedKind = 'trainer';
+              }
+            } else if (matchedOfficial.roleClass === 'rival' && (regionalBadgeCount ?? 0) < 8) {
+              normalizedRequestedKind = 'trainer';
+            }
+          }
+
+          const hasExplicitSpecies = Array.isArray(req.body?.speciesIds) && req.body.speciesIds.length > 0;
+          const isExplicitManualRoster =
+            (Boolean(req.body?.isManualBattle) || Boolean(req.body?.specialOverride)) && hasExplicitSpecies;
+
           const built = buildOfficialTrainerBattleSetup(matchedOfficial, {
             playerCommandLevel: savedCommandLevel ?? DEFAULT_START_COMMAND_LEVEL,
             playerBaseLevel: baseLv,
             playerParty: playerTeam,
-            playerPartyLevel: computeTrimmedPartyLevel(playerTeam),
+            playerPartyLevel: partyTrimmedLv,
             regionalBadgeCount,
             fullPower: Boolean(req.body?.fullPower),
-            requestedKind: req.body?.kind,
-            overrideSpeciesIds: Array.isArray(req.body?.speciesIds) ? req.body.speciesIds : undefined,
+            requestedKind: normalizedRequestedKind,
+            explicitCustomRoster: isExplicitManualRoster,
+            manualRefLevel:
+              req.body?.isManualBattle && typeof req.body?.manualRefLevel === 'number'
+                ? Number(req.body.manualRefLevel)
+                : undefined,
+            contextText,
+            overrideSpeciesIds: hasExplicitSpecies ? req.body.speciesIds : undefined,
             overrideLevels: Array.isArray(req.body?.levels) ? req.body.levels : undefined,
             overrideFieldId: req.body?.fieldId,
             overrideTitle: req.body?.opponentTitle,
@@ -5254,6 +5342,7 @@ app.post('/api/battle/start', async (req, res) => {
             opponentStyle: built.opponentStyle,
             opponentStyleLabel: built.opponentStyleLabel,
             opponentPreferredMechanic: built.opponentPreferredMechanic,
+            opponentSignatureMoves: built.opponentSignatureMoves,
             opponentTrainerId: built.opponentTrainerId,
             rewardBadgeId: built.rewardBadgeId,
             opponentAura: built.opponentAura,
@@ -5263,7 +5352,15 @@ app.post('/api/battle/start', async (req, res) => {
             fieldId: built.fieldId,
             canCatch: false,
             canRun: false,
-            aiDifficulty: resolveBattleAiDifficulty(built.kind, globalAiMode, explicitDiff),
+            aiDifficulty: classifyOpponentAiArchetype({
+              kind: built.kind,
+              explicitAiDifficulty: explicitDiff,
+              officialProfile: matchedOfficial,
+              opponentName: built.opponentName,
+              opponentTitle: built.opponentTitle,
+              opponentTeam: built.opponentTeam,
+              playerPartyLevel: partyTrimmedLv,
+            }),
             enableEnemyPhysics,
             bagItems: save?.state.bag || { superpotion: 3, fullrestore: 2 },
           };
@@ -5313,7 +5410,14 @@ app.post('/api/battle/start', async (req, res) => {
             fieldId: builtRival.fieldId,
             canCatch: false,
             canRun: false,
-            aiDifficulty: resolveBattleAiDifficulty(builtRival.kind, globalAiMode, explicitDiff),
+            aiDifficulty: classifyOpponentAiArchetype({
+              kind: builtRival.kind,
+              explicitAiDifficulty: explicitDiff,
+              isDynamicRival: true,
+              opponentName: builtRival.opponentName,
+              opponentTitle: builtRival.opponentTitle,
+              opponentTeam: builtRival.opponentTeam,
+            }),
             enableEnemyPhysics,
             bagItems: save?.state.bag || { superpotion: 3, fullrestore: 2 },
           };
@@ -5340,8 +5444,16 @@ app.post('/api/battle/start', async (req, res) => {
           battleKind === 'wild'
             ? null
             : matchedDiyChar?.aura || BUILTIN_AURAS.find(a => a.id === (req.body?.auraId || '')) || null;
+        const oppIdentifyText = `${req.body?.opponentName || ''} ${req.body?.opponentTitle || ''}`;
+        const isVillainGrunt =
+          battleKind === 'trainer' &&
+          (/火箭队|熔岩队|海洋队|银河队|等离子队|闪焰队|骷髅队|以太基金会|天星队|呐喊团|盗猎|偷猎/.test(oppIdentifyText) ||
+            /手下|小兵|杂兵|团员|喽啰|Grunt/i.test(oppIdentifyText));
+        const isEliteVillainGuard = isVillainGrunt && /精锐|高级|护卫|小队长|队长|分队长|特工|暗影精锐|干部候补/.test(oppIdentifyText);
+        const gruntLevelCap = isEliteVillainGuard ? 45 : 38;
+        const effectiveCustomSpecies = isVillainGrunt && !req.body?.isManualBattle ? customSpecies.slice(0, 3) : customSpecies;
         const oppMechLimit =
-          battleKind === 'wild'
+          battleKind === 'wild' || isVillainGrunt
             ? 0
             : battleKind === 'trainer'
               ? 1
@@ -5377,6 +5489,22 @@ app.post('/api/battle/start', async (req, res) => {
                   : battleKind === 'boss_legendary'
                     ? '传说降临'
                     : '宝可梦训练家';
+        const builtCustomTeam = effectiveCustomSpecies.map((sid, idx) => {
+          const rawLv =
+            req.body?.isManualBattle && customLevels[idx]
+              ? customLevels[idx]
+              : customLevels[idx] || Math.max(8, baseLv + idx * 2);
+          const finalLv =
+            isVillainGrunt && !req.body?.isManualBattle
+              ? Math.max(8, Math.min(gruntLevelCap, rawLv))
+              : rawLv;
+          return createPokemonInstance(sid, finalLv, {
+            isPartner: battleKind !== 'wild' && !isVillainGrunt && idx === effectiveCustomSpecies.length - 1,
+            partnerTier: battleKind === 'champion' ? 'champion' : battleKind === 'e4' ? 'e4' : battleKind === 'gym' ? 'gym' : 'none',
+          });
+        });
+        const resolvedCustomName = req.body?.opponentName || matchedDiyChar?.name || defaultOpponentName;
+        const resolvedCustomTitle = req.body?.opponentTitle || matchedDiyChar?.title || defaultOpponentTitle;
         config = {
           kind: battleKind,
           format: effectiveFormat,
@@ -5389,21 +5517,24 @@ app.post('/api/battle/start', async (req, res) => {
           playerAura,
           playerMechanicsLimit: 2,
           playerTeam,
-          opponentName: req.body?.opponentName || matchedDiyChar?.name || defaultOpponentName,
-          opponentTitle: req.body?.opponentTitle || matchedDiyChar?.title || defaultOpponentTitle,
+          opponentName: resolvedCustomName,
+          opponentTitle: resolvedCustomTitle,
           opponentTactic: req.body?.opponentTactic || (battleKind === 'wild' ? '野生本能' : '战术压制与联防'),
           opponentAura: oppAura,
           opponentMechanicsLimit: oppMechLimit,
-          opponentTeam: customSpecies.map((sid, idx) =>
-            createPokemonInstance(sid, customLevels[idx] || Math.max(10, baseLv + idx * 2), {
-              isPartner: battleKind !== 'wild' && idx === customSpecies.length - 1,
-              partnerTier: battleKind === 'champion' ? 'champion' : battleKind === 'e4' ? 'e4' : battleKind === 'gym' ? 'gym' : 'none',
-            }),
-          ),
+          opponentTeam: builtCustomTeam,
           fieldId: req.body?.fieldId || matchedDiyChar?.fieldId || save?.state.environment?.fieldId || 'standard',
           canCatch: battleKind === 'wild' || battleKind === 'boss_legendary',
           canRun: battleKind === 'wild' || battleKind === 'boss_legendary',
-          aiDifficulty: resolveBattleAiDifficulty(battleKind, globalAiMode, explicitDiff),
+          aiDifficulty: classifyOpponentAiArchetype({
+            kind: battleKind,
+            explicitAiDifficulty: explicitDiff,
+            diyAiDifficulty: matchedDiyChar?.aiDifficulty,
+            opponentName: resolvedCustomName,
+            opponentTitle: resolvedCustomTitle,
+            opponentTeam: builtCustomTeam,
+            playerPartyLevel: partyTrimmedLvForAi,
+          }),
           enableEnemyPhysics,
           bagItems: save?.state.bag || { superpotion: 3, fullrestore: 2 },
         };
@@ -5416,7 +5547,11 @@ app.post('/api/battle/start', async (req, res) => {
     if (!config.aiEngineId) {
       config.aiEngineId = store.getConfig().battleAiEngineId || 'builtin_tactical_v2';
     }
+    if (!config.difficultyMode) {
+      config.difficultyMode = normalizeBattleDifficultyMode(req.body?.difficultyMode || store.getConfig().battleAiMode);
+    }
     if (save) {
+      config.playerHabits = save.state.playerBattleHabits || null;
       config.locationName = req.body?.locationName || save.state.environment.location;
       config.timeOfDay = req.body?.timeOfDay || save.state.environment.time;
       if (typeof req.body?.targetInWater === 'boolean') {
@@ -5453,7 +5588,10 @@ app.post('/api/battle/start', async (req, res) => {
         allyName: requestedAllyName,
         playerName: config.playerName,
         opponentName: config.opponentName,
+        opponentTitle: config.opponentTitle,
         opponentTrainerId: config.opponentTrainerId,
+        isMultiOpponent: Boolean(req.body?.isMultiOpponent),
+        allowSoloTrainerTag: Boolean(req.body?.manualTagOverride),
         kind: config.kind,
         fullPower: Boolean(req.body?.fullPower || config.fullPower),
         isOfficialDutyDefense: Boolean(req.body?.isOfficialDutyDefense || config.isOfficialDutyDefense),
@@ -5765,6 +5903,14 @@ app.post('/api/battle/:battleId/action', async (req, res) => {
       // Update Dynamic Rival W/L record & Official Gym/E4/Champion Title Defense streak if applicable
       const battleMeta = activeBattleMetaById.get(req.params.battleId);
       activeBattleMetaById.delete(req.params.battleId);
+
+      // Persist player's real battle habits so Rival AI grows & adapts against player tendencies across the save!
+      const wasRivalBattle = Boolean(snap.aiDifficulty === 'rival' || battleMeta?.rivalId);
+      nextState.playerBattleHabits = mergePlayerBattleHabits(
+        nextState.playerBattleHabits,
+        snap.summary.playerHabitDelta,
+        wasRivalBattle,
+      );
       if (Array.isArray(nextState.rivals) && nextState.rivals.length > 0) {
         const rv = nextState.rivals.find(
           r => (battleMeta?.rivalId && r.id === battleMeta.rivalId) || snap.summary!.opponentName.includes(r.name),
@@ -6610,11 +6756,21 @@ app.get('/api/battle/:battleId', (req, res) => {
 app.put('/api/battle/:battleId/difficulty', (req, res) => {
   const battle = activeBattles.get(req.params.battleId);
   if (!battle) return res.status(404).json({ error: '战斗实例不存在' });
-  const difficulty = String(req.body?.difficulty || '') as BattleAiDifficulty;
-  if (!BATTLE_AI_DIFFICULTY_META[difficulty]) {
-    return res.status(400).json({ error: '无效的对战 AI 强度档位' });
+  const rawMode = req.body?.difficultyMode || req.body?.mode;
+  if (rawMode) {
+    const mode = normalizeBattleDifficultyMode(String(rawMode));
+    store.saveConfig({ battleAiMode: mode });
+    return res.json(battle.setDifficultyMode(mode));
   }
-  res.json(battle.setAiDifficulty(difficulty));
+  const difficulty = String(req.body?.difficulty || '');
+  if (difficulty === 'easy' || difficulty === 'normal' || difficulty === 'hard') {
+    store.saveConfig({ battleAiMode: difficulty });
+    return res.json(battle.setDifficultyMode(difficulty));
+  }
+  if (!BATTLE_AI_DIFFICULTY_META[difficulty as BattleAiDifficulty]) {
+    return res.status(400).json({ error: '无效的对战难度设置' });
+  }
+  res.json(battle.setAiDifficulty(difficulty as BattleAiDifficulty));
 });
 
 app.post('/api/battle/:battleId/close', (req, res) => {

@@ -101,9 +101,9 @@ export interface RegionalLeagueSpec {
 export const REGIONAL_LEAGUE_SPECS: RegionalLeagueSpec[] = [
   { key: 'kanto', region: '关都', confName: '石英大会', hqLocation: '关都·石英高原联盟殿堂', champGiver: '关都联盟本部（阿渡/青绿/赤红）', primaryColor: '#dc2626', secondaryColor: '#fbbf24', glyph: '👑' },
   { key: 'johto', region: '城都', confName: '白银大会', hqLocation: '城都·白银山麓/石英联盟殿堂', champGiver: '城都联盟本部（阿渡）', primaryColor: '#ca8a04', secondaryColor: '#e2e8f0', glyph: '👑' },
-  { key: 'hoenn', region: '丰缘', confName: '彩幽大会', hqLocation: '丰缘·彩幽市联盟殿堂', champGiver: '丰缘联盟本部（大吾/米可利）', primaryColor: '#059669', secondaryColor: '#38bdf8', glyph: '👑' },
+  { key: 'hoenn', region: '丰缘', confName: '彩幽大会', hqLocation: '丰缘·彩幽市联盟殿堂', champGiver: '丰缘联盟本部（大吾 / 代理冠军米可利）', primaryColor: '#059669', secondaryColor: '#38bdf8', glyph: '👑' },
   { key: 'sinnoh', region: '神奥', confName: '铃兰大会', hqLocation: '神奥·铃兰岛宝可梦联盟殿堂', champGiver: '神奥联盟本部（竹兰）', primaryColor: '#6366f1', secondaryColor: '#e0e7ff', glyph: '👑' },
-  { key: 'unova', region: '合众', confName: '桧垣大会', hqLocation: '合众·宝可梦联盟双龙殿堂', champGiver: '合众联盟本部（阿戴克/艾莉丝）', primaryColor: '#334155', secondaryColor: '#38bdf8', glyph: '👑' },
+  { key: 'unova', region: '合众', confName: '桧垣大会', hqLocation: '合众·宝可梦联盟双龙殿堂', champGiver: '合众联盟本部（阿戴克）', primaryColor: '#334155', secondaryColor: '#38bdf8', glyph: '👑' },
   { key: 'kalos', region: '卡洛斯', confName: '密阿雷大会', hqLocation: '卡洛斯·宝可梦联盟光辉殿堂', champGiver: '卡洛斯联盟本部（卡露妮）', primaryColor: '#2563eb', secondaryColor: '#f43f5e', glyph: '👑' },
   { key: 'alola', region: '阿罗拉', confName: '玛纳罗大会', hqLocation: '阿罗拉·拉纳基拉山联盟之巅', champGiver: '阿罗拉联盟本部（库库伊博士）', primaryColor: '#f59e0b', secondaryColor: '#a855f7', glyph: '☀️' },
   { key: 'galar', region: '伽勒尔', confName: '宫门冠军杯', hqLocation: '伽勒尔·宫门竞技场王者殿堂', champGiver: '伽勒尔联盟委员会（丹帝）', primaryColor: '#db2777', secondaryColor: '#38bdf8', glyph: '🏆' },

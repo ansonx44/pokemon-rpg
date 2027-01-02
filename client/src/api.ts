@@ -951,6 +951,11 @@ export const api = {
       method: 'PUT',
       body: JSON.stringify({ difficulty }),
     }),
+  setBattleDifficultyMode: (battleId: string, difficultyMode: 'easy' | 'normal' | 'hard') =>
+    req<BattleSnapshot>(`/api/battle/${encodeURIComponent(battleId)}/difficulty`, {
+      method: 'PUT',
+      body: JSON.stringify({ difficultyMode }),
+    }),
   postBattleCatch: (
     saveId: string,
     payload: { ballId: string; opponentIndex?: number; battleId?: string },

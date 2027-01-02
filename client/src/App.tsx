@@ -92,7 +92,24 @@ export const App: React.FC = () => {
   const lastSyncRevRef = React.useRef<number | null>(null);
   const [aiPromptDismissed, setAiPromptDismissed] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [mobileBottomOffset, setMobileBottomOffset] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('pkm_mobile_bottom_offset') || '0');
+      return Number.isFinite(saved) ? Math.max(0, Math.min(72, Math.round(saved))) : 0;
+    } catch {
+      return 0;
+    }
+  });
   const [pairRequired, setPairRequired] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.style.setProperty('--user-bottom-offset', `${mobileBottomOffset}px`);
+    try {
+      localStorage.setItem('pkm_mobile_bottom_offset', String(mobileBottomOffset));
+    } catch {
+      // ignore storage quota error
+    }
+  }, [mobileBottomOffset]);
   const [pinDraft, setPinDraft] = useState('');
   const [pinBusy, setPinBusy] = useState(false);
   const [pinError, setPinError] = useState<string | null>(null);
@@ -503,7 +520,36 @@ export const App: React.FC = () => {
                 {usePixelSprite ? <Gamepad2 size={15} /> : <Box size={15} />} {usePixelSprite ? '像素图标' : '3D图标'}
               </button>
             </div>
-            <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <div style={{ marginTop: 10, paddingTop: 10, borderTop: '1px dashed var(--border-color)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                  📱 底部栏防三键遮挡额外抬高：<strong>{mobileBottomOffset}px</strong>
+                </span>
+                <div style={{ display: 'flex', gap: 4 }}>
+                  {[0, 16, 32, 48].map(px => (
+                    <button
+                      key={px}
+                      type="button"
+                      className={`btn ${mobileBottomOffset === px ? 'btn-primary' : ''}`}
+                      style={{ padding: '2px 7px', fontSize: 10.5 }}
+                      onClick={() => setMobileBottomOffset(px)}
+                    >
+                      {px === 0 ? '默认' : `+${px}`}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={72}
+                step={2}
+                value={mobileBottomOffset}
+                onChange={e => setMobileBottomOffset(Number(e.target.value) || 0)}
+                style={{ width: '100%', accentColor: 'var(--accent)' }}
+              />
+            </div>
+            <div style={{ marginTop: 8, paddingTop: 8, borderTop: '1px dashed var(--border-color)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
               <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>软件版本与自动更新</span>
               <UpdateCheckButton apiBase="/api/update" showToast={showToast} />
             </div>

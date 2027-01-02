@@ -455,12 +455,22 @@ function getEnemyTacticBudgetByTier(difficulty: BattleAiDifficulty): TierTacticB
   switch (difficulty) {
     case 'wild':
       return { count: 0, maxDmgMult: 1.0, allowBoosts: false, maxUsesEach: 0 };
+    case 'wild_elite':
+      return { count: 2, maxDmgMult: 1.14, allowBoosts: true, maxUsesEach: 1 };
     case 'casual':
-      return { count: 1, maxDmgMult: 1.08, allowBoosts: false, maxUsesEach: 1 };
+      return { count: 1, maxDmgMult: 1.06, allowBoosts: false, maxUsesEach: 1 };
+    case 'regular':
+      return { count: 1, maxDmgMult: 1.09, allowBoosts: false, maxUsesEach: 1 };
+    case 'villain_grunt':
+      return { count: 1, maxDmgMult: 1.11, allowBoosts: false, maxUsesEach: 1 };
+    case 'villain_elite_grunt':
     case 'tactical':
-      return { count: 2, maxDmgMult: 1.12, allowBoosts: true, maxUsesEach: 1 };
+      return { count: 2, maxDmgMult: 1.13, allowBoosts: true, maxUsesEach: 1 };
     case 'gym':
       return { count: 2, maxDmgMult: 1.16, allowBoosts: true, maxUsesEach: 2 };
+    case 'villain_admin':
+    case 'rival':
+      return { count: 3, maxDmgMult: 1.18, allowBoosts: true, maxUsesEach: 2 };
     case 'e4':
       return { count: 3, maxDmgMult: 1.2, allowBoosts: true, maxUsesEach: 2 };
     case 'champion':

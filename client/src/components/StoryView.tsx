@@ -564,6 +564,7 @@ export const StoryView: React.FC = () => {
     persistHudPrefs({ relationsSortBy: next });
   };
   const [battleReportExpanded, setBattleReportExpanded] = useState(false);
+  const [sideEventsExpanded, setSideEventsExpanded] = useState(false);
   const [mapModalOpen, setMapModalOpen] = useState(false);
   const [badgeModalOpen, setBadgeModalOpen] = useState(false);
   const [galleryModalOpen, setGalleryModalOpen] = useState(false);
@@ -1379,7 +1380,19 @@ export const StoryView: React.FC = () => {
                 {expandedBlocks[sideEventsKey] ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
               </button>
               {expandedBlocks[sideEventsKey] && (
-                <div style={{ marginTop: 6, display: 'flex', flexDirection: 'column', gap: 4, fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                <div
+                  style={{
+                    marginTop: 6,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                    fontSize: 11.5,
+                    color: 'var(--text-secondary)',
+                    maxHeight: 180,
+                    overflowY: 'auto',
+                    overscrollBehavior: 'contain',
+                  }}
+                >
                   {m.attachedSideEvents.map(ev => (
                     <div key={ev.id} style={{ padding: '4px 8px', background: 'var(--bg-subtle)', borderRadius: 'var(--radius-sm)' }}>
                       • {ev.summary}
@@ -2536,55 +2549,128 @@ export const StoryView: React.FC = () => {
           </div>
         )}
 
-        {/* Undoable Out-of-Story Side Events & Phone Sync Queue Bar */}
-        {Array.isArray(currentSave.pendingSideEvents) && currentSave.pendingSideEvents.length > 0 && (
-          <div
-            style={{
-              margin: '6px 14px 0',
-              padding: '8px 12px',
-              borderRadius: 'var(--radius-sm)',
-              border: '1px solid var(--border-color)',
-              background: 'var(--bg-panel-solid)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 5,
-              fontSize: 11.5,
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <strong style={{ color: 'var(--accent)' }}>
-                📎 待随下一幕行动同步给剧情 AI 的已执行记录（{currentSave.pendingSideEvents.length} 项）
-              </strong>
-              <button
-                type="button"
-                className="btn"
-                style={{ padding: '2px 8px', fontSize: 11 }}
-                disabled={streaming}
-                title="撤回最近一次道具使用、宝芬料理、进化或通讯记录，完整恢复操作前状态"
-                onClick={async () => {
-                  try {
-                    const res = await api.undoPendingSideEvent(currentSave.id);
-                    setCurrentSave(res.save);
-                    showToast(res.message);
-                  } catch (err: any) {
-                    showToast(err?.message || String(err));
-                  }
-                }}
-              >
-                ↩️ 撤回最近一项
-              </button>
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
-              {currentSave.pendingSideEvents.map(ev => (
-                <span key={ev.id} className="tag-badge" style={{ fontSize: 11, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <span>{ev.summary}</span>
+        {/* Undoable Out-of-Story Side Events & Phone Sync Queue Bar (Compact 1-line collapsible + capped scroll drawer) */}
+        {Array.isArray(currentSave.pendingSideEvents) && currentSave.pendingSideEvents.length > 0 && (() => {
+          const rawEvents = currentSave.pendingSideEvents;
+          const latestEv = rawEvents[rawEvents.length - 1];
+          const shortenSummary = (text: string) =>
+            text
+              .replace(/^【[^】]+】/, '')
+              .replace(/^通过洛托姆手机友好商店【[^】]+】/, '友好商店')
+              .replace(/^通过友好商店/, '友好商店')
+              .replace(/（(?:资金与背包|背包与资金)已自动结算[^）]*）[。.]?$/, '')
+              .trim();
+
+          // Group consecutive identical-item shop operations in the expanded drawer so buying 12 berries takes 1 row instead of 12!
+          const groupedRows: {
+            key: string;
+            latestId: string;
+            count: number;
+            displaySummary: string;
+          }[] = [];
+          for (const ev of rawEvents) {
+            const buyMatch = ev.kind === 'shop_buy'
+              ? ev.summary.match(/购入了【([^】]+?)\s*×(\d+)】([^，,]*)[，,]\s*花费\s*₽(\d+)/)
+              : null;
+            const groupSig = buyMatch ? `buy:${buyMatch[1]}:${buyMatch[3] || ''}` : '';
+            const prev = groupedRows[groupedRows.length - 1];
+            if (buyMatch && prev && prev.key.startsWith(`${groupSig}#`)) {
+              prev.latestId = ev.id;
+              prev.count += 1;
+              const prevQtyMatch = prev.displaySummary.match(/×(\d+)】.*合计\s*₽(\d+)/);
+              const nextQty = (prevQtyMatch ? Number(prevQtyMatch[1]) : Number(buyMatch[2])) + Number(buyMatch[2]);
+              const nextCost = (prevQtyMatch ? Number(prevQtyMatch[2]) : Number(buyMatch[4])) + Number(buyMatch[4]);
+              prev.displaySummary = `友好商店购入【${buyMatch[1]} ×${nextQty}】${buyMatch[3] || ''}（连购 ${prev.count} 笔 · 合计 ₽${nextCost}）`;
+            } else if (buyMatch) {
+              groupedRows.push({
+                key: `${groupSig}#${ev.id}`,
+                latestId: ev.id,
+                count: 1,
+                displaySummary: `友好商店购入【${buyMatch[1]} ×${buyMatch[2]}】${buyMatch[3] || ''}（花费 ₽${buyMatch[4]} · 合计 ₽${buyMatch[4]}）`.replace(/（花费 ₽(\d+) · 合计 ₽\1）/, '（花费 ₽$1）'),
+              });
+            } else {
+              groupedRows.push({
+                key: ev.id,
+                latestId: ev.id,
+                count: 1,
+                displaySummary: shortenSummary(ev.summary) || ev.summary,
+              });
+            }
+          }
+
+          return (
+            <div
+              style={{
+                margin: isCompactMobile ? '4px 8px 0' : '6px 14px 0',
+                padding: isCompactMobile ? '5px 9px' : '6px 12px',
+                borderRadius: 'var(--radius-sm)',
+                border: '1px solid var(--border-color)',
+                background: 'var(--bg-panel-solid)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 5,
+                fontSize: 11.5,
+                flexShrink: 0,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                <button
+                  type="button"
+                  onClick={() => setSideEventsExpanded(v => !v)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    minWidth: 0,
+                    flex: 1,
+                    textAlign: 'left',
+                    color: 'inherit',
+                  }}
+                  title={sideEventsExpanded ? '点击收起待同步记录明细' : '点击展开查看全部待同步记录明细'}
+                >
+                  <strong style={{ color: 'var(--accent)', whiteSpace: 'nowrap', flexShrink: 0, fontSize: 11.5 }}>
+                    📎 待同步记录 ({rawEvents.length})
+                  </strong>
+                  {!sideEventsExpanded && latestEv && (
+                    <span
+                      style={{
+                        color: 'var(--text-muted)',
+                        fontSize: 11,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                        minWidth: 0,
+                      }}
+                    >
+                      · {shortenSummary(latestEv.summary)}
+                    </span>
+                  )}
+                  <span style={{ color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}>
+                    {sideEventsExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                  </span>
+                </button>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
                   <button
                     type="button"
-                    style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--danger)', padding: 0, fontSize: 11, fontWeight: 800 }}
-                    title="单独撤回此项操作"
+                    className="btn"
+                    style={{ padding: '2px 7px', fontSize: 10.5 }}
+                    onClick={() => setSideEventsExpanded(v => !v)}
+                  >
+                    {sideEventsExpanded ? '收起' : '明细'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '2px 8px', fontSize: 10.5 }}
+                    disabled={streaming}
+                    title="撤回最近一次商店购买、道具使用、宝芬料理、进化或通讯记录，完整恢复操作前状态"
                     onClick={async () => {
                       try {
-                        const res = await api.undoPendingSideEvent(currentSave.id, ev.id);
+                        const res = await api.undoPendingSideEvent(currentSave.id);
                         setCurrentSave(res.save);
                         showToast(res.message);
                       } catch (err: any) {
@@ -2592,13 +2678,72 @@ export const StoryView: React.FC = () => {
                       }
                     }}
                   >
-                    ↩
+                    ↩️ 撤回
                   </button>
-                </span>
-              ))}
+                </div>
+              </div>
+              {sideEventsExpanded && (
+                <div
+                  style={{
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                    maxHeight: isCompactMobile ? '20vh' : 156,
+                    overflowY: 'auto',
+                    overscrollBehavior: 'contain',
+                    paddingTop: 3,
+                    borderTop: '1px dashed var(--border-color)',
+                  }}
+                >
+                  {groupedRows.map(row => (
+                    <div
+                      key={row.key}
+                      className="tag-badge"
+                      style={{
+                        fontSize: 11,
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 6,
+                        padding: '3px 8px',
+                        width: '100%',
+                        whiteSpace: 'normal',
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      <span style={{ flex: 1, minWidth: 0 }}>{row.displaySummary}</span>
+                      <button
+                        type="button"
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          cursor: 'pointer',
+                          color: 'var(--danger)',
+                          padding: '0 2px',
+                          fontSize: 11,
+                          fontWeight: 800,
+                          flexShrink: 0,
+                        }}
+                        title={row.count > 1 ? '撤回其中最近 1 笔操作' : '单独撤回此项操作'}
+                        onClick={async () => {
+                          try {
+                            const res = await api.undoPendingSideEvent(currentSave.id, row.latestId);
+                            setCurrentSave(res.save);
+                            showToast(res.message);
+                          } catch (err: any) {
+                            showToast(err?.message || String(err));
+                          }
+                        }}
+                      >
+                        ↩{row.count > 1 ? '×1' : ''}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
-          </div>
-        )}
+          );
+        })()}
 
         <div className="story-composer">
           <textarea
@@ -5932,10 +6077,12 @@ export const StoryView: React.FC = () => {
                   void launchBattle({
                     kind: manualBattleDraft.kind,
                     format: manualBattleDraft.allyName.trim() ? 'doubles' : manualBattleDraft.format,
+                    isManualBattle: true,
+                    manualRefLevel: lv,
                     opponentName: manualBattleDraft.opponentName.trim() || undefined,
                     opponentTitle: manualBattleDraft.opponentTitle.trim() || undefined,
                     ...(manualBattleDraft.allyName.trim()
-                      ? { allyName: manualBattleDraft.allyName.trim() }
+                      ? { allyName: manualBattleDraft.allyName.trim(), manualTagOverride: true }
                       : {}),
                     speciesIds: parsedSpecies.length > 0 ? parsedSpecies : undefined,
                     levels: parsedSpecies.length > 0 ? parsedSpecies.map(() => lv) : undefined,

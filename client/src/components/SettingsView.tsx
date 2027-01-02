@@ -28,8 +28,7 @@ import type {
   AiProfilesMap,
   AiProviderConfig,
   AiProviderType,
-  BattleAiEngineInfo,
-  BattleAiMode,
+  BattleDifficultyMode,
   JudgeAiConfig,
   JudgeAiMode,
   MemoryRecallMode,
@@ -40,10 +39,11 @@ import type {
   SummaryAiMode,
 } from '@shared/types';
 import {
-  BATTLE_AI_DIFFICULTY_META,
-  BATTLE_AI_DIFFICULTY_ORDER,
+  BATTLE_DIFFICULTY_MODE_META,
+  BATTLE_DIFFICULTY_MODE_ORDER,
   DEFAULT_JUDGE_AI_CONFIG,
   DEFAULT_SUMMARY_AI_CONFIG,
+  normalizeBattleDifficultyMode,
 } from '@shared/constants';
 import { api } from '../api';
 import { useAppStore } from '../store';
@@ -58,12 +58,12 @@ const PROVIDER_META: Record<AiProviderType, { label: string; hint: string; defau
   openai: {
     label: 'OpenAI 兼容接口',
     defaultBase: 'https://api.openai.com/v1',
-    hint: '支持 OpenAI 官方、DeepSeek、OpenRouter、NewAPI / OneAPI 等任意 OpenAI 兼容反代；修改任何字段自动保存。',
+    hint: '支持 OpenAI 官方、DeepSeek、OpenRouter、NewAPI / OneAPI，以及 PG（Playground 反代，如 AIStudio2API，填 http://127.0.0.1:端口 或反代地址即可，有无 /v1 均自动识别，免密码本地反代可留空 API Key）。',
   },
   google: {
     label: 'Google 原生 (Gemini API)',
     defaultBase: 'https://generativelanguage.googleapis.com',
-    hint: '直连 Google AI Studio 原生 v1beta 接口，支持原生 Thinking Budget 与全安全阈值关闭。',
+    hint: '支持 Google AI Studio 官方直连及 Gemini 原生格式的 PG（Playground 反代，有无 /v1beta 后缀均自动识别，单次最大输出上限 65536 Token）。',
   },
   vertex: {
     label: 'Vertex AI 原生 (GCP)',
@@ -121,11 +121,6 @@ export const SettingsView: React.FC = () => {
   const [fetchedModels, setFetchedModels] = useState<Record<string, string[]>>({});
   const [fetchingModels, setFetchingModels] = useState(false);
   const [modelFetchNote, setModelFetchNote] = useState<string | null>(null);
-  const [aiEngines, setAiEngines] = useState<BattleAiEngineInfo[]>([]);
-
-  useEffect(() => {
-    api.getBattleAiEngines().then(res => setAiEngines(res.engines || [])).catch(() => {});
-  }, []);
 
   const [testing, setTesting] = useState(false);
   const [testOutput, setTestOutput] = useState<string | null>(null);
@@ -837,47 +832,80 @@ export const SettingsView: React.FC = () => {
               </div>
 
               {summaryAi.mode !== 'disabled' && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap', padding: '6px 10px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-subtle)' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
-                    <span style={{ fontWeight: 700 }}>自动归档批次阈值：</span>
-                    <span>每滑出窗口积累</span>
-                    <input
-                      type="number"
-                      className="input"
-                      min={5}
-                      max={60}
-                      style={{ width: 68, padding: '3px 8px', fontWeight: 800, textAlign: 'center' }}
-                      value={summaryAi.batchTurns || 15}
-                      onChange={e =>
-                        patchSummaryAi({
-                          batchTurns: Math.max(5, Math.min(60, Number(e.target.value) || 15)),
-                        })
-                      }
-                    />
-                    <span>轮旧剧情，后台自动总结 1 章编年史（也可在剧情顶栏「📚 编年史」随时手动归档/编辑）</span>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8, padding: '8px 10px', borderRadius: 'var(--radius-sm)', background: 'var(--bg-subtle)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12 }}>
+                      <span style={{ fontWeight: 700 }}>自动归档批次阈值：</span>
+                      <span>每滑出窗口积累</span>
+                      <input
+                        type="number"
+                        className="input"
+                        min={5}
+                        max={60}
+                        style={{ width: 68, padding: '3px 8px', fontWeight: 800, textAlign: 'center' }}
+                        value={summaryAi.batchTurns || 15}
+                        onChange={e =>
+                          patchSummaryAi({
+                            batchTurns: Math.max(5, Math.min(60, Number(e.target.value) || 15)),
+                          })
+                        }
+                      />
+                      <span>轮旧剧情，后台自动总结 1 章编年史（也可在剧情顶栏「📚 编年史」随时手动归档/编辑）</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '4px 10px', fontSize: 12, flexShrink: 0 }}
+                      disabled={testingSummaryAi}
+                      onClick={async () => {
+                        setTestingSummaryAi(true);
+                        setSummaryTestOutput(null);
+                        try {
+                          await handleManualSaveNow();
+                          const res = await api.testSummaryAi(summaryAi);
+                          setSummaryTestOutput(`✅ ${res.model || '子模型'}：${res.reply || '连接成功'}`);
+                          showToast('编年史大总结子模型连接正常！');
+                        } catch (err: any) {
+                          setSummaryTestOutput(`❌ 连接失败：${err?.message || err}`);
+                        } finally {
+                          setTestingSummaryAi(false);
+                        }
+                      }}
+                    >
+                      <Plug size={12} /> {testingSummaryAi ? '测试中…' : '测试总结子模型'}
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    className="btn"
-                    style={{ padding: '4px 10px', fontSize: 12, flexShrink: 0 }}
-                    disabled={testingSummaryAi}
-                    onClick={async () => {
-                      setTestingSummaryAi(true);
-                      setSummaryTestOutput(null);
-                      try {
-                        await handleManualSaveNow();
-                        const res = await api.testSummaryAi(summaryAi);
-                        setSummaryTestOutput(`✅ ${res.model || '子模型'}：${res.reply || '连接成功'}`);
-                        showToast('编年史大总结子模型连接正常！');
-                      } catch (err: any) {
-                        setSummaryTestOutput(`❌ 连接失败：${err?.message || err}`);
-                      } finally {
-                        setTestingSummaryAi(false);
-                      }
-                    }}
-                  >
-                    <Plug size={12} /> {testingSummaryAi ? '测试中…' : '测试总结子模型'}
-                  </button>
+
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', paddingTop: 4, borderTop: '1px dashed var(--border-color)', fontSize: 12 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                      <span style={{ fontWeight: 700 }}>子 AI 最大输出 Token：</span>
+                      <input
+                        type="number"
+                        className="input"
+                        step={1024}
+                        min={1024}
+                        max={65536}
+                        style={{ width: 96, padding: '3px 8px', fontWeight: 700 }}
+                        value={summaryAi.maxTokens || 8192}
+                        onChange={e =>
+                          patchSummaryAi({
+                            maxTokens: Math.max(1024, Math.min(65536, Number(e.target.value) || 8192)),
+                          })
+                        }
+                      />
+                      <span style={{ fontSize: 11.5, color: 'var(--text-secondary)' }}>
+                        （若使用 DeepSeek-R1/V4-Pro 等强推理模型总结，建议设为 8192 ~ 16384）
+                      </span>
+                    </div>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 12 }}>
+                      <input
+                        type="checkbox"
+                        checked={summaryAi.disableThinking !== false}
+                        onChange={e => patchSummaryAi({ disableThinking: e.target.checked })}
+                      />
+                      <span>⚡ 总结时关闭深度思考（推荐 · 省时且防思考耗尽正文为 0）</span>
+                    </label>
+                  </div>
                 </div>
               )}
 
@@ -1091,155 +1119,57 @@ export const SettingsView: React.FC = () => {
               )}
             </div>
 
-            {/* Local Tactical Battle AI Difficulty Tier Selector */}
+            {/* Clean 3-Mode Battle Difficulty Selector (Easy / Normal / Hard) */}
             <div style={{ borderTop: '1px dashed var(--border-color)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <div>
-                  <strong style={{ fontSize: 13.5, color: 'var(--accent)' }}>🧠 本地对战 AI 战术强度档位（纯离线 0 Token）</strong>
-                  <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
-                    默认「自动按对手身份分档」还原原版体验；也可手动锁定任意 1~6 级强度（精确伤害 + 变化技/联防 + 2 层 Expectiminimax 博弈）进行试炼对比。
-                  </div>
+              <div>
+                <strong style={{ fontSize: 13.5, color: 'var(--accent)' }}>🎮 对战难度模式（简单 / 一般 / 困难）</strong>
+                <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
+                  所有对手均按各自真实生态与身份自动匹配 12 类专属战术 AI（野生 / 霸主精英野生 / 新手 / 一般训练家 / 强攻组织杂兵 / 负面状态高级杂兵 / 精英 / 道馆馆主 / 组织干部 / 记录玩家习惯并针对的成长型劲敌 / 四天王首领 / 冠军），并随你选择的难度整体调节压迫感：
                 </div>
-                <select
-                  className="select"
-                  style={{ width: 240, fontWeight: 700 }}
-                  value={config.battleAiMode || 'auto'}
-                  onChange={async e => {
-                    const nextMode = e.target.value as BattleAiMode;
-                    await updateConfig({ battleAiMode: nextMode });
-                    const label =
-                      nextMode === 'auto'
-                        ? '自动按对手身份分档'
-                        : BATTLE_AI_DIFFICULTY_META[nextMode]?.label || nextMode;
-                    showToast(`全局对战 AI 强度已设为：${label}`);
-                  }}
-                >
-                  <option value="auto">✨ 自动按对手身份分档（推荐）</option>
-                  {BATTLE_AI_DIFFICULTY_ORDER.map(id => (
-                    <option key={id} value={id}>
-                      锁定：{BATTLE_AI_DIFFICULTY_META[id].label}
-                    </option>
-                  ))}
-                </select>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
-                {BATTLE_AI_DIFFICULTY_ORDER.map(id => {
-                  const spec = BATTLE_AI_DIFFICULTY_META[id];
-                  const active = config.battleAiMode === id;
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+                {BATTLE_DIFFICULTY_MODE_ORDER.map(modeId => {
+                  const spec = BATTLE_DIFFICULTY_MODE_META[modeId];
+                  const activeMode = normalizeBattleDifficultyMode(config.battleAiMode);
+                  const active = activeMode === modeId;
                   return (
                     <button
-                      key={id}
+                      key={modeId}
                       type="button"
                       className="card"
                       onClick={async () => {
-                        await updateConfig({ battleAiMode: active ? 'auto' : id });
-                        showToast(active ? '已切回：自动按对手身份分档' : `已锁定对战 AI 强度：${spec.label}`);
+                        await updateConfig({ battleAiMode: modeId as BattleDifficultyMode });
+                        showToast(`对战难度已设为：${spec.icon} ${spec.label}`);
                       }}
                       style={{
                         textAlign: 'left',
-                        padding: '8px 10px',
+                        padding: '10px 12px',
                         cursor: 'pointer',
+                        borderWidth: active ? 2 : 1,
                         borderColor: active ? spec.color : undefined,
                         background: active ? `${spec.color}18` : undefined,
                       }}
                     >
-                      <div style={{ fontWeight: 800, fontSize: 12, color: spec.color }}>{spec.label}</div>
-                      <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 3, lineHeight: 1.45 }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                        <span style={{ fontWeight: 900, fontSize: 13.5, color: spec.color }}>
+                          {spec.icon} {spec.label}
+                        </span>
+                        {active && (
+                          <span
+                            className="tag-badge"
+                            style={{ background: spec.color, color: '#fff', fontSize: 10, fontWeight: 800 }}
+                          >
+                            当前选择
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 4, lineHeight: 1.5 }}>
                         {spec.summary}
                       </div>
                     </button>
                   );
                 })}
-              </div>
-
-              {/* Pluggable Battle AI Engine Registry Selector */}
-              <div
-                style={{
-                  marginTop: 6,
-                  paddingTop: 12,
-                  borderTop: '1px dashed var(--border-color)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                  <div>
-                    <strong style={{ fontSize: 13, color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                      <Plug size={13} /> 对战 AI 引擎插件（可拔插注册表）
-                    </strong>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginTop: 2 }}>
-                      已解耦为统一 <code>BattleAiEngine</code> 接口（<code>server/battle/ai-registry.ts</code>），后续训练好神经网络 / ONNX 或外部模型可直接热插拔接入，无需改动对战引擎。
-                    </div>
-                  </div>
-                  <select
-                    className="select"
-                    style={{ width: 250, fontWeight: 700 }}
-                    value={config.battleAiEngineId || 'builtin_tactical_v2'}
-                    onChange={async e => {
-                      const nextId = e.target.value;
-                      await updateConfig({ battleAiEngineId: nextId });
-                      const found = aiEngines.find(x => x.id === nextId);
-                      showToast(`已切换对战 AI 引擎：${found?.name || nextId}`);
-                    }}
-                  >
-                    {aiEngines.length === 0 ? (
-                      <option value="builtin_tactical_v2">内置 6 档公平暗牌战术引擎 (v2.0)</option>
-                    ) : (
-                      aiEngines.map(eng => (
-                        <option key={eng.id} value={eng.id} disabled={!eng.isAvailable}>
-                          {eng.name} (v{eng.version}){!eng.isAvailable ? ' [预留接口]' : ''}
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-
-                {aiEngines.length > 0 && (
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: 8 }}>
-                    {aiEngines.map(eng => {
-                      const isSelected = (config.battleAiEngineId || 'builtin_tactical_v2') === eng.id;
-                      const isReady = eng.isAvailable;
-                      return (
-                        <div
-                          key={eng.id}
-                          className="card"
-                          style={{
-                            padding: '9px 11px',
-                            borderColor: isSelected ? 'var(--accent)' : undefined,
-                            background: isSelected ? 'rgba(56,189,248,0.1)' : undefined,
-                            opacity: isReady ? 1 : 0.72,
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: 4,
-                          }}
-                        >
-                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                            <strong style={{ fontSize: 12.5 }}>{eng.name}</strong>
-                            <span
-                              className="tag-badge"
-                              style={{
-                                fontSize: 10,
-                                background: isSelected ? 'var(--accent)' : isReady ? 'rgba(34,197,94,0.18)' : 'rgba(148,163,184,0.2)',
-                                color: isSelected ? '#fff' : isReady ? '#22c55e' : 'var(--text-muted)',
-                              }}
-                            >
-                              {isSelected ? '当前生效' : isReady ? '可用' : '预留槽位'}
-                            </span>
-                          </div>
-                          <div style={{ fontSize: 11, color: 'var(--text-secondary)', lineHeight: 1.45 }}>
-                            {eng.description}
-                          </div>
-                          <div style={{ fontSize: 10.5, color: 'var(--text-muted)', display: 'flex', justifyContent: 'space-between', gap: 6 }}>
-                            <span>ID: <code>{eng.id}</code></span>
-                            <span>v{eng.version} · {eng.supportsDifficulties.length} 档强度</span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
               </div>
             </div>
           </div>

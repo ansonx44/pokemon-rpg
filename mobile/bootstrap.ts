@@ -17,10 +17,10 @@ function isSameOriginApi(urlStr: string): boolean {
   }
 }
 
-function isLoopbackOnly(urlStr: string): boolean {
+function isSameWebViewOrigin(urlStr: string): boolean {
   try {
     const u = new URL(urlStr, window.location.origin);
-    return u.hostname === 'localhost' || u.hostname === '127.0.0.1';
+    return u.origin === window.location.origin;
   } catch {
     return false;
   }
@@ -210,8 +210,8 @@ export async function bootstrapMobileStandalone(onStatus?: (msg: string) => void
     try {
       return await rawFetch(input as any, init);
     } catch (err) {
-      // If external or LAN request hit CORS/PNA inside Android WebView, retry transparently via native CapacitorHttp
-      if (isNativeCapacitor() && /^https?:\/\//i.test(urlStr) && !isLoopbackOnly(urlStr)) {
+      // If external, LAN, or local Termux proxy (e.g. http://127.0.0.1:2048 PG reverse proxy) hit CORS/PNA inside Android WebView, retry transparently via native CapacitorHttp
+      if (isNativeCapacitor() && /^https?:\/\//i.test(urlStr) && !isSameWebViewOrigin(urlStr)) {
         return nativeHttpFallback(urlStr, init);
       }
       throw err;

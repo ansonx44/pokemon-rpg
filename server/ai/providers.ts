@@ -215,31 +215,99 @@ async function consumeSse(
   const reader = res.body.getReader();
   const decoder = new TextDecoder('utf-8');
   let buffer = '';
+  let rawWholeBody = '';
+  let sawSseData = false;
   let currentEvent: string | undefined;
+
+  const processLine = (rawLine: string) => {
+    const line = rawLine.trim();
+    if (!line) {
+      currentEvent = undefined;
+      return;
+    }
+    if (line.startsWith('event:')) {
+      currentEvent = line.slice(6).trim();
+    } else if (line.startsWith('data:')) {
+      sawSseData = true;
+      const payload = line.slice(5).trim();
+      if (payload && payload !== '[DONE]') {
+        onEvent(payload, currentEvent);
+      }
+    }
+  };
 
   while (true) {
     const { done, value } = await reader.read();
     if (done) break;
-    buffer += decoder.decode(value, { stream: true });
+    const chunk = decoder.decode(value, { stream: true });
+    if (!sawSseData && rawWholeBody.length < 512 * 1024) {
+      rawWholeBody += chunk;
+    }
+    buffer += chunk;
     const lines = buffer.split(/\r?\n/);
     buffer = lines.pop() ?? '';
 
     for (const rawLine of lines) {
-      const line = rawLine.trim();
-      if (!line) {
-        currentEvent = undefined;
-        continue;
-      }
-      if (line.startsWith('event:')) {
-        currentEvent = line.slice(6).trim();
-      } else if (line.startsWith('data:')) {
-        const payload = line.slice(5).trim();
-        if (payload && payload !== '[DONE]') {
-          onEvent(payload, currentEvent);
-        }
-      }
+      processLine(rawLine);
     }
   }
+  const tail = decoder.decode();
+  if (tail) {
+    buffer += tail;
+    if (!sawSseData && rawWholeBody.length < 512 * 1024) rawWholeBody += tail;
+  }
+  if (buffer.trim()) {
+    for (const rawLine of buffer.split(/\r?\n/)) {
+      processLine(rawLine);
+    }
+  }
+  // Fallback for pseudo-streaming PG reverse proxies that return a plain JSON body even when `stream: true`
+  if (!sawSseData) {
+    const trimmed = rawWholeBody.trim();
+    if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+      onEvent(trimmed, undefined);
+    }
+  }
+}
+
+function buildOpenAiEndpointCandidates(rawBaseUrl?: string, suffix: '/chat/completions' | '/models' = '/chat/completions'): string[] {
+  const cleaned = (rawBaseUrl || 'https://api.openai.com/v1').trim().replace(/\/+$/, '');
+  if (suffix === '/chat/completions' && /\/chat\/completions$/i.test(cleaned)) {
+    return [cleaned];
+  }
+  const stripped = cleaned.replace(/\/chat\/completions$/i, '').replace(/\/models$/i, '').replace(/\/+$/, '');
+  if (/\/(v\d+[a-z0-9]*|openai)$/i.test(stripped)) {
+    return [`${stripped}${suffix}`];
+  }
+  // Many PG (Playground) reverse proxies like AIStudio2API give users `http://127.0.0.1:2048` without `/v1`:
+  // Try `/v1/...` first, and transparently fall back to root `...` on HTTP 404!
+  return [`${stripped}/v1${suffix}`, `${stripped}${suffix}`];
+}
+
+function clampSafeMaxTokensForModel(model: string | undefined, requested: number | undefined, thinkingBudget = 0): number {
+  let out = Math.max(256, Math.round(Number(requested) || 8192));
+  const ml = String(model || '').toLowerCase();
+  // Gemini 2.5 / 3 models & PG reverse proxies strictly reject maxOutputTokens > 65536 with HTTP 400
+  if (ml.includes('gemini') && out > 65536) {
+    out = 65536;
+  }
+  if (thinkingBudget > 0 && out <= thinkingBudget) {
+    out = Math.min(65536, thinkingBudget + 1024);
+  }
+  return out;
+}
+
+function normalizeGoogleNativeBaseUrl(rawBaseUrl?: string): { base: string; isCustomProxy: boolean } {
+  const raw = (rawBaseUrl || '').trim();
+  const isCustomProxy = Boolean(raw && !/generativelanguage\.googleapis\.com/i.test(raw));
+  const base = (raw || 'https://generativelanguage.googleapis.com')
+    .replace(/\/+$/, '')
+    .replace(/\/v1beta\/models$/i, '')
+    .replace(/\/v1\/models$/i, '')
+    .replace(/\/v1beta$/i, '')
+    .replace(/\/v1$/i, '')
+    .replace(/\/+$/, '');
+  return { base, isCustomProxy };
 }
 
 async function callOpenAI(
@@ -248,20 +316,25 @@ async function callOpenAI(
   cb?: StreamCallbacks,
   options?: AiCompletionOptions,
 ): Promise<AiCompletionResult> {
-  const base = (config.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
-  const url = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+  const urlCandidates = buildOpenAiEndpointCandidates(config.baseUrl, '/chat/completions');
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
     ...parseCustomHeaders(config.customHeadersJson),
   };
-  if (config.apiKey) headers['Authorization'] = `Bearer ${config.apiKey}`;
+  const cleanKey = (config.apiKey || '').trim();
+  if (cleanKey) headers['Authorization'] = `Bearer ${cleanKey}`;
 
+  const safeMaxTokens = clampSafeMaxTokensForModel(
+    config.model,
+    config.maxTokens,
+    config.reasoningEffort !== 'none' ? config.thinkingBudget : 0,
+  );
   const body: Record<string, unknown> = {
-    model: config.model,
+    model: config.model.trim(),
     messages,
     temperature: config.temperature,
     top_p: config.topP,
-    max_tokens: config.maxTokens,
+    max_tokens: safeMaxTokens,
     stream: Boolean(config.stream && cb),
   };
   if (config.reasoningEffort && config.reasoningEffort !== 'none') {
@@ -283,11 +356,37 @@ async function callOpenAI(
     }
   }
 
-  const res = await fetch(url, {
+  let targetUrl = urlCandidates[0];
+  let res = await fetch(targetUrl, {
     method: 'POST',
     headers,
     body: JSON.stringify(body),
   });
+  if (res.status === 404 && urlCandidates.length > 1) {
+    targetUrl = urlCandidates[1];
+    res = await fetch(targetUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+    });
+  }
+  // Many PG (Playground) & custom OpenAI reverse proxies reject `reasoning_effort` with HTTP 400/422: auto-strip & retry once
+  if ((res.status === 400 || res.status === 422) && 'reasoning_effort' in body) {
+    const firstErr = await res.text().catch(() => '');
+    const strippedBody = { ...body };
+    delete strippedBody.reasoning_effort;
+    const retryRes = await fetch(targetUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(strippedBody),
+    });
+    if (retryRes.ok) {
+      res = retryRes;
+    } else {
+      const retryErrTxt = await retryRes.text().catch(() => firstErr);
+      throw new Error(`OpenAI 兼容接口错误 (${retryRes.status}): ${(retryErrTxt || firstErr).slice(0, 500)}`);
+    }
+  }
   if (!res.ok) {
     const errTxt = await res.text().catch(() => '');
     throw new Error(`OpenAI 兼容接口错误 (${res.status}): ${errTxt.slice(0, 500)}`);
@@ -304,7 +403,7 @@ async function callOpenAI(
         const json = JSON.parse(payload);
         const choice = json.choices?.[0];
         if (choice?.finish_reason) finishReason = String(choice.finish_reason);
-        const delta = choice?.delta;
+        const delta = choice?.delta || choice?.message;
         if (!delta) return;
         const rDelta = delta.reasoning_content || delta.reasoning;
         if (typeof rDelta === 'string' && rDelta) {
@@ -315,9 +414,11 @@ async function callOpenAI(
           text += delta.content;
           cb.onText(delta.content);
         }
-        if (Array.isArray(delta.tool_calls)) {
-          for (const tc of delta.tool_calls) {
-            const idx = Number(tc.index ?? 0);
+        const toolList = Array.isArray(delta.tool_calls) ? delta.tool_calls : [];
+        if (toolList.length > 0) {
+          for (let i = 0; i < toolList.length; i++) {
+            const tc = toolList[i];
+            const idx = Number(tc.index ?? i);
             if (!toolArgBufs[idx]) toolArgBufs[idx] = { name: '', args: '' };
             if (tc.function?.name) toolArgBufs[idx].name += tc.function.name;
             if (tc.function?.arguments) toolArgBufs[idx].args += tc.function.arguments;
@@ -370,30 +471,40 @@ async function callOpenAI(
   return { text, thought, finishReason, usedToolCall };
 }
 
-function buildGeminiBody(config: AiProviderConfig, messages: ChatMessage[], options?: AiCompletionOptions) {
+function buildGeminiBody(
+  config: AiProviderConfig,
+  messages: ChatMessage[],
+  options?: AiCompletionOptions,
+  compatFallback = false,
+) {
   const { systemText, turns } = splitAndNormalize(messages);
   const contents = turns.map(t => ({
     role: t.role === 'assistant' ? 'model' : 'user',
     parts: [{ text: t.content }],
   }));
 
+  const activeThinkingBudget = config.reasoningEffort !== 'none' ? Math.max(0, Number(config.thinkingBudget) || 0) : 0;
+  const safeMaxOutputTokens = clampSafeMaxTokensForModel(`gemini-${config.model}`, config.maxTokens, activeThinkingBudget);
+
   const generationConfig: Record<string, unknown> = {
     temperature: config.temperature,
     topP: config.topP,
-    maxOutputTokens: config.maxTokens,
+    maxOutputTokens: safeMaxOutputTokens,
   };
-  if (config.reasoningEffort === 'none') {
-    const ml = (config.model || '').toLowerCase();
-    if (ml.includes('gemini-3')) {
-      generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
-    } else if (ml.includes('2.5-flash')) {
-      generationConfig.thinkingConfig = { thinkingBudget: 0 };
+  if (!compatFallback) {
+    if (config.reasoningEffort === 'none') {
+      const ml = (config.model || '').toLowerCase();
+      if (ml.includes('gemini-3')) {
+        generationConfig.thinkingConfig = { thinkingLevel: 'MINIMAL' };
+      } else if (ml.includes('2.5-flash')) {
+        generationConfig.thinkingConfig = { thinkingBudget: 0 };
+      }
+    } else if (activeThinkingBudget > 0) {
+      generationConfig.thinkingConfig = {
+        thinkingBudget: activeThinkingBudget,
+        includeThoughts: true,
+      };
     }
-  } else if (config.thinkingBudget > 0) {
-    generationConfig.thinkingConfig = {
-      thinkingBudget: config.thinkingBudget,
-      includeThoughts: true,
-    };
   }
 
   const body: Record<string, unknown> = {
@@ -423,12 +534,13 @@ function buildGeminiBody(config: AiProviderConfig, messages: ChatMessage[], opti
     }
   }
   if (config.disableSafetyFilters) {
+    const safetyThreshold = compatFallback ? 'BLOCK_NONE' : 'OFF';
     body.safetySettings = [
-      { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'OFF' },
-      { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'OFF' },
-      { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'OFF' },
-      { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'OFF' },
-      { category: 'HARM_CATEGORY_CIVIC_INTEGRITY', threshold: 'OFF' },
+      { category: 'HARM_CATEGORY_HARASSMENT', threshold: safetyThreshold },
+      { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: safetyThreshold },
+      { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: safetyThreshold },
+      { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: safetyThreshold },
+      ...(compatFallback ? [] : [{ category: 'HARM_CATEGORY_CIVIC_INTEGRITY', threshold: safetyThreshold }]),
     ];
   }
   return body;
@@ -504,23 +616,48 @@ async function callGoogleNative(
   cb?: StreamCallbacks,
   options?: AiCompletionOptions,
 ): Promise<AiCompletionResult> {
-  const base = (config.baseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
+  const { base, isCustomProxy } = normalizeGoogleNativeBaseUrl(config.baseUrl);
   const stream = Boolean(config.stream && cb);
-  const action = stream ? 'streamGenerateContent?alt=sse' : 'generateContent';
-  const modelName = config.model.replace(/^models\//, '');
+  const cleanKey = (config.apiKey || '').trim();
+  const keyParam = isCustomProxy && cleanKey ? `key=${encodeURIComponent(cleanKey)}` : '';
+  const action = stream
+    ? `streamGenerateContent?alt=sse${keyParam ? `&${keyParam}` : ''}`
+    : `generateContent${keyParam ? `?${keyParam}` : ''}`;
+  const modelName = config.model.trim().replace(/^models\//, '');
   const url = `${base}/v1beta/models/${encodeURIComponent(modelName)}:${action}`;
 
+  const customHeaders = parseCustomHeaders(config.customHeadersJson);
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    ...parseCustomHeaders(config.customHeadersJson),
+    ...customHeaders,
   };
-  if (config.apiKey) headers['x-goog-api-key'] = config.apiKey;
+  if (cleanKey) {
+    headers['x-goog-api-key'] = cleanKey;
+    if (isCustomProxy && !customHeaders['Authorization'] && !customHeaders['authorization']) {
+      headers['Authorization'] = `Bearer ${cleanKey}`;
+    }
+  }
 
-  const res = await fetch(url, {
+  let res = await fetch(url, {
     method: 'POST',
     headers,
-    body: JSON.stringify(buildGeminiBody(config, messages, options)),
+    body: JSON.stringify(buildGeminiBody(config, messages, options, false)),
   });
+  // Auto-fallback for PG / Gemini reverse proxies that reject `threshold: 'OFF'` or `thinkingConfig` with HTTP 400
+  if (res.status === 400 && (config.disableSafetyFilters || config.thinkingBudget > 0 || config.reasoningEffort === 'none')) {
+    const firstErr = await res.text().catch(() => '');
+    const retryRes = await fetch(url, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(buildGeminiBody(config, messages, options, true)),
+    });
+    if (retryRes.ok) {
+      res = retryRes;
+    } else {
+      const retryErr = await retryRes.text().catch(() => firstErr);
+      throw new Error(`Google 原生接口错误 (${retryRes.status}): ${(retryErr || firstErr).slice(0, 500)}`);
+    }
+  }
   if (!res.ok) {
     const errTxt = await res.text().catch(() => '');
     throw new Error(`Google 原生接口错误 (${res.status}): ${errTxt.slice(0, 500)}`);
@@ -896,7 +1033,22 @@ export async function generateWithAi(
   };
 
   try {
-    const res = await dispatchProvider(config, messages, trackedCb, options);
+    let res = await dispatchProvider(config, messages, trackedCb, options);
+    // Auto-recover once if a reasoning model (e.g. DeepSeek-R1/V4-Pro, Gemini Thinking) exhausted maxTokens inside thinking
+    const isLengthTruncated = /^(length|max_tokens)$/i.test(String(res.finishReason || ''));
+    if (!(res.text || '').trim() && (res.thought || '').trim().length >= 40 && isLengthTruncated && emittedTextChars === 0 && (config.maxTokens || 4096) < 65536) {
+      const boostedMaxTokens = Math.min(65536, Math.max((config.maxTokens || 4096) * 2, 16384));
+      console.warn(
+        `[AI] Reasoning exhausted maxTokens (${config.maxTokens} -> finishReason=${res.finishReason}); auto-retrying once with maxTokens=${boostedMaxTokens}...`,
+      );
+      const retryCfg: AiProviderConfig = {
+        ...config,
+        maxTokens: boostedMaxTokens,
+        reasoningEffort: config.reasoningEffort === 'high' || config.reasoningEffort === 'medium' ? 'low' : config.reasoningEffort,
+        thinkingBudget: config.thinkingBudget > 1024 ? 1024 : config.thinkingBudget,
+      };
+      res = await dispatchProvider(retryCfg, messages, trackedCb, options);
+    }
     return validateAndRecordSuccess(res);
   } catch (err) {
     const isMobileStandalone = Boolean((globalThis as any).__POKEMON_RPG_IS_MOBILE_STANDALONE__);
@@ -1016,13 +1168,16 @@ export async function fetchProviderModels(config: AiProviderConfig): Promise<Fet
   const customHeaders = parseCustomHeaders(config.customHeadersJson);
 
   if (config.provider === 'openai') {
-    const base = (config.baseUrl || 'https://api.openai.com/v1')
-      .replace(/\/chat\/completions\/?$/, '')
-      .replace(/\/+$/, '');
-    const url = `${base}/models`;
+    const urlCandidates = buildOpenAiEndpointCandidates(config.baseUrl, '/models');
     const headers: Record<string, string> = { ...customHeaders };
-    if (config.apiKey) headers['Authorization'] = `Bearer ${config.apiKey.trim()}`;
-    const res = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
+    const cleanKey = (config.apiKey || '').trim();
+    if (cleanKey) headers['Authorization'] = `Bearer ${cleanKey}`;
+    let usedUrl = urlCandidates[0];
+    let res = await fetch(usedUrl, { headers, signal: AbortSignal.timeout(15000) });
+    if (res.status === 404 && urlCandidates.length > 1) {
+      usedUrl = urlCandidates[1];
+      res = await fetch(usedUrl, { headers, signal: AbortSignal.timeout(15000) });
+    }
     if (!res.ok) {
       const txt = await res.text().catch(() => '');
       throw new Error(`获取 OpenAI 兼容模型列表失败 (${res.status}): ${txt.slice(0, 300)}`);
@@ -1031,17 +1186,24 @@ export async function fetchProviderModels(config: AiProviderConfig): Promise<Fet
     const rawList: string[] = Array.isArray(json?.data)
       ? json.data.map((m: any) => String(m?.id || '')).filter(Boolean)
       : Array.isArray(json?.models)
-        ? json.models.map((m: any) => String(m?.id || m?.name || '')).filter(Boolean)
+        ? json.models.map((m: any) => String(m?.id || m?.name || '').replace(/^models\//, '')).filter(Boolean)
         : [];
     const unique = Array.from(new Set(rawList)).sort((a, b) => a.localeCompare(b));
-    return { models: unique, source: 'remote', note: `已从 ${url} 实时拉取 ${unique.length} 个模型` };
+    return { models: unique, source: 'remote', note: `已从 ${usedUrl} 实时拉取 ${unique.length} 个模型` };
   }
 
   if (config.provider === 'google') {
-    const base = (config.baseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
-    const url = `${base}/v1beta/models?pageSize=200`;
+    const { base, isCustomProxy } = normalizeGoogleNativeBaseUrl(config.baseUrl);
+    const cleanKey = (config.apiKey || '').trim();
+    const qsKey = isCustomProxy && cleanKey ? `&key=${encodeURIComponent(cleanKey)}` : '';
+    const url = `${base}/v1beta/models?pageSize=200${qsKey}`;
     const headers: Record<string, string> = { ...customHeaders };
-    if (config.apiKey) headers['x-goog-api-key'] = config.apiKey.trim();
+    if (cleanKey) {
+      headers['x-goog-api-key'] = cleanKey;
+      if (isCustomProxy && !customHeaders['Authorization'] && !customHeaders['authorization']) {
+        headers['Authorization'] = `Bearer ${cleanKey}`;
+      }
+    }
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(15000) });
     if (!res.ok) {
       const txt = await res.text().catch(() => '');

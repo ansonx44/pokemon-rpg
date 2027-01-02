@@ -2,7 +2,9 @@ import type { Battle, Pokemon as SimPokemon, Side } from '@pkmn/sim';
 import type {
   AuraSpec,
   BattleAiDifficulty,
+  BattleDifficultyMode,
   DynamicFieldSpec,
+  PlayerBattleHabits,
   PokemonInstance,
   TrainerBattleStyleId,
 } from '../../shared/types';
@@ -32,8 +34,12 @@ export interface BattleAiContext {
   battle: Battle;
   field: DynamicFieldSpec;
   difficulty: BattleAiDifficulty;
+  difficultyMode?: BattleDifficultyMode;
+  playerHabits?: PlayerBattleHabits | null;
+  opponentTrainerId?: string;
   opponentStyle?: TrainerBattleStyleId;
   opponentPreferredMechanic?: 'mega' | 'zmove' | 'dynamax' | 'tera' | 'none';
+  opponentSignatureMoves?: string[];
   playerAuras: AuraSpec[];
   opponentAuras: AuraSpec[];
   opponentMechanicsUsed: number;
@@ -72,7 +78,30 @@ interface DifficultyProfile {
   lookaheadDepth: 0 | 1 | 2;
   /** Whether AI evaluates full aura/shield/first-hit-dodge interactions */
   modAwareness: number; // 0..1
+  /** Aggressive offense bias (favors direct heavy damage/disruption, dislikes passive healing/retreating) */
+  aggressionBias: number;
+  /** Crippling status / debuff / dirty tactics bias (favors Toxic/Paralyze/Burn/Confuse/Taunt/Knock Off + Hex/Venoshock punish) */
+  debuffStatusBias: number;
+  /** Rival adaptive counter-play weight reading PlayerBattleHabits */
+  adaptiveHabitWeight: number;
 }
+
+const CONFUSION_AND_DISRUPT_MOVES = new Set([
+  'confuseray',
+  'supersonic',
+  'swagger',
+  'flatter',
+  'sweetkiss',
+  'teeterdance',
+  'torment',
+  'encore',
+  'disable',
+  'embargo',
+  'healblock',
+]);
+
+const PHAZING_MOVES = new Set(['roar', 'whirlwind', 'dragontail', 'circlethrow']);
+const HAZARD_CLEAR_MOVES = new Set(['rapidspin', 'defog', 'mortalspin', 'tidyup']);
 
 const DIFFICULTY_PROFILES: Record<BattleAiDifficulty, DifficultyProfile> = {
   wild: {
@@ -85,42 +114,138 @@ const DIFFICULTY_PROFILES: Record<BattleAiDifficulty, DifficultyProfile> = {
     statusWeight: 0.12,
     lookaheadDepth: 0,
     modAwareness: 0,
+    aggressionBias: 0,
+    debuffStatusBias: 0,
+    adaptiveHabitWeight: 0,
   },
-  casual: {
-    noise: 24,
-    randomPickChance: 0.14,
+  wild_elite: {
+    noise: 6.5,
+    randomPickChance: 0,
     allowSwitch: false,
     switchThreshold: 999,
     allowMechanics: true,
-    mechWillingness: 0.35,
-    statusWeight: 0.35,
+    mechWillingness: 0.85,
+    statusWeight: 0.92,
+    lookaheadDepth: 1,
+    modAwareness: 0.82,
+    aggressionBias: 14,
+    debuffStatusBias: 10,
+    adaptiveHabitWeight: 0,
+  },
+  casual: {
+    noise: 26,
+    randomPickChance: 0.15,
+    allowSwitch: false,
+    switchThreshold: 999,
+    allowMechanics: true,
+    mechWillingness: 0.3,
+    statusWeight: 0.32,
     lookaheadDepth: 0,
-    modAwareness: 0.25,
+    modAwareness: 0.22,
+    aggressionBias: 0,
+    debuffStatusBias: 0,
+    adaptiveHabitWeight: 0,
+  },
+  regular: {
+    noise: 15,
+    randomPickChance: 0.04,
+    allowSwitch: true,
+    switchThreshold: 38,
+    allowMechanics: true,
+    mechWillingness: 0.5,
+    statusWeight: 0.62,
+    lookaheadDepth: 1,
+    modAwareness: 0.48,
+    aggressionBias: 2,
+    debuffStatusBias: 0,
+    adaptiveHabitWeight: 0,
+  },
+  villain_grunt: {
+    noise: 14,
+    randomPickChance: 0.02,
+    allowSwitch: true,
+    switchThreshold: 52,
+    allowMechanics: false,
+    mechWillingness: 0.2,
+    statusWeight: 0.48,
+    lookaheadDepth: 1,
+    modAwareness: 0.52,
+    aggressionBias: 24,
+    debuffStatusBias: 6,
+    adaptiveHabitWeight: 0,
+  },
+  villain_elite_grunt: {
+    noise: 8.5,
+    randomPickChance: 0,
+    allowSwitch: true,
+    switchThreshold: 30,
+    allowMechanics: false,
+    mechWillingness: 0,
+    statusWeight: 1.02,
+    lookaheadDepth: 1,
+    modAwareness: 0.72,
+    aggressionBias: 18,
+    debuffStatusBias: 36,
+    adaptiveHabitWeight: 0,
   },
   tactical: {
     noise: 9,
     randomPickChance: 0,
     allowSwitch: true,
-    switchThreshold: 24,
+    switchThreshold: 22,
     allowMechanics: true,
     mechWillingness: 0.72,
     statusWeight: 0.85,
     lookaheadDepth: 1,
-    modAwareness: 0.7,
+    modAwareness: 0.72,
+    aggressionBias: 4,
+    debuffStatusBias: 4,
+    adaptiveHabitWeight: 0,
   },
   gym: {
-    noise: 3.5,
+    noise: 3.6,
     randomPickChance: 0,
     allowSwitch: true,
-    switchThreshold: 12,
+    switchThreshold: 13,
     allowMechanics: true,
     mechWillingness: 0.92,
     statusWeight: 1.05,
     lookaheadDepth: 2,
     modAwareness: 0.92,
+    aggressionBias: 6,
+    debuffStatusBias: 6,
+    adaptiveHabitWeight: 0,
+  },
+  villain_admin: {
+    noise: 2.8,
+    randomPickChance: 0,
+    allowSwitch: true,
+    switchThreshold: 10,
+    allowMechanics: true,
+    mechWillingness: 0.94,
+    statusWeight: 1.08,
+    lookaheadDepth: 2,
+    modAwareness: 0.96,
+    aggressionBias: 14,
+    debuffStatusBias: 16,
+    adaptiveHabitWeight: 0,
+  },
+  rival: {
+    noise: 5,
+    randomPickChance: 0,
+    allowSwitch: true,
+    switchThreshold: 14,
+    allowMechanics: true,
+    mechWillingness: 0.88,
+    statusWeight: 0.95,
+    lookaheadDepth: 2,
+    modAwareness: 0.88,
+    aggressionBias: 10,
+    debuffStatusBias: 8,
+    adaptiveHabitWeight: 1.0,
   },
   e4: {
-    noise: 2.2,
+    noise: 2.0,
     randomPickChance: 0,
     allowSwitch: true,
     switchThreshold: 8,
@@ -129,6 +254,9 @@ const DIFFICULTY_PROFILES: Record<BattleAiDifficulty, DifficultyProfile> = {
     statusWeight: 1.1,
     lookaheadDepth: 2,
     modAwareness: 1.0,
+    aggressionBias: 8,
+    debuffStatusBias: 6,
+    adaptiveHabitWeight: 0,
   },
   champion: {
     noise: 0.6,
@@ -140,8 +268,162 @@ const DIFFICULTY_PROFILES: Record<BattleAiDifficulty, DifficultyProfile> = {
     statusWeight: 1.15,
     lookaheadDepth: 2,
     modAwareness: 1.0,
+    aggressionBias: 10,
+    debuffStatusBias: 8,
+    adaptiveHabitWeight: 0.25,
   },
 };
+
+function resolveEffectiveProfile(ctx: BattleAiContext): DifficultyProfile {
+  let base: DifficultyProfile = { ...(DIFFICULTY_PROFILES[ctx.difficulty] || DIFFICULTY_PROFILES.tactical) };
+
+  // Dynamic Rival Growth Curve: scales smoothly from rookie rival -> seasoned rival -> league master rival!
+  // Exception: Nemona (`rival_paldea_nemona`) ALREADY possesses a true Champion-rank tactical brain even when sparring with her newly raised low-level team!
+  if (ctx.difficulty === 'rival') {
+    if (ctx.opponentTrainerId === 'rival_paldea_nemona') {
+      base = {
+        ...base,
+        noise: 0.8,
+        switchThreshold: 6,
+        mechWillingness: 1.0,
+        statusWeight: 1.14,
+        lookaheadDepth: 2,
+        modAwareness: 1.0,
+        adaptiveHabitWeight: 1.2,
+      };
+    } else {
+      const p2Mons = ctx.battle.p2.pokemon;
+      const avgLv =
+        p2Mons.length > 0 ? p2Mons.reduce((acc, m) => acc + (m?.level || 20), 0) / p2Mons.length : 25;
+      const enc = ctx.playerHabits?.rivalEncounters || 0;
+      const effectiveMaturity = avgLv + enc * 4;
+
+      if (effectiveMaturity <= 20) {
+        base = {
+          ...base,
+          noise: 13,
+          switchThreshold: 28,
+          mechWillingness: 0.6,
+          statusWeight: 0.72,
+          lookaheadDepth: 1,
+          modAwareness: 0.58,
+          adaptiveHabitWeight: 0.72,
+        };
+      } else if (effectiveMaturity <= 38) {
+        base = {
+          ...base,
+          noise: 6.5,
+          switchThreshold: 17,
+          mechWillingness: 0.82,
+          statusWeight: 0.9,
+          lookaheadDepth: 1,
+          modAwareness: 0.8,
+          adaptiveHabitWeight: 0.92,
+        };
+      } else if (effectiveMaturity <= 56) {
+        base = {
+          ...base,
+          noise: 2.9,
+          switchThreshold: 10,
+          mechWillingness: 0.94,
+          statusWeight: 1.05,
+          lookaheadDepth: 2,
+          modAwareness: 0.95,
+          adaptiveHabitWeight: 1.05,
+        };
+      } else {
+        base = {
+          ...base,
+          noise: 1.0,
+          switchThreshold: 6,
+          mechWillingness: 1.0,
+          statusWeight: 1.14,
+          lookaheadDepth: 2,
+          modAwareness: 1.0,
+          adaptiveHabitWeight: 1.18,
+        };
+      }
+    }
+  }
+
+  // Global 3-mode modulation: Easy / Normal / Hard
+  const mode = ctx.difficultyMode || 'normal';
+  if (mode === 'easy') {
+    return {
+      ...base,
+      noise: base.noise * 1.65 + 9,
+      randomPickChance: Math.min(0.68, base.randomPickChance + (ctx.difficulty === 'wild' ? 0.12 : 0.08)),
+      switchThreshold: base.switchThreshold + 18,
+      mechWillingness: base.mechWillingness * 0.75,
+      lookaheadDepth: base.lookaheadDepth === 2 ? 1 : 0,
+      modAwareness: Math.max(0, base.modAwareness - 0.2),
+      debuffStatusBias: base.debuffStatusBias * 0.55,
+      adaptiveHabitWeight: base.adaptiveHabitWeight * 0.45,
+    };
+  }
+  if (mode === 'hard') {
+    const isWildFamily = ctx.difficulty === 'wild' || ctx.difficulty === 'wild_elite';
+    return {
+      ...base,
+      noise: Math.max(0.25, base.noise * 0.42),
+      randomPickChance: ctx.difficulty === 'wild' ? 0.22 : 0,
+      allowSwitch: isWildFamily ? false : true,
+      switchThreshold: isWildFamily ? 999 : Math.max(4, base.switchThreshold - 5),
+      mechWillingness: Math.min(1.15, base.mechWillingness * 1.1 + 0.05),
+      lookaheadDepth: ctx.difficulty === 'wild' ? 0 : base.lookaheadDepth === 0 ? 1 : 2,
+      modAwareness: Math.min(1, base.modAwareness + 0.22),
+      aggressionBias: base.aggressionBias + 4,
+      debuffStatusBias: base.debuffStatusBias * 1.15,
+      adaptiveHabitWeight: base.adaptiveHabitWeight * 1.25,
+    };
+  }
+  return base;
+}
+
+interface AnalyzedPlayerHabits {
+  ready: boolean;
+  likesSetup: boolean;
+  likesSwitch: boolean;
+  likesHazardStatus: boolean;
+  likesEarlyMechanic: boolean;
+  likesPriority: boolean;
+  favoriteAttackTypes: string[];
+}
+
+function analyzePlayerHabits(habits?: PlayerBattleHabits | null): AnalyzedPlayerHabits {
+  if (!habits || habits.totalTurns < 3) {
+    return {
+      ready: false,
+      likesSetup: false,
+      likesSwitch: false,
+      likesHazardStatus: false,
+      likesEarlyMechanic: false,
+      likesPriority: false,
+      favoriteAttackTypes: [],
+    };
+  }
+  const turns = Math.max(1, habits.totalTurns);
+  const battles = Math.max(1, habits.battlesRecorded || 1);
+  const typeEntries = Object.entries(habits.moveTypeCounts || {}).filter(([, c]) => c > 0);
+  const totalTypedMoves = typeEntries.reduce((s, [, c]) => s + c, 0);
+  const favoriteAttackTypes =
+    totalTypedMoves >= 3
+      ? typeEntries
+          .sort((a, b) => b[1] - a[1])
+          .filter(([, count], idx) => idx < 2 && count / totalTypedMoves >= 0.24)
+          .map(([t]) => t)
+      : [];
+
+  return {
+    ready: true,
+    likesSetup: habits.setupCount / turns >= 0.14 || habits.setupCount >= 3,
+    likesSwitch: habits.switchCount / turns >= 0.15 || habits.switchCount >= 4,
+    likesHazardStatus: habits.hazardStatusCount / turns >= 0.16 || habits.hazardStatusCount >= 4,
+    likesEarlyMechanic: habits.earlyMechanicCount / battles >= 0.34 || habits.earlyMechanicCount >= 2,
+    likesPriority: habits.priorityMoveCount / turns >= 0.22,
+    favoriteAttackTypes,
+  };
+}
 
 function stageMult(stage: number): number {
   const s = Math.max(-6, Math.min(6, stage || 0));
@@ -160,7 +442,7 @@ function getKnownAbility(ctx: BattleAiContext, mon: SimPokemon): string {
   const intel = ctx.getObservedPlayerIntel(mon);
   if (intel.revealedAbility) return (mon.ability || '').toLowerCase();
 
-  const profile = DIFFICULTY_PROFILES[ctx.difficulty] || DIFFICULTY_PROFILES.tactical;
+  const profile = resolveEffectiveProfile(ctx);
   if (profile.modAwareness >= 0.7) {
     const sp = ctx.battle.dex.species.get(mon.species.id);
     if (sp?.exists && sp.abilities) {
@@ -560,6 +842,7 @@ export function estimateMoveDamage(
 
     // Move-specific power conditions
     if (mv.id === 'facade' && attacker.status) power *= 2;
+    if (mv.id === 'retaliate' && Boolean((attacker.side as any).faintedLastTurn)) power *= 2;
     if (mv.id === 'venoshock' && (defender.status === 'psn' || defender.status === 'tox')) power *= 2;
     if (mv.id === 'hex' && defender.status) power *= 2;
     if (mv.id === 'brine' && defCurHp * 2 <= defMaxHp) power *= 2;
@@ -872,17 +1155,31 @@ function scoreStatusMove(
     return { score: 22, reason: '小幅回复' };
   }
 
-  // 2. Protect / Detect / King's Shield
-  if (PROTECT_MOVES.has(mv.id)) {
-    if (PROTECT_MOVES.has(ctx.lastOpponentMoveId)) return { score: -55, reason: '连用守住易失败' };
+  // 2. Protect / Detect / King's Shield / Obstruct
+  if (PROTECT_MOVES.has(mv.id) || mv.id === 'obstruct') {
+    if (PROTECT_MOVES.has(ctx.lastOpponentMoveId) || ctx.lastOpponentMoveId === 'obstruct') {
+      return { score: -55, reason: '连用守住易失败' };
+    }
     let sc = 15;
     const p1Meta = ctx.getMeta(p1Act);
     if (p1Meta?.isDynamax) sc += 48; // Stall player Dynamax turns!
     if (p1Act.status === 'tox' || p1Act.status === 'brn') sc += 32;
     if ((p2Act.item || '').toLowerCase() === 'leftovers' && p2HpPct < 80) sc += 18;
     if ((p2Act.ability || '').toLowerCase() === 'speedboost') sc += 36;
+    if ((mv.id === 'obstruct' || mv.id === 'kingsshield') && p1BestThreat?.category === 'Physical') sc += 24;
     if (ctx.battle.turn === 1 && p2Act.moveSlots.some(s => s.id === 'fakeout')) sc -= 20;
-    return { score: sc, reason: '守住试探/拖回合' };
+    return { score: sc, reason: mv.id === 'obstruct' ? '拦堵诱捕降防' : '守住试探/拖回合' };
+  }
+
+  // 2.5 Attract (Whitney's Miltank infatuation lock)
+  if (mv.id === 'attract') {
+    const g1 = p1Act.gender;
+    const g2 = p2Act.gender;
+    const oppositeGender = (g1 === 'M' && g2 === 'F') || (g1 === 'F' && g2 === 'M');
+    if (!oppositeGender || Boolean((p1Act as any).volatiles?.['attract']) || p1Ab === 'oblivious') {
+      return { score: -60, reason: '迷人无效或已着迷' };
+    }
+    return { score: 74, reason: '迷人干扰封锁对手行动' };
   }
 
   // 3. Setup / Stat-boosting moves (Swords Dance, Calm Mind, Dragon Dance, Quiver Dance, Nasty Plot, etc.)
@@ -921,18 +1218,28 @@ function scoreStatusMove(
       return { score: -45, reason: '目标已异常或免疫' };
     }
     const acc = mv.accuracy === true ? 1 : (Number(mv.accuracy) || 85) / 100;
+    const statusBias = profile.debuffStatusBias;
     if (mv.status === 'slp') {
-      return { score: Math.round(92 * acc), reason: '催眠强控场' };
+      return { score: Math.round((92 + statusBias * 0.65) * acc), reason: '催眠强控场' };
     }
     if (mv.status === 'brn') {
       const p1IsPhys = p1Act.storedStats.atk >= p1Act.storedStats.spa;
-      return { score: Math.round((p1IsPhys ? 78 : 34) * acc), reason: p1IsPhys ? '鬼火废掉对手物攻手' : '施加灼伤消耗' };
+      return {
+        score: Math.round(((p1IsPhys ? 78 : 42) + statusBias) * acc),
+        reason: p1IsPhys ? '鬼火废掉对手物攻手' : '施加灼伤侵蚀压制',
+      };
     }
     if (mv.status === 'par') {
-      return { score: Math.round((p2Faster ? 40 : 76) * acc), reason: p2Faster ? '电磁波干扰' : '麻痹控速反抢先手' };
+      return {
+        score: Math.round(((p2Faster ? 46 : 76) + statusBias) * acc),
+        reason: p2Faster ? '麻痹封锁行动' : '麻痹控速反抢先手',
+      };
     }
     if (mv.status === 'tox' || mv.status === 'psn') {
-      return { score: Math.round((p1HpPct >= 65 ? 70 : 32) * acc), reason: '剧毒压制耐久目标' };
+      return {
+        score: Math.round(((p1HpPct >= 65 ? 70 : 42) + statusBias * 1.05) * acc),
+        reason: '施放毒素持续侵蚀目标',
+      };
     }
   }
 
@@ -993,24 +1300,70 @@ function scoreStatusMove(
     return { score: p1PosBoosts >= 2 ? 78 + p1PosBoosts * 8 : -25, reason: '黑雾清除对手强化' };
   }
   if (mv.id === 'taunt') {
+    if (Boolean((p1Act as any).volatiles?.['taunt'])) return { score: -50, reason: '目标已被挑衅' };
     const intel = ctx.getObservedPlayerIntel(p1Act);
     const revealedStatus = Array.from(intel.revealedMoves).some(id => ctx.battle.dex.moves.get(id).category === 'Status');
     const sp = ctx.battle.dex.species.get(p1Act.species.id);
     const looksBulkySupport = sp?.exists && (sp.baseStats.def + sp.baseStats.spd) > (sp.baseStats.atk + sp.baseStats.spa) + 25;
-    return { score: revealedStatus ? 62 : looksBulkySupport ? 34 : 10, reason: '挑衅封锁变化技' };
+    const baseTaunt = revealedStatus ? 64 : looksBulkySupport ? 38 : 18;
+    return {
+      score: baseTaunt + profile.debuffStatusBias * 0.65 + profile.aggressionBias * 0.35,
+      reason: '挑衅封锁变化技',
+    };
+  }
+  if (mv.id === 'roar' || mv.id === 'whirlwind') {
+    const aliveBench = p1Act.side.pokemon.filter(p => !p.fainted && p !== p1Act).length;
+    if (aliveBench === 0) return { score: -50, reason: '对手无后排无法吹飞' };
+    const p1PosBoosts = Object.values(p1Act.boosts).reduce((a, b) => a + Math.max(0, b || 0), 0);
+    const hasHazards = Boolean(
+      p1Act.side.sideConditions?.['stealthrock'] ||
+      p1Act.side.sideConditions?.['spikes'] ||
+      p1Act.side.sideConditions?.['toxicspikes'],
+    );
+    if (p1PosBoosts >= 1) return { score: 74 + p1PosBoosts * 10, reason: '咆哮驱逐强化对手' };
+    if (hasHazards) return { score: 62, reason: '强制驱逐配合场地钉子磨血' };
+    if (ctx.difficulty === 'wild_elite' && threatPct >= 48) return { score: 56, reason: '霸主咆哮震退强敌' };
+    return { score: -12, reason: '无需强行吹飞' };
+  }
+  if (CONFUSION_AND_DISRUPT_MOVES.has(mv.id)) {
+    if (
+      (mv.id === 'confuseray' || mv.id === 'supersonic' || mv.id === 'swagger' || mv.id === 'flatter' || mv.id === 'sweetkiss' || mv.id === 'teeterdance') &&
+      Boolean((p1Act as any).volatiles?.['confusion'])
+    ) {
+      return { score: -50, reason: '目标已处于混乱状态' };
+    }
+    if (mv.id === 'encore' && Boolean((p1Act as any).volatiles?.['encore'])) {
+      return { score: -50, reason: '目标已被锁定再来一次' };
+    }
+    const acc = mv.accuracy === true ? 1 : (Number(mv.accuracy) || 85) / 100;
+    return {
+      score: Math.round((44 + profile.debuffStatusBias * 0.95) * acc),
+      reason: `使用${store.getMoveCn(mv.id)}扰乱折磨对手`,
+    };
+  }
+  if (mv.id === 'substitute') {
+    if (Boolean((p2Act as any).volatiles?.['substitute']) || p2HpPct <= 35) {
+      return { score: -45, reason: '已有替身或血量不足' };
+    }
+    return { score: threatPct <= 35 ? 58 : 16, reason: '构筑替身规避状态与试探' };
   }
   if (mv.id === 'yawn') {
-    if (!canInflictStatus(p1Act, 'slp', ctx)) return { score: -40, reason: '目标免疫睡眠' };
-    return { score: 68, reason: '哈欠逼退或催眠' };
+    if (!canInflictStatus(p1Act, 'slp', ctx) || Boolean((p1Act as any).volatiles?.['yawn'])) {
+      return { score: -40, reason: '目标免疫睡眠或已打哈欠' };
+    }
+    return { score: 68 + profile.debuffStatusBias * 0.45, reason: '哈欠逼退或催眠' };
   }
 
   // 8. Debuff moves against opponent
   if (mv.boosts && mv.target !== 'self') {
     let negValue = 0;
-    for (const [k, v] of Object.entries(mv.boosts)) {
+    for (const [, v] of Object.entries(mv.boosts)) {
       if ((v || 0) < 0) negValue += Math.abs(v || 0) * 16;
     }
-    return { score: Math.min(48, negValue) * profile.statusWeight, reason: '削弱对手能力' };
+    return {
+      score: (Math.min(52, negValue) + profile.debuffStatusBias * 0.75) * profile.statusWeight,
+      reason: '削弱对手能力等级',
+    };
   }
 
   return { score: 18, reason: '常规辅助招式' };
@@ -1096,6 +1449,11 @@ function scoreStayMoveCandidate(
   const mv = ctx.battle.dex.moves.get(moveId);
   const mvCn = store.getMoveCn(mv.id);
   const modAw = profile.modAwareness;
+  const isSignatureMove = Boolean(
+    ctx.opponentSignatureMoves &&
+      ctx.opponentSignatureMoves.some(sig => ctx.battle.dex.toID(sig) === mv.id),
+  );
+  const SPA_DROP_NUKE_MOVES = new Set(['dracometeor', 'overheat', 'leafstorm', 'fleurcannon', 'psychoboost']);
   const p2Meta = ctx.getMeta(p2Act);
   const p1Meta = ctx.getMeta(p1Act);
 
@@ -1199,10 +1557,88 @@ function scoreStayMoveCandidate(
         score += 14;
       }
 
-      // Penalty for self-fainting / heavy recoil / recharge moves unless securing a key KO
-      if (mv.selfdestruct && est.koChance < 0.7) score -= 75;
-      if (mv.flags?.recharge && est.koChance < 0.75) score -= 22;
-      if (mv.recoil && p2Act.hp / Math.max(1, p2Act.maxhp) < 0.35 && est.koChance < 0.7) score -= 12;
+      // Penalty for self-fainting / heavy recoil / recharge moves unless securing a key KO (exempt Trainer Signature Moves & hyper-aggressive grunts!)
+      const selfSacrificeDiscount = profile.aggressionBias >= 18 ? 30 : 0;
+      if (mv.selfdestruct && est.koChance < 0.7) {
+        score -= p2Act.hp <= p2Act.maxhp * 0.35 && profile.aggressionBias >= 18 ? 15 : 75 - selfSacrificeDiscount;
+      }
+      if (mv.flags?.recharge && est.koChance < 0.75 && !isSignatureMove) score -= Math.max(4, 22 - profile.aggressionBias * 0.5);
+      if (mv.recoil && p2Act.hp / Math.max(1, p2Act.maxhp) < 0.35 && est.koChance < 0.7 && profile.aggressionBias < 16) score -= 12;
+
+      // ---------- Aggression & Dirty Status/Debuff Archetype Biases (Villain Grunts, Elite Grunts, Admins, Elite Wild) ----------
+      if (profile.aggressionBias > 0) {
+        score += profile.aggressionBias * (0.48 + (est.effectiveness >= 2 ? 0.25 : 0) + (est.effectivePriority > 0 ? 0.18 : 0));
+        if ((mv.basePower || 0) >= 85) {
+          score += profile.aggressionBias * 0.24;
+        }
+      }
+
+      if (mv.id === 'knockoff' && Boolean(p1Act.item)) {
+        const knockBonus = 16 + profile.debuffStatusBias * 0.55 + profile.aggressionBias * 0.35;
+        score += knockBonus;
+        if (knockBonus >= 28) reason = '狠辣拍落废除对手携带道具';
+      }
+
+      if (profile.debuffStatusBias > 0) {
+        //Moves with high secondary status/debuff chance (Nuzzle, Scald, Sludge Bomb, Poison Fang, Snarl, Icy Wind, Spirit Break)
+        const secChance = Number(mv.secondary?.chance || 0);
+        const hasSecDebuff = Boolean(mv.secondary?.status || mv.secondary?.volatileStatus === 'confusion' || mv.secondary?.boosts);
+        if (hasSecDebuff && secChance >= 25 && (!mv.secondary?.status || !p1Act.status)) {
+          score += (profile.debuffStatusBias * Math.min(100, secChance)) / 120;
+        }
+        // Relentless follow-up once foe is already crippled with status!
+        if (p1Act.status) {
+          if (mv.id === 'hex' || mv.id === 'venoshock' || mv.id === 'barbbarrage' || mv.id === 'infernalparade' || mv.id === 'bitterblade') {
+            score += 24 + profile.debuffStatusBias * 0.6;
+            reason = `趁对手异常状态以${mvCn}翻倍追击`;
+          } else {
+            score += profile.debuffStatusBias * 0.35;
+          }
+        }
+      }
+
+      // Smart SpA-drop nuke discipline (Draco Meteor / Overheat / Leaf Storm):
+      // - Huge first-strike reward with White Herb (e.g. Flannery's Torkoal)
+      // - Avoid mindlessly spamming at -2/-4 SpA if another viable attack exists and it doesn't KO
+      if (SPA_DROP_NUKE_MOVES.has(mv.id)) {
+        const curItem = (p2Act.item || '').toLowerCase();
+        const curSpaStage = p2Act.boosts.spa || 0;
+        if (curItem === 'whiteherb') {
+          score += 22;
+          reason = `白色香草零负作用${mvCn}满额轰炸`;
+        } else if (curSpaStage <= -2 && est.koChance < 0.7) {
+          const hasAlternativeAttack = p2Act.moveSlots.some(
+            s => s && !s.disabled && s.id !== mv.id && ctx.battle.dex.moves.get(s.id).category !== 'Status',
+          );
+          if (hasAlternativeAttack) score -= 20;
+        }
+      }
+
+      // Specialized tactical move intelligence: Focus Punch / Glaive Rush / Charge Beam / Retaliate
+      if (mv.id === 'focuspunch') {
+        const targetHelpless = p1Act.status === 'slp' || p1Act.status === 'frz';
+        const behindSub = Boolean((p2Act as any).volatiles?.['substitute']);
+        if (targetHelpless || behindSub) {
+          score += 34;
+          reason = `趁对手受控蓄力轰出${mvCn}`;
+        } else if (p1Best && p1Best.expectedDamage > 0) {
+          score -= 85; // Direct hit breaks Focus Punch!
+        }
+      } else if (mv.id === 'glaiverush') {
+        const p1CanPunishNext = p1Best && (p1Best.expectedDamage * 2 >= p2Act.hp * 0.95);
+        if (est.koChance < 0.75 && p1CanPunishNext) {
+          score -= 24;
+        }
+      } else if (mv.id === 'chargebeam') {
+        const safeToSnowball = (p1Best ? p1Best.koChance : 0) < 0.35 && p2Act.hp >= p2Act.maxhp * 0.55;
+        if (safeToSnowball && (p2Act.boosts.spa || 0) < 2) {
+          score += 22;
+          reason = `${mvCn}稳步叠特攻滚雪球`;
+        }
+      } else if (mv.id === 'retaliate' && Boolean((p2Act.side as any).faintedLastTurn)) {
+        score += 26;
+        reason = `同伴倒下双倍威力${mvCn}反扑`;
+      }
 
       // Sucker Punch check: only penalize if opponent has revealed 4 moves and all of them are Status (never peek!)
       if (mv.id === 'suckerpunch') {
@@ -1389,6 +1825,168 @@ function scoreStayMoveCandidate(
     }
   }
 
+  //Aggressive archetypes (Villain Grunts / Elite Grunts / Admins) dislike passive stalling/healing when attacks are available
+  if (mv.category === 'Status' && profile.aggressionBias >= 12) {
+    if (RECOVERY_MOVES.has(mv.id) || mv.flags?.heal || PROTECT_MOVES.has(mv.id) || SCREEN_MOVES.has(mv.id)) {
+      score -= profile.aggressionBias * 0.85;
+    } else if (HAZARD_MOVES.has(mv.id) && mv.id === 'toxicspikes' && profile.debuffStatusBias >= 20) {
+      score += profile.debuffStatusBias * 0.55;
+      reason = '布下毒菱侵蚀敌方全队';
+    }
+  }
+
+  // ---------- Rival Adaptive Habit Counter-Play Engine (Reads & Counters PlayerBattleHabits!) ----------
+  if (profile.adaptiveHabitWeight > 0 && ctx.playerHabits) {
+    const habits = analyzePlayerHabits(ctx.playerHabits);
+    if (habits.ready) {
+      const w = profile.adaptiveHabitWeight;
+      const p1PosBoosts = Object.values(p1Act.boosts).reduce((a, b) => a + Math.max(0, b || 0), 0);
+
+      // 1. Counter Setup-Happy Players: shut down greedy Swords Dance / Dragon Dance / Calm Mind!
+      if (habits.likesSetup || p1PosBoosts >= 1) {
+        if (mv.id === 'taunt' && !Boolean((p1Act as any).volatiles?.['taunt'])) {
+          score += 32 * w;
+          reason = '看穿你的强化习惯·先手挑衅封锁';
+        } else if (mv.id === 'encore' && p1PosBoosts >= 1 && !Boolean((p1Act as any).volatiles?.['encore'])) {
+          score += 34 * w;
+          reason = '抓住强化破绽·再来一次锁死行动';
+        } else if ((mv.id === 'haze' || mv.id === 'clearsmog' || PHAZING_MOVES.has(mv.id)) && p1PosBoosts >= 1) {
+          score += 36 * w;
+          reason = `针对强化套路·${mvCn}瓦解增益`;
+        } else if (mv.category !== 'Status' && est.expectedCurrentHpPct >= 42) {
+          // Don't passively trade setup against a setup addict — punish immediately!
+          score += 14 * w;
+        } else if (mv.category === 'Status' && mv.boosts && mv.target === 'self' && p1PosBoosts >= 1) {
+          score -= 18 * w;
+        }
+      }
+
+      // 2. Counter Switch-Happy Players: Read-Switch prediction when player is in a bad active matchup!
+      if (habits.likesSwitch) {
+        const playerThreatCur = p1Best ? p1Best.expectedCurrentHpPct : 20;
+        const playerLikelyToSwitchOut =
+          playerThreatCur <= 38 &&
+          p1Act.side.pokemon.some(p => !p.fainted && p !== p1Act);
+        if (playerLikelyToSwitchOut) {
+          if (HAZARD_MOVES.has(mv.id) && score > 0) {
+            score += 28 * w;
+            reason = `预判你换人联防·趁机铺设${mvCn}`;
+          } else if (mv.id === 'knockoff') {
+            score += 24 * w;
+            reason = '读换拍落拦截后排联防盾牌';
+          } else if (PIVOT_MOVES.has(mv.id) && p2Act.side.pokemon.some(p => !p.fainted && p !== p2Act)) {
+            score += 20 * w;
+            reason = `预判换人·${mvCn}后手跟换抓对位`;
+          } else if (mv.category !== 'Status' && est.effectiveness > 0) {
+            // Check how well this move hits the player's alive backline (avoid clicking a move easily immunized by player's bench!)
+            const playerBench = p1Act.side.pokemon.filter(p => !p.fainted && p !== p1Act);
+            if (playerBench.length > 0) {
+              let benchHitSum = 0;
+              let immuneCount = 0;
+              for (const bMon of playerBench) {
+                const bEff = getTypeEffectiveness(mv.type, getEffectiveTypes(bMon, ctx.getMeta(bMon)));
+                if (bEff === 0) immuneCount++;
+                benchHitSum += bEff;
+              }
+              const avgBenchEff = benchHitSum / playerBench.length;
+              if (immuneCount > 0 && est.koChance < 0.85) {
+                score -= 16 * w;
+              } else if (avgBenchEff >= 1.25) {
+                score += 18 * w;
+                reason = `读换双预判·${mvCn}兼顾压制后排换入`;
+              }
+            }
+          }
+        }
+      }
+
+      // 3. Counter Hazard / Stall-Happy Players
+      if (habits.likesHazardStatus) {
+        const myHazards = Boolean(
+          p2Act.side.sideConditions?.['stealthrock'] ||
+          p2Act.side.sideConditions?.['spikes'] ||
+          p2Act.side.sideConditions?.['toxicspikes'] ||
+          p2Act.side.sideConditions?.['stickyweb'],
+        );
+        if (HAZARD_CLEAR_MOVES.has(mv.id) && myHazards) {
+          score += 30 * w;
+          reason = `针对撒钉消耗习惯·${mvCn}扫除场地隐患`;
+        } else if (mv.id === 'taunt' && !Boolean((p1Act as any).volatiles?.['taunt'])) {
+          score += 24 * w;
+          reason = '针对异常撒钉习惯·挑衅封锁控场';
+        } else if (mv.id === 'substitute' && score > 0) {
+          score += 22 * w;
+          reason = '立起替身防备惯用异常干扰';
+        }
+      }
+
+      // 4. Counter Early-Mechanic Burst Players (Turns 1~2 Mega/Tera/Z/Dynamax rush)
+      if (habits.likesEarlyMechanic && ctx.battle.turn <= 2) {
+        if ((PROTECT_MOVES.has(mv.id) || mv.id === 'obstruct') && score > 0) {
+          score += 22 * w;
+          reason = '防备开局爆发机制·守住试探消耗回合';
+        }
+      }
+
+      // 5. Counter Favorite Spammed Move Types: prioritize attacks super-effective against users of that type
+      if (habits.favoriteAttackTypes.length > 0 && mv.category !== 'Status' && est.effectiveness > 0) {
+        for (const favType of habits.favoriteAttackTypes) {
+          const counterEff = getTypeEffectiveness(mv.type, [favType]);
+          if (counterEff >= 2) {
+            score += 10 * w;
+            break;
+          }
+        }
+      }
+    }
+  }
+  // ---------- Canonical Trainer Signature Move Personality (e.g. Lance's Hyper Beam, Cynthia's Draco Meteor, Whitney's Rollout) ----------
+  if (isSignatureMove && profile.lookaheadDepth >= 1 && score > -20) {
+    const imminentLethalBeforeWeAct = !p2MovesFirst && (p1Best?.koChance || 0) >= 0.85;
+    if (!imminentLethalBeforeWeAct) {
+      if (mv.category === 'Status') {
+        if (score > 0) {
+          score += 18;
+          reason = `★招牌绝技「${mvCn}」· ${reason}`;
+        }
+      } else if (est.effectiveness > 0 && !est.blockedByFirstHitDodge) {
+        if (mv.flags?.recharge) {
+          // Lance's Hyper Beam / Red's Blast Burn / Norman's Giga Impact:
+          // Unleash signature beam aggressively on KO lines, heavy neutral/SE chunks, or Ace climax!
+          const goodNukeWindow =
+            est.koChance >= 0.38 ||
+            est.expectedCurrentHpPct >= 46 ||
+            Boolean(p2Meta?.source.isPartner && p2Act.hp >= p2Act.maxhp * 0.55);
+          if (goodNukeWindow) {
+            score += est.koChance >= 0.65 ? 38 : 28;
+            reason = `★招牌绝技「${mvCn}」霸道轰击`;
+          }
+        } else if (SPA_DROP_NUKE_MOVES.has(mv.id)) {
+          // Cynthia's Draco Meteor / Flannery's Overheat:
+          // Fire signature nuke while SpA is fresh (>= -1) for devastating shock & awe!
+          if ((p2Act.boosts.spa || 0) >= -1 && (est.expectedCurrentHpPct >= 40 || est.koChance >= 0.35)) {
+            score += 24;
+            reason = `★招牌绝技「${mvCn}」倾泻强袭`;
+          }
+        } else if (mv.id === 'rollout') {
+          // Whitney's Miltank Rollout snowball once foe is infatuated/paralyzed/asleep or Miltank is healthy
+          const foeDisrupted =
+            Boolean((p1Act as any).volatiles?.['attract']) ||
+            p1Act.status === 'par' ||
+            p1Act.status === 'slp';
+          if (foeDisrupted || p2Act.hp >= p2Act.maxhp * 0.65) {
+            score += foeDisrupted ? 38 : 26;
+            reason = `★招牌绝技「${mvCn}」连续滚雪球碾压`;
+          }
+        } else {
+          // General signature attacks (Steven's Meteor Mash, Blaine/Leon's Fire Blast, Lenora's Retaliate, Iono's Charge Beam, etc.)
+          score += 18;
+          reason = `★招牌绝技「${mvCn}」· ${reason}`;
+        }
+      }
+    }
+  }
+
   return { score, reason };
 }
 
@@ -1453,6 +2051,28 @@ function scoreVoluntarySwitchCandidate(
     }
   }
 
+  // Aggressive grunts strongly dislike retreating unless hopelessly walled
+  if (profile.aggressionBias >= 16) {
+    score -= profile.aggressionBias * 0.65;
+  }
+
+  // Rival Adaptive Habit Counter: favor switching into bench teammates that resist/immunize the player's most-spammed move types!
+  if (profile.adaptiveHabitWeight > 0 && ctx.playerHabits) {
+    const habits = analyzePlayerHabits(ctx.playerHabits);
+    if (habits.ready && habits.favoriteAttackTypes.length > 0) {
+      for (const favType of habits.favoriteAttackTypes) {
+        const typeEffOnCand = getTypeEffectiveness(favType, candTypes);
+        if (typeEffOnCand === 0) {
+          score += 22 * profile.adaptiveHabitWeight;
+        } else if (typeEffOnCand <= 0.5) {
+          score += 14 * profile.adaptiveHabitWeight;
+        } else if (typeEffOnCand >= 2) {
+          score -= 12 * profile.adaptiveHabitWeight;
+        }
+      }
+    }
+  }
+
   // Anti-loop penalty so AI never ping-pongs switches endlessly
   if (ctx.consecutiveSwitches >= 1) score -= 42 * ctx.consecutiveSwitches;
 
@@ -1481,7 +2101,7 @@ export function decideModdedOpponentAction(ctx: BattleAiContext): AiDecisionResu
     return { choice: 'default', mechanic: 'none', intentNote: '默认行动' };
   }
 
-  const profile = DIFFICULTY_PROFILES[ctx.difficulty] || DIFFICULTY_PROFILES.tactical;
+  const profile = resolveEffectiveProfile(ctx);
   const req = p2.activeRequest as any;
   const availMoves = (req?.active?.[0]?.moves || []) as { id: string; disabled?: boolean }[];
 
@@ -1635,8 +2255,8 @@ export function decideModdedOpponentAction(ctx: BattleAiContext): AiDecisionResu
   candidates.sort((a, b) => b.score - a.score);
   const picked = candidates[0];
 
-  // For casual difficulty, dampen mechanic trigger rate so rookies don't spam mechanics every battle
-  if (ctx.difficulty === 'casual' && picked.mechanic !== 'none' && Math.random() > profile.mechWillingness) {
+  //For low-willingness rookies/grunts, dampen mechanic trigger rate so they don't spam mechanics every battle
+  if ((ctx.difficulty === 'casual' || ctx.difficulty === 'regular' || ctx.difficulty === 'villain_grunt') && picked.mechanic !== 'none' && Math.random() > profile.mechWillingness) {
     const fallbackNoMech = candidates.find(c => !c.isSwitch && c.mechanic === 'none') || picked;
     return {
       choice: fallbackNoMech.choice,
@@ -1660,7 +2280,7 @@ export function decideModdedOpponentAction(ctx: BattleAiContext): AiDecisionResu
 export function pickBestForceSwitchSlot(ctx: BattleAiContext): number | null {
   const p2 = ctx.battle.p2;
   const foe = ctx.battle.p1.active[0];
-  const profile = DIFFICULTY_PROFILES[ctx.difficulty] || DIFFICULTY_PROFILES.tactical;
+  const profile = resolveEffectiveProfile(ctx);
 
   const aliveIndices: number[] = [];
   for (let i = 0; i < p2.pokemon.length; i++) {
@@ -1687,6 +2307,15 @@ export function pickBestForceSwitchSlot(ctx: BattleAiContext): number | null {
       const meta = ctx.getMeta(cand);
       if (meta?.source.isPartner && aliveIndices.length >= 2) {
         score -= score >= 75 ? 12 : 28;
+      }
+      // Rival habit counter on replacement switch: reward sending in a counter to player's spammed move types
+      if (profile.adaptiveHabitWeight > 0 && ctx.playerHabits) {
+        const habits = analyzePlayerHabits(ctx.playerHabits);
+        const candTypes = getEffectiveTypes(cand, meta);
+        for (const favType of habits.favoriteAttackTypes) {
+          const eff = getTypeEffectiveness(favType, candTypes);
+          if (eff <= 0.5) score += 12 * profile.adaptiveHabitWeight;
+        }
       }
     }
     score += (Math.random() - 0.5) * profile.noise;
@@ -1715,7 +2344,7 @@ export function pickOpponentSoloTurnMove(ctx: BattleAiContext): string {
     return pool[Math.floor(Math.random() * pool.length)].id;
   }
 
-  const profile = DIFFICULTY_PROFILES[ctx.difficulty] || DIFFICULTY_PROFILES.tactical;
+  const profile = resolveEffectiveProfile(ctx);
   let bestId = pool[0].id;
   let bestScore = -9999;
   for (const s of pool) {

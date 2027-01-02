@@ -5,6 +5,7 @@ import type {
   AuraSpec,
   BattleAiDifficulty,
   BattleConfig,
+  BattleDifficultyMode,
   BattleLogEntry,
   BattlePlayerAction,
   BattlePlayerSlotAction,
@@ -23,6 +24,7 @@ import type {
   MoveSlotView,
   PartnerTier,
   PhysicsVerdict,
+  PlayerBattleHabits,
   PokemonInstance,
   StatKey,
   StatsBlock,
@@ -31,6 +33,7 @@ import type {
 import {
   BAG_ITEM_CATALOG,
   BATTLE_AI_DIFFICULTY_META,
+  BATTLE_DIFFICULTY_MODE_META,
   DYNAMIC_FIELDS,
   TYPE_CN,
   consolidateBagRecord,
@@ -38,6 +41,7 @@ import {
   getTypeEffectiveness,
   getUnlockedMechanicsFromBag,
   normalizeBagItemKey,
+  normalizeBattleDifficultyMode,
   resolveDynamicFieldSpec,
 } from '../../shared/constants';
 import { store } from '../data/store';
@@ -491,6 +495,18 @@ export class ModdedPokemonBattle {
   private turnMechanicOverrides = new Map<SimPokemon, TurnMechanicMoveOverride>();
   private playerIntelByUid = new Map<string, ObservedMonIntel>();
   private playerPhysicsPatternCounts: Record<string, number> = {};
+  private sessionPlayerHabits: PlayerBattleHabits = {
+    totalTurns: 0,
+    battlesRecorded: 0,
+    rivalEncounters: 0,
+    setupCount: 0,
+    switchCount: 0,
+    hazardStatusCount: 0,
+    earlyMechanicCount: 0,
+    priorityMoveCount: 0,
+    moveTypeCounts: {},
+  };
+  private recordedEarlyMechanicThisBattle = false;
   private enemyTactics: EnemyTacticMove[] = [];
   private playerVitality: number;
   private ended = false;
@@ -1655,6 +1671,20 @@ export class ModdedPokemonBattle {
     // 3. Commit opponent's pre-locked mechanic & choice
     const { choice: oppChoice, usedZ: oppZBoost } = this.commitOpponentAction(oppDecision);
 
+    // Record player's turn habit AFTER opponent decision is already locked (zero current-turn input reading!)
+    if (!p1LockState?.lockedMoveState) {
+      if (playerChoice.startsWith('switch ')) {
+        this.recordPlayerHabitTurn({ switched: true });
+      } else if (action.type === 'move' && p1Act) {
+        const chosenSlotIdx = Math.max(0, (Number(playerChoice.replace('move ', '')) || 1) - 1);
+        const chosenMoveId = p1Act.moveSlots[chosenSlotIdx]?.id;
+        this.recordPlayerHabitTurn({
+          moveId: chosenMoveId,
+          usedMechanic: Boolean(action.mechanic && action.mechanic !== 'none'),
+        });
+      }
+    }
+
     // Snapshot HPs & boosts before Sim resolves turn so our hooks can adjust/post-process cleanly
     const p1PreHp = p1Act?.hp ?? 0;
     const p2PreHp = p2Act?.hp ?? 0;
@@ -2551,6 +2581,18 @@ export class ModdedPokemonBattle {
       });
     };
 
+    const boostDefTemp = (mon: SimPokemon | undefined, defFactor: number) => {
+      if (!mon || mon.fainted || Math.abs(defFactor - 1) <= 0.01) return;
+      const origDef = mon.storedStats.def;
+      const origSpd = mon.storedStats.spd;
+      mon.storedStats.def = Math.max(1, Math.round(origDef * defFactor));
+      mon.storedStats.spd = Math.max(1, Math.round(origSpd * defFactor));
+      restores.push(() => {
+        mon.storedStats.def = origDef;
+        mon.storedStats.spd = origSpd;
+      });
+    };
+
     const p1Meta = p1Act ? this.metaBySim.get(p1Act) : undefined;
     const p2Meta = p2Act ? this.metaBySim.get(p2Act) : undefined;
 
@@ -2587,12 +2629,15 @@ export class ModdedPokemonBattle {
       boostTemp(p1Act, 1.5, 4.0);
     }
 
-    // Player & Enemy Physics maneuver offensive multipliers
+    // Player & Enemy Physics maneuver offensive & defensive multipliers (applied directly in pre-turn damage formula!)
     const p1Phys = this.turnTempFlags.p1Physics;
     if (p1Phys && !p1Phys.isMoveClash) {
       const physFactor = p1Phys.damageMultiplier * (p1Phys.critBonus ? 1.35 : 1);
       if (Math.abs(physFactor - 1) > 0.01) {
         boostTemp(p1Act, physFactor, 1);
+      }
+      if (Math.abs(p1Phys.incomingDamageMultiplier - 1) > 0.01 && p1Phys.incomingDamageMultiplier > 0.05) {
+        boostDefTemp(p1Act, 1 / p1Phys.incomingDamageMultiplier);
       }
     }
     const p2Phys = this.turnTempFlags.p2Physics;
@@ -2626,6 +2671,12 @@ export class ModdedPokemonBattle {
             if (foe && (foe.status === 'frz' || foe.storedStats.spe < act.storedStats.spe)) {
               boostTemp(act, h.value || 1.4, 1);
             }
+          } else if (h.type === 'damage_reduction_flat') {
+            const pct = Math.min(0.35, Math.max(0.05, h.value || 0.15));
+            boostDefTemp(act, 1 / (1 - pct));
+          } else if (h.type === 'entry_barrier_15' && meta.firstTurnOnField) {
+            const pct = Math.min(0.35, Math.max(0.05, h.value || 0.15));
+            boostDefTemp(act, 1 / (1 - pct));
           } else if (h.type === 'contact_power_boost' || h.type === 'stab_power_boost') {
             if (effMoveCat !== 'Status') {
               if (h.type === 'contact_power_boost' && (mv?.flags?.contact || effMoveCat === 'Physical')) {
@@ -2649,18 +2700,26 @@ export class ModdedPokemonBattle {
         boostTemp(act, fieldMult, 1);
       }
 
-      // DIY Ability & DIY Item pre-turn offensive / speed multipliers
+      // DIY Ability & DIY Item pre-turn offensive / defensive / speed multipliers
       if (meta.diyAbility) {
         const ab = meta.diyAbility;
         if (ab.effectType === 'power_boost') boostTemp(act, ab.effectValue || 1.2, 1);
         else if (ab.effectType === 'stab_boost' && effMoveCat !== 'Status' && act.hasType(effMoveType)) {
           boostTemp(act, ab.effectValue || 1.25, 1);
         } else if (ab.effectType === 'speed_boost') boostTemp(act, 1, ab.effectValue || 1.3);
+        else if (ab.effectType === 'damage_reduction') {
+          const pct = Math.min(0.45, Math.max(0.05, ab.effectValue || 0.15));
+          boostDefTemp(act, 1 / (1 - pct));
+        }
       }
       if (meta.diyItem) {
         const it = meta.diyItem;
         if (it.effectType === 'power_boost') boostTemp(act, it.effectValue || 1.2, 1);
         else if (it.effectType === 'speed_boost') boostTemp(act, 1, it.effectValue || 1.3);
+        else if (it.effectType === 'damage_reduction') {
+          const pct = Math.min(0.4, Math.max(0.05, it.effectValue || 0.15));
+          boostDefTemp(act, 1 / (1 - pct));
+        }
       }
 
       // DIY Attack Move scaling: scale proxy move's base power/STAB/effectiveness to match DIY move's real stats!
@@ -2685,17 +2744,48 @@ export class ModdedPokemonBattle {
   }
 
   private restoreUndeadMon(mon: SimPokemon, side: Side, targetHp: number) {
-    const wasFainted = mon.fainted || mon.status === 'fnt' || mon.hp <= 0;
-    mon.hp = Math.max(1, Math.min(mon.maxhp, targetHp));
+    const wasFainted = mon.fainted || Boolean((mon as any).faintQueued) || mon.status === 'fnt' || mon.hp <= 0;
+    const restoredHp = Math.max(1, Math.min(mon.maxhp, targetHp));
+    mon.hp = restoredHp;
     mon.fainted = false;
-    mon.isActive = true;
+    (mon as any).faintQueued = false;
+    (mon as any).subFainted = false;
+    mon.isActive = side.active.includes(mon);
+    if (mon.isActive) {
+      (mon as any).isStarted = true;
+    }
     if (mon.status === 'fnt') {
       mon.status = '' as any;
       mon.statusState = {} as any;
     }
+    const meta = this.metaBySim.get(mon);
+    if (meta) {
+      this.trackedHpByUid[meta.source.uid] = { hp: restoredHp, maxHp: mon.maxhp, fainted: false };
+    }
+    if (mon === this.battle.p1.active[0]) this.trackedHp.p1 = restoredHp;
+    if (mon === this.battle.p2.active[0]) this.trackedHp.p2 = restoredHp;
+
     if (wasFainted) {
       (side as any).pokemonLeft = side.pokemon.filter(p => !p.fainted && p.hp > 0).length;
+      if (typeof (side as any).totalFainted === 'number' && (side as any).totalFainted > 0) {
+        (side as any).totalFainted--;
+      }
       if ((side as any).faintedThisTurn === mon) (side as any).faintedThisTurn = null;
+      if (Array.isArray((this.battle as any).faintQueue)) {
+        (this.battle as any).faintQueue = (this.battle as any).faintQueue.filter((e: any) => e?.target !== mon);
+      }
+      // Remove premature faint step/log emitted before survive/lock-HP hook rescued this Pokémon
+      const uid = meta?.source.uid;
+      const monDisplay = this.displayName(mon);
+      this.currentTurnSteps = this.currentTurnSteps.filter(
+        st => !(st.kind === 'faint' && ((uid && st.targetUid === uid) || st.bannerText?.includes(monDisplay))),
+      );
+      for (let li = this.logs.length - 1; li >= 0 && li >= this.logs.length - 6; li--) {
+        if (this.logs[li].text.includes(`${monDisplay} 失去了战斗能力`)) {
+          this.logs.splice(li, 1);
+          break;
+        }
+      }
       this.battle.ended = false;
       this.battle.winner = '';
       try {
@@ -2799,25 +2889,13 @@ export class ModdedPokemonBattle {
             subText: `${this.displayName(p1Act)} 借地形死角完全避开了正面轰击`,
           });
         } else if (Math.abs(p1Phys.incomingDamageMultiplier - 1) > 0.01 && p1Act.hp < p1PreHp) {
-          const origDmg = p1PreHp - p1Act.hp;
-          const adjDmg = Math.max(1, Math.round(origDmg * p1Phys.incomingDamageMultiplier));
-          const targetHp = Math.max(0, p1PreHp - adjDmg);
-          if (targetHp > 0 && p1Act.hp <= 0) {
-            this.restoreUndeadMon(p1Act, p1, targetHp);
-          } else if (targetHp <= 0 && p1Act.hp > 0) {
-            this.markFainted(p1Act);
-          } else {
-            p1Act.hp = targetHp;
-          }
+          // Damage scaling was already applied accurately via pre-turn boostDefTemp; annotate breakdown report only!
           this.patchLatestReportForSide('opponent', rep => {
             rep.multipliers.push({
               label: `物理防御·${p1Phys.title}`,
               factor: `×${p1Phys.incomingDamageMultiplier.toFixed(2)}`,
               detail: p1Phys.reason,
             });
-            rep.finalDamage = adjDmg;
-            rep.hpAfter = targetHp;
-            rep.notes.push(`物理交互调整受击伤害：${origDmg} → ${adjDmg}`);
           });
         }
 
@@ -3064,12 +3142,13 @@ export class ModdedPokemonBattle {
           const heal = Math.max(1, Math.round(own.maxhp * (hook.value || 0.08)));
           own.hp = Math.min(own.maxhp, own.hp + heal);
           this.pushLog('aura', `气场「${aura.title}」续航生效！${this.displayName(own)} 回复了 ${heal} 点 HP！`);
-        } else if (hook.type === 'entry_barrier_15' && ownDamaged > 0 && ownMeta?.firstTurnOnField) {
-          const refund = Math.min(ownDamaged, Math.max(1, Math.round(own.maxhp * (hook.value || 0.15))));
-          const targetHp = Math.min(own.maxhp, own.hp + refund);
-          if (targetHp > 0 && own.hp <= 0) this.restoreUndeadMon(own, ownSide, targetHp);
-          else if (!own.fainted) own.hp = targetHp;
-          this.pushLog('aura', `气场「${aura.title}」登场护身屏障抵消了 ${refund} 点伤害！`);
+        } else if (hook.type === 'entry_barrier_15' && ownDamaged > 0 && ownMeta?.firstTurnOnField && !own.fainted && own.hp > 0) {
+          const pct = Math.min(0.35, Math.max(0.05, hook.value || 0.15));
+          const attackerSide = ownSide.id === 'p1' ? 'opponent' : 'player';
+          this.patchLatestReportForSide(attackerSide, rep => {
+            rep.multipliers.push({ label: `气场·${aura.title}`, factor: `×${(1 - pct).toFixed(2)}`, detail: `登场护身屏障减伤 ${Math.round(pct * 100)}%` });
+          });
+          this.pushLog('aura', `气场「${aura.title}」登场护身屏障减轻了受到的伤害！`);
         } else if (hook.type === 'ko_speed_or_heal' && foe && (foe.fainted || foe.hp <= 0) && foePreHp > 0 && !own.fainted) {
           this.battle.boost({ spe: 1 }, own, own);
           const heal = Math.max(1, Math.round(own.maxhp * (hook.value || 0.12)));
@@ -3108,22 +3187,14 @@ export class ModdedPokemonBattle {
           const dropped = store.getItemCn(foe.item) || foe.item;
           foe.item = '' as any;
           this.pushLog('aura', `气场「${aura.title}」巧手卸甲！拍落了 ${this.displayName(foe)} 携带的【${dropped}】！`);
-        } else if (hook.type === 'damage_reduction_flat' && ownDamaged > 0) {
+        } else if (hook.type === 'damage_reduction_flat' && ownDamaged > 0 && !own.fainted && own.hp > 0) {
+          // Applied accurately before damage calculation via boostDefTemp; NEVER resurrect an OHKO'd Pokémon!
           const pct = Math.min(0.35, Math.max(0.05, hook.value || 0.15));
-          const refund = Math.max(1, Math.round(ownDamaged * pct));
-          const targetHp = Math.min(own.maxhp, own.hp + refund);
-          if (targetHp > 0 && own.hp <= 0) {
-            this.restoreUndeadMon(own, ownSide, targetHp);
-          } else if (!own.fainted) {
-            own.hp = targetHp;
-          }
           const attackerSide = ownSide.id === 'p1' ? 'opponent' : 'player';
           this.patchLatestReportForSide(attackerSide, rep => {
-            rep.multipliers.push({ label: `气场·${aura.title}`, factor: `×${(1 - pct).toFixed(2)}`, detail: `常驻减伤 ${Math.round(pct * 100)}% (-${refund} HP)` });
-            rep.finalDamage = Math.max(0, rep.finalDamage - refund);
-            rep.hpAfter = own.hp;
+            rep.multipliers.push({ label: `气场·${aura.title}`, factor: `×${(1 - pct).toFixed(2)}`, detail: `常驻减伤 ${Math.round(pct * 100)}%` });
           });
-          this.pushLog('aura', `气场「${aura.title}」坚韧减伤！减轻了 ${refund} 点伤害！`);
+          this.pushLog('aura', `气场「${aura.title}」坚韧减伤减轻了 ${Math.round(pct * 100)}% 冲击！`);
         } else if (hook.type === 'end_turn_team_heal_8_acc_drop' && !own.fainted) {
           const heal = Math.max(1, Math.round(own.maxhp * 0.08));
           own.hp = Math.min(own.maxhp, own.hp + heal);
@@ -3232,13 +3303,8 @@ export class ModdedPokemonBattle {
     // DIY Ability & DIY Item defensive / residual effects
     if (ownMeta?.diyAbility) {
       const ab = ownMeta.diyAbility;
-      if (ab.effectType === 'damage_reduction' && ownDamaged > 0) {
-        const pct = Math.min(0.45, Math.max(0.05, ab.effectValue || 0.15));
-        const refund = Math.max(1, Math.round(ownDamaged * pct));
-        const targetHp = Math.min(own.maxhp, own.hp + refund);
-        if (targetHp > 0 && own.hp <= 0) this.restoreUndeadMon(own, ownSide, targetHp);
-        else if (!own.fainted) own.hp = targetHp;
-        this.pushLog('status', `DIY特性「${ab.nameCn}」减伤生效！减轻了 ${refund} 点伤害！`);
+      if (ab.effectType === 'damage_reduction' && ownDamaged > 0 && !own.fainted && own.hp > 0) {
+        this.pushLog('status', `DIY特性「${ab.nameCn}」减伤生效！`);
       } else if (ab.effectType === 'end_turn_heal' && !own.fainted && own.hp < own.maxhp) {
         const heal = Math.max(1, Math.round(own.maxhp * Math.min(0.25, ab.effectValue || 0.08)));
         own.hp = Math.min(own.maxhp, own.hp + heal);
@@ -3256,13 +3322,8 @@ export class ModdedPokemonBattle {
         ownMeta.diyFocusUsed = true;
         this.restoreUndeadMon(own, ownSide, 1);
         this.pushLog('status', `DIY道具「${it.nameCn}」闪耀守护！${this.displayName(own)} 凭毅力留住了 1 点 HP！`);
-      } else if (it.effectType === 'damage_reduction' && ownDamaged > 0) {
-        const pct = Math.min(0.4, Math.max(0.05, it.effectValue || 0.15));
-        const refund = Math.max(1, Math.round(ownDamaged * pct));
-        const targetHp = Math.min(own.maxhp, own.hp + refund);
-        if (targetHp > 0 && own.hp <= 0) this.restoreUndeadMon(own, ownSide, targetHp);
-        else if (!own.fainted) own.hp = targetHp;
-        this.pushLog('status', `DIY道具「${it.nameCn}」缓冲了 ${refund} 点伤害！`);
+      } else if (it.effectType === 'damage_reduction' && ownDamaged > 0 && !own.fainted && own.hp > 0) {
+        this.pushLog('status', `DIY道具「${it.nameCn}」缓冲减轻了受到的伤害！`);
       } else if (it.effectType === 'end_turn_heal' && !own.fainted && own.hp < own.maxhp) {
         const heal = Math.max(1, Math.round(own.maxhp * Math.min(0.2, it.effectValue || 0.0625)));
         own.hp = Math.min(own.maxhp, own.hp + heal);
@@ -4287,8 +4348,82 @@ export class ModdedPokemonBattle {
     if (!BATTLE_AI_DIFFICULTY_META[difficulty]) return this.getSnapshot();
     this.config.aiDifficulty = difficulty;
     const meta = BATTLE_AI_DIFFICULTY_META[difficulty];
-    this.pushLog('system', `【对战 AI 切换】当前对手战术强度已切换为 ${meta.label}（${meta.summary}）`);
+    this.pushLog('system', `【对战 AI 原型切换】当前对手战术身份已切换为 ${meta.label}（${meta.summary}）`);
     return this.getSnapshot();
+  }
+
+  public setDifficultyMode(mode: BattleDifficultyMode): BattleSnapshot {
+    const normalized = normalizeBattleDifficultyMode(mode);
+    this.config.difficultyMode = normalized;
+    const meta = BATTLE_DIFFICULTY_MODE_META[normalized];
+    this.pushLog('system', `【对战难度模式】已切换为 ${meta.icon} ${meta.label}模式（${meta.summary}）`);
+    return this.getSnapshot();
+  }
+
+  private recordPlayerHabitTurn(opts: { moveId?: string; switched?: boolean; usedMechanic?: boolean }) {
+    this.sessionPlayerHabits.totalTurns += 1;
+    if (opts.usedMechanic && this.battle.turn <= 2 && !this.recordedEarlyMechanicThisBattle) {
+      this.recordedEarlyMechanicThisBattle = true;
+      this.sessionPlayerHabits.earlyMechanicCount += 1;
+    }
+    if (opts.switched) {
+      this.sessionPlayerHabits.switchCount += 1;
+      return;
+    }
+    if (!opts.moveId) return;
+    const mv = this.battle.dex.moves.get(opts.moveId);
+    if (!mv?.exists) return;
+
+    if (mv.selfSwitch) {
+      this.sessionPlayerHabits.switchCount += 1;
+    }
+    if (mv.priority > 0 && mv.category !== 'Status') {
+      this.sessionPlayerHabits.priorityMoveCount += 1;
+    }
+    if (mv.category === 'Status') {
+      const hasPositiveSelfBoost =
+        Boolean(mv.boosts) &&
+        (mv.target === 'self' || mv.target === 'adjacentAllyOrSelf') &&
+        Object.values(mv.boosts || {}).some(v => (v || 0) > 0);
+      if (hasPositiveSelfBoost) {
+        this.sessionPlayerHabits.setupCount += 1;
+      }
+      const isHazardOrStatusControl =
+        Boolean(mv.status) ||
+        mv.id === 'stealthrock' ||
+        mv.id === 'spikes' ||
+        mv.id === 'toxicspikes' ||
+        mv.id === 'stickyweb' ||
+        mv.id === 'yawn' ||
+        mv.id === 'leechseed' ||
+        mv.id === 'taunt' ||
+        mv.id === 'substitute';
+      if (isHazardOrStatusControl) {
+        this.sessionPlayerHabits.hazardStatusCount += 1;
+      }
+    } else if (mv.type) {
+      this.sessionPlayerHabits.moveTypeCounts[mv.type] =
+        (this.sessionPlayerHabits.moveTypeCounts[mv.type] || 0) + 1;
+    }
+  }
+
+  private getEffectivePlayerHabits(): PlayerBattleHabits {
+    const base = this.config.playerHabits;
+    const mergedTypes: Record<string, number> = { ...(base?.moveTypeCounts || {}) };
+    for (const [t, c] of Object.entries(this.sessionPlayerHabits.moveTypeCounts)) {
+      mergedTypes[t] = (mergedTypes[t] || 0) + c;
+    }
+    return {
+      totalTurns: (base?.totalTurns || 0) + this.sessionPlayerHabits.totalTurns,
+      battlesRecorded: (base?.battlesRecorded || 0) + (this.sessionPlayerHabits.totalTurns > 0 ? 1 : 0),
+      rivalEncounters: base?.rivalEncounters || 0,
+      setupCount: (base?.setupCount || 0) + this.sessionPlayerHabits.setupCount,
+      switchCount: (base?.switchCount || 0) + this.sessionPlayerHabits.switchCount,
+      hazardStatusCount: (base?.hazardStatusCount || 0) + this.sessionPlayerHabits.hazardStatusCount,
+      earlyMechanicCount: (base?.earlyMechanicCount || 0) + this.sessionPlayerHabits.earlyMechanicCount,
+      priorityMoveCount: (base?.priorityMoveCount || 0) + this.sessionPlayerHabits.priorityMoveCount,
+      moveTypeCounts: mergedTypes,
+    };
   }
 
   private getObservedPlayerIntel(mon: SimPokemon): ObservedMonIntel {
@@ -4343,8 +4478,12 @@ export class ModdedPokemonBattle {
       battle: this.battle,
       field: this.field,
       difficulty: this.config.aiDifficulty,
+      difficultyMode: normalizeBattleDifficultyMode(this.config.difficultyMode),
+      playerHabits: this.getEffectivePlayerHabits(),
+      opponentTrainerId: this.config.opponentTrainerId,
       opponentStyle: this.config.opponentStyle,
       opponentPreferredMechanic: this.config.opponentPreferredMechanic,
+      opponentSignatureMoves: this.config.opponentSignatureMoves,
       playerAuras: this.getSideAuras(this.battle.p1),
       opponentAuras: this.getSideAuras(this.battle.p2),
       opponentMechanicsUsed: this.opponentMechanicsUsed,
@@ -5377,6 +5516,15 @@ export class ModdedPokemonBattle {
   }
 
   private postTurnProcessing() {
+    // Hard invariant guard: never allow any Pokémon with <= 0 HP to remain unfainted or negative
+    for (const side of [this.battle.p1, this.battle.p2]) {
+      for (const mon of side.pokemon) {
+        if (mon && mon.hp <= 0) {
+          mon.hp = 0;
+          if (!mon.fainted) this.markFainted(mon);
+        }
+      }
+    }
     // Settle EXP for any newly fainted opponent Pokémon
     for (const foe of this.battle.p2.pokemon) {
       if (foe.fainted) this.settleExpForDefeated(foe);
@@ -5835,6 +5983,10 @@ export class ModdedPokemonBattle {
       prizeMoney,
       highlights: this.highlights,
       narrativeBrief: briefLines.join('\n'),
+      playerHabitDelta: {
+        ...this.sessionPlayerHabits,
+        moveTypeCounts: { ...this.sessionPlayerHabits.moveTypeCounts },
+      },
     };
   }
 
@@ -6315,29 +6467,60 @@ export class ModdedPokemonBattle {
         continue;
       }
 
+      const sigSet = new Set((this.config.opponentSignatureMoves || []).map(s => this.battle.dex.toID(s)));
+      const diffMode = normalizeBattleDifficultyMode(this.config.difficultyMode);
+      const isStatusHeavyGrunt = this.config.aiDifficulty === 'villain_elite_grunt' || this.config.aiDifficulty === 'villain_admin';
+      const isHyperGrunt = this.config.aiDifficulty === 'villain_grunt' || isStatusHeavyGrunt;
+      const doublesNoise =
+        diffMode === 'easy'
+          ? 24
+          : diffMode === 'hard'
+            ? 2
+            : this.config.aiDifficulty === 'wild'
+              ? 34
+              : this.config.aiDifficulty === 'casual'
+                ? 18
+                : 6;
+
       for (let mIdx = 0; mIdx < mon.moveSlots.length; mIdx++) {
         const ms = mon.moveSlots[mIdx];
         if (!ms || ms.disabled || (ms.pp <= 0 && !this.config.allowNoPP)) continue;
         const mv = this.battle.dex.moves.get(ms.id);
+        const isSig = sigSet.has(mv.id);
+        const sigBonus = isSig ? 22 : 0;
         const isSpread = mv.target === 'allAdjacentFoes' || mv.target === 'allAdjacent';
         const needsTgt = DOUBLES_NEEDS_TARGET.has(mv.target);
+        const jitter = (Math.random() - 0.5) * doublesNoise;
 
         if (mv.category === 'Status') {
-          let sc = 24;
-          if (mv.id === 'protect' || mv.id === 'detect') sc = mon.hp < mon.maxhp * 0.45 ? 48 : 15;
-          else if (mv.id === 'tailwind' || mv.id === 'trickroom') sc = 65;
-          else if (mv.boosts && (mv.target === 'self' || mv.target === 'adjacentAllyOrSelf')) sc = 52;
+          let sc = 24 + (isSig ? 16 : 0) + jitter;
+          let statusTarget = p1AliveSlots[0].slotNum;
+          if (mv.id === 'protect' || mv.id === 'detect' || mv.id === 'obstruct') {
+            sc = (mon.hp < mon.maxhp * 0.45 ? 48 : 15) - (isHyperGrunt ? 16 : 0) + jitter;
+          } else if (mv.id === 'tailwind' || mv.id === 'trickroom') {
+            sc = 65 + jitter;
+          } else if (mv.boosts && (mv.target === 'self' || mv.target === 'adjacentAllyOrSelf')) {
+            sc = 52 + (isSig ? 14 : 0) + jitter;
+          } else if (mv.status || mv.id === 'taunt' || mv.id === 'confuseray' || mv.id === 'yawn') {
+            const unstatusedFoe = p1AliveSlots.find(x => !x.mon.status);
+            if (unstatusedFoe) {
+              statusTarget = unstatusedFoe.slotNum;
+              sc = (isStatusHeavyGrunt ? 86 : 48) + jitter;
+            } else {
+              sc = -30;
+            }
+          }
           if (sc > bestScore) {
             bestScore = sc;
             bestMoveIdx = mIdx;
-            bestTarget = p1AliveSlots[0].slotNum;
-            bestLabel = `${this.displayName(mon)}:${store.getMoveCn(ms.id)}`;
+            bestTarget = statusTarget;
+            bestLabel = `${this.displayName(mon)}:${isSig ? '★' : ''}${store.getMoveCn(ms.id)}`;
           }
           continue;
         }
 
         if (isSpread) {
-          let totalSc = 0;
+          let totalSc = sigBonus + (isHyperGrunt ? 12 : 0) + jitter;
           for (const tgt of p1AliveSlots) {
             const eff = getTypeEffectiveness(mv.type, tgt.mon.types);
             const stab = mon.hasType(mv.type) ? 1.5 : 1;
@@ -6355,19 +6538,25 @@ export class ModdedPokemonBattle {
             bestScore = totalSc;
             bestMoveIdx = mIdx;
             bestTarget = 1;
-            bestLabel = `${this.displayName(mon)}:范围${store.getMoveCn(ms.id)}`;
+            bestLabel = `${this.displayName(mon)}:${isSig ? '★' : ''}范围${store.getMoveCn(ms.id)}`;
           }
         } else {
           for (const tgt of p1AliveSlots) {
             const eff = getTypeEffectiveness(mv.type, tgt.mon.types);
             const stab = mon.hasType(mv.type) ? 1.5 : 1;
             const lowHpBonus = tgt.mon.hp < tgt.mon.maxhp * 0.45 ? 25 : 0;
-            const sc = eff === 0 ? -100 : (mv.basePower || 60) * eff * stab + lowHpBonus;
+            const hexBonus =
+              tgt.mon.status && (mv.id === 'hex' || mv.id === 'venoshock') ? 40 : 0;
+            const knockBonus = mv.id === 'knockoff' && tgt.mon.item && isHyperGrunt ? 24 : 0;
+            const sc =
+              eff === 0
+                ? -100
+                : (mv.basePower || 60) * eff * stab + lowHpBonus + sigBonus + hexBonus + knockBonus + (isHyperGrunt ? 10 : 0) + jitter;
             if (sc > bestScore) {
               bestScore = sc;
               bestMoveIdx = mIdx;
               bestTarget = needsTgt ? tgt.slotNum : 1;
-              bestLabel = `${this.displayName(mon)}→${this.displayName(tgt.mon)}(${store.getMoveCn(ms.id)})`;
+              bestLabel = `${this.displayName(mon)}→${this.displayName(tgt.mon)}(${isSig ? '★' : ''}${store.getMoveCn(ms.id)})`;
             }
           }
         }
@@ -6643,6 +6832,19 @@ export class ModdedPokemonBattle {
         const defaultTgt = aliveFoeSlot >= 0 ? aliveFoeSlot + 1 : 1;
         p1Cmds.push(this.formatDoublesMoveCmd(mon, mIdx, sa?.target || defaultTgt, slot, p1ZSlots.has(slot)));
       }
+
+      // Record player's own slot actions (exclude Tag AI ally slot!)
+      if (!isAllyControlledByAi && monMeta?.owner !== 'ally') {
+        const issuedCmd = p1Cmds[p1Cmds.length - 1] || '';
+        if (issuedCmd.startsWith('switch ')) {
+          this.recordPlayerHabitTurn({ switched: true });
+        } else if (p1MovesBySlot[slot]) {
+          this.recordPlayerHabitTurn({
+            moveId: p1MovesBySlot[slot],
+            usedMechanic: Boolean(sa?.mechanic && sa.mechanic !== 'none'),
+          });
+        }
+      }
     }
     if (allyIntents.length > 0) {
       this.lastAllyIntent = allyIntents.join(' ｜ ');
@@ -6800,6 +7002,18 @@ export class ModdedPokemonBattle {
       });
     };
 
+    const boostDefTemp = (mon: SimPokemon | undefined, defFactor: number) => {
+      if (!mon || mon.fainted || Math.abs(defFactor - 1) <= 0.01) return;
+      const origDef = mon.storedStats.def;
+      const origSpd = mon.storedStats.spd;
+      mon.storedStats.def = Math.max(1, Math.round(origDef * defFactor));
+      mon.storedStats.spd = Math.max(1, Math.round(origSpd * defFactor));
+      restores.push(() => {
+        mon.storedStats.def = origDef;
+        mon.storedStats.spd = origSpd;
+      });
+    };
+
     const pairs: [Side, Side, (string | undefined)[], (s: number) => boolean][] = [
       [this.battle.p1, this.battle.p2, p1MovesBySlot, s => p1ZSlots.has(s)],
       [this.battle.p2, this.battle.p1, p2MovesBySlot, s => p2UsedZ && s === 0],
@@ -6853,6 +7067,12 @@ export class ModdedPokemonBattle {
               if (anyFoe && (anyFoe.status === 'frz' || anyFoe.storedStats.spe < act.storedStats.spe)) {
                 boostTemp(act, h.value || 1.4, 1);
               }
+            } else if (h.type === 'damage_reduction_flat') {
+              const pct = Math.min(0.35, Math.max(0.05, h.value || 0.15));
+              boostDefTemp(act, 1 / (1 - pct));
+            } else if (h.type === 'entry_barrier_15' && meta.firstTurnOnField) {
+              const pct = Math.min(0.35, Math.max(0.05, h.value || 0.15));
+              boostDefTemp(act, 1 / (1 - pct));
             } else if (h.type === 'contact_power_boost' || h.type === 'stab_power_boost') {
               if (effMoveCat !== 'Status') {
                 if (h.type === 'contact_power_boost' && (mv?.flags?.contact || effMoveCat === 'Physical')) {
@@ -7000,9 +7220,9 @@ export class ModdedPokemonBattle {
       shiny: meta.source.shiny,
       types: [...mon.types],
       typesCn: mon.types.map(t => TYPE_CN[t] || t),
-      hp: mon.hp,
-      maxHp: mon.maxhp,
-      hpPercent: Math.round((mon.hp / Math.max(1, mon.maxhp)) * 100),
+      hp: Math.max(0, mon.hp),
+      maxHp: Math.max(1, mon.maxhp),
+      hpPercent: Math.max(0, Math.min(100, Math.round((Math.max(0, mon.hp) / Math.max(1, mon.maxhp)) * 100))),
       fainted: mon.fainted || mon.hp <= 0,
       status: mon.fainted || mon.hp <= 0 ? '' : (mon.status ? STATUS_CN[mon.status] || mon.status : ''),
       statusCode: (mon.fainted || mon.hp <= 0 ? '' : (mon.status as PokemonInstance['status']) || ''),
@@ -7126,6 +7346,7 @@ export class ModdedPokemonBattle {
       opponentStyleLabel: this.config.opponentStyleLabel,
       aiDifficulty: this.config.aiDifficulty,
       aiDifficultyLabel: BATTLE_AI_DIFFICULTY_META[this.config.aiDifficulty]?.label || this.config.aiDifficulty,
+      difficultyMode: normalizeBattleDifficultyMode(this.config.difficultyMode),
       aiEngineId: battleAiRegistry.resolve(this.config.aiEngineId).id,
       aiEngineName: battleAiRegistry.resolve(this.config.aiEngineId).name,
       lastOpponentIntent: this.lastOpponentIntent || undefined,

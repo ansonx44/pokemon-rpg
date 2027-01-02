@@ -1054,6 +1054,107 @@ export function buildSupremeCustomRulesBlock(save: GameSave, compact = false): s
   ].join('\n');
 }
 
+/**
+ * Merge multiple same-floor Friendly Mart `shop_buy` / `shop_sell` records into concise consolidated receipts
+ * so buying 12 items never bloats prompt tokens, leaks stale intermediate balances, or floods floor history.
+ */
+export function compactSideEventsForPrompt(events: FloorSideEvent[]): FloorSideEvent[] {
+  if (!Array.isArray(events) || events.length <= 1) return events || [];
+
+  const buyMap = new Map<string, { name: string; qty: number; tag: string }>();
+  let buyRecords: FloorSideEvent[] = [];
+  let buyBranch = '';
+  let buyTotalCost = 0;
+  let buyFinalBalance = '';
+  const unparsedBuys: FloorSideEvent[] = [];
+
+  const sellMap = new Map<string, { name: string; qty: number }>();
+  let sellRecords: FloorSideEvent[] = [];
+  let sellTotalEarned = 0;
+  let sellFinalBalance = '';
+  const unparsedSells: FloorSideEvent[] = [];
+
+  const others: FloorSideEvent[] = [];
+
+  for (const ev of events) {
+    if (ev.kind === 'shop_buy') {
+      const m = ev.summary.match(
+        /友好商店(?:【([^】]+)】)?购入了【([^】]+?)\s*×(\d+)】([^，,]*)[，,]\s*花费\s*₽(\d+).*?当前余额\s*₽(\d+)/,
+      );
+      if (m) {
+        buyRecords.push(ev);
+        if (m[1]) buyBranch = m[1];
+        const itemName = m[2].trim();
+        const qty = Number(m[3]) || 1;
+        const tag = (m[4] || '').trim();
+        const cost = Number(m[5]) || 0;
+        buyFinalBalance = m[6];
+        buyTotalCost += cost;
+        const key = `${itemName}__${tag}`;
+        const prev = buyMap.get(key);
+        if (prev) prev.qty += qty;
+        else buyMap.set(key, { name: itemName, qty, tag });
+      } else {
+        unparsedBuys.push(ev);
+      }
+    } else if (ev.kind === 'shop_sell') {
+      const m = ev.summary.match(
+        /出售了背包中的【([^】]+?)\s*×(\d+)】[，,]\s*获得\s*₽(\d+).*?当前余额\s*₽(\d+)/,
+      );
+      if (m) {
+        sellRecords.push(ev);
+        const itemName = m[1].trim();
+        const qty = Number(m[2]) || 1;
+        const earned = Number(m[3]) || 0;
+        sellFinalBalance = m[4];
+        sellTotalEarned += earned;
+        const prev = sellMap.get(itemName);
+        if (prev) prev.qty += qty;
+        else sellMap.set(itemName, { name: itemName, qty });
+      } else {
+        unparsedSells.push(ev);
+      }
+    } else {
+      others.push(ev);
+    }
+  }
+
+  const out: FloorSideEvent[] = [];
+  if (buyRecords.length === 1) {
+    out.push(buyRecords[0]);
+  } else if (buyRecords.length > 1) {
+    const itemsList = Array.from(buyMap.values())
+      .map(it => `【${it.name} ×${it.qty}】${it.tag}`)
+      .join('、');
+    const lastBuy = buyRecords[buyRecords.length - 1];
+    out.push({
+      id: lastBuy.id,
+      kind: 'shop_buy',
+      timestamp: lastBuy.timestamp,
+      summary: `【友好商店采购汇总】通过洛托姆手机友好商店${buyBranch ? `【${buyBranch}】` : ''}购入了 ${itemsList}，合计花费 ₽${buyTotalCost}（资金与背包已自动结算，当前余额 ₽${buyFinalBalance}）。`,
+    });
+  }
+  out.push(...unparsedBuys);
+
+  if (sellRecords.length === 1) {
+    out.push(sellRecords[0]);
+  } else if (sellRecords.length > 1) {
+    const itemsList = Array.from(sellMap.values())
+      .map(it => `【${it.name} ×${it.qty}】`)
+      .join('、');
+    const lastSell = sellRecords[sellRecords.length - 1];
+    out.push({
+      id: lastSell.id,
+      kind: 'shop_sell',
+      timestamp: lastSell.timestamp,
+      summary: `【友好商店出售汇总】通过友好商店出售了背包中的 ${itemsList}，合计获得 ₽${sellTotalEarned}（背包与资金已自动结算，当前余额 ₽${sellFinalBalance}）。`,
+    });
+  }
+  out.push(...unparsedSells);
+  out.push(...others);
+  return out;
+}
+
 export function buildStoryPromptMessages(
   save: GameSave,
   userInput: string,
@@ -1288,7 +1389,8 @@ export function buildStoryPromptMessages(
   }
 
   // 4. Current user turn (with optional single-floor sealed side-events attached ONLY to this immediate turn!)
-  const sideEvents = Array.isArray(currentTurnSideEvents) ? currentTurnSideEvents : [];
+  // Compact multiple shop_buy / shop_sell records into a single clean receipt line so 12 berry purchases never bloat LLM tokens or leak stale intermediate balances!
+  const sideEvents = compactSideEventsForPrompt(Array.isArray(currentTurnSideEvents) ? currentTurnSideEvents : []);
   const sideEventsPrefix =
     sideEvents.length > 0
       ? [

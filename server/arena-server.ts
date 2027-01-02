@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import type {
   BattleAiDifficulty,
   BattleConfig,
+  BattleDifficultyMode,
   BattleKind,
   BattlePlayerAction,
   DynamicFieldId,
@@ -16,15 +17,22 @@ import type {
 import {
   BATTLE_AI_DIFFICULTY_META,
   BATTLE_AI_DIFFICULTY_ORDER,
+  BATTLE_DIFFICULTY_MODE_META,
+  BATTLE_DIFFICULTY_MODE_ORDER,
   BUILTIN_AURAS,
   DYNAMIC_FIELDS,
   TYPE_CHART,
   TYPE_CN,
+  normalizeBattleDifficultyMode,
   resolveBattleAiDifficulty,
 } from '../shared/constants';
 import { DATA_DIR, store } from './data/store';
 import { ModdedPokemonBattle, activeBattles, calculatePokemonStatsSummary } from './battle/modded-engine';
-import { buildOfficialTrainerBattleSetup, computeTrimmedPartyLevel } from './battle/trainer-builder';
+import {
+  buildOfficialTrainerBattleSetup,
+  classifyOpponentAiArchetype,
+  computeTrimmedPartyLevel,
+} from './battle/trainer-builder';
 import { OFFICIAL_TRAINER_ROSTER, TRAINER_BATTLE_STYLES } from '../shared/trainers-roster';
 import { evaluateLocalPhysicsPreset, type PhysicsJudgeContext } from './battle/physics-judge';
 import { getSpeciesFullLearnset } from './battle/move-pool';
@@ -475,6 +483,7 @@ app.get('/api/arena/update/progress', (_req, res) => {
 app.get('/api/arena/meta', (_req, res) => {
   res.json({
     difficulties: BATTLE_AI_DIFFICULTY_ORDER.map(id => BATTLE_AI_DIFFICULTY_META[id]),
+    difficultyModes: BATTLE_DIFFICULTY_MODE_ORDER.map(id => BATTLE_DIFFICULTY_MODE_META[id]),
     auras: BUILTIN_AURAS,
     fields: Object.values(DYNAMIC_FIELDS),
     natures: NATURES_LIST,
@@ -672,6 +681,7 @@ app.post('/api/arena/battle/start', (req, res) => {
     const battleFormat: 'singles' | 'doubles' = body.format === 'doubles' ? 'doubles' : 'singles';
     const presetBoss = String(body.presetBoss || 'cynthia');
     const explicitDiff = body.aiDifficulty as BattleAiDifficulty | undefined;
+    const difficultyMode: BattleDifficultyMode = normalizeBattleDifficultyMode(body.difficultyMode || 'normal');
     const fieldId = (body.fieldId as DynamicFieldId) || 'standard';
     const playerMechLimit = Math.max(0, Math.min(4, Number(body.playerMechanicsLimit ?? 3)));
     const oppMechLimit = Math.max(0, Math.min(4, Number(body.opponentMechanicsLimit ?? 3)));
@@ -696,6 +706,8 @@ app.post('/api/arena/battle/start', (req, res) => {
     let opponentTactic = '全能博弈';
     let opponentStyle: BattleConfig['opponentStyle'];
     let opponentStyleLabel: string | undefined;
+    let opponentPreferredMechanic: BattleConfig['opponentPreferredMechanic'];
+    let opponentSignatureMoves: string[] | undefined;
     let opponentTrainerId: string | undefined;
     let opponentBossAura: BattleConfig['opponentBossAura'] = null;
     let kind: BattleKind = 'champion';
@@ -729,6 +741,8 @@ app.post('/api/arena/battle/start', (req, res) => {
       opponentTactic = built.opponentTactic;
       opponentStyle = built.opponentStyle;
       opponentStyleLabel = built.opponentStyleLabel;
+      opponentPreferredMechanic = built.opponentPreferredMechanic;
+      opponentSignatureMoves = built.opponentSignatureMoves;
       opponentTrainerId = built.opponentTrainerId;
       opponentTeam = built.opponentTeam;
       if (!pureVanilla && !opponentAura) opponentAura = built.opponentAura;
@@ -801,11 +815,12 @@ app.post('/api/arena/battle/start', (req, res) => {
         kind = 'champion';
         opponentName = '竹兰';
         opponentTitle = '神奥冠军';
-        opponentTactic = '全能压制、防守太晶与反强化';
+        opponentTactic = '全能压制、流星群核爆、防守太晶与反强化';
+        opponentSignatureMoves = ['dracometeor', 'aurasphere'];
         if (!pureVanilla && !opponentAura) opponentAura = BUILTIN_AURAS.find(a => a.id === 'aura_cynthia') || null;
         if (fieldId === 'standard') resolvedField = 'ancient_ruins';
         opponentTeam = [
-          createArenaPokemon('garchomp', Math.max(65, avgPlayerLv), { nature: 'Jolly', isPartner: true, partnerTier: 'champion', moves: ['earthquake', 'dragonclaw', 'stoneedge', 'swordsdance'], itemId: 'lifeorb', teraType: 'Steel' }),
+          createArenaPokemon('garchomp', Math.max(65, avgPlayerLv), { nature: 'Naive', isPartner: true, partnerTier: 'champion', moves: ['earthquake', 'dracometeor', 'dragonrush', 'swordsdance'], itemId: 'lifeorb', teraType: 'Steel' }),
           createArenaPokemon('milotic', Math.max(63, avgPlayerLv - 1), { nature: 'Bold', isPartner: true, partnerTier: 'champion', moves: ['scald', 'icebeam', 'recover', 'mirrorcoat'], itemId: 'leftovers', teraType: 'Fairy' }),
           createArenaPokemon('lucario', Math.max(64, avgPlayerLv - 1), { nature: 'Naive', isPartner: true, partnerTier: 'champion', moves: ['closecombat', 'flashcannon', 'extremespeed', 'aurasphere'], itemId: 'focussash', teraType: 'Fighting' }),
           createArenaPokemon('togekiss', Math.max(63, avgPlayerLv - 2), { nature: 'Timid', abilityId: 'serenegrace', moves: ['airslash', 'dazzlinggleam', 'flamethrower', 'thunderwave'], itemId: 'leftovers', teraType: 'Steel' }),
@@ -813,7 +828,19 @@ app.post('/api/arena/battle/start', (req, res) => {
       }
     }
 
-    const aiDifficulty = resolveBattleAiDifficulty(kind, null, explicitDiff);
+    const matchedOfficialForArena =
+      mode === 'official_trainer' && body.officialTrainerId
+        ? OFFICIAL_TRAINER_ROSTER.find(t => t.id === String(body.officialTrainerId))
+        : undefined;
+    const aiDifficulty = classifyOpponentAiArchetype({
+      kind,
+      explicitAiDifficulty: explicitDiff,
+      officialProfile: matchedOfficialForArena,
+      opponentName,
+      opponentTitle,
+      opponentTeam,
+      playerPartyLevel: avgPlayerLv,
+    });
 
     const cfg: BattleConfig = {
       kind,
@@ -832,6 +859,8 @@ app.post('/api/arena/battle/start', (req, res) => {
       opponentTactic,
       opponentStyle,
       opponentStyleLabel,
+      opponentPreferredMechanic,
+      opponentSignatureMoves,
       opponentTrainerId,
       opponentTeam,
       opponentAura,
@@ -841,6 +870,7 @@ app.post('/api/arena/battle/start', (req, res) => {
       canCatch,
       canRun,
       aiDifficulty,
+      difficultyMode,
       enableEnemyPhysics: pureVanilla ? false : enableEnemyPhysics,
       bagItems: { ...ARENA_TEST_BAG },
     };
@@ -886,11 +916,18 @@ app.post('/api/arena/battle/:battleId/action', (req, res) => {
 app.put('/api/arena/battle/:battleId/difficulty', (req, res) => {
   const battle = activeBattles.get(req.params.battleId);
   if (!battle) return res.status(404).json({ error: '战斗实例不存在' });
-  const difficulty = String(req.body?.difficulty || '') as BattleAiDifficulty;
-  if (!BATTLE_AI_DIFFICULTY_META[difficulty]) {
-    return res.status(400).json({ error: '无效的 AI 强度档位' });
+  const rawMode = req.body?.difficultyMode || req.body?.mode;
+  if (rawMode) {
+    return res.json(battle.setDifficultyMode(normalizeBattleDifficultyMode(String(rawMode))));
   }
-  res.json(battle.setAiDifficulty(difficulty));
+  const difficulty = String(req.body?.difficulty || '');
+  if (difficulty === 'easy' || difficulty === 'normal' || difficulty === 'hard') {
+    return res.json(battle.setDifficultyMode(difficulty));
+  }
+  if (!BATTLE_AI_DIFFICULTY_META[difficulty as BattleAiDifficulty]) {
+    return res.status(400).json({ error: '无效的对战难度设置' });
+  }
+  res.json(battle.setAiDifficulty(difficulty as BattleAiDifficulty));
 });
 
 app.post('/api/arena/battle/:battleId/close', (req, res) => {

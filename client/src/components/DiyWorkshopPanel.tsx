@@ -879,7 +879,7 @@ export const DiyWorkshopPanel: React.FC<Props> = ({
                   <input className="input" value={charKeysText} onChange={e => setCharKeysText(e.target.value)} placeholder="自动合并姓名/别名/城镇" />
                 </div>
                 <div>
-                  <label style={{ fontSize: 11, fontWeight: 700 }}>对战 AI 强度档位</label>
+                  <label style={{ fontSize: 11, fontWeight: 700 }}>角色身份对战 AI 原型</label>
                   <select
                     className="select"
                     value={charDraft.aiDifficulty || 'tactical'}
